@@ -86,6 +86,8 @@ impl InventoryReader {
                     t.sound = f.sound_effect.or(d.appearance.sound_effect);
                     t.material = f.material.or(d.appearance.material);
                     t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);
+                    let off = w.cache.scripts.actor_off(&r.id.key(), r.initially_off);
+                    t.object_flags = (t.object_flags & !0x02) | (u32::from(off) << 1);
                     return Ok(t);
                 }
                 if let Some(s) = w.cache.structure(key)

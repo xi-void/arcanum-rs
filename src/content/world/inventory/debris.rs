@@ -61,9 +61,27 @@ impl InventoryReader {
         let mut records = w.records(&mut self.vfs);
         let container = records.container(id)?;
         let contents = records.layout(&inv.state, &owner, Some(&container))?.items;
+        let spill = self.prepare_spill(w, tile, contents, inv.state.next_generated)?;
+        spill.commit(w);
+        Ok(())
+    }
+
+    pub(super) fn prepare_spill(
+        &mut self,
+        w: &InteractiveWorld,
+        tile: Tile,
+        contents: BTreeMap<OriginalId, Item>,
+        mut allocated: u64,
+    ) -> Result<Spill, String> {
         if contents.is_empty() {
-            return Ok(());
+            return Ok(Spill {
+                allocated,
+                created: Vec::new(),
+                moves: Vec::new(),
+            });
         }
+        let inv = &w.cache.inventory;
+        let mut records = w.records(&mut self.vfs);
         // Include loose original and runtime items already occupying the destination.
         let mut loose = BTreeMap::new();
         if let Some((sector, _)) = w.cache.entries.get(&tile_sector_id(tile)) {
@@ -99,14 +117,17 @@ impl InventoryReader {
             }
         }
         let pile_needed = loose.len() + contents.len() > 1 || !grids.is_empty();
-        let mut allocated = inv.state.next_generated;
         let mut created = Vec::new();
         let mut moves = Vec::new();
-        for item in loose.into_values().chain(contents.into_values()) {
+        for (item, ejected) in loose
+            .into_values()
+            .map(|i| (i, false))
+            .chain(contents.into_values().map(|i| (i, true)))
+        {
             let art = records.ground_art(&item, tile, w.reference)?;
             let destination = if pile_needed {
                 let cells = item.footprint.cells;
-                let rows = owner.rows();
+                let rows = crate::content::inventory::CONTAINER_ROWS;
                 let (pile, slot) = if let Some((pile, slot)) =
                     grids.iter_mut().find_map(|(pile, g)| {
                         let slot = g.fit(item.id, cells, rows, None)?;
@@ -137,19 +158,56 @@ impl InventoryReader {
             } else {
                 (Place::Ground(w.map.clone(), tile), None)
             };
-            moves.push((item, art, destination));
+            moves.push(SpilledItem {
+                item,
+                art,
+                place: destination.0,
+                slot: destination.1,
+                ejected,
+            });
         }
+        Ok(Spill {
+            allocated,
+            created,
+            moves,
+        })
+    }
+}
+
+pub(super) struct Spill {
+    allocated: u64,
+    created: Vec<(OriginalId, Pile)>,
+    moves: Vec<SpilledItem>,
+}
+
+struct SpilledItem {
+    item: Item,
+    art: GroundArt,
+    place: Place,
+    slot: Option<usize>,
+    ejected: bool,
+}
+
+impl Spill {
+    pub(super) fn commit(self, w: &mut InteractiveWorld) {
         let inv = &mut w.cache.inventory;
-        inv.state.next_generated = allocated;
-        inv.piles.extend(created);
-        for (item, art, (place, slot)) in moves {
-            inv.decay
-                .entry(item.id)
-                .or_insert(w.game_second.saturating_add(172800));
+        inv.state.next_generated = self.allocated;
+        inv.piles.extend(self.created);
+        for SpilledItem {
+            item,
+            art,
+            place,
+            slot,
+            ejected,
+        } in self.moves
+        {
+            if ejected && item.flags & ITEM_NO_DECAY == 0 {
+                inv.decay
+                    .insert(item.id, w.game_second.saturating_add(172800));
+            }
             inv.ground.insert(item.id, art);
             inv.state.put(item, place, slot);
         }
-        Ok(())
     }
 }
 
@@ -178,7 +236,10 @@ impl Session {
             if now < *due {
                 return true;
             }
-            if let Some(c) = self.state.changes.get_mut(id) {
+            if let Some(c) = self.state.changes.get_mut(id)
+                && c.item.flags & ITEM_NO_DECAY == 0
+                && (matches!(c.place, Place::Ground(..))
+                    || matches!(&c.place, Place::Owned(Owner::Container(_, id)) if self.piles.contains_key(id))) {
                 c.place = Place::Consumed;
                 c.slot = None;
                 self.ground.remove(id);

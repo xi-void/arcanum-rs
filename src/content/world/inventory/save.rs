@@ -129,7 +129,6 @@ impl WorldStream {
         let (inventory, appearance) = objects.restore(&mut self.loader.vfs, catalog)?;
         self = self.prepare_player(None, Some((inventory, appearance)), None)?;
         self.cache.door_states = doors;
-        self.cache.inventory_context = Some((self.loader.map.clone(), self.loader.reference));
         Ok(self)
     }
 }

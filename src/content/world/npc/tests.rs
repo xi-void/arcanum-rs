@@ -1,32 +1,52 @@
 use super::*;
 use crate::content::quest::Status;
+use crate::content::save;
 use crate::sector::objects::OriginalId;
 
 fn campaign_at(tile: Tile, save: Option<&InteractiveWorld>) -> (InteractiveWorld, InventoryReader) {
+    scene_at("5000", Some(tile), save)
+}
+
+fn scene_at(
+    map: &str,
+    tile: Option<Tile>,
+    save: Option<&InteractiveWorld>,
+) -> (InteractiveWorld, InventoryReader) {
+    let saved = save.map(|world| {
+        (
+            serde_json::from_slice(&serde_json::to_vec(&world.save_objects()).unwrap()).unwrap(),
+            world.door_states().for_save(),
+            serde_json::from_slice(&serde_json::to_vec(world.script_state()).unwrap()).unwrap(),
+        )
+    });
+    restored_scene(map, tile, saved.as_ref().map(|(o, d, s)| (o, d, s)))
+}
+
+fn restored_scene(
+    map: &str,
+    tile: Option<Tile>,
+    saved: Option<(&Objects, &SavedDoors, &State)>,
+) -> (InteractiveWorld, InventoryReader) {
     let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
     let open = || Vfs::from_game(&game, crate::vfs::Policy::Ce).unwrap();
     let mut vfs = open();
     let catalog = crate::content::maps::Catalog::load(&mut vfs).unwrap();
-    let map = catalog.find("5000").unwrap();
+    let map = catalog.find(map).unwrap();
+    let tile = tile.unwrap_or(map.map_list_center);
     let region = map.files(&mut vfs).unwrap().bounds();
     let camera = region.camera(tile).unwrap();
     let size = (1280, 720);
     let stream = WorldStream::new(vfs, map.directory.clone(), region, tile).unwrap();
-    let stream = if let Some(saved) = save {
-        let objects =
-            serde_json::from_slice(&serde_json::to_vec(&saved.save_objects()).unwrap()).unwrap();
-        let doors = DoorStates::from_save(&saved.door_states().for_save()).unwrap();
-        stream.with_saved_player(doors, &objects, &catalog)
+    let stream = if let Some((objects, doors, _)) = saved {
+        stream.with_saved_player(DoorStates::from_save(doors).unwrap(), objects, &catalog)
     } else {
         stream.with_player()
     };
     let mut stream = stream.unwrap().with_lighting(12).unwrap();
     stream.prepare(&camera, size).unwrap();
     let mut world = stream.into_interactive(|| {}, false).unwrap();
-    if let Some(saved) = save {
-        world.restore_script_state(
-            serde_json::from_slice(&serde_json::to_vec(saved.script_state()).unwrap()).unwrap(),
-        );
+    if let Some((_, _, scripts)) = saved {
+        world.restore_script_state(scripts.clone());
     }
     world.start_player().unwrap();
     world.prepare(&camera, size, (0, 0)).unwrap();
@@ -127,6 +147,26 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         Some(Status::Accepted)
     );
     reply(&mut reader, &mut w, 266);
+    let placed: Vec<_> = w
+        .cache
+        .active
+        .iter()
+        .flat_map(|sector| &w.cache.entries[sector].0.mobiles)
+        .filter(|r| {
+            r.initially_off
+                && mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
+                    .appearance
+                    .dying
+                    .is_some_and(|(script, _)| script == 1323)
+        })
+        .map(|r| (r.id, r.tile.unwrap()))
+        .collect();
+    assert_eq!(placed.len(), 3);
+    for &(id, tile) in &placed {
+        assert!(w.cache.actor_key(id).is_none());
+        assert!(w.attack_actor(&id.key()).is_err());
+        assert!(w.debug_collision(tile).unwrap().standable);
+    }
     let scripted_tile = nearest_script_tile(&w, 1303, (90242, 84184));
     w.cache.player.as_mut().unwrap().relocate(scripted_tile);
     w.cache.enter_script_tile(scripted_tile, Actor::Player);
@@ -135,7 +175,18 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
     reader.tick_heartbeats(&mut w, Duration::from_secs(101), (1280, 720));
     let robbers = actors(&w, Event::Dying, 1323);
     assert_eq!(robbers.len(), 3, "{}", w.heartbeat_report());
+    for &(id, tile) in &placed {
+        assert!(w.active_npc(&id.key()).is_ok());
+        assert!(!w.debug_collision(tile).unwrap().standable);
+    }
+    w.attack_actor(&robbers[0].key()).unwrap();
     reader.tick_combat(&mut w, Duration::from_secs(102));
+    assert_eq!(
+        w.combat_report()["target"],
+        robbers[0].key(),
+        "{}",
+        w.combat_report()
+    );
     assert!(
         w.combat_report()["participants"]
             .as_array()
@@ -182,6 +233,259 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
             .any(|item| item["id"] == reward)
     );
     assert!(w.cache.scripts.detached[reward].contains(&Event::InsertItem));
+}
+
+#[test]
+#[ignore = "requires installed Shrouded Hills actors and temple"]
+fn installed_overdue_corpse_only_runs_in_its_active_scene() {
+    let tile = (90226, 84154);
+    let (mut town, mut reader) = campaign_at(tile, None);
+    let victim = actors(&town, Event::Dialogue, 1040)[0];
+    let key = town.active_npc(&victim.key()).unwrap();
+    let source = town.cache.npc(key).unwrap().1;
+    town.relocate_actor(victim, Some(key), source, (source.0 + 1, source.1));
+    town.cache.activate(&town.cache.active.clone());
+    town.cache.scripts.walk_targets.insert(victim.key(), source);
+    reader
+        .script_kill(&mut town, victim, Duration::ZERO)
+        .unwrap();
+    let (mut church, _) = scene_at("5017", None, None);
+    church.inherit_object_state(&mut town);
+    church.update_ability_time(86400);
+    assert!(church.due_bodies().is_empty());
+    reader.tick_combat(&mut church, Duration::from_secs(1));
+
+    // A different sector of the same outdoor map must also leave the deadline intact.
+    let (mut tarant, _) = campaign_at((62136, 65665), None);
+    tarant.inherit_object_state(&mut church);
+    tarant.update_ability_time(86401);
+    assert!(tarant.due_bodies().is_empty());
+    reader.tick_combat(&mut tarant, Duration::from_secs(2));
+
+    // Restore persisted object state in the original sector and dispatch the overdue event once.
+    let (mut town, mut reader) = campaign_at(tile, Some(&tarant));
+    town.update_ability_time(86402);
+    let key = town.active_npc(&victim.key()).unwrap();
+    assert_eq!(
+        town.due_bodies(),
+        [(victim, town.cache.npc(key).unwrap().1)]
+    );
+    reader.tick_combat(&mut town, Duration::from_secs(3));
+    assert!(town.due_bodies().is_empty(), "{}", town.combat_report());
+    assert!(town.cache.actor_key(victim).is_none());
+    assert!(!town.script_state().walk_targets.contains_key(&victim.key()));
+    assert!(town.cache.inventory.displaced_actor(victim).is_none());
+}
+
+#[test]
+#[ignore = "requires installed Tarant actors and Crash Site passenger scripts"]
+fn installed_off_actors_follow_script_state_across_placements() {
+    let (mut tarant, _) = campaign_at((62136, 65665), None);
+    let id = OriginalId::parse_key("2:fc77bdc01838d4118f1d00e02920220c").unwrap();
+    let source = (62122, 65647);
+    assert!(tarant.cache.actor_key(id).is_none());
+    assert!(tarant.debug_collision(source).unwrap().standable);
+    assert!(tarant.attack_actor(&id.key()).is_err());
+    // Load an activation override, then move the actor outside its original sector.
+    let mut activated = tarant.script_state().clone();
+    activated.switched_off.insert(id.key());
+    tarant.restore_script_state(activated);
+    let key = tarant.active_npc(&id.key()).unwrap();
+    assert!(!tarant.debug_collision(source).unwrap().standable);
+    let destination = (90226, 84154);
+    tarant.relocate_actor(id, Some(key), source, destination);
+    let (mut town, _) = campaign_at((90223, 84177), Some(&tarant));
+    assert!(town.active_npc(&id.key()).is_ok());
+    assert!(!town.debug_collision(destination).unwrap().standable);
+    let mut off = town.script_state().clone();
+    off.switched_off.remove(&id.key());
+    town.restore_script_state(off);
+    assert!(town.cache.actor_key(id).is_none());
+    assert!(town.attack_actor(&id.key()).is_err());
+    assert!(town.debug_collision(destination).unwrap().standable);
+
+    // Crash Site passengers take their authored toggle-and-detach branch under GF2350.
+    let (mut crash, mut reader) = campaign_at((92960, 82595), None);
+    let actors: Vec<_> = crash
+        .cache
+        .actor_rows
+        .iter()
+        .filter_map(|&(row, id)| {
+            let (r, tile) = crash.cache.npc(crash.cache.ordered[row].key)?;
+            let props = mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
+            props
+                .appearance
+                .heartbeat?
+                .iter()
+                .any(|&(s, _)| s == 1781)
+                .then_some((id, tile))
+        })
+        .collect();
+    assert!(!actors.is_empty());
+    crash.cache.scripts.set_global_flag(2350).unwrap();
+    reader.tick_heartbeats(&mut crash, Duration::ZERO, (1280, 720));
+    for (id, _) in actors {
+        assert!(crash.cache.scripts.switched_off.contains(&id.key()));
+        assert!(crash.cache.actor_key(id).is_none());
+        assert!(crash.attack_actor(&id.key()).is_err());
+    }
+}
+
+#[test]
+#[ignore = "requires installed Ristezze and original inventory"]
+fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
+    // The writer exits before the reader opens its native save. Both use an isolated store.
+    let stage = std::env::var("ARCANUM_TEST_CORPSE_STAGE");
+    if stage.is_err() {
+        let dir = std::env::temp_dir().join(format!("arcanum-corpse-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        for stage in ["save", "resume"] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                ])
+                .env("XDG_DATA_HOME", &dir)
+                .env("ARCANUM_TEST_CORPSE_STAGE", stage)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{stage}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        return;
+    }
+    let tile = (90226, 84154);
+    let store = save::Store::user().unwrap();
+    if stage.unwrap() == "save" {
+        let (mut town, mut reader) = campaign_at(tile, None);
+        let victim = actors(&town, Event::Dialogue, 1040)[0];
+        town.update_ability_time(3600);
+        reader
+            .script_kill(&mut town, victim, Duration::ZERO)
+            .unwrap();
+        town.update_ability_time(86400);
+        assert!(town.due_bodies().is_empty());
+        let state = save::State {
+            map: town.map.clone(),
+            tile,
+            facing: 0,
+            camera_offset: None,
+            clock: (24, 0),
+            doors: BTreeMap::from([(town.map.clone(), town.door_states().for_save())]),
+            scripts: town.script_state().clone(),
+            objects: town.save_objects(),
+            discovered: Default::default(),
+            explored: Default::default(),
+        };
+        store
+            .quicksave(
+                save::Metadata {
+                    name: "Corpse".into(),
+                    location: town.map.clone(),
+                    hours: 24,
+                    saved_at_ms: 0,
+                },
+                &state,
+                &[],
+            )
+            .unwrap();
+        return;
+    }
+    let state = store.load("auto").unwrap();
+    let (mut town, mut reader) = restored_scene(
+        &state.map,
+        Some(state.tile),
+        Some((&state.objects, &state.doors[&state.map], &state.scripts)),
+    );
+    let victim = actors(&town, Event::Dialogue, 1040)[0];
+    town.update_ability_time(state.clock.0 * 3600);
+    assert!(town.due_bodies().is_empty());
+    town.update_ability_time(89999);
+    assert!(town.due_bodies().is_empty());
+    let inventory = town
+        .inspect_inventory(&mut reader.vfs, &victim.key())
+        .unwrap();
+    let key = inventory["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["category"] == "key")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap();
+    assert_eq!(
+        town.inspect_item_owner(&mut reader.vfs, key).unwrap()["current"]["id"],
+        victim.key()
+    );
+    town.update_ability_time(90000);
+    assert_eq!(town.due_bodies().len(), 1);
+    reader.tick_combat(&mut town, Duration::from_secs(2));
+    assert!(town.cache.actor_key(victim).is_none());
+    assert!(town.due_bodies().is_empty());
+    let owner = town.inspect_item_owner(&mut reader.vfs, key).unwrap()["current"].clone();
+    assert_eq!(owner["kind"], "container", "{owner}");
+    let pile = owner["id"].as_str().unwrap();
+    let items = town.inspect_inventory(&mut reader.vfs, pile).unwrap()["items"].clone();
+    // Every original carried or worn identity is either in the pile or explicitly retired.
+    for item in inventory["items"].as_array().unwrap().iter().chain(
+        inventory["equipment"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| !i.is_null()),
+    ) {
+        let id = item["id"].as_str().unwrap();
+        let after = town.inspect_item_owner(&mut reader.vfs, id).unwrap();
+        assert_eq!(after["prototype"], item["prototype"]);
+        assert!(
+            after["current"] == owner || after["current"]["kind"] == "restocked",
+            "{after}"
+        );
+    }
+    let snapshot = serde_json::to_value(town.save_objects()).unwrap();
+    let timed_items: Vec<OriginalId> = snapshot["decay"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            assert_eq!(t[1], 90000 + 172800);
+            serde_json::from_value(t[0].clone()).unwrap()
+        })
+        .collect();
+    assert!(timed_items.iter().any(|id| id.key() != key));
+    assert_eq!(
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|i| i["id"] == key)
+            .count(),
+        1
+    );
+    let (mut town, mut reader) = campaign_at(tile, Some(&town));
+    town.update_ability_time(90001);
+    reader.tick_combat(&mut town, Duration::from_secs(3));
+    assert!(town.active_npc(&victim.key()).is_err());
+    assert!(town.due_bodies().is_empty());
+    assert_eq!(
+        town.inspect_inventory(&mut reader.vfs, pile).unwrap()["items"],
+        items
+    );
+    reader
+        .transfer(&mut town, key, pile, "player", None)
+        .unwrap();
+    town.update_ability_time(90000 + 172800);
+    assert_eq!(
+        town.inspect_item_owner(&mut reader.vfs, key).unwrap()["current"]["kind"],
+        "player"
+    );
+    for id in timed_items.into_iter().filter(|id| id.key() != key) {
+        assert_eq!(
+            town.inspect_item_owner(&mut reader.vfs, &id.key()).unwrap()["current"]["kind"],
+            "consumed"
+        );
+    }
 }
 
 #[test]

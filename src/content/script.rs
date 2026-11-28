@@ -353,6 +353,10 @@ impl Slot {
 }
 
 impl State {
+    pub(super) fn actor_off(&self, id: &str, initially_off: bool) -> bool {
+        initially_off ^ self.switched_off.contains(id)
+    }
+
     fn loop_count(&self, focus: u8) -> Option<usize> {
         match focus {
             8 => Some(self.heartbeat.as_ref()?.vicinity.len()),
@@ -1055,9 +1059,11 @@ impl Code {
                 33 if actor(cond.focus(0)) == Some(0) => {
                     value(cond, 1).map(|id| view.state().reputations.contains(&id))
                 }
-                27 if cond.focus(0) == 1 => view.state().heartbeat.as_ref().map(|h| {
-                    h.initially_off ^ view.state().switched_off.contains(&attachment.owner)
-                }),
+                27 if cond.focus(0) == 1 => view
+                    .state()
+                    .heartbeat
+                    .as_ref()
+                    .map(|h| view.state().actor_off(&attachment.owner, h.initially_off)),
                 20 if cond.focus(0) == 10 => loop_state.and_then(|(start, index)| {
                     let state = view.state();
                     let name = match self.statements[start - 1].action.focus(0) {

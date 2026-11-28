@@ -151,7 +151,9 @@ impl InteractiveWorld {
                 .collect::<Vec<_>>()
         );
         if mobile.is_some_and(|entry| {
-            entry.initially_off ^ self.cache.scripts.switched_off.contains(&entry.id.key())
+            self.cache
+                .scripts
+                .actor_off(&entry.id.key(), entry.initially_off)
         }) {
             result["rendering"] = json!({"state":"switched_off"});
             return result;

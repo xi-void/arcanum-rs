@@ -153,10 +153,9 @@ impl SectorCache {
         }
         let combat = &self.inventory.combat;
         self.inventory.combat.settled_bodies = self
-            .ordered
+            .actor_rows
             .iter()
-            .filter_map(|r| {
-                let id = actor_at(self, r.key)?;
+            .filter_map(|&(_, id)| {
                 (self.inventory.magick.down(id)
                     && !self.inventory.magick.destroying(id)
                     && !combat.poses.get(&Some(id)).is_some_and(|p| p.dead()))
@@ -679,9 +678,8 @@ impl InventoryReader {
         let invisible = w.player_flags().0 & 1 != 0;
         let perception_range = (w.character_statistics().attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
-        for raster in &w.cache.ordered {
-            let key = &raster.key;
-            let Some((r, tile)) = w.cache.npc(*key) else {
+        for &(row, _) in &w.cache.actor_rows {
+            let Some((r, tile)) = w.cache.npc(w.cache.ordered[row].key) else {
                 continue;
             };
             let id = r.id;

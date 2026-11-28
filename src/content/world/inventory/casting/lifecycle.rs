@@ -6,14 +6,27 @@ impl InventoryReader {
         w: &InteractiveWorld,
         subject: &Subject,
     ) -> Option<Aim> {
-        match subject{
-            Subject::Player=>Some(Aim::Player),
-            Subject::Scenery(map,id) if map==&w.map=> w.cache.entries.get(&id.0)?.0.structures.iter().find(|(_,s)|s.id==destruction::ObjectId::Record(*id)).map(|(k,_)|Aim::Object(*k)),
-            Subject::Item(id)=>Some(Aim::Item(*id)),
-            Subject::Tile(map,tile) if map==&w.map=>Some(Aim::Tile(*tile)),
-            Subject::Mobile(id)=>w.cache.ordered.iter().find(|r|matches!(w.cache.target(r.key).map(|t|&t.action),Some(interaction::Action::Npc(target)|interaction::Action::Summon(target)) if target==id)).map(|r|Aim::Object(r.key)),
-            Subject::Lock(map,id) if map==&w.map=>w.cache.ordered.iter().find(|r|w.lock_id(r.key)==Some(*id)).map(|r|Aim::Object(r.key)),
-            _=>None
+        match subject {
+            Subject::Player => Some(Aim::Player),
+            Subject::Scenery(map, id) if map == &w.map => w
+                .cache
+                .entries
+                .get(&id.0)?
+                .0
+                .structures
+                .iter()
+                .find(|(_, s)| s.id == destruction::ObjectId::Record(*id))
+                .map(|(k, _)| Aim::Object(*k)),
+            Subject::Item(id) => Some(Aim::Item(*id)),
+            Subject::Tile(map, tile) if map == &w.map => Some(Aim::Tile(*tile)),
+            Subject::Mobile(id) => w.cache.actor_key(*id).map(Aim::Object),
+            Subject::Lock(map, id) if map == &w.map => w
+                .cache
+                .ordered
+                .iter()
+                .find(|r| w.lock_id(r.key) == Some(*id))
+                .map(|r| Aim::Object(r.key)),
+            _ => None,
         }
     }
     /// CE's Stack schedules a subgoal after the previous clip on this owner.
@@ -664,27 +677,19 @@ impl InventoryReader {
         for index in endings.into_iter().rev() {
             self.end_spell(w, index, now)
         }
-        let due: Vec<_> = w
-            .cache
-            .inventory
-            .magick
-            .actors
-            .iter()
-            .filter(|(_, d)| d.dead && d.decay_at.is_some_and(|at| at <= w.game_second))
-            .filter_map(|(k, _)| parse_id(k).ok())
-            .collect();
-        for id in due {
-            let Some(Aim::Object(k)) = Self::subject_aim(w, &Subject::Mobile(id)) else {
-                continue;
-            };
-            let Some(tile) = w.cache.target(k).map(|t| t.tile) else {
-                continue;
-            };
+        for (id, tile) in w.due_bodies() {
             match self.decay_body(w, id, tile) {
                 Ok(()) => {
-                    let d = w.cache.inventory.magick.actors.get_mut(&id.key()).unwrap();
+                    let key = id.key();
+                    let magick = &mut w.cache.inventory.magick;
+                    let d = magick.actors.get_mut(&key).unwrap();
                     d.decayed = true;
                     d.decay_at = None;
+                    magick.moved.remove(&id);
+                    magick.offsets.remove(&key);
+                    w.cache.scripts.walk_targets.remove(&key);
+                    w.cache.scripts.followers.remove(&key);
+                    w.cache.inventory.combat.clear_actor_pose(id);
                     changed = true;
                 }
                 Err(reason) => w
@@ -724,29 +729,44 @@ impl InventoryReader {
             items.insert(item.id, item);
             quantity
         });
-        let mut drops = Vec::new();
-        for item in items.into_values() {
-            let keep = item.flags & ITEM_NO_DISPLAY == 0
-                && item.effective.appearance.spell_flags.unwrap_or(0) & 0x4000 == 0;
-            let art = keep
-                .then(|| records.ground_art(&item, tile, w.reference))
-                .transpose()?;
-            drops.push((item, art));
-        }
+        let (retired, contents) = items
+            .into_iter()
+            .partition::<BTreeMap<_, _>, _>(|(_, item)| {
+                item.flags & ITEM_NO_DISPLAY != 0
+                    || item.effective.appearance.spell_flags.unwrap_or(0) & 0x4000 != 0
+            });
+        let allocated = if gold.is_some() {
+            inv.state.next_item_counter()?
+        } else {
+            inv.state.next_generated
+        };
+        let spill = self.prepare_spill(w, tile, contents, allocated)?;
         if let Some(amount) = gold {
             w.adjust_npc_gold(&mut self.vfs, &id.key(), -i64::from(amount))?;
-            w.cache.inventory.state.next_generated += 1;
         }
-        for (item, art) in drops {
-            let inv = &mut w.cache.inventory;
-            let place = if let Some(art) = art {
-                inv.ground.insert(item.id, art);
-                Place::Ground(w.map.clone(), tile)
-            } else {
-                Place::Retired
-            };
-            inv.state.put(item, place, None);
+        spill.commit(w);
+        for item in retired.into_values() {
+            w.cache.inventory.state.put(item, Place::Retired, None);
         }
         Ok(())
+    }
+}
+
+impl InteractiveWorld {
+    pub(in crate::content::world) fn due_bodies(&self) -> Vec<(OriginalId, Tile)> {
+        let actors = &self.cache.inventory.magick.actors;
+        let mut due = Vec::new();
+        for &(row, id) in &self.cache.actor_rows {
+            if actors
+                .get(&id.key())
+                .is_some_and(|d| d.dead && d.decay_at.is_some_and(|at| at <= self.game_second))
+            {
+                let key = self.cache.ordered[row].key;
+                due.push((id, (key.1.2, key.1.1)));
+            }
+        }
+        // Retain the original identity order when several bodies drop loot together.
+        due.sort_unstable();
+        due
     }
 }

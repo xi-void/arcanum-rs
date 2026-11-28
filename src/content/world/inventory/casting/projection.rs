@@ -8,7 +8,7 @@ impl SectorCache {
         };
         let state = &self.inventory.magick;
         self.sync_spell_fx = true;
-        let mut off = self.scripts.switched_off.clone();
+        let mut off = BTreeSet::new();
         let flat = |id| state.down(id) && !self.inventory.combat.falling(id, self.effect_time);
         self.door_states.spell_holds = state
             .active
@@ -32,31 +32,22 @@ impl SectorCache {
                 .0
                 .mobiles
                 .iter()
-                .filter(|r| r.initially_off)
+                .filter(|r| r.category == 16)
             {
-                let key = r.id.key();
-                if !off.remove(&key) {
-                    off.insert(key);
-                } else if !state.moved.contains_key(&r.id)
-                    && !flat(r.id)
-                    && let Some(tile) = r.tile
-                {
-                    let object = r.instance();
-                    let effective =
-                        mobile::population::Effective::new(&object, r.prototype.as_deref());
-                    if effective.flags.value().is_some_and(|f| f & 0x401 == 0) {
-                        self.door_states.summons.insert(tile);
-                    }
+                let Some(tile) = r.tile else { continue };
+                let disabled = self.scripts.actor_off(&r.id.key(), r.initially_off);
+                if disabled {
+                    off.insert(r.id);
                 }
-            }
-            for r in self.entries[sector].0.mobiles.iter().filter(|r| {
-                r.category == 16
-                    && r.blocks
-                    && (flat(r.id) || off.contains(&r.id.key()))
-                    && !state.moved.contains_key(&r.id)
-            }) {
-                if let Some(tile) = r.tile {
-                    self.door_states.vacated.entry(tile).or_default().mobiles += 1;
+                if state.moved.contains_key(&r.id) {
+                    continue;
+                }
+                if disabled || flat(r.id) {
+                    if r.blocks {
+                        self.door_states.vacated.entry(tile).or_default().mobiles += 1;
+                    }
+                } else if r.initially_off && r.blocks_when_active() {
+                    self.door_states.summons.insert(tile);
                 }
             }
         }
@@ -75,39 +66,24 @@ impl SectorCache {
                         }
                     });
                 !id.is_some_and(|id| {
-                    off.contains(&id.key())
+                    off.contains(&id)
                         || state.moved.contains_key(&id)
                         || state.actors.get(&id.key()).is_some_and(|d| d.decayed)
                 })
             });
             for (id, (resident, frame)) in &state.moved {
                 let p = &state.offsets[&id.key()];
+                if resident.blocks && p.origin() == map && p.prototype.is_none() {
+                    self.door_states
+                        .vacated
+                        .entry(p.source)
+                        .or_default()
+                        .mobiles += 1;
+                }
                 if &p.map != map
-                    || off.contains(&id.key())
-                    || state.actors.get(&id.key()).is_some_and(|d| d.decayed)
+                    || !self.active.contains(&tile_sector_id(p.tile))
+                    || state.decayed(&id.key())
                 {
-                    if p.origin() == map && resident.blocks && p.prototype.is_none() {
-                        self.door_states
-                            .vacated
-                            .entry(p.source)
-                            .or_default()
-                            .mobiles += 1;
-                    }
-                    continue;
-                }
-                if resident.blocks {
-                    if p.origin() == map && p.prototype.is_none() {
-                        self.door_states
-                            .vacated
-                            .entry(p.source)
-                            .or_default()
-                            .mobiles += 1;
-                    }
-                    if !flat(*id) {
-                        self.door_states.summons.insert(p.tile);
-                    }
-                }
-                if !self.active.contains(&tile_sector_id(p.tile)) {
                     continue;
                 }
                 let Some(anchor) = project_world_tile(p.tile, *reference) else {
@@ -123,6 +99,20 @@ impl SectorCache {
                         usize::MAX - 2 - 2 * p.sequence as usize,
                     ),
                 );
+                // An off actor can still receive an authored activating heartbeat at its live tile.
+                self.dropped_targets.insert(
+                    key,
+                    interaction::Target {
+                        tile: p.tile,
+                        action: interaction::Action::Npc(*id),
+                    },
+                );
+                if self.scripts.actor_off(&id.key(), resident.initially_off) {
+                    continue;
+                }
+                if resident.blocks_when_active() && !flat(*id) {
+                    self.door_states.summons.insert(p.tile);
+                }
                 let appearance = mobile::population::Effective::new(
                     &resident.instance(),
                     resident.prototype.as_deref(),
@@ -133,13 +123,6 @@ impl SectorCache {
                 raster.facing = state.facing(*id);
                 raster.actor_art = resident.current_art.value();
                 raster.object_light = ObjectLight::Point;
-                self.dropped_targets.insert(
-                    key,
-                    interaction::Target {
-                        tile: p.tile,
-                        action: interaction::Action::Npc(*id),
-                    },
-                );
                 self.ordered.push(raster);
             }
         }
