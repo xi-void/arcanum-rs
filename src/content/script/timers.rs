@@ -65,7 +65,7 @@ impl State {
                     met: None,
                 };
                 let execution = script
-                    .execute(&input, &mut staged)
+                    .execute_in(vfs, &input, &mut staged)
                     .map_err(|e| format!("{}: {e}", script.source))?;
                 if !matches!(execution.outcome, Outcome::Return { .. }) {
                     return Err("Unsupported timer outcome".into());

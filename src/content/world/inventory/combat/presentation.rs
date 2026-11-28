@@ -438,6 +438,11 @@ impl InventoryReader {
                 )
             })
             .transpose()?;
+        if w.cache.tile_script(to).is_some() {
+            let name = w.cache.npc(key).and_then(|(r, _)| r.script_name());
+            w.cache
+                .enter_script_tile(to, crate::content::script::Actor::Npc(id, name));
+        }
         w.relocate_actor(id, Some(key), t.tile, to);
         w.cache.inventory.magick.face(id, dir);
         if let Some(frame) = standing {

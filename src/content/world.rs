@@ -14,6 +14,7 @@ use super::{
     },
     shadow::PreparedMask,
 };
+use crate::content::inventory::Tile;
 use crate::{
     camera::{Camera, RasterBounds, Viewport},
     compositor::{Modulation, SpriteDraw},
@@ -407,6 +408,8 @@ struct CachedSector {
     terrain_word: Option<u16>,
     townmap: u32,
     aptitude: i32,
+    tile_scripts: crate::sector::objects::TileScripts,
+    sector_script: Option<(i32, super::script::Local)>,
     sound_schemes: [i32; 2],
     sound_surfaces: Option<Box<[u8; 4096]>>,
     report: SectorReport,
@@ -445,6 +448,8 @@ impl CachedSector {
             terrain_word: None,
             townmap: 0,
             aptitude: 0,
+            tile_scripts: Default::default(),
+            sector_script: None,
             sound_schemes: [0; 2],
             sound_surfaces: None,
             mobiles: Vec::new(),
@@ -686,6 +691,8 @@ impl CachedSector {
             terrain_word: None,
             townmap: world.townmap,
             aptitude: world.aptitude,
+            tile_scripts: world.tile_scripts,
+            sector_script: world.sector_script,
             sound_schemes: world.sound_schemes,
             sound_surfaces: {
                 let mut surfaces = Box::new([0; 4096]);
@@ -929,6 +936,7 @@ struct SectorCache {
     walk_subject: Option<(usize, Arc<Walk>)>,
     walk_facing: Option<u8>,
     walking: Option<MovingDraw>,
+    tile_entries: Vec<(Tile, super::script::Actor)>,
     player: Option<Player>,
     collision_disabled: bool,
     player_shadows: Option<MobileShadows>,
@@ -2029,6 +2037,7 @@ impl SectorCache {
         let entries = &self.entries;
         let states = &self.door_states;
         let player = self.player.as_mut()?;
+        let previous = player.tile();
         let cost = if player.route_running() { 1 } else { 2 };
         let inventory = &mut self.inventory;
         player.update(
@@ -2055,10 +2064,27 @@ impl SectorCache {
             },
         );
         let anchor = player.sample(now).anchor;
+        let tile = player.tile();
+        if tile != previous {
+            self.enter_script_tile(tile, super::script::Actor::Player);
+        }
         self.update_character_sector();
         Some(anchor)
     }
 
+    fn enter_script_tile(&mut self, tile: Tile, actor: super::script::Actor) {
+        if self.tile_script(tile).is_some() {
+            self.tile_entries.push((tile, actor));
+        }
+    }
+    fn tile_script(&self, tile: Tile) -> Option<(i32, super::script::Local)> {
+        self.entries
+            .get(&tile_sector_id(tile))?
+            .0
+            .tile_scripts
+            .get(&(((tile.1 % 64) * 64 + tile.0 % 64) as u16))
+            .copied()
+    }
     fn visible_player_shadows(
         &self,
         viewport: Viewport,

@@ -387,6 +387,7 @@ pub(crate) struct Resident {
     pub placement: &'static str,
     pub tile: Option<(u32, u32)>,
     pub blocks: bool,
+    pub initially_off: bool,
     pub render_issue: Option<String>,
     pub raster: Option<usize>,
 }
@@ -417,6 +418,7 @@ impl Resident {
             placement: "generated",
             tile: Some(tile),
             blocks: effective.blocks(16),
+            initially_off: false,
             render_issue: None,
             raster: None,
         })

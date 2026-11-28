@@ -1,0 +1,367 @@
+use super::*;
+use crate::content::quest::Status;
+use crate::sector::objects::OriginalId;
+
+fn campaign_at(tile: Tile, save: Option<&InteractiveWorld>) -> (InteractiveWorld, InventoryReader) {
+    let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+    let open = || Vfs::from_game(&game, crate::vfs::Policy::Ce).unwrap();
+    let mut vfs = open();
+    let catalog = crate::content::maps::Catalog::load(&mut vfs).unwrap();
+    let map = catalog.find("5000").unwrap();
+    let region = map.files(&mut vfs).unwrap().bounds();
+    let camera = region.camera(tile).unwrap();
+    let size = (1280, 720);
+    let stream = WorldStream::new(vfs, map.directory.clone(), region, tile).unwrap();
+    let stream = if let Some(saved) = save {
+        let objects =
+            serde_json::from_slice(&serde_json::to_vec(&saved.save_objects()).unwrap()).unwrap();
+        let doors = DoorStates::from_save(&saved.door_states().for_save()).unwrap();
+        stream.with_saved_player(doors, &objects, &catalog)
+    } else {
+        stream.with_player()
+    };
+    let mut stream = stream.unwrap().with_lighting(12).unwrap();
+    stream.prepare(&camera, size).unwrap();
+    let mut world = stream.into_interactive(|| {}, false).unwrap();
+    if let Some(saved) = save {
+        world.restore_script_state(
+            serde_json::from_slice(&serde_json::to_vec(saved.script_state()).unwrap()).unwrap(),
+        );
+    }
+    world.start_player().unwrap();
+    world.prepare(&camera, size, (0, 0)).unwrap();
+    (world, InventoryReader::new(open()))
+}
+
+fn actors(world: &InteractiveWorld, event: Event, number: i32) -> Vec<OriginalId> {
+    world
+        .cache
+        .ordered
+        .iter()
+        .filter_map(|row| {
+            let (resident, _) = world.cache.npc(row.key)?;
+            let obj = resident.instance();
+            let fields =
+                mobile::population::Effective::new(&obj, resident.prototype.as_deref()).appearance;
+            let script = match event {
+                Event::Dying => fields.dying.map(|(s, _)| s),
+                Event::Dialogue => fields.dialog_script,
+                _ => unreachable!(),
+            };
+            (script == Some(number)).then_some(resident.id)
+        })
+        .collect()
+}
+
+fn reply(reader: &mut InventoryReader, world: &mut InteractiveWorld, id: i32) {
+    let session = world.conversation().unwrap();
+    let index = session
+        .turn
+        .responses
+        .iter()
+        .position(|r| r.id == Some(id) && r.available)
+        .unwrap_or_else(|| panic!("response {id} unavailable: {}", world.dialogue_diagnostic()));
+    assert!(
+        reader.choose_dialogue_response(world, index),
+        "{}",
+        world.dialogue_diagnostic()
+    );
+}
+
+fn nearest_script_tile(world: &InteractiveWorld, script: i32, near: Tile) -> Tile {
+    world
+        .cache
+        .entries
+        .values()
+        .flat_map(|(s, _)| {
+            s.tile_scripts.iter().filter_map(|(&local, &(number, _))| {
+                let c = Coordinates::from_id(s.report.id)?;
+                (number == script).then(|| {
+                    (
+                        c.x * 64 + u32::from(local % 64),
+                        c.y * 64 + u32::from(local / 64),
+                    )
+                })
+            })
+        })
+        .min_by_key(|t| t.0.abs_diff(near.0) + t.1.abs_diff(near.1))
+        .unwrap()
+}
+
+#[test]
+#[ignore = "requires installed Doc Roberts and bank encounter"]
+fn installed_doctor_reaches_bank_joins_and_collects_reward() {
+    let (mut w, mut reader) = campaign_at((90209, 84148), None);
+    let doc = actors(&w, Event::Dialogue, 1280)[0];
+    reader.talk_to_actor(&mut w, &doc.key()).unwrap();
+    for id in [2, 53, 58, 64, 79, 93, 108, 113] {
+        reply(&mut reader, &mut w, id);
+    }
+    assert!(w.cache.scripts.global_flag(2107));
+    // Keep both the NPC's route and the rendezvous in the active scene.
+    let (mut bank, _) = campaign_at((90240, 84184), None);
+    bank.inherit_object_state(&mut w);
+    let mut w = bank;
+    for second in 1..=100 {
+        reader.tick_combat(&mut w, Duration::from_secs(second));
+        reader.tick_tile_scripts(&mut w);
+        if w.cache.scripts.global_flag(2288)
+            && !w.cache.scripts.walk_targets.contains_key(&doc.key())
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        w.cache.npc(w.active_npc(&doc.key()).unwrap()).unwrap().1,
+        (90240, 84183),
+        "goals {:?}, combat {}, events {}",
+        w.cache.scripts.walk_targets,
+        w.combat_report(),
+        w.heartbeat_report()
+    );
+    reader.talk_to_actor(&mut w, &doc.key()).unwrap();
+    reply(&mut reader, &mut w, 153);
+    assert!(w.cache.scripts.followers[&doc.key()].forced);
+    assert_eq!(
+        w.cache.scripts.quests.status(1060, false),
+        Some(Status::Accepted)
+    );
+    reply(&mut reader, &mut w, 266);
+    let scripted_tile = nearest_script_tile(&w, 1303, (90242, 84184));
+    w.cache.player.as_mut().unwrap().relocate(scripted_tile);
+    w.cache.enter_script_tile(scripted_tile, Actor::Player);
+    reader.tick_tile_scripts(&mut w);
+    assert!(w.cache.scripts.global_flag(2124));
+    reader.tick_heartbeats(&mut w, Duration::from_secs(101), (1280, 720));
+    let robbers = actors(&w, Event::Dying, 1323);
+    assert_eq!(robbers.len(), 3, "{}", w.heartbeat_report());
+    reader.tick_combat(&mut w, Duration::from_secs(102));
+    assert!(
+        w.combat_report()["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["ally"] == true && p["actor"] == json!(doc)),
+        "{}",
+        w.combat_report()
+    );
+    for robber in robbers {
+        reader
+            .script_kill(&mut w, robber, Duration::from_secs(103))
+            .unwrap();
+    }
+    assert!(w.cache.scripts.global_flag(2108));
+    for second in 104..=120 {
+        reader.tick_combat(&mut w, Duration::from_secs(second));
+        reader.tick_heartbeats(&mut w, Duration::from_secs(second), (1280, 720));
+        if w.conversation().is_some() {
+            break;
+        }
+    }
+    assert!(
+        !w.cache.scripts.following(&doc.key()),
+        "{}",
+        w.heartbeat_report()
+    );
+    assert_eq!(w.conversation().unwrap().turn.line, 186);
+    reply(&mut reader, &mut w, 189);
+    reply(&mut reader, &mut w, 192);
+    assert_eq!(
+        w.cache.scripts.quests.status(1060, false),
+        Some(Status::Completed)
+    );
+    assert!(w.cache.scripts.reputations.contains(&1049));
+    let (w, mut reader) = campaign_at((90240, 84184), Some(&w));
+    let reward = "2:0641df77fe12d4118f1d00e02920220c";
+    let inv = w.inspect_inventory(&mut reader.vfs, "player").unwrap();
+    assert!(
+        inv["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["id"] == reward)
+    );
+    assert!(w.cache.scripts.detached[reward].contains(&Event::InsertItem));
+}
+
+#[test]
+#[ignore = "requires installed Virgil, inn tile attachments and Joachim's note"]
+fn installed_virgil_arrival_room_and_reading_joachims_note() {
+    let (mut crash, mut reader) = campaign_at((92960, 82595), None);
+    let virgil = actors(&crash, Event::Dialogue, 1324)[0];
+    let (_, tile) = crash
+        .cache
+        .npc(crash.active_npc(&virgil.key()).unwrap())
+        .unwrap();
+    crash
+        .cache
+        .player
+        .as_mut()
+        .unwrap()
+        .relocate((tile.0 + 1, tile.1));
+    reader.talk_to_actor(&mut crash, &virgil.key()).unwrap();
+    for id in [4, 10, 16, 20, 25, 31, 33, 53, 372] {
+        reply(&mut reader, &mut crash, id);
+    }
+    assert!(crash.cache.scripts.following(&virgil.key()));
+
+    let (mut inn, _) = campaign_at((90230, 84211), None);
+    inn.inherit_object_state(&mut crash);
+    reader.tick_tile_scripts(&mut inn);
+    let due = inn
+        .cache
+        .scripts
+        .next_call()
+        .expect("Shrouded Hills NewSector callback");
+    reader.tick_script_calls(&mut inn, due);
+    reader.present_script_speech(&mut inn);
+    assert!(
+        inn.ability_message().contains("inn next to the bank"),
+        "{}",
+        inn.heartbeat_report()
+    );
+    let tile = nearest_script_tile(&inn, 1688, (90229, 84211));
+    let entrant = Actor::Npc(virgil, Some(6409));
+    inn.cache.enter_script_tile(tile, Actor::Player);
+    reader.tick_tile_scripts(&mut inn);
+    assert!(!inn.cache.scripts.global_flag(2303));
+    inn.cache.enter_script_tile(tile, entrant);
+    reader.tick_tile_scripts(&mut inn);
+    reader.present_script_speech(&mut inn);
+    assert!(inn.ability_message().contains("happened here"));
+    inn.cache.enter_script_tile(tile, entrant);
+    reader.tick_tile_scripts(&mut inn);
+    reader.present_script_speech(&mut inn);
+    assert!(inn.ability_message().contains("note on the floor"));
+
+    let note = "2:2d3ea5c66c5c964eb49a39e86585da11";
+    reader.pickup(&mut inn, note).unwrap();
+    assert!(inn.is_readable(note));
+    assert!(inn.cache.scripts.global_flag(2302));
+    reader.use_backpack_item(&mut inn, note, true).unwrap();
+    assert!(inn.cache.scripts.global_flag(1100));
+    assert!(inn.cache.scripts.rumors.contains_key(&2146));
+    // Reload the waiting call and drive the actual DLG opening effect (gf2301).
+    let (mut inn, mut reader) = campaign_at((90230, 84211), Some(&inn));
+    assert!(inn.is_readable(note));
+    let due = inn.cache.scripts.next_call().unwrap();
+    reader.tick_script_calls(&mut inn, due);
+    reader.present_script_speech(&mut inn);
+    assert_eq!(inn.conversation().unwrap().turn.line, 1);
+    assert!(inn.cache.scripts.global_flag(2301));
+    for id in [4, 15, 19] {
+        reply(&mut reader, &mut inn, id);
+    }
+    reader.present_script_speech(&mut inn);
+    reader.tick_script_calls(&mut inn, due + 3600);
+    reader.use_backpack_item(&mut inn, note, true).unwrap();
+    assert!(inn.cache.scripts.next_call().is_none());
+    assert!(inn.cache.scripts.speeches.is_empty());
+}
+
+#[test]
+#[ignore = "requires installed bridge crew and Owens dialogue"]
+fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
+    let (mut bridge, mut reader) = campaign_at((90106, 84189), None);
+    let lukan = actors(&bridge, Event::Dialogue, 1041)[0];
+    reader.talk_to_actor(&mut bridge, &lukan.key()).unwrap();
+    for id in [2, 20] {
+        reply(&mut reader, &mut bridge, id);
+    }
+    assert!(bridge.cache.scripts.global_flag(2363));
+    bridge.close_dialogue("cancelled");
+    let (mut owens, _) = campaign_at((90226, 84176), None);
+    owens.inherit_object_state(&mut bridge);
+    let officer = actors(&owens, Event::Dialogue, 1039)[0];
+    reader.talk_to_actor(&mut owens, &officer.key()).unwrap();
+    for id in [6, 20, 76, 83, 101, 106, 121] {
+        reply(&mut reader, &mut owens, id);
+    }
+    assert_eq!(
+        owens.cache.scripts.quests.status(1032, false),
+        Some(Status::Accepted)
+    );
+    bridge.inherit_object_state(&mut owens);
+    let crew = actors(&bridge, Event::Dying, 1043);
+    assert_eq!(crew.len(), 3);
+    let fate = bridge.character_statistics().base[20];
+    for (i, id) in crew.into_iter().enumerate() {
+        reader
+            .script_kill(&mut bridge, id, Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(bridge.cache.scripts.global_flag(1016), i == 2);
+        assert_eq!(
+            bridge.character_statistics().base[20],
+            fate + i32::from(i == 2)
+        );
+    }
+    owens.inherit_object_state(&mut bridge);
+    let gold = owens.inventory_counters()[0];
+    let xp = owens.character_statistics().base[18];
+    reader.talk_to_actor(&mut owens, &officer.key()).unwrap();
+    for id in [7, 27, 127] {
+        reply(&mut reader, &mut owens, id);
+    }
+    assert_eq!(owens.inventory_counters()[0], gold + 50);
+    assert!(owens.character_statistics().base[18] > xp);
+    assert_eq!(
+        owens.cache.scripts.quests.status(1032, false),
+        Some(Status::Completed)
+    );
+    reader.talk_to_actor(&mut owens, &officer.key()).unwrap();
+    reply(&mut reader, &mut owens, 7);
+    assert!(
+        owens
+            .conversation()
+            .unwrap()
+            .turn
+            .responses
+            .iter()
+            .all(|r| r.id != Some(27))
+    );
+}
+
+#[test]
+#[ignore = "requires installed Ristezze and original corpse inventory"]
+fn installed_ristezze_death_retains_original_loot() {
+    let (mut w, mut reader) = campaign_at((90226, 84154), None);
+    let merchant = actors(&w, Event::Dialogue, 1040)[0];
+    reader.talk_to_actor(&mut w, &merchant.key()).unwrap();
+    for id in [2, 17, 33, 105, 205, 354, 358] {
+        reply(&mut reader, &mut w, id);
+    }
+    reader
+        .script_kill(&mut w, merchant, Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(
+        w.cache.scripts.quests.status(1037, false),
+        Some(Status::Botched)
+    );
+    w.cache.effect_time = Duration::from_secs(10);
+    let inventory = reader.contents(&w, Some(&merchant.key())).unwrap();
+    let key = inventory
+        .entries
+        .iter()
+        .find(|item| item.category == 11)
+        .expect("original shop key");
+    reader
+        .transfer(&mut w, &key.id, &merchant.key(), "player", None)
+        .unwrap();
+    let chest = "2:784546d70a0cd4118f1d00e02920220c";
+    let map = "2:9007f39577801c42bdccc440048fb50f";
+    let receipt = "2:da5439209061d4118f1d00a0cc6511c6";
+    w.cache.player.as_mut().unwrap().relocate((90228, 84146));
+    for item in [map, receipt] {
+        reader
+            .transfer(&mut w, item, chest, "player", None)
+            .unwrap();
+        reader.use_backpack_item(&mut w, item, true).unwrap();
+    }
+    assert!(w.cache.scripts.marked_areas.contains(&21));
+    assert!(w.cache.scripts.rumors.contains_key(&2007));
+    assert_eq!(w.cache.scripts.story_state, 1);
+    assert_eq!(
+        w.cache.scripts.quests.status(1011, false),
+        Some(Status::Accepted)
+    );
+}

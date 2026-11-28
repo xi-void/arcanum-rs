@@ -1,6 +1,9 @@
 //! World-side NPC selection, reach, facing and dialogue lifecycle.
 
 use super::*;
+
+#[cfg(test)]
+mod tests;
 use crate::{
     content::{
         dialogue::{Context, Conversation, EntryContext},
@@ -67,6 +70,30 @@ impl SectorCache {
 }
 
 impl InteractiveWorld {
+    pub(super) fn active_npc(&self, id: &str) -> Result<WorldOrder, String> {
+        let actor = crate::sector::objects::OriginalId::parse_key(id).ok_or("Invalid actor ID")?;
+        self.cache
+            .ordered
+            .iter()
+            .find_map(|row| {
+                let (resident, _) = self.cache.npc(row.key)?;
+                (resident.id == actor).then_some(row.key)
+            })
+            .ok_or_else(|| "Actor is outside the active scene".into())
+    }
+
+    pub fn attack_actor(&mut self, id: &str) -> Result<(), String> {
+        let key = self.active_npc(id)?;
+        if self.conversation().is_some() || self.unconscious() {
+            return Err("Player is unavailable for combat".into());
+        }
+        if !self.combat_ready() {
+            self.toggle_combat();
+        }
+        self.combat_click(key)
+            .then_some(())
+            .ok_or_else(|| "Attack unavailable".into())
+    }
     pub fn hovered_npc(&self) -> Option<String> {
         match self.cache.target(self.cache.hover?)?.action {
             interaction::Action::Npc(id) | interaction::Action::Summon(id) => Some(id.key()),
@@ -116,8 +143,7 @@ impl InteractiveWorld {
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
             if matches!(reason, "completed" | "cancelled") {
-                self.met_npcs
-                    .insert((self.map.clone(), session.target.clone()));
+                self.cache.scripts.met_npcs.insert(session.target.clone());
             }
             self.dialogue_status =
                 Some(json!({"status":reason,"conversation":session.diagnostic()}));
@@ -134,9 +160,7 @@ impl super::inventory::InventoryReader {
         let (resident, _) = world.cache.npc(world.cache.hover?)?;
         let name = self.npc_name(
             resident,
-            world
-                .met_npcs
-                .contains(&(world.map.clone(), resident.id.key())),
+            world.cache.scripts.met_npcs.contains(&resident.id.key()),
         );
         if let Some(combat) = self.combat_target_hint(world, world.cache.hover?) {
             return Some(format!("{name}  {combat}"));
@@ -218,6 +242,23 @@ impl super::inventory::InventoryReader {
         key: WorldOrder,
         script_start: Option<usize>,
     ) -> Result<(), String> {
+        self.open_dialogue_event(world, key, script_start, None)
+    }
+
+    pub fn talk_to_actor(&mut self, world: &mut InteractiveWorld, id: &str) -> Result<(), String> {
+        let key = world.active_npc(id)?;
+        if world.unconscious() {
+            return Err("Player is incapacitated".into());
+        }
+        self.open_npc_dialogue(world, key, None)
+    }
+    pub(super) fn open_dialogue_event(
+        &mut self,
+        world: &mut InteractiveWorld,
+        key: WorldOrder,
+        script_start: Option<usize>,
+        external: Option<(i32, i32)>,
+    ) -> Result<(), String> {
         if world.dialogue.is_some() {
             return Err("Dialogue already active".into());
         }
@@ -239,9 +280,9 @@ impl super::inventory::InventoryReader {
             .field(129)
             .map_or(defaults.npc_leader, FieldValue::reference);
         let mut follows_player = leader.is_none().then_some(false);
-        let script = effective
-            .appearance
-            .dialog_script
+        let script = external
+            .map(|(id, _)| id)
+            .or(effective.appearance.dialog_script)
             .filter(|&n| n > 0)
             .ok_or("NPC has no dialogue attachment")?;
         let art = effective
@@ -300,9 +341,7 @@ impl super::inventory::InventoryReader {
             &stats,
         );
         let target = resident.id.key();
-        let met = world
-            .met_npcs
-            .contains(&(world.map.clone(), target.clone()));
+        let met = world.cache.scripts.met_npcs.contains(&target);
         let magick_reaction = if controlled {
             -50
         } else if spell & 0x00800000 != 0 && critter & 8 == 0 {
@@ -358,18 +397,22 @@ impl super::inventory::InventoryReader {
         staged.interaction =
             Some(world.script_inventory(&mut self.vfs, &context.target, reaction)?);
         let invocation = context.entry.invocation(script_start.unwrap_or(0));
-        let execution = script.execute(&invocation, &mut staged).map_err(|fault| {
-            let error = format!(
-                "{} from {}: {fault}",
-                script.source.virtual_path, script.source
-            );
-            world.dialogue_status = Some(json!({
-                "status":"rejected","target":context.target,"attachment":invocation.attachment,
-                "triggerer":Actor::Player,"script":script.source.virtual_path,
-                "script_mount":script.source.to_string(),"error":error,"script_fault":fault
-            }));
-            error
-        })?;
+        let execution = if let Some((_, line)) = external {
+            crate::content::script::Execution {
+                statement: invocation.position,
+                outcome: Outcome::Dialogue { line },
+            }
+        } else {
+            script.execute_in(&mut self.vfs, &invocation, &mut staged).map_err(|fault| {
+                let error = format!("{} from {}: {fault}", script.source.virtual_path, script.source);
+                world.dialogue_status = Some(json!({
+                    "status":"rejected","target":context.target,"attachment":invocation.attachment,
+                    "triggerer":Actor::Player,"script":script.source.virtual_path,
+                    "script_mount":script.source.to_string(),"error":error,"script_fault":fault
+                }));
+                error
+            })?
+        };
         let Outcome::Dialogue { line } = execution.outcome else {
             world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;
             world.cache.scripts = staged;

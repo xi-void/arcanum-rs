@@ -2224,6 +2224,8 @@ impl ApplicationHandler for Viewer<'_> {
                         && let Some(reader) = inventory_reader.as_mut()
                     {
                         let talking = world.conversation().is_some();
+                        redraw |= reader.tick_tile_scripts(world);
+                        redraw |= reader.present_script_speech(world);
                         redraw |= reader.tick_heartbeats(
                             world,
                             elapsed,

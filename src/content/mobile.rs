@@ -348,6 +348,9 @@ pub(super) fn prepare(
             let world_tile =
                 tile.filter(|&tile| !contained && super::world::tile_sector_id(tile) == sector);
             let flags = effective.flags.value();
+            // A heartbeat can turn an OF_OFF actor back on. Prepare its frame so
+            // the same resident can be made visible by the script transaction.
+            let initially_off = object.category == 16 && flags.is_some_and(|f| f & 2 != 0);
             let placement = if contained {
                 "contained"
             } else if world_tile.is_some() {
@@ -360,8 +363,12 @@ pub(super) fn prepare(
                 let frame = if flags.is_none() {
                     Err("unresolved object visibility flags".into())
                 } else if flags.is_some_and(|flags| {
-                    flags & (population::INACTIVE | population::DONT_DRAW | population::INVISIBLE)
-                        != 0
+                    let inactive = if initially_off {
+                        1
+                    } else {
+                        population::INACTIVE
+                    };
+                    flags & (inactive | population::DONT_DRAW | population::INVISIBLE) != 0
                 }) {
                     Err("original visibility flags suppress normal draw".into())
                 } else if matches!(object.category, 15 | 16) {
@@ -442,6 +449,7 @@ pub(super) fn prepare(
                 placement,
                 tile: if contained { None } else { tile },
                 blocks,
+                initially_off,
                 render_issue,
                 raster: None,
                 bytes,
@@ -498,7 +506,8 @@ fn load_critter(
         .and_then(|n| u32::try_from(n).ok())
         .filter(|&n| n != 0)
         .ok_or("invalid critter blit scale")?;
-    const UNSUPPORTED: u32 = 0x301f_93c3; // OF_FLAT controls draw order.
+    // OF_OFF is handled by world projection. Its heartbeat still needs a resident.
+    const UNSUPPORTED: u32 = 0x301f_93c1; // OF_FLAT controls draw order.
     if flags & UNSUPPORTED != 0 || critter & 1 != 0 || f.blit_flags != Some(0) {
         return Err(format!("unsupported mobile appearance (flags {flags:#x}, critter {critter:#x}, scale {:?}, blit {:?})", f.scale, f.blit_flags).into());
     }

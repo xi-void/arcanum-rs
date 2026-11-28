@@ -284,7 +284,6 @@ pub struct InteractiveWorld {
     pub(super) npc_request: Option<WorldOrder>,
     pub(super) trade: Option<super::inventory::trade::Merchant>,
     pub(super) dialogue: Option<super::super::dialogue::Conversation>,
-    pub(super) met_npcs: BTreeSet<(String, String)>,
     pub(super) heartbeats: super::heartbeat::Scheduler,
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
@@ -355,7 +354,6 @@ impl InteractiveWorld {
             dialogue: None,
             heartbeats: Default::default(),
             dialogue_status: None,
-            met_npcs: BTreeSet::new(),
             follower_aim: None,
             container_request: None,
             pickup_request: None,
@@ -940,6 +938,17 @@ impl InteractiveWorld {
                 self.notice = Some(reason);
             }
         }
+    }
+
+    pub fn walk_to_tile(&mut self, tile: (u32, u32), run: bool) -> Result<(), String> {
+        if self.unconscious() || self.dialogue.is_some() {
+            return Err("Player cannot walk now".into());
+        }
+        self.cancel_player_route();
+        let (_, door) = self.cache.plan_route(tile, run)?;
+        self.pending_use = door;
+        self.route_goal = door.map(|_| (tile, run));
+        Ok(())
     }
 
     pub(super) fn cancel_route_keep_spell(&mut self) -> Option<abilities::Method> {

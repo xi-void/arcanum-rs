@@ -99,6 +99,9 @@ impl InteractiveWorld {
                 "object_preparation_bytes":r.object_preparation_bytes,
                 "door_targets":sector.doors_at.values().map(Vec::len).sum::<usize>(),
                 "interaction_targets":sector.interactions.len(),
+                "tile_scripts":sector.tile_scripts.iter().map(|(i,(s,_))|
+                    json!({"tile":Coordinates::from_id(r.id).and_then(|c| c.world_tile((i%64) as u8,(i/64) as u8)),"script":s})).collect::<Vec<_>>(),
+                "sector_script":sector.sector_script,
                 "imported":{"walls":r.wall_count,"scenery":r.scenery_count,"portals":r.portal_count},
                 "resident_mobiles":sector.mobiles.len(),
                 "roof_entries":r.roofs.0,"roof_rasters":r.roofs.1,
@@ -147,7 +150,9 @@ impl InteractiveWorld {
                 .filter(|issue| issue.record == Some(record))
                 .collect::<Vec<_>>()
         );
-        if mobile.is_some_and(|entry| self.cache.scripts.switched_off.contains(&entry.id.key())) {
+        if mobile.is_some_and(|entry| {
+            entry.initially_off ^ self.cache.scripts.switched_off.contains(&entry.id.key())
+        }) {
             result["rendering"] = json!({"state":"switched_off"});
             return result;
         }

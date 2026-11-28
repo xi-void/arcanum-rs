@@ -86,7 +86,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - Direct quest state conditions are implemented. Generated quest responses,
   reputation and encounter checks require broader gameplay support. Party presence, waiting and membership checks use the saved leader relationships. Skill, training and alignment conditions read the acting character.
   Initial reaction uses the original base and available character modifiers.
-  Authored reaction changes persist in the NPC account. Persistent meeting history and live AI changes are pending.
+  Authored reaction changes and previous meetings persist in the NPC account and script state. Live AI reaction changes remain pending.
 - Some greetings and response directives need class-, race-, quest- or
   service-specific dialogue. Companion recruitment uses the installed join and refusal branches. Service-specific
   actions such as identification remain deferred. Scriptless NPCs have no conversation panel.
@@ -96,14 +96,8 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - **Priority:** P2 | **Status:** Deferred
 - The Classic book exposes Quests, Rumors & Notes, and Background. Other sections depend on their gameplay
   systems. The original logbook notification highlight is pending.
-- Completion awards original quest XP and alignment. Quest-specific NPC reaction changes and the completion sound are pending. Floating-line
-  responses and unbotching are deferred.
-- In the randomized waterfront riddler, the wrong-answer responses in
-  `dlg/01034riddler1.dlg` combine botching quest 1009 with `fl 33` (an
-  authored floating line). The unresolved DLG action disables those
-  responses and their quest writes. The correct-answer route reaches Completed.
-  Its prize remains blocked at `dlg/01036riddler3.dlg` line 16 by the mixed
-  `in -5700, gf2730 1, rp 1071` effect, which still needs reputation support.
+- Completion awards original quest XP and alignment. Quest-specific NPC reaction changes, the completion sound and unbotching are pending.
+- The waterfront riddler uses floating lines and reputation changes. M86-R added those dialogue effects for Shrouded Hills. The riddler's wrong-answer and prize branches still need a separate recheck.
 
 ### DLG-002 — Generated greetings and talk eligibility
 
@@ -119,10 +113,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 ### SH-001 — Shrouded Hills interaction follow-up
 
 - **Priority:** P2 | **Status:** Deferred
-- Native clicks now open Doc Roberts's initial and repeat greetings. His
-  authored recruitment continuation in `scr/01280docroberts.scr` starts at
-  statement 16 and requires `SAT_CRITTER_FOLLOW` (action 21) at statement 17.
-  Dialogue does not implement recruitment or the bank fight.
+- Doc Roberts's initial and repeat greetings were verified in an earlier milestone. See QUEST-002 below for the bank encounter.
 - Native clicks now reach the Wise Woman's and Black Root Herbalist's greetings and barter responses. Their other services, including identification, remain pending.
 - **Bridge gate resolved in M74-R.** Paying Lukan transfers his original bridge key. Clicking the leaf opens the gate and runs Use script 30019. The changed collision edge allows passage. [Installed-data reproduction](AGENT_WORKFLOW.md#shrouded-hills-interaction-check).
 - First and recurring NPC heartbeats now run on active mobiles. Some script operations in Shrouded Hills still require implementation. Doc's first heartbeat
@@ -132,6 +123,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   Lukan's `02774bridgethugshb.scr` also checks reputation 1050 and can kill
   its attachee. The bridge copy starts with `OF_OFF`. The Wise Woman and
   Black Root Herbalist have no First Heartbeat or Heartbeat attachment.
+- Outside the four M86-R scenarios, RPC recorded an unresolved action 71 at statement 5 of `01330molochean_agent1_hb.scr`. That agent's heartbeat remains open (P2).
 
 ### Manual gameplay findings — Crash Site, Shrouded Hills and Classic HUD
 
@@ -149,11 +141,14 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
 - **SH-002 — Malochean Hand bridge encounter · P2 · Needs reproduction.** Cross the bridge. The tester expected the Malochean Hand encounter with William Radcliffe, but it did not trigger. Establish the original quest and script prerequisites and repeat the crossing with those conditions met. The relevant quest state or encounter trigger may determine whether the encounter should occur.
 - **DLG-003 — William Radcliffe does not initiate dialogue · P2 · Needs reproduction.** With William present, approach him or walk past him. He does not start the expected conversation. Check when his original script calls for automatic dialogue. Proximity detection, NPC heartbeat dispatch or an authored condition may be involved.
 - **DLG-004 — William Radcliffe’s disabled responses · P2 · Needs reproduction.** With William’s dialogue open, try selecting the greyed-out responses. They cannot be selected. Responses whose authored conditions are met should be selectable. Record the affected lines and character and quest state to distinguish an intended restriction from a response-condition or action the dialogue system cannot evaluate.
-- **SH-003 — Ristezze cannot be spoken to · P1 · Open.** Approach Ristezze and click him to talk. No conversation opens, blocking quest progression that requires speaking to him. His authored dialogue should open for an eligible player. Talk eligibility or dispatch of his dialogue attachment may be involved. See [DLG-002](#dlg-002--generated-greetings-and-talk-eligibility).
-- **QUEST-002 — Doc Roberts’s quest cannot be accepted · P1 · Open.** Talk to Doc Roberts and choose the quest-acceptance response. Instead of accepting the quest, dialogue reports `unresolved script action 7 at statement 30`. The SCR action reached by this response needs review. SH-001 separately records action 21 at statement 17 on the recruitment continuation.
-- **QUEST-003 — Constable Owens’s quest cannot be completed · P1 · Open.** With Owens’s quest active, kill Lukan and return to Owens. The expected turn-in does not complete the quest. Lukan’s death script, the resulting quest state or Owens’s turn-in condition may be involved.
-- **INV-003 — Joachim’s note for Virgil cannot be picked up · P1 · Open.** Click Joachim’s note to pick it up. It should enter the backpack so it can be taken to Virgil. Pickup fails, and the console reports that the item is unavailable or requires an unsupported script or equipment transaction. The item’s pickup script or ownership transfer may be involved. See [scripted inventory dependencies](#deferred-gameplay-dependencies).
+- **SH-003 — Ristezze · Resolved in M86-R.** RPC verified his living greeting, repeat responses and camera bargain. Response 37 moved the original Crash Site camera into the shop chest. Line 370 completed quest 1037, recorded the information about P. Schuyler & Sons and marked Tarant. The installed regression also loots his key after death, opens his locked chest, uses the map to mark Tarant and reads the receipt to advance the story. Image-type documents currently show their item name. Their original full-size artwork remains pending.
+- **QUEST-002 — Doc Roberts · Resolved in M86-R.** SCR action 7 calls the walk script at statement 30. Doc's own movement triggers his new bank standpoint. The installed encounter regression accepts his offer, recruits him as a forced follower, activates the three robbers, checks his combat allegiance and dispatches their deaths. His heartbeat disbands him and opens reward line 186. The reward weapon's InsertItem script reveals it in the backpack.
+- **QUEST-003 — Constable Owens · Resolved in M86-R.** All three bridge crew members run Dying script 1043. The third death sets flag 1016 and grants a fate point if the alternative resolution flag 1015 is clear. RPC verified the assignment, all three deaths through combat, and Owens's turn-in at line 125. The journal completed quest 1032 and the player gained 50 coins and 1,000 XP. The installed regression checks the repeat greeting after payment.
+- **INV-003 — Joachim’s note and Virgil · Resolved in M86-R.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat.
+
 - **SH-004 — Shrouded Hills herbalist missing · P2 · Open.** Visit the herbalist’s expected location in Shrouded Hills. The NPC is missing from the world, so the expected interaction is unavailable. Original mobile placement, visibility or activation conditions may be involved. SH-001 records the working Black Root Herbalist greeting and barter at that separate location.
+
+M86-R verification used installed resources, Rust tests and semantic RPC. Native input, follower navigation through the inn and presentation remain for manual acceptance.
 
 #### Shrouded Hills — World interactions
 

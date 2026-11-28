@@ -7,6 +7,18 @@ use crate::content::script::{
 use crate::sector::objects::OriginalId;
 use serde_json::{Value, json};
 
+impl mobile::population::Resident {
+    pub(super) fn script_name(&self) -> Option<u32> {
+        let obj = self.instance();
+        let proto = self.prototype.as_deref()?;
+        let eff = mobile::population::Effective::new(&obj, Some(proto));
+        (eff.appearance.spell_flags.unwrap_or(0) & 0x08000000 == 0).then(|| {
+            obj.field(21)
+                .and_then(crate::sector::objects::FieldValue::scalar)
+                .unwrap_or(proto.defaults.object_name)
+        })
+    }
+}
 struct Pending {
     key: WorldOrder,
     scripts: [(i32, Local); 2],
@@ -22,6 +34,16 @@ pub(super) struct Scheduler {
     pending: BTreeMap<OriginalId, Pending>,
     programs: BTreeMap<i32, Result<Arc<Script>, String>>,
     history: std::collections::VecDeque<Value>,
+}
+impl Scheduler {
+    fn record(&mut self, record: Value) {
+        if !self.history.contains(&record) {
+            if self.history.len() >= 64 {
+                self.history.pop_front();
+            }
+            self.history.push_back(record);
+        }
+    }
 }
 impl InteractiveWorld {
     pub fn heartbeat_report(&self) -> Value {
@@ -46,48 +68,59 @@ impl InteractiveWorld {
         }
         self.heartbeats.generation = Some(self.cache.step);
         let mut present = BTreeSet::new();
-        for sector in &self.cache.active {
-            for (&key, target) in &self.cache.entries[sector].0.interactions {
-                let interaction::Action::Npc(id) = target.action else {
-                    continue;
-                };
-                if self.cache.scripts.switched_off.contains(&id.key())
-                    || self.cache.inventory.magick.down(id)
-                {
-                    continue;
-                }
-                let Some((resident, _)) = self.cache.npc(key) else {
-                    continue;
-                };
-                let obj = resident.instance();
-                let Some(scripts) =
-                    mobile::population::Effective::new(&obj, resident.prototype.as_deref())
-                        .appearance
-                        .heartbeat
-                else {
-                    continue;
-                };
-                let removed = self.cache.scripts.detached.get(&id.key());
-                present.insert(id);
-                let first = self.heartbeats.activated.insert(id);
-                if ![Event::FirstHeartbeat, Event::Heartbeat]
-                    .into_iter()
-                    .zip(scripts)
-                    .any(|(event, (s, _))| {
-                        s > 0
-                            && (event == Event::Heartbeat || first)
-                            && removed.is_none_or(|d| !d.contains(&event))
-                    })
-                {
-                    continue;
-                }
-                self.heartbeats.pending.entry(id).or_insert(Pending {
+        // Keep initially-off actors eligible for their activating callback. Once
+        // an actor moves, its live placement owns the callback on the new tile.
+        let stationary = self
+            .cache
+            .active
+            .iter()
+            .flat_map(|sector| &self.cache.entries[sector].0.interactions)
+            .filter(|(_, target)| {
+                matches!(target.action, interaction::Action::Npc(id)
+                if self.cache.inventory.displaced_actor(id).is_none())
+            });
+        for (&key, target) in stationary.chain(&self.cache.dropped_targets) {
+            let interaction::Action::Npc(id) = target.action else {
+                continue;
+            };
+            if self.cache.inventory.magick.down(id) {
+                continue;
+            }
+            let Some((resident, _)) = self.cache.npc(key) else {
+                continue;
+            };
+            let obj = resident.instance();
+            let Some(scripts) =
+                mobile::population::Effective::new(&obj, resident.prototype.as_deref())
+                    .appearance
+                    .heartbeat
+            else {
+                continue;
+            };
+            let removed = self.cache.scripts.detached.get(&id.key());
+            present.insert(id);
+            let first = self.heartbeats.activated.insert(id);
+            if ![Event::FirstHeartbeat, Event::Heartbeat]
+                .into_iter()
+                .zip(scripts)
+                .any(|(event, (s, _))| {
+                    s > 0
+                        && (event == Event::Heartbeat || first)
+                        && removed.is_none_or(|d| !d.contains(&event))
+                })
+            {
+                continue;
+            }
+            self.heartbeats
+                .pending
+                .entry(id)
+                .and_modify(|p| p.key = key)
+                .or_insert(Pending {
                     key,
                     scripts,
                     first,
                     due: now,
                 });
-            }
         }
         self.heartbeats.activated.retain(|id| present.contains(id));
         self.heartbeats.pending.retain(|id, _| present.contains(id));
@@ -95,6 +128,237 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    fn player_area(&mut self, w: &InteractiveWorld, tile: Tile, town: u32) -> Result<i32, String> {
+        if self.script_atlas.is_none() {
+            self.script_atlas = Some(
+                crate::content::map_atlas::Atlas::load(&mut self.vfs).map_err(|e| e.to_string())?,
+            );
+        }
+        let atlas = self.script_atlas.as_ref().unwrap();
+        let map = atlas
+            .catalog
+            .maps
+            .iter()
+            .find(|m| m.directory == w.map)
+            .ok_or("Unknown script map")?;
+        if let Some(area) = map.area.filter(|&id| id != 0) {
+            return Ok(area);
+        }
+        if map.id != atlas.start_map || town == 0 {
+            return Ok(0);
+        }
+        let Some(nearest) = atlas.areas.values().min_by_key(|a| {
+            (
+                tile.0.abs_diff(a.tile.0).max(tile.1.abs_diff(a.tile.1)),
+                a.id,
+            )
+        }) else {
+            return Ok(0);
+        };
+        let sector = tile_sector_id(nearest.tile);
+        let origin_town = if let Some((s, _)) = w.cache.entries.get(&sector) {
+            s.townmap
+        } else {
+            let coords = Coordinates::from_id(sector).ok_or("Invalid area sector")?;
+            let (_, bytes) =
+                crate::content::sector::read_base_sector(&mut self.vfs, &w.map, coords)
+                    .map_err(|e| e.to_string())?;
+            let floor = crate::sector::decode_floor(&bytes).map_err(|e| e.to_string())?;
+            crate::sector::objects::sector_properties(&bytes, floor.tile_offset)
+                .map_err(|e| e.to_string())?
+                .townmap
+        };
+        Ok(if origin_town == town { nearest.id } else { 0 })
+    }
+
+    fn dispatch_sector_entry(&mut self, w: &mut InteractiveWorld) -> bool {
+        let Some((tile, town)) = w.player_map_position() else {
+            return false;
+        };
+        let sector = tile_sector_id(tile);
+        if w.cache
+            .scripts
+            .last_sector
+            .as_ref()
+            .is_some_and(|(map, s)| map == &w.map && *s == sector)
+        {
+            return false;
+        }
+        w.cache.scripts.last_sector = Some((w.map.clone(), sector));
+        let mut events = Vec::new();
+        if let Some((script, initial)) = w.cache.entries[&sector].0.sector_script {
+            events.push((
+                Attachment {
+                    owner: format!("sector/{}/{sector}", w.map),
+                    event: Event::Sector,
+                    script,
+                    initial,
+                },
+                None,
+            ));
+        }
+        for key in w
+            .cache
+            .scripts
+            .followers
+            .keys()
+            .filter(|id| w.cache.scripts.following(id))
+        {
+            let Ok(order) = w.active_npc(key) else {
+                continue;
+            };
+            let Some((r, at)) = w.cache.npc(order) else {
+                continue;
+            };
+            let object = r.instance();
+            let props = mobile::population::Effective::new(&object, r.prototype.as_deref());
+            if let Some((script, initial)) = props
+                .appearance
+                .party_events
+                .map(|p| p[2])
+                .filter(|(s, _)| *s > 0)
+            {
+                events.push((
+                    Attachment {
+                        owner: key.clone(),
+                        event: Event::NewSector,
+                        script,
+                        initial,
+                    },
+                    Some(at),
+                ));
+            }
+        }
+        for (a, at) in events {
+            if w.cache
+                .scripts
+                .detached
+                .get(&a.owner)
+                .is_some_and(|set| set.contains(&a.event))
+            {
+                continue;
+            }
+            let result = (|| {
+                let program = Script::load(&mut self.vfs, a.script)?;
+                let mut staged = w.cache.scripts.clone();
+                staged.area = Some(self.player_area(w, tile, town)?);
+                let input = Invocation {
+                    attachment: &a,
+                    triggerer: Actor::Player,
+                    position: 0,
+                    hour: w.cache.hour,
+                    locations: [Some(tile), at],
+                    npc_flags: None,
+                    met: None,
+                    follows_player: at.map(|_| true),
+                };
+                let result = program
+                    .execute_in(&mut self.vfs, &input, &mut staged)
+                    .map_err(|e| format!("{}: {e}", program.source))?;
+                w.cache.scripts = staged;
+                Ok::<_, String>(result)
+            })();
+            w.heartbeats
+                .record(json!({"attachment":a,"sector":sector,"result":result}));
+        }
+        true
+    }
+
+    pub fn tick_tile_scripts(&mut self, w: &mut InteractiveWorld) -> bool {
+        let entries = std::mem::take(&mut w.cache.tile_entries);
+        let mut changed = self.dispatch_sector_entry(w);
+        for (tile, triggerer) in entries {
+            let Some((script, initial)) = w.cache.tile_script(tile) else {
+                continue;
+            };
+            let owner = format!("tile/{}/{}/{}", w.map, tile.0, tile.1);
+            if w.cache
+                .scripts
+                .detached
+                .get(&owner)
+                .is_some_and(|events| events.contains(&Event::Tile))
+            {
+                continue;
+            }
+            let a = Attachment {
+                owner,
+                event: Event::Tile,
+                script,
+                initial,
+            };
+            let result = (|| {
+                let program = Script::load(&mut self.vfs, script)?;
+                let mut staged = w.cache.scripts.clone();
+                let input = Invocation {
+                    attachment: &a,
+                    position: 0,
+                    triggerer,
+                    hour: w.cache.hour,
+                    locations: [Some(tile), None],
+                    follows_player: None,
+                    met: None,
+                    npc_flags: None,
+                };
+                let result = program
+                    .execute_in(&mut self.vfs, &input, &mut staged)
+                    .map_err(|e| format!("{}: {e}", program.source))?;
+                w.cache.scripts = staged;
+                Ok::<_, String>(
+                    json!({"execution":result,"source":super::super::diagnostics::source(&program.source)}),
+                )
+            })();
+            changed |= result.is_ok();
+            w.heartbeats.record(json!({"event":"tile","tile":tile,"actor":triggerer,"script":script,"result":result}));
+        }
+        changed
+    }
+
+    pub fn present_script_speech(&mut self, w: &mut InteractiveWorld) -> bool {
+        if w.dialogue.is_some() {
+            return false;
+        }
+        let Some(speech) = w.cache.scripts.speeches.first().cloned() else {
+            return false;
+        };
+        w.cache.scripts.speeches.remove(0);
+        let result = (|| {
+            let id = OriginalId::parse_key(&speech.owner).ok_or("Invalid speech actor")?;
+            let key = w
+                .cache
+                .ordered
+                .iter()
+                .find_map(|r| {
+                    w.cache
+                        .npc(r.key)
+                        .filter(|(n, _)| n.id == id)
+                        .map(|_| r.key)
+                })
+                .ok_or("Speech actor is outside the loaded scene")?;
+            if speech.dialogue {
+                self.open_dialogue_event(
+                    w,
+                    key,
+                    Some(speech.statement),
+                    Some((speech.script, speech.line)),
+                )?;
+                w.cancel_player_route();
+                Ok(None)
+            } else {
+                let path = super::super::script::path(&self.vfs, speech.script)?
+                    .replace("scr/", "dlg/")
+                    .replace(".scr", ".dlg");
+                let dlg = super::super::dialogue::Dialogue::load(&mut self.vfs, &path)?;
+                let line = dlg
+                    .printed_line(speech.line, w.character_statistics().gender == 0)
+                    .ok_or("Missing floating dialogue line")?;
+                w.ability.message = line.to_string();
+                Ok::<_, String>(Some(line.to_owned()))
+            }
+        })();
+        w.heartbeats
+            .record(json!({"event":"speech","speech":speech,"result":result}));
+        true
+    }
     pub fn tick_heartbeats(
         &mut self,
         w: &mut InteractiveWorld,
@@ -147,7 +411,15 @@ impl InventoryReader {
                 .into_iter()
                 .enumerate()
             {
-                let (script, initial) = scripts[index];
+                let (authored, initial) = scripts[index];
+                let script = w
+                    .cache
+                    .scripts
+                    .replacements
+                    .get(&id.key())
+                    .and_then(|events| events.get(&event))
+                    .copied()
+                    .unwrap_or(authored);
                 if script <= 0
                     || (index == 0 && !first)
                     || (index == 1 && dist > 30)
@@ -183,12 +455,7 @@ impl InventoryReader {
                 };
                 let record = json!({"actor":id.key(),"event":event,"script":script,
                     "source":program.as_ref().ok().map(|p|super::super::diagnostics::source(&p.source)),"result":outcome});
-                if !w.heartbeats.history.contains(&record) {
-                    if w.heartbeats.history.len() >= 64 {
-                        w.heartbeats.history.pop_front();
-                    }
-                    w.heartbeats.history.push_back(record);
-                }
+                w.heartbeats.record(record);
                 match result {
                     Ok((run_default, acted)) => {
                         changed |= acted;
@@ -201,7 +468,6 @@ impl InventoryReader {
             }
             if scripts[1].0 <= 0
                 || w.cache.inventory.magick.down(id)
-                || w.cache.scripts.switched_off.contains(&id.key())
                 || w.cache
                     .scripts
                     .detached
@@ -235,14 +501,11 @@ impl InventoryReader {
         {
             // CE enumerates the tile-aligned bounding rectangle of the projected window.
             let inside = |t| in_vicinity(viewport, tile, t);
-            for sector in &w.cache.active {
-                for target in w.cache.entries[sector].0.interactions.values() {
-                    if let interaction::Action::Npc(id) = target.action
-                        && inside(target.tile)
-                        && !w.cache.scripts.switched_off.contains(&id.key())
-                    {
-                        vicinity.push(Actor::Mobile)
-                    }
+            for row in &w.cache.ordered {
+                if let Some((actor, at)) = w.cache.npc(row.key)
+                    && inside(at)
+                {
+                    vicinity.push(Actor::Npc(actor.id, actor.script_name()));
                 }
             }
             if inside(pc) {
@@ -260,7 +523,8 @@ impl InventoryReader {
         }
         staged.heartbeat = Some(HeartbeatContext {
             vicinity,
-            action: None,
+            initially_off: r.initially_off,
+            ..Default::default()
         });
         let npc_flags = r
             .instance()
@@ -275,19 +539,23 @@ impl InventoryReader {
             follows_player: None,
             npc_flags,
             locations: [Some(tile), Some(tile)],
-            met: Some(w.met_npcs.contains(&(w.map.clone(), id.key()))),
+            met: Some(w.cache.scripts.met_npcs.contains(&id.key())),
         };
         let execution = program
-            .execute(&input, &mut staged)
+            .execute_in(&mut self.vfs, &input, &mut staged)
             .map_err(|e| e.to_string())?;
         let Outcome::Return { run_default } = execution.outcome else {
             return Err("Unexpected NPC callback outcome".into());
         };
-        let action = staged.heartbeat.take().unwrap().action;
+        let heartbeat = staged.heartbeat.take().unwrap();
+        let action = heartbeat.action;
         staged.interaction = None;
         let party_changed = staged.followers != w.cache.scripts.followers;
         let off = staged.switched_off != w.cache.scripts.switched_off;
         let saved = std::mem::replace(&mut w.cache.scripts, staged);
+        if off {
+            w.cache.activate(&w.cache.active.clone());
+        }
         let applied = match action {
             Some(ActorAction::Kill) => self.script_kill(w, id, now),
             Some(ActorAction::CallDialogue(line)) => self.open_npc_dialogue(w, key, Some(line)),
@@ -295,12 +563,24 @@ impl InventoryReader {
         };
         if let Err(e) = applied {
             w.cache.scripts = saved;
+            if off {
+                w.cache.activate(&w.cache.active.clone());
+            }
             return Err(e);
         }
-        if off {
-            w.cache.activate(&w.cache.active.clone());
+        if let Some(victim) = heartbeat.kill_target {
+            self.script_kill(w, victim, now)?;
         }
-        Ok((run_default, off || party_changed || action.is_some()))
+        if heartbeat.attack_player {
+            self.engage(w, id, false, Some(id))?;
+        }
+        Ok((
+            run_default,
+            off || party_changed
+                || action.is_some()
+                || heartbeat.attack_player
+                || heartbeat.kill_target.is_some(),
+        ))
     }
 }
 
