@@ -13,6 +13,7 @@ pub(in crate::content::world) enum Subject {
     Player,
     Mobile(OriginalId),
     Lock(String, LockId),
+    Scenery(String, (u64, usize)),
     Tile(String, Tile),
     Item(OriginalId),
 }
@@ -154,6 +155,8 @@ pub(in crate::content::world) struct State {
     moved: BTreeMap<OriginalId, (Arc<mobile::population::Resident>, Arc<LoadedFrame>)>,
     actors: BTreeMap<String, VitalChanges>,
     active: Vec<Active>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fuses: Vec<explosives::Fuse>,
     #[serde(skip)]
     animation_tick: Option<Duration>,
     #[serde(skip)]
@@ -212,7 +215,7 @@ pub(super) struct Target {
     aptitude: i32,
     weight: Option<i32>,
     pub(super) material: Option<u32>,
-    item: Option<Item>,
+    pub(super) item: Option<Item>,
     pub(super) object_flags: u32,
     flags: u32,
     difficulty: i32,
@@ -222,6 +225,7 @@ pub(super) struct Target {
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
+    Scenery,
     Actor,
     Portal,
     Container,
@@ -410,7 +414,7 @@ impl State {
         self.bindings(target).find_map(|b| b.form)
     }
     pub(in crate::content::world) fn report(&self) -> Value {
-        json!({"active":self.active,"actors":self.actors,"positions":self.offsets})
+        json!({"active":self.active,"actors":self.actors,"positions":self.offsets,"fuses":self.fuses})
     }
 }
 
@@ -590,6 +594,7 @@ mod actors;
 mod appearance;
 mod consumable;
 pub(in crate::content::world::inventory) mod encounters;
+mod explosives;
 pub(super) mod follower;
 mod lifecycle;
 mod loadout;
@@ -624,7 +629,7 @@ fn summon_proto(prototype: u32, list: Option<usize>, apt: i32) -> Result<u32, St
 }
 
 impl InventoryReader {
-    fn spell_eye(
+    pub(super) fn spell_eye(
         &mut self,
         w: &mut InteractiveWorld,
         id: i32,
@@ -692,7 +697,7 @@ fn saving_throw(
     self_cast: bool,
     rng: &mut crate::random::Random,
 ) -> (bool, i32) {
-    if self_cast || t.kind != Kind::Actor {
+    if p.technological || self_cast || t.kind != Kind::Actor {
         return (true, 0);
     }
     let mut resistance = t.resistance[4];
@@ -742,27 +747,60 @@ impl InventoryReader {
         now: Duration,
         impact: bool,
     ) -> Result<(String, Value), String> {
+        self.run_program(w, id, aim, now, impact, None)
+    }
+    pub(in crate::content::world::inventory) fn run_program(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: usize,
+        aim: Aim,
+        now: Duration,
+        impact: bool,
+        device: Option<OriginalId>,
+    ) -> Result<(String, Value), String> {
         let program = w.cache.inventory.program(id)?;
-        let study = &w.progression_rules().spells[id];
-        let name = study.name.clone();
-        let wp = study.willpower.clone()?;
         let stats = w.character_statistics();
-        if stats.colleges[id / 5] as usize <= id % 5 {
-            return Err("Spell has not been learned".into());
-        }
-        if w.unconscious() || stats.current_health <= 0 {
-            return Err("Caster is incapacitated".into());
-        }
-        let (caster_flags, critter) = w.cache.inventory.magick.flags(&Subject::Player);
-        let caster_flags = caster_flags | w.cache.inventory.character.spell_flags;
-        if stats.attributes[4] < 5
-            || stats.attributes[6] < wp
-            || caster_flags & (0x1800 | program.disallowed_caster) != 0
-            || (critter | w.cache.inventory.character.critter_flags) & 0x60 != 0
-        {
-            return Err("You lose your concentration".into());
-        }
-        let mut targets = self.spell_targets(w, &program, aim)?;
+        let (caster_flags, critter) = w.player_flags();
+        let source = device.map_or(Subject::Player, Subject::Item);
+        let device_source = device
+            .filter(|id| {
+                w.cache
+                    .inventory
+                    .state
+                    .changes
+                    .get(id)
+                    .is_some_and(|c| c.item.flags & 0x10000 != 0)
+            })
+            .map(Subject::Item);
+        let trigger = match (&device_source, device) {
+            (Some(Subject::Item(id)), _) => crate::content::script::Actor::Item(
+                w.cache.inventory.state.changes[id].item.stats.name,
+            ),
+            (_, Some(_)) => crate::content::script::Actor::None,
+            _ => crate::content::script::Actor::Player,
+        };
+        let name = if device.is_some() {
+            format!("Explosion ({id})")
+        } else {
+            let study = &w.progression_rules().spells[id];
+            let name = study.name.clone();
+            let wp = study.willpower.clone()?;
+            if stats.colleges[id / 5] as usize <= id % 5 {
+                return Err("Spell has not been learned".into());
+            }
+            if w.unconscious() {
+                return Err("Caster is incapacitated".into());
+            }
+            if stats.attributes[4] < 5
+                || stats.attributes[6] < wp
+                || caster_flags & (0x1800 | program.disallowed_caster) != 0
+                || (critter | w.cache.inventory.character.critter_flags) & 0x60 != 0
+            {
+                return Err("You lose your concentration".into());
+            }
+            name
+        };
+        let mut targets = self.program_targets(w, &program, aim, &source)?;
         // Resolve authored armor before taking spell damage/resistance snapshots.
         let mut prepared_actor = false;
         for target in &targets {
@@ -776,7 +814,7 @@ impl InventoryReader {
             }
         }
         if prepared_actor {
-            targets = self.spell_targets(w, &program, aim)?;
+            targets = self.program_targets(w, &program, aim, &source)?;
         }
         let mut run = Active {
             caster: None,
@@ -933,16 +971,9 @@ impl InventoryReader {
                         let clip = stun_clip(&mut self.vfs, &mut self.frames, art)?;
                         stuns.insert(t.key, (art, clip));
                     }
-                    Operation::Vital { .. }
-                        if t.kind != Kind::Actor
-                            && t.kind != Kind::Tile
-                            && t.item.is_none()
-                            && c.targets.is_empty() =>
-                    {
-                        return Err("Structural damage to this object is unavailable".into());
-                    }
                     Operation::Goal(goal)
-                        if goal == "anim_goal_knockback" && t.matches(&c.targets)? =>
+                        if goal == "anim_goal_knockback"
+                            && t.matches_from(&c.targets, &source)? =>
                     {
                         let from = w.cache.player.as_ref().unwrap().tile();
                         let direction = npc::facing(from, t.tile).unwrap_or(4);
@@ -1013,7 +1044,7 @@ impl InventoryReader {
                     && c.phase == Phase::Begin
                     && !matches!(c.operation, Operation::Summon { .. })
                 {
-                    t.matches(&c.targets)?;
+                    t.matches_from(&c.targets, &source)?;
                 }
             }
         }
@@ -1053,12 +1084,14 @@ impl InventoryReader {
         } else {
             None
         };
-        w.cache
-            .inventory
-            .combat
-            .check(None, 4, stats.current_fatigue)?;
+        if device.is_none() {
+            w.cache
+                .inventory
+                .combat
+                .check(None, 4, stats.current_fatigue)?;
+        }
         let cost = program.cost;
-        let ap_spent = if impact {
+        let ap_spent = if impact && device.is_none() {
             w.cache.inventory.charge_spell(
                 (id / 5) as u32,
                 cost,
@@ -1086,13 +1119,17 @@ impl InventoryReader {
             0
         };
         let xp_before = w.cache.inventory.character.base[18];
-        let (fatigue, mana) = w.cache.inventory.charge_spell(
-            (id / 5) as u32,
-            cost,
-            stats.current_fatigue,
-            w.game_second,
-            impact,
-        )?;
+        let (fatigue, mana) = if device.is_some() {
+            (0, 0)
+        } else {
+            w.cache.inventory.charge_spell(
+                (id / 5) as u32,
+                cost,
+                stats.current_fatigue,
+                w.game_second,
+                impact,
+            )?
+        };
         let mut result = json!({"method":Method::Spell(id),"spell":id,"name":name,"aptitude":stats.aptitude,
             "remaining_dependencies":program.remaining_dependencies(),"spell_source":w.progression_rules().spell_source.as_ref().map(crate::content::diagnostics::source),"fatigue_cost":0,"target":targets.first().map(|t|&t.subject)});
         if !impact {
@@ -1248,7 +1285,9 @@ impl InventoryReader {
                 {
                     continue;
                 }
-                if !t.matches(&c.targets)? || c.spell_flags != 0 && t.spell & c.spell_flags == 0 {
+                if !t.matches_from(&c.targets, &source)?
+                    || c.spell_flags != 0 && t.spell & c.spell_flags == 0
+                {
                     continue;
                 }
                 match &c.operation {
@@ -1375,7 +1414,80 @@ impl InventoryReader {
                         }
                     }
                     Operation::Vital { .. } => {
-                        self.apply_actor_vital(w, t, c, stats.aptitude, resistance, None);
+                        if let Some(key) = t.key.filter(|&k| w.cache.structure(k).is_some()) {
+                            if let Operation::Vital {
+                                heal: false,
+                                channel,
+                                min,
+                                max,
+                                flags,
+                            } = &c.operation
+                                && !matches!(channel, Channel::Fatigue | Channel::Poison)
+                            {
+                                let inv = &mut w.cache.inventory;
+                                let amount = vital_roll(
+                                    &mut inv.skill_random,
+                                    *min,
+                                    *max,
+                                    flags,
+                                    stats.aptitude,
+                                    t.maximum,
+                                    false,
+                                );
+                                let amount = channel.after_resistance(amount, &t.resistance);
+                                let amount = if device.is_some() {
+                                    amount
+                                } else {
+                                    inv.difficulty.adjust(amount)
+                                };
+                                self.damage_structure(w, key, amount, trigger)?;
+                                t.hp = w
+                                    .cache
+                                    .structure(key)
+                                    .unwrap()
+                                    .state(&w.cache.door_states)
+                                    .damage;
+                            }
+                        } else if t.kind == Kind::Item
+                            && t.key.is_some()
+                            && let Operation::Vital {
+                                heal: false,
+                                channel,
+                                min,
+                                max,
+                                flags,
+                            } = &c.operation
+                            && !matches!(channel, Channel::Fatigue | Channel::Poison)
+                        {
+                            let inv = &mut w.cache.inventory;
+                            let raw = vital_roll(
+                                &mut inv.skill_random,
+                                *min,
+                                *max,
+                                flags,
+                                stats.aptitude,
+                                t.maximum,
+                                false,
+                            );
+                            let amount = channel.after_resistance(raw, &t.resistance);
+                            let amount = if device.is_some() {
+                                amount
+                            } else {
+                                inv.difficulty.adjust(amount)
+                            };
+                            self.damage_ground_item(w, t, amount, trigger)?;
+                        } else if device.is_some() {
+                            apply_vital_from(
+                                &mut w.cache.inventory,
+                                t,
+                                c,
+                                stats.aptitude,
+                                resistance,
+                                device_source.as_ref(),
+                            );
+                        } else {
+                            self.apply_actor_vital(w, t, c, stats.aptitude, resistance, None);
+                        }
                     }
                     Operation::Dispel => {
                         while let Some(i) = w.cache.inventory.magick.active.iter().position(|r| {
@@ -1526,7 +1638,7 @@ impl InventoryReader {
         if w.cache.inventory.combat.active() {
             let xp = w.cache.inventory.character.base[18].saturating_sub(xp_before);
             w.cache.inventory.combat.log(
-                json!({"event":"spell", "caster":"player", "spell":id, "outcome":result["outcome"],
+                json!({"event":"spell", "caster":source, "spell":id, "outcome":result["outcome"],
                 "targets":applied, "cost":4, "ap_spent":ap_spent, "fatigue":fatigue, "item_mana":mana, "xp":xp}),
             );
         }
@@ -1568,11 +1680,35 @@ impl InventoryReader {
         {
             return;
         }
-        apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source);
+        apply_vital_from(
+            &mut w.cache.inventory,
+            t,
+            c,
+            apt,
+            resistance,
+            Some(&source.map_or(Subject::Player, Subject::Mobile)),
+        );
+    }
+}
+fn vital_roll(
+    rng: &mut crate::random::Random,
+    min: i32,
+    max: i32,
+    flags: &[String],
+    apt: i32,
+    maximum: i32,
+    heal: bool,
+) -> i32 {
+    if has(flags, "full") {
+        if heal { i32::MAX } else { maximum }
+    } else if has(flags, "scaled") {
+        min.saturating_add((i64::from(apt.max(0)) * (i64::from(max) - i64::from(min)) / 100) as i32)
+    } else {
+        min.saturating_add(rng.below((i64::from(max) - i64::from(min) + 1) as u64) as i32)
     }
 }
 fn apply_vital(inv: &mut Session, t: &mut Target, c: &Component, apt: i32, resisted: i32) {
-    apply_vital_from(inv, t, c, apt, resisted, None);
+    apply_vital_from(inv, t, c, apt, resisted, Some(&Subject::Player));
 }
 fn apply_vital_from(
     inv: &mut Session,
@@ -1580,7 +1716,7 @@ fn apply_vital_from(
     c: &Component,
     apt: i32,
     resisted: i32,
-    source: Option<OriginalId>,
+    source: Option<&Subject>,
 ) {
     let Operation::Vital {
         heal,
@@ -1607,13 +1743,15 @@ fn apply_vital_from(
             return;
         }
     }
-    let mut amount = if has(flags, "full") {
-        if *heal { i32::MAX } else { t.maximum }
-    } else if has(flags, "scaled") {
-        min.saturating_add(((i64::from(apt.max(0)) * i64::from(max - min)) / 100) as i32)
-    } else {
-        min.saturating_add(inv.skill_random.below((i64::from(max - min) + 1) as u64) as i32)
-    };
+    let mut amount = vital_roll(
+        &mut inv.skill_random,
+        *min,
+        *max,
+        flags,
+        apt,
+        t.maximum,
+        *heal,
+    );
     if !heal {
         if resisted > 0 {
             amount = amount
@@ -1621,15 +1759,33 @@ fn apply_vital_from(
                 .max(0)
         }
         amount = channel.after_resistance(amount, &t.resistance);
-        if !matches!(channel, Channel::Fatigue | Channel::Poison) {
+        if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
+            && !matches!(channel, Channel::Fatigue | Channel::Poison)
+        {
             amount = inv.difficulty.adjust(amount);
         }
     }
     let before = t.hp;
     inv.change_vitals(t, *channel, if *heal { -amount } else { amount });
     if !heal {
-        inv.note_death(t, before, source);
-        inv.combat_reward(t, before, source.is_none());
+        match source {
+            Some(Subject::Player) => {
+                inv.note_death(t, before, None);
+                inv.combat_reward(t, before, true);
+            }
+            Some(Subject::Mobile(id)) => {
+                inv.note_death(t, before, Some(*id));
+                inv.combat_reward(t, before, false);
+            }
+            _ => {
+                if before < t.maximum
+                    && t.hp >= t.maximum
+                    && let Subject::Mobile(id) = t.subject
+                {
+                    inv.combat.device_deaths.push((id, source.cloned()));
+                }
+            }
+        }
     }
     if *heal && has(flags, "full") {
         inv.change_vitals(t, Channel::Fatigue, -i32::MAX);

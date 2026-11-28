@@ -314,6 +314,7 @@ impl Effective {
             None => inherited_dexterity,
         };
         let appearance = AppearanceFields {
+            structure: explicit.structure.inherit(defaults.structure),
             offset_x: explicit.offset_x.or(defaults.offset_x),
             offset_y: explicit.offset_y.or(defaults.offset_y),
             shadow_art: explicit.shadow_art.or(defaults.shadow_art),

@@ -22,6 +22,9 @@ const GLOBAL_VARIABLES: i32 = 2000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Ord, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Event {
+    TakingDamage,
+    Bust,
+    Destroy,
     Unlock,
     Use,
     BuyObject,
@@ -77,6 +80,8 @@ pub struct State {
     pub(super) switched_off: BTreeSet<String>,
     #[serde(skip)]
     pub(super) heartbeat: Option<HeartbeatContext>,
+    #[serde(skip)]
+    pub(super) scenery: Option<SceneryContext>,
     flags: BTreeMap<i32, bool>,
     variables: BTreeMap<i32, i32>,
     attachments: BTreeMap<String, BTreeMap<Event, Local>>,
@@ -104,6 +109,18 @@ pub struct State {
     last_call: Option<serde_json::Value>,
     #[serde(skip)]
     pub(super) interaction: Option<Interaction>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SceneryContext {
+    pub names: Vec<u32>,
+    pub actions: Vec<SceneryAction>,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum SceneryAction {
+    Damage(usize, usize, i32),
+    Eye(i32),
+    ScriptEye(i32),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -909,6 +926,10 @@ impl Code {
                             .map(|status| status as i32 == expected)
                     }),
                 10 if cond.focus(0) == 1 && matches!(cond.focus(1), 0 | 21) => input.met,
+                20 if cond.focus(0) == 10 => loop_state
+                    .and_then(|(_, i)| view.state().scenery.as_ref()?.names.get(i))
+                    .zip(value(cond, 1))
+                    .map(|(n, v)| i64::from(*n) == i64::from(v)),
                 20 if cond.focus(0) == 0 => match input.triggerer {
                     Actor::Item(name) => value(cond, 1).map(|n| i64::from(n) == i64::from(name)),
                     Actor::Player | Actor::Mobile | Actor::None => None,
@@ -1008,14 +1029,14 @@ impl Code {
                         .insert(attachment.event);
                     None
                 }
-                18 if action.focus(0) == 8 && loop_state.is_none() => {
-                    let actors = &view
-                        .state()
-                        .heartbeat
-                        .as_ref()
-                        .ok_or_else(unresolved)?
-                        .vicinity;
-                    if actors.is_empty() {
+                18 if matches!(action.focus(0), 8 | 15) && loop_state.is_none() => {
+                    let count = if action.focus(0) == 8 {
+                        view.state().heartbeat.as_ref().map(|h| h.vicinity.len())
+                    } else {
+                        view.state().scenery.as_ref().map(|s| s.names.len())
+                    }
+                    .ok_or_else(unresolved)?;
+                    if count == 0 {
                         pc = self
                             .statements
                             .iter()
@@ -1031,17 +1052,51 @@ impl Code {
                 }
                 19 => {
                     let (start, index) = loop_state.take().ok_or_else(unresolved)?;
-                    let actors = &view
-                        .state()
-                        .heartbeat
-                        .as_ref()
-                        .ok_or_else(unresolved)?
-                        .vicinity;
-                    if index + 1 < actors.len() {
+                    let count = if self.statements[start - 1].action.focus(0) == 8 {
+                        view.state().heartbeat.as_ref().map(|h| h.vicinity.len())
+                    } else {
+                        view.state().scenery.as_ref().map(|s| s.names.len())
+                    }
+                    .ok_or_else(unresolved)?;
+                    if index + 1 < count {
                         loop_state = Some((start, index + 1));
                         pc = start;
                         continue;
                     }
+                    None
+                }
+                60 if action.focus(0) == 10 => {
+                    let (_, i) = loop_state.ok_or_else(unresolved)?;
+                    let amount = value(action, 1).ok_or_else(unresolved)?;
+                    let channel = value(action, 2)
+                        .filter(|v| (0..5).contains(v))
+                        .ok_or_else(unresolved)? as usize;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .scenery
+                        .as_mut()
+                        .ok_or_else(unresolved)?
+                        .actions
+                        .push(SceneryAction::Damage(i, channel, amount));
+                    None
+                }
+                104 | 120 if action.focus(1) == 1 && view.state().scenery.is_some() => {
+                    let fx = value(action, 0).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .scenery
+                        .as_mut()
+                        .unwrap()
+                        .actions
+                        .push(if action.opcode == 120 {
+                            SceneryAction::ScriptEye(fx)
+                        } else {
+                            SceneryAction::Eye(fx)
+                        });
                     None
                 }
                 34 if action.focus(0) == 10 => {

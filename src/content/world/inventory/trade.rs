@@ -454,6 +454,7 @@ impl InteractiveWorld {
             vfs,
             map: &self.map,
             index: self.mobile_index.get(),
+            piles: None,
             foreign: None,
             frames: FrameCache::default(),
             prototypes: Prototypes::default(),

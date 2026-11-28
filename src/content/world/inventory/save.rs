@@ -20,6 +20,10 @@ pub struct Objects {
     #[serde(default)]
     magick: casting::State,
     character: Character,
+    #[serde(default)]
+    piles: Vec<(OriginalId, String, Tile)>,
+    #[serde(default)]
+    decay: Vec<(OriginalId, u64)>,
     next_generated: u64,
     items: Vec<SavedItem>,
     unlocked: BTreeMap<String, Vec<OriginalId>>,
@@ -36,6 +40,8 @@ struct SavedItem {
     identified: bool,
     #[serde(default)]
     structural_damage: Option<i32>,
+    #[serde(default)]
+    broken: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     insert_stat: Option<u8>,
     quantity: Option<u32>,
@@ -71,6 +77,12 @@ impl InteractiveWorld {
             character: session.character.clone(),
             skill_random: session.skill_random,
             recharges: session.recharges.clone(),
+            piles: session
+                .piles
+                .iter()
+                .map(|(&id, p)| (id, p.map.clone(), p.container.tile))
+                .collect(),
+            decay: session.decay.iter().map(|(&id, &due)| (id, due)).collect(),
             next_generated: session.state.next_generated,
             items: session
                 .state
@@ -86,6 +98,7 @@ impl InteractiveWorld {
                         instance: item.instance_source.virtual_path.clone(),
                         identified: item.flags & 1 != 0,
                         insert_stat: item.insert_stat,
+                        broken: item.broken(),
                         structural_damage: Some(item.stats.hp[2]),
                         quantity: item.stats.quantity,
                         place: change.place.clone(),
@@ -144,10 +157,28 @@ impl Objects {
         let mut indices = BTreeMap::new();
         let mut regions = BTreeMap::new();
         let mut frames = FrameCache::default();
+        for (id, map, tile) in &self.piles {
+            if id.kind != u16::MAX
+                || id.payload[8..] != [0; 8]
+                || u64::from_le_bytes(id.payload[..8].try_into()?) >= self.next_generated
+                || session.piles.contains_key(id)
+                || exact_map(catalog, map)?
+                    .files(vfs)?
+                    .bounds()
+                    .camera(*tile)
+                    .is_none()
+            {
+                return Err("Invalid saved junk pile".into());
+            }
+            session
+                .piles
+                .insert(*id, debris::Pile::load(vfs, map, *id, *tile)?);
+        }
         for saved in &self.items {
             if !(5..=14).contains(&saved.category)
                 || saved.order >= self.items.len()
                 || !orders.insert(saved.order)
+                || session.piles.contains_key(&saved.id)
                 || session.state.changes.contains_key(&saved.id)
             {
                 return Err("Invalid or duplicate item identity or transaction order".into());
@@ -195,6 +226,9 @@ impl Objects {
             if saved.identified {
                 item.flags |= 1;
             }
+            if saved.broken {
+                item.set_broken();
+            }
             if let Some(damage) = saved.structural_damage {
                 if damage < 0 {
                     return Err("Invalid saved item damage".into());
@@ -205,6 +239,18 @@ impl Objects {
             item.stats.quantity = saved.quantity;
             match &saved.place {
                 Place::Owned(owner) if saved.slot.is_some() => {
+                    if let Owner::Container(map, id) = owner
+                        && let Some(pile) = session.piles.get(id)
+                    {
+                        if &pile.map != map {
+                            return Err("Invalid saved junk pile owner".into());
+                        }
+                        let tile = pile.container.tile;
+                        session.ground.insert(
+                            saved.id,
+                            records(vfs, map, None).ground_art(&item, tile, tile)?,
+                        );
+                    }
                     owners.insert(owner.clone());
                 }
                 Place::Equipped(slot) if saved.slot.is_none() => {
@@ -257,6 +303,23 @@ impl Objects {
             );
         }
 
+        for &(id, due) in &self.decay {
+            let change = session
+                .state
+                .changes
+                .get(&id)
+                .ok_or("Missing decaying item")?;
+            if session.decay.insert(id, due).is_some() {
+                return Err("Duplicate decay timer".into());
+            }
+            if !matches!(
+                &change.place,
+                Place::Ground(..) | Place::Owned(Owner::Container(..))
+            ) {
+                return Err("Invalid decaying item placement".into());
+            }
+        }
+        session.restore_fuses(vfs, catalog)?;
         session.restore_magick(vfs)?;
         for c in session
             .state
@@ -312,6 +375,7 @@ impl Objects {
             let (mut records, container) = if let Owner::Container(map, id) = &owner {
                 let index = map_index(vfs, catalog, &mut indices, map)?;
                 let mut records = records(vfs, map, Some(index));
+                records.piles = Some(&session.piles);
                 let container = records.container(*id)?;
                 (records, Some(container))
             } else if let Owner::OriginalObject(map, _) = &owner {
@@ -375,6 +439,7 @@ pub(super) fn records<'a>(vfs: &'a mut Vfs, map: &'a str, index: Option<&'a Inde
         vfs,
         map,
         index,
+        piles: None,
         foreign: None,
         frames: FrameCache::default(),
         prototypes: Prototypes::default(),

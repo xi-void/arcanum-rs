@@ -8,6 +8,7 @@ impl InventoryReader {
     ) -> Option<Aim> {
         match subject{
             Subject::Player=>Some(Aim::Player),
+            Subject::Scenery(map,id) if map==&w.map=> w.cache.entries.get(&id.0)?.0.structures.iter().find(|(_,s)|s.id==destruction::ObjectId::Record(*id)).map(|(k,_)|Aim::Object(*k)),
             Subject::Item(id)=>Some(Aim::Item(*id)),
             Subject::Tile(map,tile) if map==&w.map=>Some(Aim::Tile(*tile)),
             Subject::Mobile(id)=>w.cache.ordered.iter().find(|r|matches!(w.cache.target(r.key).map(|t|&t.action),Some(interaction::Action::Npc(target)|interaction::Action::Summon(target)) if target==id)).map(|r|Aim::Object(r.key)),

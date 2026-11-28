@@ -301,6 +301,9 @@ struct Coverage {
     mobile_world_residents_without_raster: usize,
     use_transitions_prepared: usize,
     door_targets_prepared: usize,
+    structural_objects_prepared: usize,
+    structural_break_attachments: usize,
+    destroyed_frames_prepared: usize,
     map_jump_records_decoded: usize,
 }
 
@@ -802,6 +805,34 @@ pub fn compatibility_scan(
                 .count();
             let doors = sector.doors_at.values().map(Vec::len).sum::<usize>();
             coverage.door_targets_prepared += doors;
+            let source = sector
+                .report
+                .source_details
+                .clone()
+                .unwrap_or_else(|| json!(format!("maps/{}/{id}.sec", map.directory)));
+            coverage.structural_objects_prepared += sector.structures.len();
+            for object in sector.structures.values() {
+                coverage.structural_break_attachments +=
+                    usize::from(object.fields.scripts.is_some_and(|s| s[1].0 != 0));
+                match &object.ruin {
+                    Some(Ok(_)) => coverage.destroyed_frames_prepared += 1,
+                    Some(Err(error)) => add(
+                        &mut groups,
+                        &options,
+                        Some(map.id),
+                        Some(id),
+                        &source,
+                        &Issue {
+                            category: crate::sector::objects::category_name(object.category),
+                            prototype: Some(object.proto),
+                            tile: Some(object.tile),
+                            raw_art: object.fields.destroyed_art,
+                            ..Issue::new("destroyed_frame_unprepared", error)
+                        },
+                    ),
+                    None => (),
+                }
+            }
             if options.sector.is_some() {
                 let r = &sector.report;
                 locations.push(json!({"map":map.id,"sector":id,"source":r.source_details,
@@ -816,10 +847,6 @@ pub fn compatibility_scan(
                     "timing_us":{"sector_read":stages.sector_read.as_micros(),"object_parse":stages.object_parse.as_micros(),
                         "object_import":stages.object_import.as_micros(),"raster_prepare":stages.rasters.as_micros()}}));
             }
-            let source = sector
-                .report
-                .source_details
-                .unwrap_or_else(|| json!(format!("maps/{}/{id}.sec", map.directory)));
             for issue in &sector.report.structured_issues {
                 add(
                     &mut groups,

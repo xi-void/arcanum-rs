@@ -1,0 +1,195 @@
+//! CE item.c sub_463730 and sub_466EF0. Ejected items retain their identity and ownership.
+use super::*;
+
+pub(super) struct Pile {
+    pub map: String,
+    pub container: Container,
+    pub art: GroundArt,
+}
+
+impl Pile {
+    pub(super) fn load(
+        vfs: &mut Vfs,
+        map: &str,
+        id: OriginalId,
+        tile: Tile,
+    ) -> Result<Self, String> {
+        let proto = crate::prototype::BasicPrototypeId(3023)
+            .serialized()
+            .ok_or("Invalid junk pile prototype")?;
+        let instance = objects::Instance::from_prototype(id, proto.0, 2);
+        let mut records = save::records(vfs, map, None);
+        let proto = records
+            .prototypes
+            .get(records.vfs, &instance)
+            .map_err(|e| e.to_string())?;
+        let effective = Effective::new(&instance, Some(&proto));
+        let frame = mobile::load_prop(
+            records.vfs,
+            &mut records.frames,
+            &mut BTreeMap::new(),
+            &effective,
+            (2, tile),
+            tile,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(Self {
+            map: map.to_owned(),
+            container: records.container_fields(
+                instance,
+                proto.source.clone(),
+                tile,
+                BTreeSet::new(),
+            )?,
+            art: GroundArt {
+                asset: frame.asset,
+                flat: frame.flat,
+            },
+        })
+    }
+}
+
+impl InventoryReader {
+    pub(super) fn spill_container(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        tile: Tile,
+    ) -> Result<(), String> {
+        let inv = &w.cache.inventory;
+        let owner = Owner::Container(w.map.clone(), id);
+        let mut records = w.records(&mut self.vfs);
+        let container = records.container(id)?;
+        let contents = records.layout(&inv.state, &owner, Some(&container))?.items;
+        if contents.is_empty() {
+            return Ok(());
+        }
+        // Include loose original and runtime items already occupying the destination.
+        let mut loose = BTreeMap::new();
+        if let Some((sector, _)) = w.cache.entries.get(&tile_sector_id(tile)) {
+            for r in &sector.mobiles {
+                if r.tile == Some(tile)
+                    && (5..=14).contains(&r.category)
+                    && r.raster.is_some()
+                    && !inv.state.changes.contains_key(&r.id)
+                {
+                    let item = records.item(r.id, &inv.state)?;
+                    if item.original == Place::Ground(w.map.clone(), tile) {
+                        loose.insert(r.id, item);
+                    }
+                }
+            }
+        }
+        for change in inv
+            .state
+            .changes
+            .values()
+            .filter(|c| c.place == Place::Ground(w.map.clone(), tile))
+        {
+            loose.insert(change.item.id, change.item.clone());
+        }
+        let mut grids = Vec::new();
+        for (&id, p) in &inv.piles {
+            if p.map == w.map && p.container.tile == tile {
+                let owner = Owner::Container(w.map.clone(), id);
+                grids.push((
+                    id,
+                    records.layout(&inv.state, &owner, Some(&p.container))?.grid,
+                ));
+            }
+        }
+        let pile_needed = loose.len() + contents.len() > 1 || !grids.is_empty();
+        let mut allocated = inv.state.next_generated;
+        let mut created = Vec::new();
+        let mut moves = Vec::new();
+        for item in loose.into_values().chain(contents.into_values()) {
+            let art = records.ground_art(&item, tile, w.reference)?;
+            let destination = if pile_needed {
+                let cells = item.footprint.cells;
+                let rows = owner.rows();
+                let (pile, slot) = if let Some((pile, slot)) =
+                    grids.iter_mut().find_map(|(pile, g)| {
+                        let slot = g.fit(item.id, cells, rows, None)?;
+                        g.items.insert(item.id, (slot, cells));
+                        Some((*pile, slot))
+                    }) {
+                    (pile, slot)
+                } else {
+                    let allocator = State {
+                        next_generated: allocated,
+                        ..Default::default()
+                    };
+                    let pile = allocator.generated_id();
+                    allocated = allocator.next_item_counter()?;
+                    let mut grid = Grid::default();
+                    let slot = grid
+                        .fit(item.id, cells, rows, None)
+                        .ok_or("Item exceeds junk pile capacity")?;
+                    grid.items.insert(item.id, (slot, cells));
+                    grids.push((pile, grid));
+                    created.push((pile, Pile::load(records.vfs, &w.map, pile, tile)?));
+                    (pile, slot)
+                };
+                (
+                    Place::Owned(Owner::Container(w.map.clone(), pile)),
+                    Some(slot),
+                )
+            } else {
+                (Place::Ground(w.map.clone(), tile), None)
+            };
+            moves.push((item, art, destination));
+        }
+        let inv = &mut w.cache.inventory;
+        inv.state.next_generated = allocated;
+        inv.piles.extend(created);
+        for (item, art, (place, slot)) in moves {
+            inv.decay
+                .entry(item.id)
+                .or_insert(w.game_second.saturating_add(172800));
+            inv.ground.insert(item.id, art);
+            inv.state.put(item, place, slot);
+        }
+        Ok(())
+    }
+}
+
+impl Session {
+    pub(super) fn collapse_piles(&mut self) -> bool {
+        let mut removed = false;
+        self.piles.retain(|&id, p| {
+            let place = Place::Owned(Owner::Container(p.map.clone(), id));
+            let mut members = self.state.changes.values_mut().filter(|c| c.place == place);
+            let first = members.next();
+            if members.next().is_some() {
+                return true;
+            }
+            if let Some(c) = first {
+                c.place = Place::Ground(p.map.clone(), p.container.tile);
+                c.slot = None;
+            }
+            removed = true;
+            false
+        });
+        removed
+    }
+    pub(super) fn decay_debris(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        self.decay.retain(|id, due| {
+            if now < *due {
+                return true;
+            }
+            if let Some(c) = self.state.changes.get_mut(id) {
+                c.place = Place::Consumed;
+                c.slot = None;
+                self.ground.remove(id);
+                changed = true;
+            }
+            false
+        });
+        if changed {
+            self.collapse_piles();
+            self.revision += 1;
+        }
+        changed
+    }
+}

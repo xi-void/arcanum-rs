@@ -68,9 +68,6 @@ impl PortalArt {
     }
 
     pub fn resource_path(self, names: &Mes) -> Result<String, Box<dyn Error>> {
-        if self.damaged {
-            return Err("damaged portal artwork is unsupported".into());
-        }
         let key = i32::from(self.number) + if self.kind == Kind::Window { 1001 } else { 0 };
         let name = names
             .get(key)
@@ -80,10 +77,29 @@ impl PortalArt {
         if name.contains('/') || !name.ends_with(".art") {
             return Err(format!("invalid portal ART filename at key {key}").into());
         }
+        let mut name = name;
+        if self.damaged {
+            if self.kind != Kind::Window {
+                return Err("A door has no busted ART variant".into());
+            }
+            let offset = name
+                .len()
+                .checked_sub(6)
+                .filter(|_| name.is_ascii())
+                .ok_or("Invalid damaged portal filename")?;
+            name.replace_range(offset..offset + 1, "d");
+        }
         Ok(format!("art/portal/{name}"))
     }
 
     pub fn visual_state(self) -> Result<PortalState, Box<dyn Error>> {
+        if self.kind == Kind::Window && self.frame == 0 {
+            return Ok(if self.damaged {
+                PortalState::Open
+            } else {
+                PortalState::Closed
+            });
+        }
         if self.kind == Kind::Door && !self.damaged {
             // TIG selects the mirrored palette for directions 2/3 and 6/7.
             let mirrored = matches!(self.rotation / 2, 1 | 3);
@@ -152,10 +168,10 @@ impl PortalAppearance {
             instance.blit_color.or(prototype.blit_color),
             instance.alpha.or(prototype.alpha),
         );
-        // Lock bits do not choose graphics. The busted bit and unknown flags are outside this slice.
+        // Lock and busted flags do not select the stored ART word.
         if scale != 100
-            || flags & !0x4430 != 0
-            || portal_flags & !0x17f != 0
+            || flags & !0x404430 != 0
+            || portal_flags & !0x1ff != 0
             || blit != (Some(0), Some(0xff_ffff), Some(255))
         {
             return Err(format!("unsupported portal appearance: scale {scale}, flags {flags:#x}, portal flags {portal_flags:#x}, blend {blit:?}").into());
@@ -170,6 +186,8 @@ impl PortalAppearance {
 }
 
 pub struct ImportedPortal {
+    pub(super) structure: crate::sector::objects::StructureFields,
+    pub(super) material: Option<u32>,
     pub record: StaticRecord,
     pub prototype_source: Source,
     pub prototype_art_id: u32,
@@ -270,6 +288,11 @@ impl PortalImport {
             pixel_offset: appearance.offset,
         };
         Ok(ImportedPortal {
+            structure: record
+                .fields
+                .structure
+                .inherit(prototype.appearance.structure),
+            material: record.fields.material.or(prototype.appearance.material),
             notify: record
                 .fields
                 .lock_notify
@@ -350,7 +373,16 @@ mod tests {
             window.resource_path(&names).unwrap(),
             "art/portal/testwindow.art"
         );
-        assert!(window.visual_state().is_err());
+        assert_eq!(window.visual_state().unwrap(), PortalState::Closed);
+        let busted = PortalArt {
+            damaged: true,
+            ..window
+        };
+        assert_eq!(
+            busted.resource_path(&names).unwrap(),
+            "art/portal/testwinddw.art"
+        );
+        assert_eq!(busted.visual_state().unwrap(), PortalState::Open);
         let open = PortalArt::decode(0x3178_ec00).unwrap();
         assert_eq!((open.frame, open.rotation), (3, 5));
         assert_eq!(open.visual_state().unwrap(), PortalState::Open);
@@ -426,7 +458,7 @@ mod tests {
         assert_eq!(effective.offset, (-4, 0));
         assert_eq!(effective.portal_flags, 0);
         assert_eq!(effective.flags, 0x4000);
-        instance.portal_flags = Some(0x80);
+        instance.portal_flags = Some(0x200);
         assert!(PortalAppearance::resolve(instance, defaults).is_err());
     }
 

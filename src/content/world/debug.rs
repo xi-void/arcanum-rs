@@ -151,6 +151,21 @@ impl InteractiveWorld {
             result["rendering"] = json!({"state":"switched_off"});
             return result;
         }
+        if let Some((key, s)) = sector
+            .structures
+            .iter()
+            .find(|(k, _)| k.1.6.unwrap_or(k.1.5) == record)
+        {
+            result["structure"] = s.report(&self.cache.door_states);
+            if s.state(&self.cache.door_states).busted {
+                result["collision"] = json!(self.debug_collision(s.tile));
+                result["rendering"] = json!({"state":"removed"});
+                if let Some(draw) = self.cache.ordered.iter().find(|r| r.key == *key) {
+                    result["rendering"] = json!({"state":"busted","asset":super::super::diagnostics::source(&draw.frame.source),"anchor":draw.anchor});
+                }
+                return result;
+            }
+        }
         result["rendering"] = json!({"state":"no_raster"});
         let Some(raster) = raster else { return result };
         let key = raster.key;

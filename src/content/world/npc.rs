@@ -128,6 +128,9 @@ impl InteractiveWorld {
 
 impl super::inventory::InventoryReader {
     pub fn npc_context(&mut self, world: &InteractiveWorld) -> Option<String> {
+        if world.force_attack && world.cache.structure(world.cache.hover?).is_some() {
+            return self.combat_target_hint(world, world.cache.hover?);
+        }
         let (resident, _) = world.cache.npc(world.cache.hover?)?;
         let name = self.npc_name(
             resident,

@@ -35,7 +35,7 @@ impl SectorCache {
                     && !state.moved.contains_key(&r.id)
             }) {
                 if let Some(tile) = r.tile {
-                    *self.door_states.vacated.entry(tile).or_default() += 1;
+                    self.door_states.vacated.entry(tile).or_default().mobiles += 1;
                 }
             }
         }
@@ -66,13 +66,21 @@ impl SectorCache {
                     || state.actors.get(&id.key()).is_some_and(|d| d.decayed)
                 {
                     if p.origin() == map && resident.blocks && p.prototype.is_none() {
-                        *self.door_states.vacated.entry(p.source).or_default() += 1;
+                        self.door_states
+                            .vacated
+                            .entry(p.source)
+                            .or_default()
+                            .mobiles += 1;
                     }
                     continue;
                 }
                 if resident.blocks {
                     if p.origin() == map && p.prototype.is_none() {
-                        *self.door_states.vacated.entry(p.source).or_default() += 1;
+                        self.door_states
+                            .vacated
+                            .entry(p.source)
+                            .or_default()
+                            .mobiles += 1;
                     }
                     if !flat(*id) {
                         self.door_states.summons.insert(p.tile);

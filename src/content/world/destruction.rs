@@ -1,0 +1,222 @@
+//! Persistent structural damage is keyed by the original map record or mobile GUID.
+//! CE object_bust leaves ordinary busted scenery in place and removes doors and containers.
+use super::*;
+use crate::sector::objects::{OriginalId, StructureFields};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ObjectId {
+    Record((u64, usize)),
+    Container(OriginalId),
+}
+impl ObjectId {
+    pub(super) fn label(self) -> String {
+        match self {
+            Self::Record((sector, record)) => format!("{sector}:{record}"),
+            Self::Container(id) => id.key(),
+        }
+    }
+}
+
+#[derive(Default, Copy, Clone, Serialize, Deserialize)]
+pub(super) struct Damage {
+    pub damage: i32,
+    pub busted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub respawn: Option<u64>,
+}
+
+#[derive(Clone)]
+pub(super) struct Structure {
+    pub id: ObjectId,
+    pub category: u32,
+    pub closed_edge: Option<u8>,
+    pub proto: u32,
+    pub flags: u32,
+    pub subtype: u32,
+    pub material: Option<u32>,
+    pub fields: StructureFields,
+    pub tile: (u32, u32),
+    pub ruin: Option<Result<Arc<LoadedFrame>, String>>,
+}
+
+impl Structure {
+    pub(super) fn removed_on_bust(&self) -> bool {
+        match self.category {
+            1 => self.ruin.is_none(),
+            2 => true,
+            3 => self.subtype & 2 != 0,
+            _ => false,
+        }
+    }
+    pub(super) fn maximum(&self) -> i32 {
+        self.fields.hp[0]
+            .unwrap_or(0)
+            .saturating_add(self.fields.hp[1].unwrap_or(0))
+    }
+    pub(super) fn state(&self, states: &interaction::DoorStates) -> Damage {
+        states.structures.get(&self.id).copied().unwrap_or(Damage {
+            damage: self.fields.hp[2].unwrap_or(0),
+            ..Damage::default()
+        })
+    }
+    pub(super) fn eligible(&self, states: &interaction::DoorStates) -> bool {
+        self.flags & 0x00c00303 == 0 && !self.state(states).busted
+    }
+    pub(super) fn reduction(&self) -> i32 {
+        if matches!(self.category, 1 | 2) {
+            match self.material {
+                Some(0 | 1 | 5 | 11) => 10,
+                Some(2) => 5,
+                _ => 0,
+            }
+        } else {
+            0
+        }
+    }
+    pub(super) fn report(&self, states: &interaction::DoorStates) -> serde_json::Value {
+        let state = self.state(states);
+        serde_json::json!({"id":self.id.label(),"maximum_hp":self.maximum(),"damage":state.damage,
+            "hp":self.maximum().saturating_sub(state.damage).max(0),"busted":state.busted,"respawn":state.respawn,
+            "eligible":self.eligible(states),"material":self.material,"armor_class":self.fields.armor_class,
+            "resistances":self.fields.resistance,"material_reduction":self.reduction(),"callbacks":self.fields.scripts.map(|a|a.map(|s|s.0)),
+            "destroyed_art":self.fields.destroyed_art,"art_error":self.ruin.as_ref().and_then(|r|r.as_ref().err())})
+    }
+}
+
+pub(super) fn prepare(
+    room: &super::super::scenery::Room,
+    sector: u64,
+    vfs: &mut Vfs,
+    frames: &mut FrameCache,
+) -> BTreeMap<WorldOrder, Structure> {
+    let mut result = BTreeMap::new();
+    let mut names = None;
+    for s in &room.scenery {
+        let fields = s.structure;
+        let ruin = fields
+            .destroyed_art
+            .filter(|&raw| {
+                s.appearance.flags & 0x00400000 == 0 && raw != u32::MAX && raw != s.record.art_id
+            })
+            .map(|raw| {
+                let mut load = || -> Result<_, Box<dyn std::error::Error>> {
+                    let art = super::super::scenery::SceneryArt::decode(raw)?;
+                    if names.is_none() {
+                        names = Some(super::super::load_mes(vfs, "art/scenery/scenery.mes")?);
+                    }
+                    let path = art.resource_path(&names.as_ref().unwrap().mes)?;
+                    frames.load_rotated(
+                        vfs,
+                        &path,
+                        usize::from(art.frame),
+                        art.palette,
+                        false,
+                        art.rotation,
+                    )
+                };
+                load().map_err(|e| e.to_string())
+            });
+        result.insert(
+            (true, s.order()),
+            Structure {
+                id: ObjectId::Record((sector, s.record.index)),
+                category: 3,
+                closed_edge: None,
+                proto: s.record.prototype.0,
+                flags: s.appearance.flags,
+                subtype: s.appearance.scenery_flags,
+                fields,
+                material: s.material,
+                tile: s.tile,
+                ruin,
+            },
+        );
+    }
+    let mut portal_names = None;
+    for p in &room.portals {
+        let ruin = (p.art.kind == super::super::portal::Kind::Window).then(|| {
+            let mut load = || -> Result<_, Box<dyn std::error::Error>> {
+                if portal_names.is_none() {
+                    portal_names = Some(super::super::load_mes(vfs, "art/portal/portal.mes")?);
+                }
+                let art = super::super::portal::PortalArt {
+                    damaged: true,
+                    frame: 0,
+                    ..p.art
+                };
+                let path = art.resource_path(&portal_names.as_ref().unwrap().mes)?;
+                frames.load(vfs, &path, 0, art.palette, art.mirror_x)
+            };
+            load().map_err(|e| e.to_string())
+        });
+        result.insert(
+            (true, p.order()),
+            Structure {
+                id: ObjectId::Record((sector, p.record.index)),
+                category: 1,
+                closed_edge: (p.art.frame == 0 && !p.art.damaged).then_some(p.art.rotation | 1),
+                proto: p.record.prototype.0,
+                flags: p.appearance.flags,
+                subtype: p.appearance.portal_flags,
+                fields: p.structure,
+                material: p.material,
+                tile: p.placement.tile,
+                ruin,
+            },
+        );
+    }
+    result
+}
+
+impl SectorCache {
+    pub(super) fn structure(&self, key: WorldOrder) -> Option<&Structure> {
+        self.entries
+            .get(&tile_sector_id((key.1.2, key.1.1)))?
+            .0
+            .structures
+            .get(&key)
+    }
+    pub(super) fn project_structures(&mut self) {
+        if self.door_states.structures.is_empty() {
+            return;
+        }
+        let entries = &self.entries;
+        self.ordered.retain_mut(|r| {
+            let Some(s) = entries
+                .get(&tile_sector_id((r.key.1.2, r.key.1.1)))
+                .and_then(|e| e.0.structures.get(&r.key))
+            else {
+                return true;
+            };
+            let state = s.state(&self.door_states);
+            if !state.busted {
+                return true;
+            }
+            if s.category == 2 && s.flags & 0x400 == 0 {
+                self.door_states.vacated.entry(s.tile).or_default().mobiles += 1;
+            }
+            if let Some(edge) = s.closed_edge {
+                self.door_states
+                    .vacated
+                    .entry(s.tile)
+                    .or_default()
+                    .edges
+                    .push(edge);
+            }
+            if s.removed_on_bust() || state.respawn.is_some() {
+                if s.category == 3 && s.flags & 0x400 == 0 {
+                    self.door_states.vacated.entry(s.tile).or_default().scenery += 1;
+                }
+                return false;
+            }
+            if let Some(Ok(frame)) = &s.ruin {
+                r.frame = frame.clone();
+                r.animation = None;
+                r.bounds = r.frame_bounds(frame);
+            }
+            true
+        });
+    }
+}

@@ -234,10 +234,7 @@ impl InventoryReader {
             .any(|r| r.action.opcode == 18 || r.otherwise.opcode == 18)
         {
             // CE enumerates the tile-aligned bounding rectangle of the projected window.
-            let extent = u64::from(viewport.0.div_ceil(2)) + 2 * u64::from(viewport.1.div_ceil(2));
-            let radius = (extent + 40) / 80;
-            let inside =
-                |t: (u32, u32)| u64::from(t.0.abs_diff(tile.0).max(t.1.abs_diff(tile.1))) <= radius;
+            let inside = |t| in_vicinity(viewport, tile, t);
             for sector in &w.cache.active {
                 for target in w.cache.entries[sector].0.interactions.values() {
                     if let interaction::Action::Npc(id) = target.action
@@ -305,4 +302,9 @@ impl InventoryReader {
         }
         Ok((run_default, off || party_changed || action.is_some()))
     }
+}
+
+pub(super) fn in_vicinity(viewport: (u32, u32), center: (u32, u32), tile: (u32, u32)) -> bool {
+    let extent = u64::from(viewport.0.div_ceil(2)) + 2 * u64::from(viewport.1.div_ceil(2));
+    u64::from(tile.0.abs_diff(center.0).max(tile.1.abs_diff(center.1))) <= (extent + 40) / 80
 }

@@ -22,6 +22,7 @@ const NO_BLOCK: u32 = 0x400;
 pub(super) struct Cell {
     blocked: bool,
     mobiles: u32,
+    scenery: u32,
     pub(super) terrain_blocked: bool,
     edges: u8,
     portals: [u16; 4],
@@ -30,6 +31,10 @@ pub(super) struct Cell {
 impl Cell {
     pub(super) fn vacate(mut self, count: u32) -> Self {
         self.mobiles = self.mobiles.saturating_sub(count);
+        self
+    }
+    pub(super) fn remove_scenery(mut self, count: u32) -> Self {
+        self.scenery = self.scenery.saturating_sub(count);
         self
     }
     pub(super) fn occupied(mut self) -> Self {
@@ -167,7 +172,7 @@ impl Collision {
                 }
             }
             StaticCategory::Scenery => {
-                cell.blocked |= fields.flags.unwrap_or(0) & NO_BLOCK == 0;
+                cell.scenery += u32::from(fields.flags.unwrap_or(0) & NO_BLOCK == 0);
             }
             _ => cell.blocked = true,
         }
@@ -209,7 +214,7 @@ fn prototype(
 }
 
 pub(super) fn can_stand(cell: Option<Cell>) -> bool {
-    cell.is_some_and(|cell| !cell.blocked && cell.mobiles == 0)
+    cell.is_some_and(|cell| !cell.blocked && cell.mobiles == 0 && cell.scenery == 0)
 }
 
 pub(super) fn step(tile: Tile, direction: u8, cell: impl Fn(Tile) -> Option<Cell>) -> Option<Tile> {
@@ -223,6 +228,7 @@ pub(super) fn step(tile: Tile, direction: u8, cell: impl Fn(Tile) -> Option<Cell
         let target = cell(to)?;
         (!target.blocked
             && target.mobiles == 0
+            && target.scenery == 0
             && !source.blocks_edge(direction)
             && !target.blocks_edge((direction + 4) % 8))
         .then_some(to)
@@ -260,6 +266,7 @@ pub(super) fn can_reach_container(
             if tile == target {
                 cell.blocked = cell.terrain_blocked;
                 cell.mobiles = 0;
+                cell.scenery = 0;
             }
             Some(cell)
         }) == Some(target)
@@ -299,6 +306,7 @@ pub(super) fn sight(
                 let mut c = cell(t)?;
                 c.blocked = false;
                 c.mobiles = 0;
+                c.scenery = 0;
                 Some(c)
             }) != Some(next)
         {

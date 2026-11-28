@@ -177,10 +177,18 @@ impl ProgressionRules {
                 s.split(',').any(|clause| {
                     clause.split_once(':').is_some_and(|(k, v)| {
                         k.trim().eq_ignore_ascii_case("itemtriggers")
-                            && v.trim().eq_ignore_ascii_case("item_used")
+                            && (v.trim().eq_ignore_ascii_case("item_used")
+                                || v.trim().eq_ignore_ascii_case("parent_atks_location"))
                     })
                 })
-            }) {
+            }) || (spell >= 140
+                && (base + 5..base + 50).any(|k| {
+                    list.get(k).is_some_and(|line| {
+                        let line = line.to_ascii_lowercase();
+                        line.contains("tgt_self") && line.contains("type: destroy")
+                    })
+                }))
+            {
                 rules.item_programs.insert(
                     spell as usize,
                     crate::content::magick::Program::decode(&list, spell).map(std::sync::Arc::new),

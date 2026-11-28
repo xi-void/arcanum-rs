@@ -73,6 +73,7 @@ pub(crate) enum Field {
 
 #[derive(Default, Clone, Debug, Serialize)]
 pub(crate) struct Program {
+    pub technological: bool,
     pub aggressive: bool,
     pub ai: std::collections::BTreeMap<String, i32>,
     pub cost: i32,
@@ -206,6 +207,7 @@ impl Program {
         let base = (if id < 140 { 1000 } else { 3000 }) + 50 * id;
         let mut p = Self {
             range: 99,
+            technological: id >= 140,
             ..Self::default()
         };
         let header = mes
@@ -236,8 +238,9 @@ impl Program {
             }
             for (k, v) in clauses(&line) {
                 match k {
-                    "itemtriggers" if v == "item_used" => (),
+                    "itemtriggers" if matches!(v, "item_used" | "parent_atks_location") => (),
                     "cost" => p.cost = num::<u32>(v)?.try_into().map_err(|_| "cost overflow")?,
+                    "is_tech" => p.technological |= num::<i32>(v)? != 0,
                     "range" => p.range = num(v)?,
                     "maintain" => {
                         let (cost, period) = pair(v)?;
@@ -321,7 +324,7 @@ impl Component {
         let mut spell_flags = 0;
         for (k, v) in input {
             match k {
-                "itemtriggers" if v == "item_used" => (),
+                "itemtriggers" if matches!(v, "item_used" | "parent_atks_location") => (),
                 "aoe" => targets = words(v),
                 "apply_aoe" => apply = words(v),
                 "aoe_sf" => spell_flags = mask(v, Field::Spell)?,
@@ -412,7 +415,9 @@ impl Component {
                 prototype: num(get("proto").ok_or("missing summon prototype")?)?,
                 list: get("list").map(num).transpose()?,
             },
-            "destroy" if at(0)? == "summoned object" => Operation::Destroy,
+            "destroy" if apply.iter().any(|v| v == "tgt_self") || at(0)? == "summoned object" => {
+                Operation::Destroy
+            }
             "dispel" => Operation::Dispel,
             "identify" if at(0)? == "if_display_all" => Operation::Identify,
             "movement" => {
@@ -435,6 +440,19 @@ impl Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_keep_the_table_range_and_explicit_technology_flag() {
+        for (id, flag, expected) in [(0, 0, false), (0, 1, true), (219, 0, true)] {
+            let base = if id < 140 { 1000 } else { 3000 + id * 50 };
+            let table = Mes::parse_text(&format!(
+                "{{{base}}}{{AoE: Tgt_Obj_Radius}}\n{{{}}}{{Is_Tech: {flag}}}\n{{{}}}{{[Begin], Type: Damage, DmgType: Dmg_Fire, Dmg: 3-15}}",
+                base + 2, base + 5
+            ))
+            .unwrap();
+            assert_eq!(Program::decode(&table, id).unwrap().technological, expected);
+        }
+    }
 
     #[test]
     fn callbacks_and_owner_are_independent_of_spell_number() {

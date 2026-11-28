@@ -18,6 +18,7 @@ const TRAP: u32 = 17;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct AppearanceFields {
+    pub(crate) structure: StructureFields,
     pub offset_x: Option<i32>,
     pub offset_y: Option<i32>,
     pub shadow_art: Option<u32>,
@@ -52,6 +53,31 @@ pub struct AppearanceFields {
     pub dialog_local_flags: Option<u32>,
     pub(crate) dialog_local_counters: Option<u32>,
     pub dialog_override_script: Option<i32>,
+}
+
+// The script array is one inherited field, including empty attachment slots.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct StructureFields {
+    pub name: Option<u32>,
+    pub destroyed_art: Option<u32>,
+    pub armor_class: Option<i32>,
+    pub hp: [Option<i32>; 3],
+    pub resistance: Option<[i32; 5]>,
+    pub scripts: Option<[(i32, crate::content::script::Local); 3]>,
+    pub respawn_delay: Option<i32>,
+}
+impl StructureFields {
+    pub fn inherit(self, parent: Self) -> Self {
+        Self {
+            name: self.name.or(parent.name),
+            destroyed_art: self.destroyed_art.or(parent.destroyed_art),
+            armor_class: self.armor_class.or(parent.armor_class),
+            hp: std::array::from_fn(|i| self.hp[i].or(parent.hp[i])),
+            resistance: self.resistance.or(parent.resistance),
+            scripts: self.scripts.or(parent.scripts),
+            respawn_delay: self.respawn_delay.or(parent.respawn_delay),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -627,7 +653,22 @@ impl Fields {
         if category == SCENERY && index == 65 {
             self.appearance.bed_occupied = Some(value.reference().is_some());
         }
+        if index == 30 {
+            self.appearance.structure.resistance = Some(std::array::from_fn(|i| {
+                value
+                    .array_entry(i)
+                    .map_or(0, |v| i32::from_le_bytes(v.try_into().unwrap()))
+            }));
+        }
         if index == 31 {
+            self.appearance.structure.scripts = Some([23, 30, 2].map(|i| {
+                value.array_entry(i).map_or(Default::default(), |v| {
+                    (
+                        i32::from_le_bytes(v[8..12].try_into().unwrap()),
+                        crate::content::script::Local::from_attachment(v),
+                    )
+                })
+            }));
             let script = |slot| {
                 value.array_entry(slot).map_or(0, |entry| {
                     i32::from_le_bytes(entry[8..12].try_into().unwrap())
@@ -697,6 +738,13 @@ impl Fields {
             14 => self.appearance.light_color = Some(value),
             18 => self.appearance.flags = Some(value),
             19 => self.appearance.spell_flags = Some(value),
+            21 => self.appearance.structure.name = Some(value),
+            24 => self.appearance.structure.destroyed_art = Some(value),
+            25 => self.appearance.structure.armor_class = Some(value as i32),
+            26..=28 => self.appearance.structure.hp[index - 26] = Some(value as i32),
+            66 if category == SCENERY => {
+                self.appearance.structure.respawn_delay = Some(value as i32)
+            }
             29 => self.appearance.material = Some(value),
             32 => self.appearance.sound_effect = Some(value as i32),
             64 if matches!(category, 15 | NPC) => self.appearance.critter_flags = Some(value),

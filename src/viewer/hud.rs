@@ -2967,7 +2967,21 @@ mod tests {
         for scale in [100, 125, 150, 200] {
             let mut hud = Hud::load(&source, &mut game, Some(scale)).unwrap();
             hud.layout((1920, 1080));
-            assert_eq!(hud.draws(false).count(), 35);
+            let draw_ids: Vec<_> = hud
+                .draws(false)
+                .map(|draw| draw.asset.source.virtual_path.as_str())
+                .collect();
+            let idle_draw_count = draw_ids.len();
+            assert_eq!(idle_draw_count, 36);
+            // CE intgame_clock_refresh paints the time strip before interface ART 216.
+            let clock_layers: Vec<_> = draw_ids
+                .into_iter()
+                .filter(|id| id.starts_with("ui/clock-"))
+                .collect();
+            assert_eq!(
+                clock_layers,
+                ["ui/clock-face", "ui/clock-daylight", "ui/clock-pointer"]
+            );
             assert_eq!(hud.scale(), scale);
             let effective = u32::from(scale).min(180);
             assert_eq!(hud.effective_scale, effective);
@@ -3011,7 +3025,7 @@ mod tests {
             hud.layout((1920, 1080));
             let (page, _) = hud.bounds(Binding::JournalLeft).unwrap();
             assert_eq!(hud.hit((page.x as u32, page.y as u32)), Hit::Panel);
-            assert!(hud.draws(false).count() > 35);
+            assert!(hud.draws(false).count() > idle_draw_count);
         }
     }
 
