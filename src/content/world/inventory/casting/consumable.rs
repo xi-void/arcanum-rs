@@ -46,6 +46,10 @@ impl InventoryReader {
         key: &str,
         self_target: bool,
     ) -> Result<(), String> {
+        let id = parse_id(key)?;
+        if self.select_explosive(w, id)? {
+            return Ok(());
+        }
         if !w.is_food(key) {
             return w.select_tool(key);
         }
@@ -334,23 +338,32 @@ impl InventoryReader {
         w.cache.scripts = state;
         report["script"] = json!({"path":handler.source.virtual_path,"source":handler.source.to_string(),"statement":result.statement,"power_percent":plan.power_ratio});
         for eye in plan.visuals {
-            let visual =
-                spell_fx::Definition::from_table(&mut self.vfs, "rules/scripteyecandy.mes", eye)
-                    .and_then(|def| match def {
-                        Some(def) => w
-                            .play_spell_effect(
-                                &mut self.vfs,
-                                &mut self.frames,
-                                &def,
-                                t.key,
-                                now,
-                                Cue::Forward,
-                            )
-                            .map(|(_, fx)| fx),
-                        None => Ok(Value::Null),
-                    });
-            report["effect"] = visual.unwrap_or_else(|e| json!({"error":e.to_string()}));
+            report["effect"] = self.script_eye(w, eye, t.key, now);
         }
         Ok(())
+    }
+    pub(in crate::content::world::inventory) fn script_eye(
+        &mut self,
+        w: &mut InteractiveWorld,
+        eye: i32,
+        key: Option<WorldOrder>,
+        now: Duration,
+    ) -> Value {
+        let visual =
+            spell_fx::Definition::from_table(&mut self.vfs, "rules/scripteyecandy.mes", eye)
+                .and_then(|def| match def {
+                    Some(def) => w
+                        .play_spell_effect(
+                            &mut self.vfs,
+                            &mut self.frames,
+                            &def,
+                            key,
+                            now,
+                            Cue::Forward,
+                        )
+                        .map(|(_, fx)| fx),
+                    None => Ok(Value::Null),
+                });
+        visual.unwrap_or_else(|e| json!({"error":e.to_string()}))
     }
 }

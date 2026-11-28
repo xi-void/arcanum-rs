@@ -262,6 +262,9 @@ impl Session {
         character: &Character,
         actor: Option<OriginalId>,
     ) -> Result<(), String> {
+        if item.broken() {
+            return Err("Item is broken".into());
+        }
         let equipped = |s| self.equipment_change(actor, s);
         check_item(item, &self.state)?;
         check_removal(item)?;

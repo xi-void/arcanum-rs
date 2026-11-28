@@ -75,6 +75,8 @@ pub(super) struct SceneryLight {
 }
 
 pub struct ImportedScenery {
+    pub(super) structure: crate::sector::objects::StructureFields,
+    pub(super) material: Option<u32>,
     pub record: StaticRecord,
     pub prototype_source: Source,
     pub prototype_art_id: Option<u32>,
@@ -379,6 +381,8 @@ impl SceneryImport {
                 color: record.fields.light_color.or(parent.appearance.light_color),
             });
         Ok(ImportedScenery {
+            structure: record.fields.structure.inherit(parent.appearance.structure),
+            material: record.fields.material.or(parent.appearance.material),
             bed_occupied: record
                 .fields
                 .bed_occupied

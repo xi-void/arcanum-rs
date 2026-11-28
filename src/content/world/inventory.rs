@@ -11,6 +11,7 @@ pub use casting::follower::PartyPortrait;
 mod crafting;
 pub use crafting::SchematicComponent;
 mod creation;
+mod debris;
 mod developer;
 mod equipment;
 pub use creation::{CreationBuild, CreationCatalog};
@@ -57,9 +58,13 @@ pub(super) struct Session {
     accounts: trade::Accounts,
     restocks: stock::Events,
     ground: BTreeMap<OriginalId, GroundArt>,
+    piles: BTreeMap<OriginalId, debris::Pile>,
+    looting_all: bool,
+    decay: BTreeMap<OriginalId, u64>,
     unlocked: BTreeMap<String, BTreeSet<OriginalId>>,
 }
 
+#[derive(Clone)]
 struct GroundArt {
     asset: Arc<LoadedFrame>,
     flat: bool,
@@ -165,6 +170,22 @@ impl SectorCache {
                 .and_then(|(sector, _)| sector.mobiles.get(index))
                 .is_none_or(|object| !inventory.hides_original(map, object.id))
         });
+        for (&id, pile) in &inventory.piles {
+            if &pile.map == map && self.active.contains(&tile_sector_id(pile.container.tile)) {
+                let seq = u64::from_le_bytes(id.payload[..8].try_into().unwrap()) as usize;
+                if let Some(mut raster) = pile.art.raster(pile.container.tile, *reference, seq) {
+                    raster.key.1.5 -= 1;
+                    self.dropped_targets.insert(
+                        raster.key,
+                        interaction::Target {
+                            tile: pile.container.tile,
+                            action: interaction::Action::Container(id),
+                        },
+                    );
+                    self.ordered.push(raster);
+                }
+            }
+        }
         for (id, art) in &inventory.ground {
             let change = &inventory.state.changes[id];
             if let Place::Ground(at, tile) = &change.place
@@ -189,6 +210,7 @@ struct Records<'a> {
     vfs: &'a mut Vfs,
     map: &'a str,
     index: Option<&'a Index>,
+    piles: Option<&'a BTreeMap<OriginalId, debris::Pile>>,
     foreign: Option<&'a BTreeMap<String, Arc<std::sync::OnceLock<Index>>>>,
     frames: FrameCache,
     prototypes: Prototypes,
@@ -292,6 +314,13 @@ impl Records<'_> {
     }
 
     fn container(&mut self, id: OriginalId) -> Result<Container, String> {
+        if let Some(pile) = self
+            .piles
+            .and_then(|p| p.get(&id))
+            .filter(|p| p.map == self.map)
+        {
+            return Ok(pile.container.clone());
+        }
         let (source, bytes) = self.read(id)?;
         let object = objects::decode_instance(&bytes).map_err(|e| e.to_string())?;
         if object.id != id || object.category != 2 {
@@ -302,6 +331,21 @@ impl Records<'_> {
             return Err("Original container placement is unresolved".into());
         }
         let members = index.members(id);
+        let tile = object
+            .tile()
+            .filter(|&tile| tile != (0, 0))
+            .ok_or("Unresolved container tile")?;
+        self.container_fields(object, source, tile, members)
+    }
+
+    fn container_fields(
+        &mut self,
+        object: objects::Instance,
+        source: super::super::Source,
+        tile: Tile,
+        members: BTreeSet<OriginalId>,
+    ) -> Result<Container, String> {
+        let id = object.id;
         let proto = self
             .prototypes
             .get(self.vfs, &object)
@@ -313,10 +357,7 @@ impl Records<'_> {
             .ok_or("Unresolved container visibility flags")?;
         let subtype = |slot, default| object.field(slot).and_then(FieldValue::scalar).or(default);
         Ok(Container {
-            tile: object
-                .tile()
-                .filter(|&tile| tile != (0, 0))
-                .ok_or("Unresolved container tile")?,
+            tile,
             flags,
             sound_effect: effective
                 .appearance
@@ -468,6 +509,7 @@ impl Records<'_> {
     }
 }
 
+#[derive(Clone)]
 struct Container {
     tile: Tile,
     flags: u32,
@@ -492,6 +534,15 @@ impl Container {
         id: OriginalId,
         hour: u8,
     ) -> Result<(), String> {
+        if world
+            .cache
+            .door_states
+            .structures
+            .get(&destruction::ObjectId::Container(id))
+            .is_some_and(|s| s.busted)
+        {
+            return Err("Container has been destroyed".into());
+        }
         let player = world
             .cache
             .player
@@ -851,6 +902,7 @@ impl InteractiveWorld {
             vfs,
             map: &self.map,
             index: self.mobile_index.get(),
+            piles: Some(&self.cache.inventory.piles),
             foreign: Some(&self.cache.inventory.origin_indices),
             frames: FrameCache::default(),
             prototypes: Prototypes::default(),
@@ -1343,6 +1395,13 @@ impl InteractiveWorld {
                 })
                 .cloned()
         });
+        let pile_art = if let Place::Owned(Owner::Container(_, id)) = &destination
+            && let Some(pile) = self.cache.inventory.piles.get(id)
+        {
+            Some(records.ground_art(&item, pile.container.tile, self.reference)?)
+        } else {
+            None
+        };
         let world_changed = matches!(current, Place::Ground(..)) || ground.is_some();
         let wield = if wear.is_some() {
             self.cache.inventory.prepare_wield(vfs, &item)?
@@ -1395,17 +1454,19 @@ impl InteractiveWorld {
             session.state.put(rest, current, source_slot);
             session.state.next_generated += 1;
         } else {
+            session.decay.remove(&id);
             session.ground.remove(&id);
         }
-        if let Some(art) = ground {
+        if let Some(art) = ground.or(pile_art) {
             session.ground.insert(moved_id, art);
         }
         if let Some(art) = remainder_ground {
             session.ground.insert(id, art);
         }
         session.revision += 1;
+        let pile_changed = !session.looting_all && session.collapse_piles();
         self.cache.update_character_movement();
-        if world_changed {
+        if world_changed || pile_changed {
             self.cache.activate(&self.cache.active.clone());
         }
         self.queue_sound(super::SoundEvent::Inventory(sound));
@@ -1432,6 +1493,7 @@ impl InteractiveWorld {
         slots.sort_unstable_by_key(|(_, (slot, _))| *slot);
         let mut remaining = 0;
         let mut reason = None;
+        self.cache.inventory.looting_all = true;
         for (id, _) in slots {
             if !item_visible(&loot.items[&id]) {
                 continue;
@@ -1446,6 +1508,10 @@ impl InteractiveWorld {
                 reason.get_or_insert(error);
                 remaining += 1;
             }
+        }
+        self.cache.inventory.looting_all = false;
+        if self.cache.inventory.collapse_piles() {
+            self.cache.activate(&self.cache.active.clone());
         }
         reason.map_or(Ok(()), |reason| {
             Err(format!("{remaining} item(s) left: {reason}"))

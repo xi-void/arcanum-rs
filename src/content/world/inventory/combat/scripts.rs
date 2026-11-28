@@ -7,6 +7,9 @@ impl InventoryReader {
         for (id, killer) in std::mem::take(&mut w.cache.inventory.combat.deaths) {
             self.dispatch_dying_script(w, id, Some(subject(killer)));
         }
+        for (id, source) in std::mem::take(&mut w.cache.inventory.combat.device_deaths) {
+            self.dispatch_dying_script(w, id, source);
+        }
         for victim in std::mem::take(&mut w.cache.inventory.combat.leader_kills) {
             let followers: Vec<_> = w
                 .cache
@@ -118,6 +121,13 @@ impl InventoryReader {
             triggerer: match &killer {
                 Some(Subject::Player) => Trigger::Player,
                 Some(Subject::Mobile(_)) => Trigger::Mobile,
+                Some(Subject::Item(id)) => w
+                    .cache
+                    .inventory
+                    .state
+                    .changes
+                    .get(id)
+                    .map_or(Trigger::None, |c| Trigger::Item(c.item.stats.name)),
                 _ => Trigger::None,
             },
             position: 0,

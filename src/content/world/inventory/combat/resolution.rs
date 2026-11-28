@@ -8,15 +8,15 @@ pub(super) struct Weapon {
     pub(super) art: u8,
     pub(super) ammo: Option<(u32, u32)>,
     pub(super) missile: Option<u32>,
-    id: Actor,
-    skill: usize,
+    pub(super) id: Actor,
+    pub(super) skill: usize,
     hit: i32,
     strength: i32,
-    bounds: [[i32; 2]; 5],
+    pub(super) bounds: [[i32; 2]; 5],
     critical: [i32; 2],
-    ignore_resistance: bool,
+    pub(super) ignore_resistance: bool,
     #[serde(default)]
-    aptitude_failure: i32,
+    pub(super) aptitude_failure: i32,
 }
 
 fn attack_cost(speed: i32) -> i32 {
@@ -48,6 +48,22 @@ fn hit_chance(
 }
 
 impl Weapon {
+    pub(super) fn roll_channels(
+        &self,
+        source_spell: u32,
+        rng: &mut crate::random::Random,
+    ) -> [i32; 5] {
+        let form = [(8, 0, 5), (16, 3, 15), (32, 4, 15), (0x80000000, 0, 2)]
+            .into_iter()
+            .find(|(flag, _, _)| self.id.is_none() && source_spell & flag != 0);
+        std::array::from_fn(|i| {
+            let [min, max] = self.bounds[i];
+            let amount =
+                min.saturating_add(rng.below(max.saturating_sub(min).max(0) as u64 + 1) as i32);
+            amount.saturating_add(form.filter(|(_, j, _)| *j == i).map_or(0, |(_, _, n)| n))
+        })
+    }
+
     pub(super) fn valid(&self) -> bool {
         matches!(self.skill, 0 | 2 | 3 | 13)
             && self.cost > 0
@@ -262,14 +278,11 @@ impl Session {
         let before = t.hp;
         let source_before = a.hp;
         let mut values = [0; 5];
-        // CE combat_calc_dmg applies only the first matching unarmed form bonus.
-        let form_bonus = [(8, 0, 5), (16, 3, 15), (32, 4, 15), (0x80000000, 0, 2)]
-            .into_iter()
-            .find(|(flag, _, _)| w.id.is_none() && a.spell & flag != 0);
         let player_attack = a.subject == Subject::Player;
         let fumble = !hit && critical;
         let severity = a.stats.as_ref().unwrap().critical_severity[0];
         if hit || fumble {
+            let source_spell = a.spell;
             let receiver = if fumble { &mut *a } else { &mut *t };
             let severe = critical && (!fumble || self.skill_random.below(2) == 0);
             let roll_bonus = |random: &mut crate::random::Random, base: i32| {
@@ -287,6 +300,7 @@ impl Session {
                 0
             };
 
+            let rolls = w.roll_channels(source_spell, &mut self.skill_random);
             for (i, channel) in [
                 Channel::Normal,
                 Channel::Poison,
@@ -297,15 +311,7 @@ impl Session {
             .into_iter()
             .enumerate()
             {
-                let [min, max] = w.bounds[i];
-                let mut amount = min
-                    + self
-                        .skill_random
-                        .below((max.saturating_sub(min).max(0) as u64) + 1)
-                        as i32;
-                if let Some((_, _, bonus)) = form_bonus.filter(|(_, channel, _)| *channel == i) {
-                    amount = amount.saturating_add(bonus);
-                }
+                let mut amount = rolls[i];
                 if i == 1 && (receiver.critter & 0x20000004 != 0 || receiver.spell & 0x10000 != 0) {
                     amount = 0
                 }
@@ -481,8 +487,9 @@ impl InventoryReader {
             {
                 source = 1;
             }
-            let target = mat(inv
-                .worn(victim, EquipmentSlot::Armor)
+            let target = mat((t.kind == Kind::Actor)
+                .then(|| inv.worn(victim, EquipmentSlot::Armor))
+                .flatten()
                 .and_then(|i| i.effective.appearance.material)
                 .or(t.material));
             let fallback = 7000 + source * 20 + target * 3 + variant;
@@ -539,6 +546,19 @@ impl InventoryReader {
             return None;
         }
         let target = self.target(w, Aim::Object(key)).ok()?;
+        if w.force_attack
+            && let Some(s) = w.cache.structure(key)
+        {
+            return Some(if s.eligible(&w.cache.door_states) {
+                format!(
+                    "HP {}/{}",
+                    target.maximum.saturating_sub(target.hp),
+                    target.maximum
+                )
+            } else {
+                "Invulnerable".into()
+            });
+        }
         let stats = target.stats.as_ref()?;
         if stats.current_health <= 0 {
             return Some("Dead".into());

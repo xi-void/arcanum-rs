@@ -528,6 +528,22 @@ For the Kree feedback checks, the installed Harm target fell using the 13-frame 
 A second Kree bandit left five original items after lethal Harm. Advancing the saved decay deadline and loading the game moved all five identities to the corpse tile. Disintegrate on the equivalent encounter left no accessible corpse. A Quench Life save with 2.33 seconds remaining completed its callback after F8. The native audio output recorded the wolf death, humanoid death and material-specific hit resources. A full restart during the wolf fall reached the last of its 15 frames on the saved player turn without replaying the death sound.
 
 
+## Destructible objects
+
+Press **R** to enter combat and **Ctrl + left-click** the object. A plain click retains its normal interaction. Use the Classic spell panel to select Fireflash, then click its target. Drag Dynamite or an Explosive Grenade from the backpack onto **Use**, then click the destination. The timed device uses the game clock. F7 saves and F8 restores partial damage, broken objects, item wear, loose loot, junk piles and armed devices.
+
+For the original Shrouded Hills test, use an isolated save and the following launch with a configured installation.
+
+```sh
+target/release/arcanum-rs play --map 5017 --center 74 83
+```
+
+In a developer-enabled session, inspect `objects id 67108865:89` for the control box and `objects id 67108865:88` for the engine. Their `structure` records include HP, material, resistances, attachment numbers and busted state. Compare `rendering.asset` and `collision` before and after the final hit. The combat history records structural damage, attachment execution, weapon wear, projectile release and detonation. `itemowner GUID` reports durability and current placement. `pos` includes armed-device deadlines in the player navigation magick report.
+
+The control box uses the winning `Arcanum5.dat` version of script 2020. Its scenery search matches original name 1601 and deals 5,000 normal damage. The engine executes script 1107 from `Arcanum2.dat`. Jongle’s dialogue in `Arcanum5.dat` tests global flag 1017. For a locked-container check, use Simon Plough’s barrel described in the lockpicking section. Its two original items move to a junk pile with a generated session ID. Read the destination owner through `itemowner` and pass that ID to `inventory`.
+
+The headless `world-scan` coverage includes prepared structural records, authored Bust attachments and prepared destroyed frames. A missing destroyed frame reports its map, sector, tile and prototype. The native temple checks exercised four attacks in an active encounter with Hervor. With the prepared character, fists and sword used 5 AP, the Flintlock Pistol used 7 and Fireflash used 4 in each turn-based speed. Real-time attacks also damaged the box. Explosive, Electrocution and Concussion Grenades and a Molotov Cocktail damaged the machinery through the inventory Use control. A full restart with lit Dynamite on the ground restored one fuse and produced one detonation.
+
 ## New game, character creation and original movies
 
 Launch the configured windowed executable with `target/release/arcanum-rs`. Use Single Player, New Game, New Character. Exercise the name field, race and portrait selectors, the point-allocation gate, refunds, merchant buy/sell, final confirmation and the transition to the Crash Site. **Escape** skips one movie. Use **F7**, exit through the menus, restart and load from Single Player to test persistence. For session independence, return to the main menu from the loaded game and create a second character with a different background.

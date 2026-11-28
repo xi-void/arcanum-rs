@@ -261,6 +261,7 @@ pub struct InteractiveWorld {
     pub(super) required: Vec<u64>,
     pub(super) speculative: Vec<u64>,
     ready_plan: Option<ViewPlan>,
+    viewport: (u32, u32),
     prefetch_hits: u64,
     prefetch_misses: u64,
     required_misses: u64,
@@ -268,6 +269,7 @@ pub struct InteractiveWorld {
     hold_started: Option<Instant>,
     view_hold: Duration,
     trace: bool,
+    pub(super) force_attack: bool,
     player_started: bool,
     gait_frame: Option<usize>,
     pub(super) sounds: std::collections::VecDeque<SoundEvent>,
@@ -328,6 +330,7 @@ impl InteractiveWorld {
             required: Vec::new(),
             speculative: Vec::new(),
             ready_plan: None,
+            viewport: (0, 0),
             prefetch_hits: 0,
             prefetch_misses: 0,
             required_misses: 0,
@@ -335,6 +338,7 @@ impl InteractiveWorld {
             hold_started: None,
             view_hold: Duration::ZERO,
             trace,
+            force_attack: false,
             player_started: false,
             gait_frame: None,
             sounds: Default::default(),
@@ -442,6 +446,7 @@ impl InteractiveWorld {
         viewport: (u32, u32),
         direction: (i32, i32),
     ) -> Result<ViewPreparation, String> {
+        self.viewport = viewport;
         let begin = Instant::now();
         if self
             .worker
@@ -707,6 +712,12 @@ impl InteractiveWorld {
         Ok(())
     }
 
+    pub(super) fn in_script_vicinity(&self, at: (u32, u32), tile: (u32, u32)) -> bool {
+        super::heartbeat::in_vicinity(self.viewport, at, tile)
+    }
+    pub fn set_force_attack(&mut self, held: bool) {
+        self.force_attack = held;
+    }
     pub fn set_player_destination(
         &mut self,
         screen: (u32, u32),
@@ -817,6 +828,20 @@ impl InteractiveWorld {
             return;
         }
         self.ability.clear_feedback();
+        if self.force_attack && self.combat_ready() {
+            if let Some(key) = self
+                .cache
+                .pick_raster(point, self.reference, elapsed, false)
+            {
+                if self.combat_click(key) {
+                    return;
+                }
+                self.cache.inventory.combat.object_request = Some(key);
+            } else {
+                self.notice = Some("Select an object to attack".into());
+            }
+            return;
+        }
         if let Some(key) = self.cache.pick(point, self.reference, elapsed)
             && self.combat_click(key)
         {
@@ -885,6 +910,11 @@ impl InteractiveWorld {
                                 || self.lock_id(key).is_some()
                         });
                 }
+                if self.force_attack && self.combat_ready() {
+                    return self
+                        .cache
+                        .pick_raster(point, self.reference, elapsed, false);
+                }
                 let key = self.cache.pick(point, self.reference, elapsed)?;
                 (!matches!(
                     self.cache.target(key)?.action,
@@ -920,6 +950,7 @@ impl InteractiveWorld {
     }
 
     pub fn cancel_player_route(&mut self) {
+        self.cache.inventory.combat.object_request = None;
         self.cache.inventory.combat.request = None;
         self.cache.remove_cast_overlay();
         self.ability.cancel();
@@ -994,6 +1025,9 @@ impl InteractiveWorld {
 
     pub fn restore_door_states(&mut self, states: DoorStates) {
         self.cache.door_states = states;
+        if !self.cache.active.is_empty() {
+            self.cache.activate(&self.cache.active.clone());
+        }
     }
 
     pub(super) fn spell_transition(&mut self, dest: Destination) {

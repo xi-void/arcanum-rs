@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 mod gear;
 mod missile;
 mod movement;
+mod objects;
 mod presentation;
 mod resolution;
 mod scripts;
@@ -62,6 +63,8 @@ pub(in crate::content::world) struct Combat {
     #[serde(default)]
     deaths: Vec<(OriginalId, Actor)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) device_deaths: Vec<(OriginalId, Option<Subject>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leader_kills: Vec<OriginalId>,
     ap: i32,
     focus: Actor,
@@ -69,6 +72,10 @@ pub(in crate::content::world) struct Combat {
     pub(super) provoked: Actor,
     #[serde(skip)]
     pub(in crate::content::world) request: Actor,
+    #[serde(skip)]
+    pub(in crate::content::world) object_request: Option<WorldOrder>,
+    #[serde(skip)]
+    object_ready: Duration,
     #[serde(default)]
     shots: Vec<missile::Shot>,
     pools: BTreeMap<String, [i32; 2]>,
@@ -126,6 +133,16 @@ fn reachable(w: &InteractiveWorld, from: Tile, to: Tile, range: u32) -> bool {
             collision::sight(from, to, false, cell)
         }
 }
+fn attack_reachable(w: &InteractiveWorld, from: Tile, t: &Target, range: u32) -> bool {
+    if t.kind == Kind::Portal {
+        distance(from, t.tile) <= range
+            && collision::sight(from, t.tile, true, |tile| {
+                SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile)
+            })
+    } else {
+        reachable(w, from, t.tile, range)
+    }
+}
 impl SectorCache {
     // Sector activation also runs when loading a saved player turn. A resting corpse
     // must obtain its final ART frame even if the encounter clock is waiting for input.
@@ -182,6 +199,8 @@ impl Combat {
         self.provoked = None;
         self.focus = None;
         self.request = None;
+        self.object_request = None;
+        self.object_ready = Duration::ZERO;
         self.party.clear();
         self.turn = 0;
         self.ap = 0;
@@ -467,6 +486,7 @@ impl InteractiveWorld {
             || !c.deaths.is_empty()
             || !c.shots.is_empty()
             || c.request.is_some()
+            || c.object_request.is_some()
             || c.provoked.is_some()
         {
             return Some(tick.saturating_sub(now));
@@ -807,6 +827,7 @@ impl InventoryReader {
         let movement_due = std::mem::take(&mut w.cache.inventory.combat.movement_due);
         if !movement_due
             && previous.is_some_and(|n| now.saturating_sub(n) < Duration::from_millis(60))
+            && w.cache.inventory.combat.object_request.is_none()
             && w.cache.inventory.combat.request.is_none()
         {
             return redraw_motion;
@@ -906,10 +927,16 @@ impl InventoryReader {
             p.hold() || p.animating(now) || p.adjoining_step(now)
         });
         let request = c.request.take();
+        let object_request = c.object_request.take();
         let impact = self.advance_shots(w, dt, now);
-        if let Some(id) = request
-            && let Err(e) = self.order_attack(w, id, now)
-        {
+        let attempted = if let Some(key) = object_request {
+            self.act_target(w, None, None, Some(key), now)
+        } else if let Some(id) = request {
+            self.order_attack(w, id, now)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = attempted {
             let c = &mut w.cache.inventory.combat;
             c.focus = None;
             c.message = e.clone();
@@ -931,7 +958,12 @@ impl InventoryReader {
                 self.downed_pose(w, None, now, true)
             }
             let moved = self.ordinary_movement(w, now, at);
-            return redraw_motion || cleanup || moved || impact || request.is_some();
+            return redraw_motion
+                || cleanup
+                || moved
+                || impact
+                || request.is_some()
+                || object_request.is_some();
         }
         let was_turn = (c.round, c.turn, c.party.len());
         let old_revision = w.cache.inventory.revision;
@@ -1126,9 +1158,30 @@ impl InventoryReader {
         victim: Actor,
         now: Duration,
     ) -> Result<(), String> {
+        self.act_target(w, source, victim, None, now)
+    }
+
+    fn act_target(
+        &mut self,
+        w: &mut InteractiveWorld,
+        source: Actor,
+        victim: Actor,
+        object: Option<WorldOrder>,
+        now: Duration,
+    ) -> Result<(), String> {
         let mut attacker = self.fighter(w, source)?;
-        let mut target = self.fighter(w, victim)?;
-        if target.hp >= target.maximum || target.object_flags & 0x00400003 != 0 {
+        let mut target = if let Some(key) = object {
+            let t = self.target(w, Aim::Object(key))?;
+            if w.cache.structure(key).is_none() && t.kind != Kind::Item {
+                return Err("Invalid structural target".into());
+            }
+            t
+        } else {
+            self.fighter(w, victim)?
+        };
+        if (target.kind == Kind::Actor && target.hp >= target.maximum)
+            || target.object_flags & 0x00400003 != 0
+        {
             return Err("Target is unavailable".into());
         }
         if attacker.unable() {
@@ -1151,8 +1204,12 @@ impl InventoryReader {
         let c = &w.cache.inventory.combat;
         let fatigue = attacker.stats.as_ref().unwrap().current_fatigue;
         c.check(source, 1, fatigue)?;
-        if c.party.iter().any(|p| p.actor == source && p.wait_ms > 0) && !c.timed() {
+        if (c.party.iter().any(|p| p.actor == source && p.wait_ms > 0)
+            || object.is_some() && now < c.object_ready)
+            && !c.timed()
+        {
             if source.is_none() {
+                w.cache.inventory.combat.object_request = object;
                 w.cache.inventory.combat.request = victim;
             }
             return Ok(());
@@ -1167,7 +1224,7 @@ impl InventoryReader {
         }
         let c = &w.cache.inventory.combat;
         let flee = source.is_some() && attacker.critter & 0x10 != 0;
-        let approach = flee || !reachable(w, attacker.tile, target.tile, weapon.range);
+        let approach = flee || !attack_reachable(w, attacker.tile, &target, weapon.range);
         let cost = if approach {
             if source.is_some() { 2 } else { 1 }
         } else {
@@ -1186,7 +1243,7 @@ impl InventoryReader {
         } else {
             None
         };
-        if source.is_none() {
+        if source.is_none() && object.is_none() {
             let id = victim.ok_or("Select an opponent")?;
             if !w
                 .cache
@@ -1210,6 +1267,7 @@ impl InventoryReader {
                 if !p.moving() {
                     p.follow_route([dir].into(), true);
                 }
+                w.cache.inventory.combat.object_request = object;
                 w.cache.inventory.combat.request = victim;
             }
             if source.is_none() {
@@ -1218,6 +1276,7 @@ impl InventoryReader {
             return Ok(());
         }
         if source.is_none() && w.cache.player.as_ref().is_some_and(Player::moving) {
+            w.cache.inventory.combat.object_request = object;
             w.cache.inventory.combat.request = victim;
             return Ok(());
         }
@@ -1239,8 +1298,11 @@ impl InventoryReader {
         if weapon.missile.is_some() && weapon.range > 1 {
             self.release(w, &attacker, &target, weapon, ammo_used, now);
         } else {
-            let event = inv.strike(&mut attacker, &mut target, &weapon, ammo_used);
+            let event = self.resolve_strike(w, &mut attacker, &mut target, &weapon, ammo_used)?;
             self.attack_feedback(w, &attacker, &target, &weapon, event, now);
+        }
+        if object.is_some() {
+            w.cache.inventory.combat.object_ready = now + Duration::from_millis(wait);
         }
         self.delay(w, source, wait);
         Ok(())

@@ -161,6 +161,19 @@ pub(super) struct Item {
 }
 
 impl Item {
+    pub fn broken(&self) -> bool {
+        self.inventory_art
+            .is_some_and(|v| v >> 28 == 6 && v & 0x400 != 0)
+    }
+    pub fn set_broken(&mut self) {
+        self.inventory_art = self
+            .inventory_art
+            .map(|id| if id >> 28 == 6 { id | 0x400 } else { id });
+        if let Some(id) = self.effective.current_art.value().filter(|v| v >> 28 == 6) {
+            self.effective.current_art = super::mobile::population::Property::Instance(id | 0x400);
+        }
+        self.stats.hp[2] = 0;
+    }
     pub fn worth(&self) -> i32 {
         if self.stats.complexity.unwrap_or_default() > 0 && self.flags & 1 == 0 {
             300
@@ -251,6 +264,7 @@ impl Item {
             "item_statistics":self.stats,
             "instance_source":diagnostics::source(&self.instance_source),
             "prototype_source":diagnostics::source(&self.prototype_source),
+            "durability":{"maximum":self.stats.hp[0].saturating_add(self.stats.hp[1]),"damage":self.stats.hp[2],"broken":self.broken()},
             "original":self.original.report(),"current":place.report(),
             "authored_slot":self.authored_slot,"slot":slot,
             "footprint":self.footprint.cells,"inventory_art":self.inventory_art,

@@ -94,6 +94,15 @@ impl InteractiveWorld {
             .values()
             .filter_map(|lock| lock.relock_at.first().copied())
             .chain(self.cache.scripts.next_call())
+            .chain(self.fuse_deadline())
+            .chain(
+                self.cache
+                    .door_states
+                    .structures
+                    .values()
+                    .filter_map(|s| s.respawn),
+            )
+            .chain(self.cache.inventory.decay.values().copied())
             .chain(self.cache.inventory.encounter.due)
             .chain(self.cache.inventory.spell_deadline())
             .chain(self.cache.inventory.magick.next_recovery())
@@ -118,8 +127,15 @@ impl InteractiveWorld {
     pub fn update_ability_time(&mut self, now: u64) -> bool {
         self.game_second = now;
 
-        let closed = self.cache.door_states.expire_locks(now);
+        let states = &mut self.cache.door_states;
+        let old = states.structures.len();
+        states
+            .structures
+            .retain(|_, v| v.respawn.is_none_or(|at| at > now));
+        let respawn = states.structures.len() != old;
+        let closed = states.expire_locks(now) || respawn;
         let inventory = &mut self.cache.inventory;
+        let decayed = inventory.decay_debris(now);
         inventory.game_second = now;
         let mut changed = inventory.magick.recover(now);
         changed |= inventory.tick_actor_poison(now);
@@ -178,7 +194,10 @@ impl InteractiveWorld {
             event.spent > 0
         });
         inventory.revision += u64::from(changed || closed);
-        closed || changed
+        if respawn || decayed {
+            self.cache.activate(&self.cache.active.clone());
+        }
+        closed || changed || decayed
     }
 }
 
@@ -214,6 +233,10 @@ impl InventoryReader {
             return false;
         };
         let result = match (method, key) {
+            (Method::Explosive(id), aim) => {
+                world.ability.selected = None;
+                self.use_explosive(world, id, aim, now)
+            }
             (Method::Consumable(id), aim) => {
                 world.ability.selected = None;
                 self.consume(world, id, aim, now)

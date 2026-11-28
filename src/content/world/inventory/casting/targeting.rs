@@ -1,6 +1,25 @@
 //! Select loaded tiles, objects and actors using the original spell filters.
 use super::*;
 
+impl Target {
+    fn structure(&mut self, s: &destruction::Structure, states: &interaction::DoorStates) {
+        self.object_flags = s.flags
+            | if s.state(states).busted {
+                0x00400000
+            } else {
+                0
+            };
+        self.material = s.material;
+        self.maximum = s.maximum();
+        self.hp = s.state(states).damage;
+        self.resistance = s
+            .fields
+            .resistance
+            .unwrap_or_default()
+            .map(|v| v.clamp(0, 95));
+    }
+}
+
 impl InventoryReader {
     pub(in crate::content::world::inventory) fn target(
         &mut self,
@@ -69,6 +88,19 @@ impl InventoryReader {
                     t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);
                     return Ok(t);
                 }
+                if let Some(s) = w.cache.structure(key)
+                    && s.category == 3
+                    && let destruction::ObjectId::Record(id) = s.id
+                {
+                    let mut t = Target::new(
+                        Subject::Scenery(w.map.clone(), id),
+                        s.tile,
+                        Some(key),
+                        Kind::Scenery,
+                    );
+                    t.structure(s, &w.cache.door_states);
+                    return Ok(t);
+                }
                 let selected = w
                     .cache
                     .target(key)
@@ -134,6 +166,9 @@ impl InventoryReader {
                 t.flags = w.cache.door_states.flags(id, flags);
                 t.difficulty = diff;
                 t.notify = notify;
+                if let Some(s) = w.cache.structure(key) {
+                    t.structure(s, &w.cache.door_states);
+                }
                 Ok(t)
             }
         }
@@ -153,8 +188,22 @@ impl InventoryReader {
         p: &Program,
         aim: Aim,
     ) -> Result<Vec<Target>, String> {
-        let from = w.cache.player.as_ref().ok_or("Caster unavailable")?.tile();
+        self.program_targets(w, p, aim, &Subject::Player)
+    }
+    pub(super) fn program_targets(
+        &mut self,
+        w: &InteractiveWorld,
+        p: &Program,
+        aim: Aim,
+        source: &Subject,
+    ) -> Result<Vec<Target>, String> {
         let main = self.target(w, aim)?;
+        let player_tile = w.cache.player.as_ref().ok_or("Caster unavailable")?.tile();
+        let from = if matches!(source, Subject::Item(_)) {
+            main.tile
+        } else {
+            player_tile
+        };
         if distance(from, main.tile) > p.range {
             return Err("Target outside spell range".into());
         }
@@ -201,23 +250,35 @@ impl InventoryReader {
                 })
                 .cloned()
                 .collect();
+            if distance(center, player_tile) <= p.radius && sees(w, center, player_tile, false) {
+                let player = self.target(w, Aim::Player)?;
+                if player.matches_from(&flags, source)? {
+                    targets.push(player)
+                }
+            }
             for r in &w.cache.ordered {
                 let tile = (r.key.1.2, r.key.1.1);
+                let structural = w
+                    .cache
+                    .structure(r.key)
+                    .is_some_and(|s| s.eligible(&w.cache.door_states));
                 if distance(center, tile) > p.radius
-                    || !matches!(
-                        w.cache.target(r.key).map(|t| &t.action),
-                        Some(
-                            interaction::Action::Npc(_)
-                                | interaction::Action::Summon(_)
-                                | interaction::Action::Pickup(_)
+                    || !structural
+                        && !matches!(
+                            w.cache.target(r.key).map(|t| &t.action),
+                            Some(
+                                interaction::Action::Npc(_)
+                                    | interaction::Action::Summon(_)
+                                    | interaction::Action::Pickup(_)
+                            )
                         )
-                    )
                 {
                     continue;
                 }
                 // CE target.c enumerates the radius square for self-centered TGT_CONE.
                 let t = self.target(w, Aim::Object(r.key))?;
-                if t.matches(&flags)? && sees(w, center, tile, false) {
+                if t.matches_from(&flags, source)? && sees(w, center, tile, t.kind == Kind::Portal)
+                {
                     targets.push(t)
                 }
             }
@@ -265,7 +326,10 @@ impl InventoryReader {
             && p.components
                 .iter()
                 .any(|c| matches!(c.operation, Operation::Summon { .. }))
-            && empty(main.tile)
+            && (empty(main.tile)
+                || p.components.iter().any(|c| {
+                    has(&c.targets, "tgt_tile") && matches!(c.operation, Operation::Summon { .. })
+                }))
         {
             targets.push(self.target(w, Aim::Tile(main.tile))?);
         } else if !area {

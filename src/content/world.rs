@@ -33,6 +33,7 @@ mod debug;
 mod scan;
 pub use scan::{ScanOptions, compatibility_scan};
 mod abilities;
+mod destruction;
 mod heartbeat;
 mod interaction;
 mod inventory;
@@ -417,6 +418,7 @@ struct CachedSector {
     mobile_shadows: Option<MobileShadows>,
     walk: Option<(WorldOrder, Arc<Walk>)>,
     collision: Option<Collision>,
+    structures: BTreeMap<WorldOrder, destruction::Structure>,
     interactions: BTreeMap<WorldOrder, interaction::Target>,
     doors_at: BTreeMap<(u32, u32), Vec<WorldOrder>>,
     roofs: BTreeMap<(u32, u32), roof::Cell>,
@@ -478,6 +480,7 @@ impl CachedSector {
             mobile_shadows: None,
             walk: None,
             collision: None,
+            structures: BTreeMap::new(),
             interactions: BTreeMap::new(),
             doors_at: BTreeMap::new(),
             roofs: BTreeMap::new(),
@@ -704,6 +707,7 @@ impl CachedSector {
             mobile_shadows: None,
             walk: None,
             collision: world.collision,
+            structures: BTreeMap::new(),
             interactions: BTreeMap::new(),
             doors_at: BTreeMap::new(),
             roofs: BTreeMap::new(),
@@ -789,6 +793,29 @@ impl CachedSector {
             }
             self.mobiles[index].raster = Some(record);
             let entry = &self.mobiles[index];
+            if playing
+                && entry.category == 2
+                && entry.id.kind == 2
+                && let Some(proto) = &entry.prototype
+            {
+                let props =
+                    mobile::population::Effective::new(&entry.instance(), Some(proto)).appearance;
+                self.structures.insert(
+                    raster.key,
+                    destruction::Structure {
+                        id: destruction::ObjectId::Container(entry.id),
+                        category: 2,
+                        closed_edge: None,
+                        proto: entry.instance().prototype.0,
+                        flags: props.flags.unwrap_or(0),
+                        subtype: 0,
+                        material: props.material,
+                        fields: props.structure,
+                        tile: caster.tile,
+                        ruin: None,
+                    },
+                );
+            }
             let action = match entry.category {
                 2 => Some(interaction::Action::Container(entry.id)),
                 16 => Some(interaction::Action::Npc(entry.id)),
@@ -1004,6 +1031,8 @@ impl SectorCache {
         }
         self.project_inventory();
         self.project_spells();
+        self.project_structures();
+        self.project_fuses();
         self.restore_visible_corpses();
         self.ordered.sort_unstable_by_key(|draw| draw.key);
         self.walk_subject = required.iter().find_map(|id| {
@@ -2750,11 +2779,17 @@ impl SectorLoader {
                 } else {
                     BTreeMap::new()
                 };
+                let structures = if self.playing {
+                    destruction::prepare(&room.room, id, &mut self.vfs, &mut self.frames)
+                } else {
+                    BTreeMap::new()
+                };
                 self.frames.finish_sector();
                 timing.mobiles = start.elapsed();
                 let start = Instant::now();
                 let mut cached =
                     CachedSector::from_room(id, room, self.reference, lights, self.audit);
+                cached.structures = structures;
                 cached.terrain_word = self
                     .terrain
                     .as_ref()

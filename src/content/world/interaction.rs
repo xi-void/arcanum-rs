@@ -6,7 +6,7 @@ use crate::compositor::scaled_sprite_rect;
 
 type Tile = (u32, u32);
 type Id = (u64, usize);
-pub(super) type Handler = Option<Result<Box<(Attachment, Script)>, String>>;
+pub(super) type Handler = Option<Result<Arc<(Attachment, Script)>, String>>;
 
 pub(super) fn handler(
     vfs: &mut Vfs,
@@ -17,7 +17,7 @@ pub(super) fn handler(
 ) -> Handler {
     (id > 0).then(|| {
         let script = Script::load(vfs, id)?;
-        Ok(Box::new((
+        Ok(Arc::new((
             Attachment {
                 owner: owner.to_owned(),
                 event,
@@ -178,19 +178,29 @@ struct Change {
     started: Option<Duration>,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Vacancy {
+    pub mobiles: u32,
+    pub scenery: u32,
+    pub edges: Vec<u8>,
+}
+
 /// Keyed by original sector and record index; never evicted with raster data.
 #[derive(Clone, Default)]
 pub struct DoorStates {
+    pub(super) structures: BTreeMap<destruction::ObjectId, destruction::Damage>,
     poses: BTreeMap<Id, Change>,
     developer_unlocked: BTreeSet<Id>,
     pub(super) summons: BTreeSet<Tile>,
-    pub(super) vacated: BTreeMap<Tile, u32>,
+    pub(super) vacated: BTreeMap<Tile, Vacancy>,
     pub(super) spell_holds: BTreeSet<abilities::LockId>,
     pub(super) locks: BTreeMap<abilities::LockId, abilities::LockChange>,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SavedDoors {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    structures: Vec<(destruction::ObjectId, destruction::Damage)>,
     changed: Vec<(Id, bool)>,
     unlocked: Vec<Id>,
     #[serde(default)]
@@ -207,6 +217,43 @@ impl SavedDoors {
                     containers.get_or_insert_with(|| mobile::population::Index::load(vfs, map));
                 if index.category(*id) != Some(2) {
                     return Err("Saved lock container is unavailable".into());
+                }
+            }
+        }
+        let mut records = BTreeMap::new();
+        for (id, _) in &self.structures {
+            match id {
+                destruction::ObjectId::Container(id) => {
+                    let index =
+                        containers.get_or_insert_with(|| mobile::population::Index::load(vfs, map));
+                    if index.category(*id) != Some(2) {
+                        return Err("Saved destructible container is unavailable".into());
+                    }
+                }
+                destruction::ObjectId::Record((sector, record)) => {
+                    if let std::collections::btree_map::Entry::Vacant(entry) =
+                        records.entry(*sector)
+                    {
+                        let coordinates = Coordinates::from_id(*sector)
+                            .ok_or("Invalid saved structure sector")?;
+                        let (_, bytes) =
+                            super::super::sector::read_base_sector(vfs, map, coordinates)?;
+                        let objects = crate::sector::objects::decode(&bytes)?;
+                        entry.insert(
+                            objects
+                                .scenery
+                                .iter()
+                                .chain(&objects.portals)
+                                .map(|r| r.index)
+                                .collect::<BTreeSet<_>>(),
+                        );
+                    }
+                    if !records[sector].contains(record) {
+                        return Err(format!(
+                            "Saved structure {map}/{sector}:{record} is unavailable"
+                        )
+                        .into());
+                    }
                 }
             }
         }
@@ -239,6 +286,7 @@ impl SavedDoors {
 impl DoorStates {
     pub fn for_save(&self) -> SavedDoors {
         SavedDoors {
+            structures: self.structures.iter().map(|(k, v)| (*k, *v)).collect(),
             changed: self
                 .poses
                 .iter()
@@ -275,7 +323,12 @@ impl DoorStates {
         if locks.len() != saved.locks.len() {
             return Err("Duplicate saved lock".into());
         }
+        let structures: BTreeMap<_, _> = saved.structures.iter().copied().collect();
+        if structures.len() != saved.structures.len() || structures.values().any(|v| v.damage < 0) {
+            return Err("Invalid saved object damage".into());
+        }
         Ok(Self {
+            structures,
             summons: BTreeSet::new(),
             vacated: BTreeMap::new(),
             spell_holds: BTreeSet::new(),
@@ -348,17 +401,27 @@ impl DoorStates {
         tile: Tile,
         base: collision::Cell,
     ) -> collision::Cell {
-        let base = base.vacate(self.vacated.get(&tile).copied().unwrap_or(0));
-        let mut cell = if self.summons.contains(&tile) {
-            base.occupied()
-        } else {
-            base
-        };
+        let mut cell = base;
+        if let Some(v) = self.vacated.get(&tile) {
+            cell = cell.vacate(v.mobiles).remove_scenery(v.scenery);
+            for &dir in &v.edges {
+                cell = cell.portal_state(dir, false, true);
+            }
+        }
+        if self.summons.contains(&tile) {
+            cell = cell.occupied();
+        }
         for key in sector.doors_at.get(&tile).into_iter().flatten() {
             let Action::Door(door) = &sector.interactions[key].action else {
                 continue;
             };
-            if let Some(change) = self.poses.get(&door.id) {
+            if self
+                .structures
+                .get(&destruction::ObjectId::Record(door.id))
+                .is_some_and(|v| v.busted)
+            {
+                continue;
+            } else if let Some(change) = self.poses.get(&door.id) {
                 cell = cell.portal_state(door.direction, door.originally_open, change.open);
             }
         }
@@ -869,6 +932,14 @@ impl SectorCache {
         (change.started? + 2 * door.period).checked_sub(tick)
     }
     pub(super) fn target(&self, key: WorldOrder) -> Option<&Target> {
+        if self.structure(key).is_some_and(|s| {
+            self.door_states
+                .structures
+                .get(&s.id)
+                .is_some_and(|v| v.busted)
+        }) {
+            return None;
+        }
         if let Some(target) = self.dropped_targets.get(&key) {
             return Some(target);
         }

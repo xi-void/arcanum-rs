@@ -2201,6 +2201,7 @@ impl ApplicationHandler for Viewer<'_> {
                     let second = clock.game_second(game_elapsed);
                     if let Some(reader) = inventory_reader.as_mut() {
                         redraw |= reader.tick_script_calls(world, second);
+                        redraw |= reader.tick_fuses(world, second, elapsed);
                         redraw |= reader.tick_magick(world, second, elapsed);
                     }
                     redraw |= world.update_ability_time(second);
@@ -3414,6 +3415,10 @@ impl Viewer<'_> {
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
+                if let ViewContent::Stream { world, .. } = &mut self.content {
+                    world.set_force_attack(modifiers.state().control_key());
+                    view.window.request_redraw();
+                }
                 if let ViewContent::World { shift, .. } | ViewContent::Stream { shift, .. } =
                     &mut self.content
                 {
@@ -3421,6 +3426,9 @@ impl Viewer<'_> {
                 }
             }
             WindowEvent::Focused(false) => {
+                if let ViewContent::Stream { world, .. } = &mut self.content {
+                    world.set_force_attack(false);
+                }
                 self.navigation = Navigation::default();
                 self.update_control_flow(event_loop);
                 if let ViewContent::World { shift, .. } | ViewContent::Stream { shift, .. } =

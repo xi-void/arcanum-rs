@@ -56,11 +56,15 @@ impl LockChange {
 pub(super) enum Method {
     PickLocks(OriginalId),
     Consumable(OriginalId),
+    Explosive(OriginalId),
     Spell(usize),
 }
 impl Method {
     pub fn is_skill(self) -> bool {
-        matches!(self, Self::PickLocks(_) | Self::Consumable(_))
+        matches!(
+            self,
+            Self::PickLocks(_) | Self::Consumable(_) | Self::Explosive(_)
+        )
     }
 }
 
