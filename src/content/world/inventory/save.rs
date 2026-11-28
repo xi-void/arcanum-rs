@@ -38,6 +38,8 @@ struct SavedItem {
     instance: String,
     #[serde(default)]
     identified: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_display: Option<bool>,
     #[serde(default)]
     structural_damage: Option<i32>,
     #[serde(default)]
@@ -97,6 +99,7 @@ impl InteractiveWorld {
                         origin_map: item.origin_map.clone(),
                         instance: item.instance_source.virtual_path.clone(),
                         identified: item.flags & 1 != 0,
+                        no_display: Some(item.flags & ITEM_NO_DISPLAY != 0),
                         insert_stat: item.insert_stat,
                         broken: item.broken(),
                         structural_damage: Some(item.stats.hp[2]),
@@ -225,6 +228,10 @@ impl Objects {
             item.generated = generated;
             if saved.identified {
                 item.flags |= 1;
+            }
+            if let Some(hidden) = saved.no_display {
+                item.flags =
+                    (item.flags & !ITEM_NO_DISPLAY) | (u32::from(hidden) * ITEM_NO_DISPLAY);
             }
             if saved.broken {
                 item.set_broken();

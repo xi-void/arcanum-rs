@@ -25,6 +25,11 @@ pub enum Request {
     Objects(ObjectFilter),
     Progression,
     Combat,
+    Talk(String),
+    Reply(i32),
+    Walk((u32, u32)),
+    Attack(String),
+    UseItem(String),
     Inventory(String),
     ItemOwner(String),
     Pickup(String, Option<usize>),
@@ -434,6 +439,48 @@ const COMMANDS: &[Command] = &[
         "combat",
         "Inspect combat mode, turn order, AP, movement, attacks and projectiles.",
         |a| a.is_empty().then_some(Request::Combat)
+    ),
+    command!(
+        "talk",
+        "talk ACTOR_ID",
+        "Talk to a nearby original actor.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::Talk(id.clone()))
+        }
+    ),
+    command!(
+        "reply",
+        "reply LINE_ID",
+        "Select an offered authored dialogue response.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::Reply(id.parse().ok()?))
+        }
+    ),
+    command!(
+        "walk",
+        "walk X Y",
+        "Follow a normal ground route to a tile.",
+        |a| tile(a).map(Request::Walk)
+    ),
+    command!(
+        "attack",
+        "attack ACTOR_ID",
+        "Request an ordinary combat attack.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::Attack(id.clone()))
+        }
+    ),
+    command!(
+        "useitem",
+        "useitem ITEM_ID",
+        "Use a backpack item on the player.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::UseItem(id.clone()))
+        }
     ),
     query!(
         "inventory",

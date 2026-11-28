@@ -543,6 +543,7 @@ impl InteractiveWorld {
         apply: impl FnOnce(&mut Self) -> Result<T, String>,
     ) -> Result<T, String> {
         let state = self.cache.inventory.state.clone();
+        let scripts = self.cache.scripts.clone();
         let character = self.cache.inventory.character.clone();
         let accounts = self.cache.inventory.accounts.clone();
         let revision = self.cache.inventory.revision;
@@ -550,6 +551,7 @@ impl InteractiveWorld {
         let result = apply(self);
         if result.is_err() {
             self.cache.inventory.state = state;
+            self.cache.scripts = scripts;
             self.cache.inventory.character = character;
             self.cache.inventory.accounts = accounts;
             self.cache.inventory.revision = revision;
@@ -597,7 +599,7 @@ impl InteractiveWorld {
             let mut result = world.move_item(
                 vfs,
                 key,
-                Move::Exchange(source, dest, slot),
+                Move::Transfer(source, dest, slot, Access::Trade),
                 world.cache.hour,
                 quantity,
             )?;
@@ -696,7 +698,27 @@ impl InteractiveWorld {
         let state = &self.cache.inventory.state;
         let stats = self.character_statistics();
         let values = stats.script_values();
+        let actor_tile = self.cache.ordered.iter().find_map(|row| {
+            let (r, t) = self.cache.npc(row.key)?;
+            (r.id == id).then_some(t)
+        });
+        let containers = self
+            .cache
+            .ordered
+            .iter()
+            .filter_map(|row| {
+                let s = self.cache.structure(row.key)?;
+                let super::super::destruction::ObjectId::Container(container) = s.id else {
+                    return None;
+                };
+                (self.in_script_vicinity(actor_tile?, s.tile)
+                    && !s.state(&self.cache.door_states).busted)
+                    .then_some((container.key(), s.fields.name.unwrap_or_default()))
+            })
+            .collect();
         let mut facts = Interaction {
+            containers,
+            attachee_dead: actor_tile.map(|_| self.corpse_tile(id).is_some()),
             bad_associates: self.cache.inventory.magick.bad_associates(),
             candidate: self.cache.ordered.iter().find_map(|r| {
                 let (resident, _) = self.cache.npc(r.key)?;
@@ -852,7 +874,10 @@ impl InteractiveWorld {
             .contains(&Transfer::Attack)
             .then(|| parse_id(npc))
             .transpose()?;
-        self.exchange(|world| {
+        // A named transfer can invoke InsertItem/RemoveItem. Nested writes must
+        // see and return the same staged globals as the enclosing dialogue.
+        std::mem::swap(&mut self.cache.scripts, scripts);
+        let result = self.exchange(|world| {
             for operation in facts.operations {
                 match operation {
                     Transfer::Attack => (),
@@ -891,6 +916,28 @@ impl InteractiveWorld {
                         inv.character.base[19] = change.apply(inv.character.base[19]);
                         inv.revision += 1;
                     }
+                    Transfer::Fate => {
+                        let inv = &mut world.cache.inventory;
+                        inv.character.base[20] = (inv.character.base[20] + 1).min(100);
+                        inv.revision += 1;
+                    }
+                    Transfer::Sound(sound) => {
+                        world.queue_sound(super::super::SoundEvent::Effect(sound))
+                    }
+                    Transfer::StoreItem {
+                        id,
+                        from,
+                        container,
+                    } => {
+                        let to = Owner::Container(world.map.clone(), parse_id(&container)?);
+                        world.move_item(
+                            vfs,
+                            &id,
+                            Move::Transfer(owner(from)?, to, None, Access::Script),
+                            world.cache.hour,
+                            None,
+                        )?;
+                    }
                     Transfer::QuestExperience(level) => {
                         let inv = &mut world.cache.inventory;
                         let xp = inv.rules.progression.reward(level)?;
@@ -904,7 +951,7 @@ impl InteractiveWorld {
                         world.move_item(
                             vfs,
                             &id,
-                            Move::Exchange(owner(from)?, owner(to)?, None),
+                            Move::Transfer(owner(from)?, owner(to)?, None, Access::Script),
                             world.cache.hour,
                             None,
                         )?;
@@ -916,7 +963,9 @@ impl InteractiveWorld {
                 world.cache.inventory.combat.provoked = Some(id);
             }
             Ok(())
-        })
+        });
+        std::mem::swap(&mut self.cache.scripts, scripts);
+        result
     }
 }
 

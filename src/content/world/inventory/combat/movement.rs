@@ -110,6 +110,14 @@ impl InventoryReader {
                 }
                 followers.push(resident.id);
             }
+            if let Some(&goal) = w.cache.scripts.walk_targets.get(&resident.id.key()) {
+                if at != goal {
+                    routes.push((resident.id, at, goal, None, false));
+                } else {
+                    arrived.push(resident.id);
+                }
+                continue;
+            }
             if let Some(orders) = w.follower_orders(resident.id) {
                 if let Some((goal, retreat)) = orders.route(at, pc, distance(at, pc)) {
                     routes.push((resident.id, at, goal, None, retreat));
@@ -161,6 +169,14 @@ impl InventoryReader {
                 } else {
                     goal
                 }
+            } else if let Some(goal) = w
+                .cache
+                .scripts
+                .standpoints
+                .get(&resident.id.key())
+                .and_then(|pair| pair[usize::from(!day)])
+            {
+                goal
             } else if let Some(FieldValue::Wide(n)) = o.field(if day { 137 } else { 138 })
                 && n != 0
             {
@@ -190,6 +206,9 @@ impl InventoryReader {
             }
         }
         for id in arrived {
+            if w.cache.scripts.walk_targets.remove(&id.key()).is_some() {
+                continue;
+            }
             if let Some(orders) = w.follower_orders_mut(id) {
                 orders.destination = None;
             }
@@ -234,7 +253,9 @@ impl InventoryReader {
                 goal
             };
             let step = combat_step(w, at, goal, retreat).or_else(|| {
-                if retreat || !w.cache.scripts.following(&id.key()) {
+                let following = w.cache.scripts.following(&id.key());
+                if retreat || (!following && !w.cache.scripts.walk_targets.contains_key(&id.key()))
+                {
                     return None;
                 }
                 let (resident, _) = w.cache.npc(t.key?)?;
@@ -246,7 +267,7 @@ impl InventoryReader {
                 if w.progression_rules().ai_packets.get(&packet)?[16] == 0 {
                     return None;
                 }
-                w.cache.follower_door_step(at, goal, now)
+                w.cache.npc_door_step(at, goal, now, following)
             });
             if let Some((dir, to)) = step {
                 match self.walk_actor(w, &t, id, dir, to, now) {

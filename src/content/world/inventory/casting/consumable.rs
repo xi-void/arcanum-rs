@@ -4,6 +4,16 @@ use super::*;
 use crate::content::script::{self, Interaction, ItemUse, Transfer};
 
 impl InteractiveWorld {
+    pub fn is_readable(&self, id: &str) -> bool {
+        parse_id(id)
+            .ok()
+            .and_then(|id| self.cache.inventory.state.changes.get(&id))
+            .is_some_and(|c| {
+                c.item.category == 13
+                    && matches!(c.item.stats.written_type, 1 | 3 | 4)
+                    && c.place == Place::Owned(Owner::Player)
+            })
+    }
     pub fn is_food(&self, id: &str) -> bool {
         parse_id(id)
             .ok()
@@ -40,6 +50,117 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    fn read_written_item(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+    ) -> Result<(), String> {
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        let item = &w.cache.inventory.state.changes[&id].item;
+        if !item_visible(item) {
+            return Err("Written item unavailable".into());
+        }
+        let mut staged = w.cache.scripts.clone();
+        if let Some(number) = item.effective.appearance.use_script.filter(|s| *s > 0) {
+            let tile = w.cache.player.as_ref().ok_or("Missing reader")?.tile();
+            let program = script::Script::load(&mut self.vfs, number)?;
+            let attachment = script::Attachment {
+                owner: id.key(),
+                event: script::Event::Use,
+                script: number,
+                initial: item.effective.appearance.use_local.unwrap_or_default(),
+            };
+            let vicinity = w
+                .cache
+                .ordered
+                .iter()
+                .filter_map(|row| {
+                    let (r, at) = w.cache.npc(row.key)?;
+                    w.in_script_vicinity(tile, at)
+                        .then(|| script::Actor::Npc(r.id, r.script_name()))
+                })
+                .chain(std::iter::once(script::Actor::Player))
+                .collect();
+            staged.heartbeat = Some(script::HeartbeatContext {
+                vicinity,
+                ..Default::default()
+            });
+            let input = script::Invocation {
+                attachment: &attachment,
+                position: 0,
+                triggerer: script::Actor::Player,
+                locations: [Some(tile), Some(tile)],
+                hour: w.cache.hour,
+                npc_flags: None,
+                met: None,
+                follows_player: None,
+            };
+            let execution = program
+                .execute_in(&mut self.vfs, &input, &mut staged)
+                .map_err(|e| format!("{}: {e}", program.source))?;
+            let context = staged.heartbeat.take().unwrap();
+            if context.action.is_some() || context.attack_player || context.kill_target.is_some() {
+                return Err("Unsupported actor action during written item Use".into());
+            }
+            staged.last_item_event = Some(
+                json!({"attachment":attachment,"source":program.source.to_string(),"execution":execution}),
+            );
+            if !matches!(
+                execution.outcome,
+                script::Outcome::Return { run_default: true }
+            ) {
+                w.cache.scripts = staged;
+                return Ok(());
+            }
+        }
+        let kind = item.stats.written_type;
+        let message = match kind {
+            1 | 3 => {
+                let path = if kind == 1 {
+                    "mes/gamenote.mes"
+                } else {
+                    "mes/gametelegram.mes"
+                };
+                let table =
+                    crate::content::load_mes(&mut self.vfs, path).map_err(|e| e.to_string())?;
+                let separator = if kind == 1 {
+                    "\n"
+                } else {
+                    table.mes.get(1012).ok_or("Missing telegram separator")?
+                };
+                let start = item.stats.written_start;
+                let lines: Vec<_> = (0..10)
+                    .map_while(|i| table.mes.get(start.checked_add(i)?))
+                    .collect();
+                if lines.is_empty() {
+                    return Err(format!(
+                        "Missing written text {start} from {}",
+                        table.source
+                    ));
+                }
+                let mut text = lines.join(separator);
+                if kind == 3 {
+                    text.push_str(separator);
+                }
+                text
+            }
+            4 => item
+                .description
+                .and_then(|id| {
+                    self.descriptions
+                        .iter()
+                        .find_map(|table| table.mes.get(id as i32))
+                })
+                .unwrap_or("Image")
+                .to_owned(),
+            _ => return Err("Unsupported written item".into()),
+        };
+        w.cache.scripts = staged;
+        w.ability.message = message;
+        Ok(())
+    }
     pub fn use_backpack_item(
         &mut self,
         w: &mut InteractiveWorld,
@@ -47,6 +168,9 @@ impl InventoryReader {
         self_target: bool,
     ) -> Result<(), String> {
         let id = parse_id(key)?;
+        if w.is_readable(key) {
+            return self.read_written_item(w, id);
+        }
         if self.select_explosive(w, id)? {
             return Ok(());
         }

@@ -657,7 +657,7 @@ impl Hud {
             }
         } else if self.inventory.view == Some(InventoryView::Inventory) {
             if let Some((0, _, item)) = self.grid_item(point)
-                && world.is_food(&item.id)
+                && (world.is_food(&item.id) || world.is_readable(&item.id))
             {
                 self.inventory.error = reader.use_backpack_item(world, &item.id, true).err();
             }

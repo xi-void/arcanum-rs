@@ -671,6 +671,7 @@ pub struct InventoryReader {
     key_descriptions: Option<super::super::LoadedMes>,
     spell_fx: BTreeMap<i32, Result<Option<spell_fx::Definition>, String>>,
     pub quest_catalog: super::super::quest::Catalog,
+    pub(super) script_atlas: Option<super::super::map_atlas::Atlas>,
 }
 
 impl InventoryReader {
@@ -685,6 +686,7 @@ impl InventoryReader {
         let key_descriptions = super::super::load_mes(&mut vfs, "mes/gamekey.mes").ok();
         let quest_catalog = super::super::quest::Catalog::load(&mut vfs);
         Self {
+            script_atlas: None,
             vfs,
             frames: FrameCache::default(),
             descriptions,
@@ -868,7 +870,7 @@ impl InventoryReader {
                 slot,
                 cells,
                 name,
-                movable: check_item(item, state).is_ok(),
+                movable: check_move(item, state).is_ok(),
                 removable: item.flags & ITEM_NO_DROP == 0,
                 icon,
             };
@@ -1064,7 +1066,7 @@ impl InteractiveWorld {
         self.move_item(
             vfs,
             key,
-            Move::Transfer(from, to, slot),
+            Move::Transfer(from, to, slot, Access::Player),
             hour.unwrap_or(self.cache.hour),
             None,
         )
@@ -1089,7 +1091,7 @@ impl InteractiveWorld {
             }
             Move::Drop
         } else {
-            Move::Transfer(from, self.inventory_owner(to)?, slot)
+            Move::Transfer(from, self.inventory_owner(to)?, slot, Access::Player)
         };
         self.move_item(vfs, key, movement, self.cache.hour, Some(quantity))
     }
@@ -1123,7 +1125,8 @@ impl InteractiveWorld {
         let state = &self.cache.inventory.state;
         let incoming = matches!(action, Move::Grant);
         let current = state.place(&item).clone();
-        let flags = check_item(&item, state)?;
+        let scripted_transfer = matches!(action, Move::Transfer(_, _, _, Access::Script));
+        let flags = check_move_access(&item, state, scripted_transfer)?;
         let mut remainder = None;
         if let Some(quantity) = quantity {
             let total = item.stats.quantity.ok_or("Item is not a divisible stack")?;
@@ -1140,7 +1143,10 @@ impl InteractiveWorld {
             }
         }
         let pickup = matches!(action, Move::Pickup(_));
-        let authorized = matches!(action, Move::Exchange(..));
+        let authorized = matches!(
+            action,
+            Move::Transfer(_, _, _, Access::Trade | Access::Script)
+        );
         let (destination, requested) = match action {
             Move::Grant => (Place::Owned(Owner::Player), None),
             Move::Pickup(slot) => {
@@ -1171,7 +1177,7 @@ impl InteractiveWorld {
                 (Place::Ground(self.map.clone(), tile), None)
             }
             Move::Drop => return Err("Only player-owned items can be dropped".into()),
-            Move::Transfer(from, to, slot) | Move::Exchange(from, to, slot) => {
+            Move::Transfer(from, to, slot, _) => {
                 if !authorized {
                     for owner in [&from, &to] {
                         if let Owner::OriginalObject(_, npc) = owner {
@@ -1408,6 +1414,70 @@ impl InteractiveWorld {
         } else {
             None
         };
+        let callbacks = if item.scripted && current != destination {
+            let mut staged = self.cache.scripts.clone();
+            for (place, event, (script, initial)) in [
+                (
+                    &current,
+                    super::super::script::Event::RemoveItem,
+                    item.stats.carry_scripts[1],
+                ),
+                (
+                    &destination,
+                    super::super::script::Event::InsertItem,
+                    item.stats.carry_scripts[0],
+                ),
+            ] {
+                let Place::Owned(owner) = place else { continue };
+                if script == 0
+                    || staged
+                        .detached
+                        .get(&item.id.key())
+                        .is_some_and(|s| s.contains(&event))
+                {
+                    continue;
+                }
+                use super::super::script::{Actor, Attachment, Invocation, Script};
+                let program = Script::load(vfs, script)?;
+                let triggerer = match owner {
+                    Owner::Player => Actor::Player,
+                    Owner::OriginalObject(..) => Actor::Mobile,
+                    Owner::Container(..) => Actor::Container,
+                };
+                let attachment = Attachment {
+                    owner: item.id.key(),
+                    event,
+                    script,
+                    initial,
+                };
+                let pc = self.cache.player.as_ref().map(Player::tile);
+                let invocation = Invocation {
+                    attachment: &attachment,
+                    triggerer,
+                    position: 0,
+                    hour: self.cache.hour,
+                    follows_player: None,
+                    npc_flags: None,
+                    locations: [(triggerer == Actor::Player).then_some(pc).flatten(), None],
+                    met: None,
+                };
+                staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
+                let execution = program
+                    .execute_in(vfs, &invocation, &mut staged)
+                    .map_err(|e| format!("{}: {e}", program.source))?;
+                if staged.item_hidden.take() == Some(true) {
+                    item.flags |= ITEM_NO_DISPLAY;
+                } else {
+                    item.flags &= !ITEM_NO_DISPLAY;
+                }
+                staged.last_item_event = Some(
+                    json!({"attachment":attachment,"triggerer":triggerer,"source":super::super::diagnostics::source(&program.source),"execution":execution}),
+                );
+            }
+            Some(staged)
+        } else {
+            None
+        };
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
@@ -1464,6 +1534,9 @@ impl InteractiveWorld {
             session.ground.insert(id, art);
         }
         session.revision += 1;
+        if let Some(scripts) = callbacks {
+            self.cache.scripts = scripts;
+        }
         let pile_changed = !session.looting_all && session.collapse_piles();
         self.cache.update_character_movement();
         if world_changed || pile_changed {
@@ -1501,7 +1574,7 @@ impl InteractiveWorld {
             if let Err(error) = self.move_item(
                 vfs,
                 &id.key(),
-                Move::Transfer(source.clone(), Owner::Player, None),
+                Move::Transfer(source.clone(), Owner::Player, None, Access::Player),
                 self.cache.hour,
                 None,
             ) {
@@ -1545,7 +1618,7 @@ impl InteractiveWorld {
             layout.grid.items.retain(|id, entry| {
                 let (slot, cells) = *entry;
                 let item = &layout.items[id];
-                if check_item(item, state).is_err() {
+                if check_move(item, state).is_err() {
                     return true;
                 }
                 moving.push((std::cmp::Reverse((cells[1], cells[0])), slot, *id));
@@ -1631,7 +1704,6 @@ impl InteractiveWorld {
 
     pub fn inherit_object_state(&mut self, previous: &mut Self) {
         self.arrive_with_followers(previous);
-        self.met_npcs = std::mem::take(&mut previous.met_npcs);
         self.cache.inventory = std::mem::take(&mut previous.cache.inventory);
         self.cache.inventory.combat.new_map();
         self.restore_script_state(std::mem::take(&mut previous.cache.scripts));
@@ -1662,13 +1734,25 @@ fn check_removal(item: &Item) -> Result<(), String> {
 }
 
 fn check_item(item: &Item, state: &State) -> Result<u32, String> {
+    if item.scripted {
+        return Err("Item requires an inventory script transaction".into());
+    }
+    check_move(item, state)
+}
+
+fn check_move(item: &Item, state: &State) -> Result<u32, String> {
+    check_move_access(item, state, false)
+}
+
+fn check_move_access(item: &Item, state: &State, scripted_transfer: bool) -> Result<u32, String> {
     let flags = item
         .effective
         .flags
         .value()
         .ok_or("Unresolved item visibility flags")?;
-    if !item_visible(item)
-        || item.scripted
+    if flags & UNAVAILABLE != 0
+        || (!scripted_transfer && item.flags & ITEM_NO_DISPLAY != 0)
+        || item.scripted && item.stats.other_inventory_events
         || !state.changes.contains_key(&item.id)
             && item
                 .authored_slot
@@ -1686,8 +1770,13 @@ enum Move {
     Grant,
     Pickup(Option<usize>),
     Drop,
-    Transfer(Owner, Owner, Option<usize>),
-    Exchange(Owner, Owner, Option<usize>),
+    Transfer(Owner, Owner, Option<usize>, Access),
+}
+
+enum Access {
+    Player,
+    Trade,
+    Script,
 }
 
 #[cfg(test)]

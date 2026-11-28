@@ -135,7 +135,7 @@ impl InventoryReader {
             follows_player: Some(w.cache.scripts.followers.contains_key(&id.key())),
             npc_flags,
             locations: [loc, Some(tile)],
-            met: Some(w.met_npcs.contains(&(w.map.clone(), id.key()))),
+            met: Some(w.cache.scripts.met_npcs.contains(&id.key())),
         };
         let result = program
             .execute(&input, &mut staged)

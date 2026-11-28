@@ -771,13 +771,14 @@ impl SectorCache {
         None
     }
 
-    /// NPCs with the open-doors AI permission can use ordinary unlocked doors.
-    /// A door remains a real movement edge and retains its original lock and use rules.
-    pub(super) fn follower_door_step(
+    /// ai_attempt_open_portal grants an independent NPC passage through ordinary
+    /// locked doors. Jammed, magically held and always-locked portals retain their checks.
+    pub(super) fn npc_door_step(
         &mut self,
         from: Tile,
         goal: Tile,
         now: Duration,
+        following: bool,
     ) -> Option<(u8, Tile)> {
         let player = self.player.as_ref()?.tile();
         let route = super::super::player::path::find_with(from, goal, |tile, dir| {
@@ -794,10 +795,14 @@ impl SectorCache {
             }
             let (next, door) = self.planned_edge(tile, dir)?;
             if let Some((_, door)) = door {
-                if door.on_use.is_some() || door.destination.is_some() {
+                if door.on_use.is_some()
+                    || door.destination.is_some()
+                    || (!following && door.unlock_script != 0)
+                {
                     return None;
                 }
-                door.may_open(&self.door_states, self.hour, false, &self.scripts, tile)
+                let access = !following && door.flags & 0x10 == 0;
+                door.may_open(&self.door_states, self.hour, access, &self.scripts, tile)
                     .ok()?;
             }
             Some((next, if door.is_some() { 20 } else { 0 }))
@@ -817,7 +822,7 @@ impl SectorCache {
                     door,
                     now,
                     self.hour,
-                    false,
+                    !following && door.flags & 0x10 == 0,
                     from,
                     (&mut self.scripts, &mut self.inventory),
                 )

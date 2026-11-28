@@ -8,7 +8,7 @@ impl SectorCache {
         };
         let state = &self.inventory.magick;
         self.sync_spell_fx = true;
-        let off = &self.scripts.switched_off;
+        let mut off = self.scripts.switched_off.clone();
         let flat = |id| state.down(id) && !self.inventory.combat.falling(id, self.effect_time);
         self.door_states.spell_holds = state
             .active
@@ -28,6 +28,27 @@ impl SectorCache {
             .collect();
         self.door_states.vacated.clear();
         for sector in &self.active {
+            for r in self.entries[sector]
+                .0
+                .mobiles
+                .iter()
+                .filter(|r| r.initially_off)
+            {
+                let key = r.id.key();
+                if !off.remove(&key) {
+                    off.insert(key);
+                } else if !state.moved.contains_key(&r.id)
+                    && !flat(r.id)
+                    && let Some(tile) = r.tile
+                {
+                    let object = r.instance();
+                    let effective =
+                        mobile::population::Effective::new(&object, r.prototype.as_deref());
+                    if effective.flags.value().is_some_and(|f| f & 0x401 == 0) {
+                        self.door_states.summons.insert(tile);
+                    }
+                }
+            }
             for r in self.entries[sector].0.mobiles.iter().filter(|r| {
                 r.category == 16
                     && r.blocks

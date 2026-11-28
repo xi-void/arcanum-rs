@@ -433,7 +433,7 @@ impl Conversation {
                     context.hour = hour;
                     let execution = self
                         .script
-                        .execute(&context, &mut staged)
+                        .execute_in(vfs, &context, &mut staged)
                         .map_err(ResponseRejection::Script)?;
                     let line = match execution.outcome {
                         Outcome::Return { .. } => 0,
@@ -526,6 +526,28 @@ impl Conversation {
         for &effect in writes {
             let (slot, value) = match effect {
                 Effect::Write(slot, value) => (slot, value),
+                Effect::Story(n) => {
+                    scripts.story_state = scripts.story_state.max(n);
+                    continue;
+                }
+                Effect::Float(id) => {
+                    scripts.speeches.push(super::script::Speech {
+                        owner: attachment.owner.clone(),
+                        script: attachment.script,
+                        statement: self.entry_statement,
+                        line: id,
+                        dialogue: false,
+                    });
+                    continue;
+                }
+                Effect::Reputation(n) => {
+                    if n > 0 {
+                        scripts.reputations.insert(n);
+                    } else {
+                        scripts.reputations.remove(&n.saturating_abs());
+                    }
+                    continue;
+                }
                 Effect::MarkArea(id) => {
                     scripts.marked_areas.insert(id);
                     continue;
@@ -1040,6 +1062,9 @@ fn state_operands(code: &str, raw: &str) -> Option<(Slot, i32)> {
 
 #[derive(Clone, Copy)]
 enum Effect {
+    Story(i32),
+    Float(i32),
+    Reputation(i32),
     MarkArea(i32),
     Rumor(i32, bool),
     Attack,
@@ -1060,6 +1085,9 @@ fn effects(raw: &str) -> Option<Vec<Effect>> {
         .map(|effect| {
             let effect = effect.trim();
             match effect.get(..2)?.to_ascii_lowercase().as_str() {
+                "ss" => Some(Effect::Story(effect[2..].trim().parse().ok()?)),
+                "fl" => Some(Effect::Float(effect[2..].trim().parse().ok()?)),
+                "rp" => Some(Effect::Reputation(effect[2..].trim().parse().ok()?)),
                 "mm" => effect[2..]
                     .trim()
                     .parse()
@@ -1222,6 +1250,10 @@ fn conditions(
                                 .any(|f| !f.waiting && f.name == n.unsigned_abs())
                                 == (n >= 0),
                         );
+                    }
+                    "ss" => scripts.story_state,
+                    "rp" => {
+                        return Some(scripts.reputations.contains(&n.checked_abs()?) == (n >= 0));
                     }
                     "ch" => stats.attributes[7],
                     "re" => state.reaction?,

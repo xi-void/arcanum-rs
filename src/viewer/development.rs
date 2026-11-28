@@ -734,6 +734,52 @@ impl Viewer<'_> {
                 data
             }
             Request::Combat => world.combat_report(),
+            Request::Talk(id) => {
+                inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .talk_to_actor(world, &id)
+                    .map_err(|e| Failure::new("dialogue_rejected", e))?;
+                world.dialogue_diagnostic()
+            }
+            Request::Reply(id) => {
+                let index = world
+                    .conversation()
+                    .and_then(|c| {
+                        c.turn
+                            .responses
+                            .iter()
+                            .position(|r| r.id == Some(id) && r.available)
+                    })
+                    .ok_or("Response is unavailable")?;
+                if !inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .choose_dialogue_response(world, index)
+                {
+                    let mut failure =
+                        Failure::new("dialogue_rejected", "Dialogue response rejected");
+                    failure.details = Some(world.dialogue_diagnostic());
+                    return Err(failure);
+                }
+                world.dialogue_diagnostic()
+            }
+            Request::Walk(tile) => {
+                world.walk_to_tile(tile, self.settings.run)?;
+                json!({"destination":tile})
+            }
+            Request::Attack(id) => {
+                world.attack_actor(&id)?;
+                json!({"requested_target":id})
+            }
+            Request::UseItem(id) => {
+                inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .use_backpack_item(world, &id, true)
+                    .map_err(|e| Failure::new("item_use_rejected", e))?;
+                json!({"item":id,"message":world.ability_message()})
+            }
             Request::Progression => world.progression_report(),
             Request::Inventory(owner) => world
                 .inspect_inventory(&mut dev.vfs, &owner)

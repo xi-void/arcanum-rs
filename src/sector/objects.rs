@@ -47,7 +47,7 @@ pub struct AppearanceFields {
     pub unlock_script: Option<i32>,
     pub(crate) unlock_local: Option<crate::content::script::Local>,
     pub(crate) heartbeat: Option<[(i32, crate::content::script::Local); 2]>,
-    pub(crate) party_events: Option<[(i32, crate::content::script::Local); 2]>,
+    pub(crate) party_events: Option<[(i32, crate::content::script::Local); 3]>,
     pub(crate) dying: Option<(i32, crate::content::script::Local)>,
     pub dialog_script: Option<i32>,
     pub dialog_local_flags: Option<u32>,
@@ -302,8 +302,12 @@ pub(crate) fn sector_properties(
     metadata(&mut reader).map(|(_, properties)| properties)
 }
 
+pub(crate) type TileScripts = std::collections::BTreeMap<u16, (i32, crate::content::script::Local)>;
+
 #[derive(Default)]
 pub(crate) struct SectorProperties {
+    pub sector_script: Option<(i32, crate::content::script::Local)>,
+    pub tile_scripts: TileScripts,
     pub townmap: u32,
     pub aptitude: i32,
     pub sound_schemes: [i32; 2],
@@ -315,14 +319,37 @@ fn metadata(reader: &mut Reader<'_>) -> Result<(u32, SectorProperties), Error> {
     if !(0xaa0000..=0xaa0004).contains(&marker) {
         return Err(reader.error(format!("unsupported sector metadata marker {marker:#x}")));
     }
+    let mut properties = SectorProperties::default();
     if marker >= 0xaa0001 {
         let count = reader.count("tile script count")?;
-        reader.take_product(count, 24, "tile script records")?;
+        for record in reader
+            .take_product(count, 24, "tile script records")?
+            .as_chunks::<24>()
+            .0
+        {
+            let tile = u32::from_le_bytes(record[4..8].try_into().unwrap());
+            if tile >= 4096 {
+                return Err(reader.error(format!("invalid tile script index {tile}")));
+            }
+            let script = i32::from_le_bytes(record[16..20].try_into().unwrap());
+            if script > 0 {
+                properties.tile_scripts.entry(tile as u16).or_insert((
+                    script,
+                    crate::content::script::Local::from_attachment(&record[8..20]),
+                ));
+            }
+        }
     }
     if marker >= 0xaa0002 {
-        reader.take(12, "sector script record")?;
+        let record = reader.take(12, "sector script record")?;
+        let script = i32::from_le_bytes(record[8..12].try_into().unwrap());
+        properties.sector_script = (script > 0).then(|| {
+            (
+                script,
+                crate::content::script::Local::from_attachment(record),
+            )
+        });
     }
-    let mut properties = SectorProperties::default();
     if marker >= 0xaa0003 {
         properties.townmap = reader.u32("townmap ID")?;
         properties.aptitude = reader.u32("sector aptitude adjustment")? as i32;
@@ -693,7 +720,7 @@ impl Fields {
                     ),
                 )
             }));
-            self.appearance.party_events = Some([18, 20].map(|slot| {
+            self.appearance.party_events = Some([18, 20, 27].map(|slot| {
                 (
                     script(slot),
                     value.array_entry(slot).map_or(

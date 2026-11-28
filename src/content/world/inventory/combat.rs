@@ -631,7 +631,7 @@ impl InventoryReader {
         }
         Ok(t)
     }
-    pub(in crate::content::world::inventory) fn engage(
+    pub(in crate::content::world) fn engage(
         &mut self,
         w: &mut InteractiveWorld,
         id: OriginalId,
