@@ -3,7 +3,7 @@
 use super::*;
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 use crate::{
     content::{
         dialogue::{Context, Conversation, EntryContext},
@@ -54,30 +54,10 @@ pub(super) fn facing(a: Tile, b: Tile) -> Option<u8> {
 }
 
 impl SectorCache {
-    pub(super) fn refresh_actor_rows(&mut self) {
-        self.actor_rows.clear();
-        let placed = self
-            .active
-            .iter()
-            .flat_map(|sector| &self.entries[sector].0.interactions);
-        for (key, target) in placed.chain(&self.dropped_targets) {
-            let (interaction::Action::Npc(id) | interaction::Action::Summon(id)) = target.action
-            else {
-                continue;
-            };
-            // Projection removes off, displaced and decayed originals. Only the
-            // surviving row (possibly at a runtime placement) owns scene work.
-            if let Ok(row) = self.ordered.binary_search_by_key(key, |r| r.key) {
-                self.actor_rows.push((row, id));
-            }
-        }
-        self.actor_rows.sort_unstable_by_key(|&(row, _)| row);
-    }
-
-    pub(super) fn actor_key(&self, id: crate::sector::objects::OriginalId) -> Option<WorldOrder> {
-        self.actor_rows
-            .iter()
-            .find_map(|&(row, actor)| (actor == id).then(|| self.ordered[row].key))
+    pub(super) fn mobile_rasters(&self) -> impl Iterator<Item = &Raster> {
+        self.active_actors
+            .keys()
+            .map(|&key| &self.ordered[self.raster_index(key).expect("active actor raster")])
     }
 
     pub(super) fn npc(&self, key: WorldOrder) -> Option<(&mobile::population::Resident, Tile)> {
@@ -96,11 +76,29 @@ impl SectorCache {
 }
 
 impl InteractiveWorld {
+    pub(super) fn actor_order(&self, id: crate::sector::objects::OriginalId) -> Option<WorldOrder> {
+        if let Some(key) = self.cache.inventory.magick.placed_key(id) {
+            return (self.cache.active_actors.get(&key) == Some(&id)).then_some(key);
+        }
+        let (x, y) = self.mobile_index.get()?.tile(id)?;
+        for upright in [false, true] {
+            let start = (true, (upright, y, x, i64::MIN, 0, 0, None));
+            for (&key, &actor) in self.cache.active_actors.range(start..) {
+                if (key.1.0, key.1.1, key.1.2) != (upright, y, x) {
+                    break;
+                }
+                if actor == id {
+                    return Some(key);
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn active_npc(&self, id: &str) -> Result<WorldOrder, String> {
         let actor = crate::sector::objects::OriginalId::parse_key(id).ok_or("Invalid actor ID")?;
-        self.cache
-            .actor_key(actor)
-            .filter(|&key| self.cache.npc(key).is_some())
+        self.actor_order(actor)
+            .filter(|key| self.cache.npc(*key).is_some())
             .ok_or_else(|| "Actor is outside the active scene".into())
     }
 

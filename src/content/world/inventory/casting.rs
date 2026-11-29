@@ -1850,14 +1850,11 @@ impl InteractiveWorld {
         } else if let Some(key) = key {
             if !self.cache.inventory.magick.moved.contains_key(&id) {
                 let (r, _) = self.cache.npc(key).expect("validated mobile target");
-                let frame = self
+                let index = self
                     .cache
-                    .ordered
-                    .iter()
-                    .find(|r| r.key == key)
-                    .unwrap()
-                    .frame
-                    .clone();
+                    .raster_index(key)
+                    .expect("validated mobile raster");
+                let frame = self.cache.ordered[index].frame.clone();
                 let r = Arc::new(r.clone());
                 self.cache.inventory.magick.moved.insert(id, (r, frame));
             }

@@ -191,7 +191,8 @@ pub struct DoorStates {
     pub(super) structures: BTreeMap<destruction::ObjectId, destruction::Damage>,
     poses: BTreeMap<Id, Change>,
     developer_unlocked: BTreeSet<Id>,
-    pub(super) summons: BTreeSet<Tile>,
+    // Includes overlapped followers on arrival and script-enabled original mobiles.
+    actor_occupancy: BTreeMap<Tile, usize>,
     pub(super) vacated: BTreeMap<Tile, Vacancy>,
     pub(super) spell_holds: BTreeSet<abilities::LockId>,
     pub(super) locks: BTreeMap<abilities::LockId, abilities::LockChange>,
@@ -329,7 +330,7 @@ impl DoorStates {
         }
         Ok(Self {
             structures,
-            summons: BTreeSet::new(),
+            actor_occupancy: BTreeMap::new(),
             vacated: BTreeMap::new(),
             spell_holds: BTreeSet::new(),
             poses: changed,
@@ -395,6 +396,25 @@ impl DoorStates {
 }
 
 impl DoorStates {
+    pub(super) fn clear_actor_occupancy(&mut self) {
+        self.actor_occupancy.clear();
+    }
+
+    pub(super) fn occupy_actor_tile(&mut self, tile: Tile) {
+        *self.actor_occupancy.entry(tile).or_default() += 1;
+    }
+
+    pub(super) fn leave_actor_tile(&mut self, tile: Tile) {
+        let count = self
+            .actor_occupancy
+            .get_mut(&tile)
+            .expect("projected actor occupancy");
+        *count -= 1;
+        if *count == 0 {
+            self.actor_occupancy.remove(&tile);
+        }
+    }
+
     pub(super) fn cell(
         &self,
         sector: &CachedSector,
@@ -408,7 +428,7 @@ impl DoorStates {
                 cell = cell.portal_state(dir, false, true);
             }
         }
-        if self.summons.contains(&tile) {
+        if self.actor_occupancy.contains_key(&tile) {
             cell = cell.occupied();
         }
         for key in sector.doors_at.get(&tile).into_iter().flatten() {
@@ -781,6 +801,7 @@ impl SectorCache {
         following: bool,
     ) -> Option<(u8, Tile)> {
         let player = self.player.as_ref()?.tile();
+        Self::player_cell(&self.entries, &self.door_states, goal)?;
         let route = super::super::player::path::find_with(from, goal, |tile, dir| {
             let next = neighbor(tile, dir)?;
             if next == goal
@@ -937,6 +958,9 @@ impl SectorCache {
         (change.started? + 2 * door.period).checked_sub(tick)
     }
     pub(super) fn target(&self, key: WorldOrder) -> Option<&Target> {
+        if !key.0 {
+            return None;
+        }
         if self.structure(key).is_some_and(|s| {
             self.door_states
                 .structures
@@ -949,11 +973,18 @@ impl SectorCache {
             return Some(target);
         }
         let tile = (key.1.2, key.1.1);
-        self.entries
+        let target = self
+            .entries
             .get(&tile_sector_id(tile))?
             .0
             .interactions
-            .get(&key)
+            .get(&key)?;
+        // An immutable sector still contains the authored target after the actor leaves.
+        if matches!(target.action, Action::Npc(id) if self.inventory.displaced_actor(id).is_some())
+        {
+            return None;
+        }
+        Some(target)
     }
 
     pub(super) fn player_cell(
@@ -1221,6 +1252,18 @@ pub(super) fn neighbor((x, y): Tile, direction: u8) -> Option<Tile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leaving_a_shared_actor_tile_preserves_the_other_occupant() {
+        let mut doors = DoorStates::default();
+        let tile = (10, 10);
+        doors.occupy_actor_tile(tile);
+        doors.occupy_actor_tile(tile);
+        doors.leave_actor_tile(tile);
+        assert_eq!(doors.actor_occupancy.get(&tile), Some(&1));
+        doors.leave_actor_tile(tile);
+        assert!(!doors.actor_occupancy.contains_key(&tile));
+    }
 
     #[test]
     fn scaled_sprite_bounds_and_hit_use_the_same_hotspot_and_texels() {

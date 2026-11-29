@@ -4,6 +4,43 @@ Milestone 24 measured release builds on `audit/runtime-consolidation`. The only 
 
 The primary runtime cost is **scanning every active grant to answer a single actor's stat query**. With four grants on the queried actor, three resistance reads took **6.05 µs** at 100 actors and **78.66 µs** at 1,000 actors. The activation handle lookup alone took **22.3 ns** and **67.7 ns**, respectively. Resource measurements showed a different pattern. Archive index loading and content decoding cost substantially more than a single virtual path lookup.
 
+## M87-R NPC movement
+
+The paired reference is the measured M86-R lifecycle revision `422b11d`. The prepared M87 branch started at `28f1ebf`, which predates its active-corpse dispatch and effective object-state corrections. Both sides of the comparison include those corrections. The earlier M86 Tarant trace attributed 9.48 ms of a 10.07 ms mean combat/AI tick to scene activation.
+
+In CE, `object.c::sub_43E770` invalidates the object's old screen rectangle and calls `objlist_move` within a sector. On a crossing it removes and inserts the object in the respective loaded sector lists. The Rust gait now updates that actor's placement, collision and draw entry. It shifts only the sprites between the old and new painter positions, carries their prepared shades along, and computes the moving actor's shade at its destination. Full activation still reconstructs a newly visible sector from authoritative placements.
+
+The scheduler retains the mover's existing heartbeat deadline. Actor lookup uses the saved placement or original mobile tile to find its active draw key. A separated follower can have an intermediate goal outside the loaded collision data. Both NPC route searches now reject that goal before expanding any nodes and can retry when the sector loads. The original Tarant profile spent 0.03 ms per tick on pathfinding and 0.08 ms on corpses.
+
+The installed release test `installed_scene_ticks` uses the gameplay tick functions and the combat and heartbeat reports shared with RPC. Shrouded Hills uses the saved party after travel to the village (save SHA-256 prefix `76d2af87f238`). Tarant and Bates Mansion use the same completed bank-quest save (`4ee332404885`). Both executables use the same original data through the CE VFS, noon lighting, a 1280×720 camera, fixed heartbeat seed and 100 ms of simulated time per tick. The first five ticks warm up each scene. At tick 36, the nearest resident in Bates engages the player through the encounter system.
+
+Combat/AI measures `tick_combat`. Total simulation includes it, ability time, tile scripts, timed callbacks, heartbeats and magick. CPU draw preparation measures iteration over the visible world assets. The camera traversal measures elapsed time until the new sector set and its prefetch queue are ready. GPU submission, swapchain presentation, input and compositor frame pacing require separate verification.
+
+The two optimized Linux executables ran three times each, alternating order on logical CPU 1 of an i5-6300U. All builds and other validation had finished or stopped during sampling. Normal desktop services remained running. Each scene contributed 189 measured ticks per build. Values below are mean / median / nearest-rank p95 in milliseconds.
+
+| Scene | Stage | Corrected M86 | M87 |
+| --- | --- | ---: | ---: |
+| Shrouded Hills | Combat/AI | 0.351 / 0.292 / 0.587 | 0.406 / 0.422 / 0.580 |
+| | Total simulation | 0.359 / 0.298 / 0.595 | 0.414 / 0.429 / 0.589 |
+| | CPU draw preparation | 2.250 / 1.982 / 3.295 | 1.631 / 1.582 / 2.105 |
+| Tarant | Combat/AI | 8.802 / 0.909 / 44.563 | 0.843 / 0.744 / 1.501 |
+| | Total simulation | 8.989 / 1.058 / 44.573 | 0.853 / 0.754 / 1.514 |
+| | CPU draw preparation | 2.408 / 2.228 / 3.385 | 1.557 / 1.387 / 2.173 |
+| Bates Mansion | Combat/AI | 0.440 / 0.623 / 0.988 | 0.440 / 0.635 / 0.963 |
+| | Total simulation | 0.884 / 0.663 / 3.254 | 0.740 / 0.668 / 2.537 |
+| | CPU draw preparation | 1.990 / 1.765 / 2.952 | 1.479 / 1.302 / 2.191 |
+| Tarant camera traversal | Warm sector change | 31.037 / 30.635 / 46.429 | 33.144 / 31.101 / 60.959 |
+
+Tarant held 98 active NPCs and 18,930 ordered rasters. In both builds the NPCs took 60 steps across 48 measured ticks. Those ticks cost 32.311 / 29.123 / 53.763 ms in M86 and 1.128 / 0.921 / 2.165 ms in M87. Movement caused 60 full scene activations in M86 and zero in M87. The other 141 Tarant ticks cost 0.799 / 0.767 / 1.308 ms and 0.746 / 0.624 / 1.233 ms respectively. Shrouded Hills had 36 stationary NPCs and 686 visible draws. Its median combat/AI tick increased by 0.130 ms. Bates held eight NPCs and 744 visible draws. The two-participant encounter ran for 96 measured ticks across the three trials, with combat/AI at 0.139 / 0.084 / 0.495 ms and 0.138 / 0.081 / 0.502 ms respectively.
+
+In each location, every run produced the same digest of original actor IDs and tiles, visible draw counts, combat outcomes and heartbeat reports. Tarant emitted 687–689 draws. The separate camera traversal made 36 full activations per build with zero sector reads or evictions. Preparing the newly active footprint remains the largest measured stall. Visible-draw enumeration also costs more than the mean simulation tick in all three scenes.
+
+An independent installed Tarant test takes a real gait step, then compares the incremental result against full sector activation at the same animation time. It checks the ordered sprites, headless composed pixels, selection of an opaque texel on the walking sprite, targeted ability, animation membership and collision. It also checks exit into a loaded inactive sector, reactivation and restoration of the same actor and tile after save/load.
+
+Separate offscreen Vulkan checks on the Intel HD 520 reproduced the Tarant gate and roofs after pan and resize. The existing warm brazier-frame check recorded zero texture uploads, additional ART decodes and VFS reads. The paired NPC replay measured CPU stages only.
+
+To repeat, compile the ignored Rust test once for each revision with `cargo test --locked -j2 --release --lib --no-run`, using the same replay module on both. Run each executable with `--ignored installed_scene_ticks --nocapture --test-threads=1`. Point `ARCANUM_GAME_DIR` to the original installation and `XDG_DATA_HOME` to an isolated copy of the saves. Set `ARCANUM_REPLAY_SLOT` to the completed bank-quest slot and `ARCANUM_REPLAY_HILLS_SLOT` to the village-arrival slot.
+
 ## Environment and method
 
 - Intel Core i5-6300U at 2.40 GHz nominal, two physical cores, four logical CPUs, 3 MiB L3, and 15 GiB of RAM as reported by Linux. Omarchy x86-64, Linux `7.2.15-1-omarchy`.

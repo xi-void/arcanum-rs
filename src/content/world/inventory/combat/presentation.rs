@@ -391,7 +391,7 @@ impl InventoryReader {
                 .cache
                 .npc(key)
                 .and_then(|(r, _)| r.current_art.value())
-                .or_else(|| w.cache.ordered.iter().find(|r| r.key == key)?.actor_art)
+                .or_else(|| w.cache.ordered[w.cache.raster_index(key)?].actor_art)
                 .unwrap_or(0);
             let speed = t.stats.as_ref().and_then(|s| s.speed).unwrap_or(8);
             let period = gait_period(art, speed, running, clip.period());
@@ -448,7 +448,9 @@ impl InventoryReader {
         if let Some(frame) = standing {
             w.cache.inventory.magick.set_resident_frame(id, frame);
         }
-        w.cache.activate(&w.cache.active.clone());
+        let next = w.cache.project_actor_step(id, key, t.tile, to);
+        w.heartbeats.actor_moved(id, next);
+        w.retarget_actor_step(key, next);
         if let Some((clip, action, duration)) = gait {
             self.install_pose(w, Some(id), dir, now, action, Ok(clip));
             Ok(duration)

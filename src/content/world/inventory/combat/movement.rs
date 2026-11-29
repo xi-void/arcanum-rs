@@ -66,8 +66,7 @@ impl InventoryReader {
         let mut routes = Vec::new();
         let mut arrived = Vec::new();
         let mut followers = Vec::new();
-        for &(row, _) in &w.cache.actor_rows {
-            let r = &w.cache.ordered[row];
+        for r in w.cache.mobile_rasters() {
             let Some((resident, at)) = w.cache.npc(r.key) else {
                 continue;
             };

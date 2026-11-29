@@ -158,6 +158,10 @@ impl Index {
         self.objects.get(&id).map(|entry| entry.path.as_str())
     }
 
+    pub fn tile(&self, id: OriginalId) -> Option<(u32, u32)> {
+        self.objects.get(&id)?.tile
+    }
+
     pub fn category(&self, id: OriginalId) -> Option<u32> {
         self.objects.get(&id).map(|entry| entry.category)
     }

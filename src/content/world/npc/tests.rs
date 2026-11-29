@@ -3,7 +3,10 @@ use crate::content::quest::Status;
 use crate::content::save;
 use crate::sector::objects::OriginalId;
 
-fn campaign_at(tile: Tile, save: Option<&InteractiveWorld>) -> (InteractiveWorld, InventoryReader) {
+pub(in crate::content::world) fn campaign_at(
+    tile: Tile,
+    save: Option<&InteractiveWorld>,
+) -> (InteractiveWorld, InventoryReader) {
     scene_at("5000", Some(tile), save)
 }
 
@@ -163,7 +166,7 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         .collect();
     assert_eq!(placed.len(), 3);
     for &(id, tile) in &placed {
-        assert!(w.cache.actor_key(id).is_none());
+        assert!(w.actor_order(id).is_none());
         assert!(w.attack_actor(&id.key()).is_err());
         assert!(w.debug_collision(tile).unwrap().standable);
     }
@@ -272,7 +275,7 @@ fn installed_overdue_corpse_only_runs_in_its_active_scene() {
     );
     reader.tick_combat(&mut town, Duration::from_secs(3));
     assert!(town.due_bodies().is_empty(), "{}", town.combat_report());
-    assert!(town.cache.actor_key(victim).is_none());
+    assert!(town.actor_order(victim).is_none());
     assert!(!town.script_state().walk_targets.contains_key(&victim.key()));
     assert!(town.cache.inventory.displaced_actor(victim).is_none());
 }
@@ -283,7 +286,7 @@ fn installed_off_actors_follow_script_state_across_placements() {
     let (mut tarant, _) = campaign_at((62136, 65665), None);
     let id = OriginalId::parse_key("2:fc77bdc01838d4118f1d00e02920220c").unwrap();
     let source = (62122, 65647);
-    assert!(tarant.cache.actor_key(id).is_none());
+    assert!(tarant.actor_order(id).is_none());
     assert!(tarant.debug_collision(source).unwrap().standable);
     assert!(tarant.attack_actor(&id.key()).is_err());
     // Load an activation override, then move the actor outside its original sector.
@@ -300,7 +303,7 @@ fn installed_off_actors_follow_script_state_across_placements() {
     let mut off = town.script_state().clone();
     off.switched_off.remove(&id.key());
     town.restore_script_state(off);
-    assert!(town.cache.actor_key(id).is_none());
+    assert!(town.actor_order(id).is_none());
     assert!(town.attack_actor(&id.key()).is_err());
     assert!(town.debug_collision(destination).unwrap().standable);
 
@@ -308,10 +311,10 @@ fn installed_off_actors_follow_script_state_across_placements() {
     let (mut crash, mut reader) = campaign_at((92960, 82595), None);
     let actors: Vec<_> = crash
         .cache
-        .actor_rows
+        .active_actors
         .iter()
-        .filter_map(|&(row, id)| {
-            let (r, tile) = crash.cache.npc(crash.cache.ordered[row].key)?;
+        .filter_map(|(&key, &id)| {
+            let (r, tile) = crash.cache.npc(key)?;
             let props = mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
             props
                 .appearance
@@ -326,7 +329,7 @@ fn installed_off_actors_follow_script_state_across_placements() {
     reader.tick_heartbeats(&mut crash, Duration::ZERO, (1280, 720));
     for (id, _) in actors {
         assert!(crash.cache.scripts.switched_off.contains(&id.key()));
-        assert!(crash.cache.actor_key(id).is_none());
+        assert!(crash.actor_order(id).is_none());
         assert!(crash.attack_actor(&id.key()).is_err());
     }
 }
@@ -421,7 +424,7 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
     town.update_ability_time(90000);
     assert_eq!(town.due_bodies().len(), 1);
     reader.tick_combat(&mut town, Duration::from_secs(2));
-    assert!(town.cache.actor_key(victim).is_none());
+    assert!(town.actor_order(victim).is_none());
     assert!(town.due_bodies().is_empty());
     let owner = town.inspect_item_owner(&mut reader.vfs, key).unwrap()["current"].clone();
     assert_eq!(owner["kind"], "container", "{owner}");
