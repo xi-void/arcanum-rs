@@ -29,6 +29,7 @@ use serde_json::{Value, json};
 
 const ITEM_NO_DISPLAY: u32 = 0x10;
 const ITEM_NO_DROP: u32 = 0x20;
+const ITEM_NO_DECAY: u32 = 0x20000;
 // Destroyed, off, hidden, extinct or trapped objects require other gameplay systems.
 const UNAVAILABLE: u32 = 0x0380_0303;
 const CLICK_THROUGH: u32 = 0x800;
@@ -1706,7 +1707,7 @@ impl InteractiveWorld {
         self.arrive_with_followers(previous);
         self.cache.inventory = std::mem::take(&mut previous.cache.inventory);
         self.cache.inventory.combat.new_map();
-        self.restore_script_state(std::mem::take(&mut previous.cache.scripts));
+        self.install_script_state(std::mem::take(&mut previous.cache.scripts));
         if let (Some(player), Some(old)) = (&mut self.cache.player, &previous.cache.player) {
             player.appearance = Arc::clone(&old.appearance);
         }

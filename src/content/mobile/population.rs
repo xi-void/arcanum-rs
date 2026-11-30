@@ -393,6 +393,15 @@ pub(crate) struct Resident {
 }
 
 impl Resident {
+    pub fn blocks_when_active(&self) -> bool {
+        self.blocks
+            || (self.initially_off
+                && Effective::new(&self.instance(), self.prototype.as_deref())
+                    .flags
+                    .value()
+                    .is_some_and(|flags| flags & (1 | NO_BLOCK) == 0))
+    }
+
     pub(crate) fn generated_npc(
         id: OriginalId,
         prototype: u32,

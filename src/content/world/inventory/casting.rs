@@ -474,6 +474,9 @@ impl State {
     pub(super) fn has_corpses(&self) -> bool {
         self.actors.values().any(|a| a.dead && !a.decayed)
     }
+    pub(in crate::content::world) fn decayed(&self, id: &str) -> bool {
+        self.actors.get(id).is_some_and(|d| d.decayed)
+    }
     pub(super) fn set_death_animation(&mut self, id: OriginalId, animation: u8) {
         if let Some(actor) = self.actors.get_mut(&id.key()) {
             actor.death_anim = Some(animation);

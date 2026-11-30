@@ -54,6 +54,32 @@ pub(super) fn facing(a: Tile, b: Tile) -> Option<u8> {
 }
 
 impl SectorCache {
+    pub(super) fn refresh_actor_rows(&mut self) {
+        self.actor_rows.clear();
+        let placed = self
+            .active
+            .iter()
+            .flat_map(|sector| &self.entries[sector].0.interactions);
+        for (key, target) in placed.chain(&self.dropped_targets) {
+            let (interaction::Action::Npc(id) | interaction::Action::Summon(id)) = target.action
+            else {
+                continue;
+            };
+            // Projection removes off, displaced and decayed originals. Only the
+            // surviving row (possibly at a runtime placement) owns scene work.
+            if let Ok(row) = self.ordered.binary_search_by_key(key, |r| r.key) {
+                self.actor_rows.push((row, id));
+            }
+        }
+        self.actor_rows.sort_unstable_by_key(|&(row, _)| row);
+    }
+
+    pub(super) fn actor_key(&self, id: crate::sector::objects::OriginalId) -> Option<WorldOrder> {
+        self.actor_rows
+            .iter()
+            .find_map(|&(row, actor)| (actor == id).then(|| self.ordered[row].key))
+    }
+
     pub(super) fn npc(&self, key: WorldOrder) -> Option<(&mobile::population::Resident, Tile)> {
         let target = self.target(key)?;
         let interaction::Action::Npc(id) = target.action else {
@@ -73,12 +99,8 @@ impl InteractiveWorld {
     pub(super) fn active_npc(&self, id: &str) -> Result<WorldOrder, String> {
         let actor = crate::sector::objects::OriginalId::parse_key(id).ok_or("Invalid actor ID")?;
         self.cache
-            .ordered
-            .iter()
-            .find_map(|row| {
-                let (resident, _) = self.cache.npc(row.key)?;
-                (resident.id == actor).then_some(row.key)
-            })
+            .actor_key(actor)
+            .filter(|&key| self.cache.npc(key).is_some())
             .ok_or_else(|| "Actor is outside the active scene".into())
     }
 
@@ -118,7 +140,18 @@ impl InteractiveWorld {
         self.cache.scripts.game_minute = hours.saturating_mul(60).saturating_add(minute);
     }
 
-    pub fn restore_script_state(&mut self, mut state: State) {
+    pub fn restore_script_state(&mut self, state: State) {
+        let reproject = state.switched_off != self.cache.scripts.switched_off;
+        self.install_script_state(state);
+        if reproject && !self.cache.active.is_empty() {
+            self.cache.activate(&self.cache.active.clone());
+        }
+    }
+
+    pub(super) fn install_script_state(&mut self, mut state: State) {
+        let magick = &self.cache.inventory.magick;
+        state.walk_targets.retain(|id, _| !magick.decayed(id));
+        state.followers.retain(|id, _| !magick.decayed(id));
         state.start_hour = self.cache.scripts.start_hour;
         state.sector_map = self.cache.scripts.sector_map.take();
         state.initialize_random();

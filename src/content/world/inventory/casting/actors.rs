@@ -151,6 +151,9 @@ impl Session {
         let mut indices = BTreeMap::new();
         let mut prototypes = Prototypes::default();
         let mut moved = BTreeMap::new();
+        self.magick
+            .offsets
+            .retain(|id, _| !self.magick.actors.get(id).is_some_and(|d| d.decayed));
         for (id, placement) in &self.magick.offsets {
             let id = parse_id(id)?;
             if placement.sequence >= self.state.next_generated

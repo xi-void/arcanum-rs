@@ -501,8 +501,8 @@ impl InventoryReader {
         {
             // CE enumerates the tile-aligned bounding rectangle of the projected window.
             let inside = |t| in_vicinity(viewport, tile, t);
-            for row in &w.cache.ordered {
-                if let Some((actor, at)) = w.cache.npc(row.key)
+            for &(row, _) in &w.cache.actor_rows {
+                if let Some((actor, at)) = w.cache.npc(w.cache.ordered[row].key)
                     && inside(at)
                 {
                     vicinity.push(Actor::Npc(actor.id, actor.script_name()));

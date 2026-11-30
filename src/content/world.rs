@@ -913,6 +913,7 @@ struct SectorCache {
     entries: BTreeMap<u64, (CachedSector, Option<u64>)>,
     active: Vec<u64>,
     ordered: Vec<Raster>,
+    actor_rows: Vec<(usize, crate::sector::objects::OriginalId)>,
     animated: Vec<usize>,
     step: u64,
     loads: u64,
@@ -1041,8 +1042,9 @@ impl SectorCache {
         self.project_spells();
         self.project_structures();
         self.project_fuses();
-        self.restore_visible_corpses();
         self.ordered.sort_unstable_by_key(|draw| draw.key);
+        self.refresh_actor_rows();
+        self.restore_visible_corpses();
         self.walk_subject = required.iter().find_map(|id| {
             let (key, walk) = self.entries[id].0.walk.as_ref()?;
             let index = self
@@ -2288,6 +2290,7 @@ impl WorldStream {
         self.cache.scripts.sector_map = Some(Arc::new((self.loader.map.clone(), blocks)));
         self.cache.jumps = super::jumps::load(&mut self.loader.vfs, &self.loader.map)?;
         let reference = self.loader.reference;
+        self.cache.inventory_context = Some((self.loader.map.clone(), reference));
         if let Some((inventory, appearance)) = saved {
             self.cache.inventory = inventory;
             self.cache.player = Some(Player::new(appearance, reference));
