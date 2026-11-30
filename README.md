@@ -72,6 +72,7 @@ See the [configuration reference](docs/APPLICATION_CONFIG.md) for graphics, audi
 | R | Enter or leave combat stance |
 | Space / E | Switch combat mode / end turn |
 | Ctrl + left-click in combat | Force an attack on an eligible world object |
+| Middle-click over overlapping actors or corpses | Highlight the next body under the pointer. Left-click to act on it. |
 | I / C / L | Inventory / character sheet / quest journal |
 | M / Z / Shift+Z | In-game map / world overview / detailed world map |
 | [ / ] | Adjust interface scale |

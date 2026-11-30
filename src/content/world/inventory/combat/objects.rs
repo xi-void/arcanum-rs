@@ -426,10 +426,7 @@ impl InventoryReader {
             let mut callback = |slot, event| callbacks.invoke(self, w, slot, event);
             let allowed = !taking_damage || callback(0, Event::TakingDamage)?;
             let respawn = s.category == 3 && s.subtype & 0x20 != 0;
-            let junk = s.category == 2
-                && crate::prototype::BasicPrototypeId(3023)
-                    .serialized()
-                    .is_some_and(|p| p.0 == s.proto);
+            let junk = s.category == 2 && debris::junk_pile(s.proto);
             let removing = s.removed_on_bust();
             let destroy = if allowed && busted && !junk {
                 if removing {
@@ -492,6 +489,103 @@ mod tests {
         {
             assert_eq!(wear(Some(material as u32), None, 0), damage);
         }
+    }
+
+    #[test]
+    #[ignore = "requires the installed church and its original control box"]
+    fn installed_scenery_attack_order_respects_stance_cooldown_and_turns() {
+        let (mut w, mut reader) = npc::tests::scene_at("5017", Some((74, 83)), None);
+        let control = w
+            .cache
+            .ordered
+            .iter()
+            .map(|r| r.key)
+            .find(|&k| {
+                w.cache
+                    .structure(k)
+                    .is_some_and(|s| s.id == ObjectId::Record((67108865, 89)))
+            })
+            .unwrap();
+        let tile = w.cache.structure(control).unwrap().tile;
+        let adjacent = (0..8)
+            .filter_map(|d| interaction::neighbor(tile, d))
+            .find(|&t| reachable(&w, t, tile, 1))
+            .unwrap();
+        w.cache.player.as_mut().unwrap().relocate(adjacent);
+        let wall = w
+            .cache
+            .ordered
+            .iter()
+            .find(|r| matches!(r.object_light, ObjectLight::Wall(_)))
+            .unwrap()
+            .key;
+        w.toggle_combat();
+        w.set_force_attack(true);
+        w.cache.hover = Some(wall);
+        assert!(!w.hover_attack_cursor());
+        assert!(!w.combat_click(wall));
+        w.cache.hover = Some(control);
+        assert!(w.hover_attack_cursor());
+        assert!(w.combat_click(control));
+        let damage = |w: &InteractiveWorld| {
+            w.cache
+                .structure(control)
+                .unwrap()
+                .state(&w.cache.door_states)
+                .damage
+        };
+        reader.tick_combat(&mut w, Duration::ZERO);
+        let first = damage(&w);
+        assert!(first > 0, "{}", w.combat_report());
+        reader.tick_combat(&mut w, Duration::from_millis(80));
+        assert_eq!(damage(&w), first);
+        w.set_force_attack(false);
+        reader.tick_combat(&mut w, Duration::from_secs(4));
+        assert!(damage(&w) > first);
+        let before_exit = damage(&w);
+        w.toggle_combat();
+        assert!(!w.combat_ready(), "{}", w.combat_report());
+        assert!(!w.hover_attack_cursor());
+        reader.tick_combat(&mut w, Duration::from_secs(8));
+        assert_eq!(damage(&w), before_exit);
+
+        let foe = *w.cache.active_actors.values().next().unwrap();
+        for (turn, fast) in [false, true].into_iter().enumerate() {
+            w.set_combat_mode(CombatMode {
+                turn_based: true,
+                fast_turn_based: fast,
+            });
+            reader.engage(&mut w, foe, false, None).unwrap();
+            w.set_force_attack(true);
+            let now = Duration::from_secs(12 + 8 * turn as u64);
+            let before = damage(&w);
+            let ap = w.combat_ap().unwrap();
+            assert!(w.combat_click(control));
+            reader.tick_combat(&mut w, now);
+            assert!(damage(&w) > before);
+            assert!(w.combat_ap().unwrap() < ap);
+            let after = damage(&w);
+            reader.tick_combat(&mut w, now + Duration::from_secs(4));
+            assert_eq!(damage(&w), after);
+            w.cache.inventory.combat.leave();
+        }
+        w.toggle_combat();
+        assert!(w.combat_click(control));
+        for second in (40..440).step_by(4) {
+            reader.tick_combat(&mut w, Duration::from_secs(second));
+            if !w.can_attack(control) {
+                break;
+            }
+        }
+        assert!(
+            w.cache
+                .structure(control)
+                .unwrap()
+                .state(&w.cache.door_states)
+                .busted
+        );
+        assert!(w.cache.inventory.combat.repeat_structure.is_none());
+        assert!(!w.combat_click(control));
     }
 
     #[test]

@@ -68,7 +68,8 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 - Never create GUI automation scripts or substantial test harnesses without explicit user authorization. If a necessary UI test cannot be performed efficiently with existing facilities, describe it as unverified and provide short manual reproduction steps.
 - For native Vulkan checks, use an optimized release executable and **at most one windowed game instance**. Reuse the process and local RPC socket. Check for your own stale instances before launching another; do not terminate unrelated processes.
 - Use existing diagnostics, bounded event histories, and on-demand captures. Avoid verbose continuous traces, unnecessary screen captures, repeated startup, and excessive GPU readbacks.
-- Run targeted tests during development; run formatting, strict Clippy, applicable suites, installed-data checks, and relevant Linux builds before completion. Do not rerun full suites after every tiny edit.
+- Group related Rust changes before running targeted tests during development. At the milestone boundary, run formatting, strict Clippy, targeted regressions, broader applicable suites (including installed-data checks), then relevant Linux release builds. Run validation sequentially in one terminal and wait for each command to finish before starting the next.
+- Use the existing Cargo target directory and incremental cache. Run one Cargo invocation at a time with at most two compilation jobs. Reuse successful results for unchanged code and skip rebuilds for documentation-only edits.
 - Identify already-known baseline failures separately from new regressions. Never weaken a test or suppress diagnostics merely to improve pass counts.
 - For visual changes, validate rendered output and coordinate alignment on Vulkan; for nonvisual changes, prefer headless verification. Clearly label native, RPC, automated, and unverified findings.
 

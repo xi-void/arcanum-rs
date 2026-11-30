@@ -341,6 +341,12 @@ impl DoorStates {
 }
 
 impl DoorStates {
+    pub(super) fn container_removed(&self, id: crate::sector::objects::OriginalId) -> bool {
+        self.structures
+            .get(&destruction::ObjectId::Container(id))
+            .is_some_and(|s| s.busted)
+    }
+
     pub(super) fn flags(&self, id: abilities::LockId, original: u32) -> u32 {
         self.locks
             .get(&id)
@@ -1024,6 +1030,12 @@ impl SectorCache {
         }
     }
 
+    pub(super) fn interactable(&self, key: WorldOrder) -> bool {
+        self.target(key)
+            .is_some_and(|t| !matches!(t.action, Action::Window { .. }))
+    }
+
+    #[cfg(test)]
     pub(super) fn pick(
         &self,
         point: (i64, i64),
@@ -1031,10 +1043,7 @@ impl SectorCache {
         elapsed: Duration,
     ) -> Option<WorldOrder> {
         self.pick_raster(point, reference, elapsed, false)
-            .filter(|&key| {
-                self.target(key)
-                    .is_some_and(|t| !matches!(t.action, Action::Window { .. }))
-            })
+            .filter(|&key| self.interactable(key))
     }
 
     pub(super) fn pick_raster(
@@ -1044,21 +1053,29 @@ impl SectorCache {
         elapsed: Duration,
         inspect: bool,
     ) -> Option<WorldOrder> {
-        if let Some(tile) =
-            crate::isometric::world_tile_at_pixel((point.0, point.1.checked_add(120)?), reference)
-            && let Ok(index) = self
-                .ordered
-                .binary_search_by_key(&roof_key(roof::cell_center(tile)), |raster| raster.key)
-        {
-            let roof = &self.ordered[index];
-            if self.raster_revealed(roof) && hits(roof.frame_draw(&roof.frame), point) {
-                return None;
-            }
-        }
+        self.raster_hits(point, reference, elapsed, inspect).next()
+    }
+
+    pub(super) fn raster_hits(
+        &self,
+        point: (i64, i64),
+        reference: Tile,
+        elapsed: Duration,
+        inspect: bool,
+    ) -> impl Iterator<Item = WorldOrder> + '_ {
+        let roof = point
+            .1
+            .checked_add(120)
+            .and_then(|y| crate::isometric::world_tile_at_pixel((point.0, y), reference))
+            .and_then(|tile| self.raster_index(roof_key(roof::cell_center(tile))))
+            .map(|index| &self.ordered[index]);
+        let covered =
+            roof.is_some_and(|r| self.raster_revealed(r) && hits(r.frame_draw(&r.frame), point));
         self.ordered
             .iter()
             .rev()
-            .filter(|raster| {
+            .take_while(move |_| !covered)
+            .filter(move |raster| {
                 raster.key.0
                     // CE sub_43D9F0 skips walls with OWAF_TRANS_LEFT or
                     // OWAF_TRANS_RIGHT during object hit testing.
@@ -1066,7 +1083,7 @@ impl SectorCache {
                     && !matches!(raster.object_light, ObjectLight::Roof)
                     && self.raster_revealed(raster)
             })
-            .find_map(|raster| {
+            .filter_map(move |raster| {
                 let sprite = self.interaction_frame(raster, elapsed).map_or_else(
                     || raster.frame_draw(raster.asset_at(elapsed, self.fidget)),
                     |(_, sprite)| sprite,

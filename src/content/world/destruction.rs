@@ -64,6 +64,13 @@ impl Structure {
     pub(super) fn eligible(&self, states: &interaction::DoorStates) -> bool {
         self.flags & 0x00c00303 == 0 && !self.state(states).busted
     }
+    pub(super) fn attackable(&self, states: &interaction::DoorStates) -> bool {
+        let busted_flag = if self.category == 3 { 2 } else { 0x80 };
+        self.eligible(states)
+            && self.flags & 0x800 == 0
+            && self.subtype & busted_flag == 0
+            && self.maximum() > self.state(states).damage
+    }
     pub(super) fn reduction(&self) -> i32 {
         if matches!(self.category, 1 | 2) {
             match self.material {
@@ -79,7 +86,7 @@ impl Structure {
         let state = self.state(states);
         serde_json::json!({"id":self.id.label(),"maximum_hp":self.maximum(),"damage":state.damage,
             "hp":self.maximum().saturating_sub(state.damage).max(0),"busted":state.busted,"respawn":state.respawn,
-            "eligible":self.eligible(states),"material":self.material,"armor_class":self.fields.armor_class,
+            "eligible":self.eligible(states),"attackable":self.attackable(states),"material":self.material,"armor_class":self.fields.armor_class,
             "resistances":self.fields.resistance,"material_reduction":self.reduction(),"callbacks":self.fields.scripts.map(|a|a.map(|s|s.0)),
             "destroyed_art":self.fields.destroyed_art,"art_error":self.ruin.as_ref().and_then(|r|r.as_ref().err())})
     }

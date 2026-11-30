@@ -10,6 +10,16 @@ use std::{
 const LOOKAHEAD_PIXELS: i32 = 320;
 const SPECULATIVE_LIMIT: usize = 2;
 
+fn pointer_pixel(screen: (u32, u32), size: (u32, u32), camera: &Camera) -> Option<(i64, i64)> {
+    let (x, y) = camera.position();
+    (screen.0 < size.0 && screen.1 < size.1).then(|| {
+        (
+            i64::from(x) + i64::from(screen.0) - i64::from(size.0 / 2),
+            i64::from(y) + i64::from(screen.1) - i64::from(size.1 / 2),
+        )
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Priority {
     Required,
@@ -270,6 +280,7 @@ pub struct InteractiveWorld {
     view_hold: Duration,
     trace: bool,
     pub(super) force_attack: bool,
+    cycled_actor: Option<crate::sector::objects::OriginalId>,
     player_started: bool,
     gait_frame: Option<usize>,
     pub(super) sounds: std::collections::VecDeque<SoundEvent>,
@@ -360,6 +371,7 @@ impl InteractiveWorld {
             view_hold: Duration::ZERO,
             trace,
             force_attack: false,
+            cycled_actor: None,
             player_started: false,
             gait_frame: None,
             sounds: Default::default(),
@@ -738,6 +750,57 @@ impl InteractiveWorld {
     pub fn set_force_attack(&mut self, held: bool) {
         self.force_attack = held;
     }
+
+    // Keep CE's frontmost opaque hit as the default. Within an unoccluded
+    // stack of actors the player can select another identity before acting.
+    fn pointer_target(
+        &self,
+        point: (i64, i64),
+        elapsed: Duration,
+        cycle: bool,
+    ) -> Option<WorldOrder> {
+        let mut hits = self
+            .cache
+            .raster_hits(point, self.reference, elapsed, false);
+        let front = hits.next()?;
+        let actors = &self.cache.active_actors;
+        let Some(front_id) = actors.get(&front) else {
+            return Some(front);
+        };
+        if !cycle && self.cycled_actor.is_none() {
+            return Some(front);
+        }
+        let mut stack = std::iter::once(front).chain(hits.take_while(|k| actors.contains_key(k)));
+        let selected = self.cycled_actor.as_ref().unwrap_or(front_id);
+        let current = stack
+            .find(|k| actors.get(k) == Some(selected))
+            .unwrap_or(front);
+        Some(if cycle {
+            stack.next().unwrap_or(front)
+        } else {
+            current
+        })
+    }
+
+    pub fn cycle_hovered_actor(
+        &mut self,
+        screen: (u32, u32),
+        size: (u32, u32),
+        camera: &Camera,
+        elapsed: Duration,
+    ) {
+        if self.ability.selected.is_some() || self.follower_aim.is_some() {
+            return;
+        }
+        let Some(point) = pointer_pixel(screen, size, camera) else {
+            return;
+        };
+        let target = self.pointer_target(point, elapsed, true);
+        self.cycled_actor = target.and_then(|k| self.cache.active_actors.get(&k).copied());
+        if self.cycled_actor.is_some() {
+            self.cache.hover = target;
+        }
+    }
     pub fn set_player_destination(
         &mut self,
         screen: (u32, u32),
@@ -746,14 +809,12 @@ impl InteractiveWorld {
         run: bool,
         elapsed: Duration,
     ) {
-        if !self.player_started || screen.0 >= size.0 || screen.1 >= size.1 {
+        if !self.player_started {
             return;
         }
-        let (x, y) = presented.position();
-        let point = (
-            i64::from(x) + i64::from(screen.0) - i64::from(size.0 / 2),
-            i64::from(y) + i64::from(screen.1) - i64::from(size.1 / 2),
-        );
+        let Some(point) = pointer_pixel(screen, size, presented) else {
+            return;
+        };
         if let Some((id, attack)) = self.follower_aim.take() {
             let picked = self
                 .cache
@@ -848,23 +909,14 @@ impl InteractiveWorld {
             return;
         }
         self.ability.clear_feedback();
-        if self.force_attack && self.combat_ready() {
-            if let Some(key) = self
-                .cache
-                .pick_raster(point, self.reference, elapsed, false)
-            {
-                if self.combat_click(key) {
-                    return;
-                }
-                self.cache.inventory.combat.object_request = Some(key);
-            } else {
-                self.notice = Some("Select an object to attack".into());
-            }
-            return;
-        }
-        if let Some(key) = self.cache.pick(point, self.reference, elapsed)
+        let picked = self.pointer_target(point, elapsed, false);
+        if let Some(key) = picked
             && self.combat_click(key)
         {
+            return;
+        }
+        if self.force_attack && self.combat_ready() {
+            self.notice = Some("Select an eligible target to attack".into());
             return;
         }
         if let Err(reason) =
@@ -878,7 +930,7 @@ impl InteractiveWorld {
         }
 
         if !self.cache.collision_disabled
-            && let Some(key) = self.cache.pick(point, self.reference, elapsed)
+            && let Some(key) = picked.filter(|&k| self.cache.interactable(k))
         {
             self.approach_interaction(key, run);
             return;
@@ -914,13 +966,8 @@ impl InteractiveWorld {
         elapsed: Duration,
     ) -> bool {
         let target = cursor
-            .filter(|&(x, y)| x < viewport.0 && y < viewport.1)
-            .and_then(|(x, y)| {
-                let (cx, cy) = camera.position();
-                let point = (
-                    i64::from(cx) + i64::from(x) - i64::from(viewport.0 / 2),
-                    i64::from(cy) + i64::from(y) - i64::from(viewport.1 / 2),
-                );
+            .and_then(|screen| pointer_pixel(screen, viewport, camera))
+            .and_then(|point| {
                 if let Some(method) = self.ability.selected {
                     return self
                         .cache
@@ -930,18 +977,20 @@ impl InteractiveWorld {
                                 || self.lock_id(key).is_some()
                         });
                 }
+                let key = self.pointer_target(point, elapsed, false)?;
                 if self.force_attack && self.combat_ready() {
-                    return self
-                        .cache
-                        .pick_raster(point, self.reference, elapsed, false);
+                    return self.can_attack(key).then_some(key);
                 }
-                let key = self.cache.pick(point, self.reference, elapsed)?;
-                (!matches!(
-                    self.cache.target(key)?.action,
-                    interaction::Action::Unsupported(_)
-                ))
+                (self.cache.interactable(key)
+                    && !matches!(
+                        self.cache.target(key)?.action,
+                        interaction::Action::Unsupported(_)
+                    ))
                 .then_some(key)
             });
+        if self.cycled_actor != target.and_then(|k| self.cache.active_actors.get(&k).copied()) {
+            self.cycled_actor = None;
+        }
         std::mem::replace(&mut self.cache.hover, target) != target
     }
 
@@ -982,6 +1031,7 @@ impl InteractiveWorld {
 
     pub fn cancel_player_route(&mut self) {
         self.cache.inventory.combat.object_request = None;
+        self.cache.inventory.combat.repeat_structure = None;
         self.cache.inventory.combat.request = None;
         self.cache.remove_cast_overlay();
         self.ability.cancel();

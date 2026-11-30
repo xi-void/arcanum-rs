@@ -75,6 +75,8 @@ pub(in crate::content::world) struct Combat {
     #[serde(skip)]
     pub(in crate::content::world) object_request: Option<WorldOrder>,
     #[serde(skip)]
+    pub(in crate::content::world) repeat_structure: Option<WorldOrder>,
+    #[serde(skip)]
     object_ready: Duration,
     #[serde(default)]
     shots: Vec<missile::Shot>,
@@ -199,7 +201,7 @@ impl Combat {
         self.focus = None;
         self.request = None;
         self.object_request = None;
-        self.object_ready = Duration::ZERO;
+        self.repeat_structure = None;
         self.party.clear();
         self.turn = 0;
         self.ap = 0;
@@ -211,6 +213,7 @@ impl Combat {
     }
     pub(super) fn new_map(&mut self) {
         self.leave();
+        self.object_ready = Duration::ZERO;
         self.poses.clear();
         self.settled_bodies.clear();
         self.sounds.clear();
@@ -273,6 +276,8 @@ impl Combat {
     }
     fn begin_subturn(&mut self) {
         self.request = None;
+        self.object_request = None;
+        self.repeat_structure = None;
         self.ap = self.party[self.turn].speed.max(5);
         self.log(json!({"event":"turn_started","actor":subject(self.party[self.turn].actor),"round":self.round,"ap":self.ap}));
     }
@@ -433,7 +438,12 @@ impl InteractiveWorld {
         self.cancel_route_keep_spell();
         let c = &mut self.cache.inventory.combat;
         if c.party.is_empty() {
-            c.armed = !c.armed;
+            if c.armed {
+                c.leave();
+            } else {
+                c.armed = true;
+            }
+            self.cache.hover = None;
             c.message = if c.armed {
                 "Combat ready"
             } else {
@@ -502,24 +512,95 @@ impl InteractiveWorld {
         if !c.party.is_empty() && (!c.timed() || c.party[c.turn].actor.is_some() || c.ap == 0) {
             return Some(tick.saturating_sub(now));
         }
-        if c.active() {
-            None
-        } else {
-            c.ordinary_due.map(|due| due.saturating_sub(now))
-        }
+        let repeat_due = c.repeat_structure.map(|_| c.object_ready.max(tick));
+        repeat_due
+            .into_iter()
+            .chain(c.ordinary_due.filter(|_| !c.active()))
+            .min()
+            .map(|due| due.saturating_sub(now))
     }
-    pub(in crate::content::world) fn combat_click(&mut self, key: WorldOrder) -> bool {
-        if !self.cache.inventory.combat.armed {
+    pub fn hover_attack_cursor(&self) -> bool {
+        self.cache.hover.is_some_and(|key| self.can_attack(key))
+    }
+
+    pub(in crate::content::world) fn can_attack(&self, key: WorldOrder) -> bool {
+        if !self.combat_ready() {
             return false;
         }
-        let Some(id) = actor_at(&self.cache, key) else {
+        let Some(row) = self.cache.raster_index(key).map(|i| &self.cache.ordered[i]) else {
             return false;
         };
-        if self.corpse_tile(id).is_some() {
+        if row.hidden || row.click_through {
             return false;
         }
-        self.cache.inventory.combat.request = Some(id);
+        if let Some(id) = actor_at(&self.cache, key) {
+            let inv = &self.cache.inventory;
+            if inv.magick.down(id) || inv.magick.destroying(id) {
+                return false;
+            }
+            if let Some((resident, _)) = self.cache.npc(key) {
+                let Some(proto) = &resident.prototype else {
+                    return false;
+                };
+                let instance = resident.instance();
+                let flags = instance
+                    .appearance()
+                    .flags
+                    .or(proto.defaults.appearance.flags)
+                    .unwrap_or(0);
+                return flags & 0x00400001 == 0
+                    && !self
+                        .cache
+                        .scripts
+                        .actor_off(&id.key(), resident.initially_off)
+                    && inv
+                        .npc_vitals(id, &proto.defaults, &instance)
+                        .1
+                        .current_health
+                        > 0;
+            }
+            return inv.magick.summoned_critter(id, &inv.state);
+        }
+        if !self.force_attack {
+            return false;
+        }
+        if let Some(s) = self.cache.structure(key) {
+            return s.attackable(&self.cache.door_states);
+        }
+        let Some(interaction::Action::Pickup(id)) = self.cache.target(key).map(|t| &t.action)
+        else {
+            return false;
+        };
+        let inv = &self.cache.inventory;
+        let flags = if let Some(change) = inv.state.changes.get(id) {
+            change.item.effective.flags.value()
+        } else {
+            self.cache.original_mobile(key, *id).and_then(|r| {
+                Effective::new(&r.instance(), r.prototype.as_deref())
+                    .flags
+                    .value()
+            })
+        };
+        flags.is_some_and(|f| f & 0x00c00303 == 0)
+    }
+
+    pub(in crate::content::world) fn combat_click(&mut self, key: WorldOrder) -> bool {
+        if !self.can_attack(key) {
+            return false;
+        }
+        let actor = actor_at(&self.cache, key);
+        let c = &mut self.cache.inventory.combat;
+        c.request = actor;
+        c.object_request = actor.is_none().then_some(key);
+        c.repeat_structure = None;
         true
+    }
+    fn attackable_structure(&self, key: WorldOrder) -> bool {
+        self.cache.raster_index(key).is_some()
+            && self
+                .cache
+                .structure(key)
+                .is_some_and(|s| s.attackable(&self.cache.door_states))
     }
     pub(in crate::content::world) fn corpse_tile(&self, id: OriginalId) -> Option<Tile> {
         let Aim::Object(key) = InventoryReader::subject_aim(self, &Subject::Mobile(id))? else {
@@ -925,8 +1006,18 @@ impl InventoryReader {
             p.hold() || p.animating(now) || p.adjoining_step(now)
         });
         let request = c.request.take();
-        let object_request = c.object_request.take();
         let impact = self.advance_shots(w, dt, now);
+        let c = &mut w.cache.inventory.combat;
+        let mut object_request = c.object_request.take();
+        // CE sub_429760 only repeats in real time. Recheck after missile
+        // impact, which may have busted the object or removed it entirely.
+        if c.timed() || !c.armed {
+            c.repeat_structure = None;
+        } else if now >= c.object_ready
+            && let Some(key) = c.repeat_structure.take()
+        {
+            object_request = Some(key).filter(|&k| w.attackable_structure(k));
+        }
         let attempted = if let Some(key) = object_request {
             self.act_target(w, None, None, Some(key), now)
         } else if let Some(id) = request {
@@ -1170,7 +1261,7 @@ impl InventoryReader {
         let mut attacker = self.fighter(w, source)?;
         let mut target = if let Some(key) = object {
             let t = self.target(w, Aim::Object(key))?;
-            if w.cache.structure(key).is_none() && t.kind != Kind::Item {
+            if !w.attackable_structure(key) && t.kind != Kind::Item {
                 return Err("Invalid structural target".into());
             }
             t
@@ -1301,6 +1392,13 @@ impl InventoryReader {
         }
         if object.is_some() {
             w.cache.inventory.combat.object_ready = now + Duration::from_millis(wait);
+            if !w.cache.inventory.combat.timed()
+                && attacker.critter & 0x10000000 == 0
+                && attacker.critter2 & 0x4 == 0
+            {
+                w.cache.inventory.combat.repeat_structure =
+                    object.filter(|&k| w.attackable_structure(k));
+            }
         }
         self.delay(w, source, wait);
         Ok(())

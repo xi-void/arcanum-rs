@@ -137,7 +137,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 
 These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Related interpreter and quest coverage is tracked in [DLG-001](#dlg-001--dialogue-requires-unimplemented-script-and-game-state) and [QUEST-001](#quest-001--quest-rewards-and-broader-logbook-coverage).
 
-- **INV-002 — Overlapping bridge ogre corpses · P2 · Open.** At the Shrouded Hills bridge, kill two of Lukan’s ogres on the same tile, then try to select and loot each body. Their corpses overlap and only one can be selected and looted. Each corpse should give access to its own inventory. Check how CE picks overlapping corpses and whether it ever moves a body. Possible approaches include corpse displacement, an alternate way to select the underlying body, or a corpse-selection interface. Vanilla corpse movement is unverified.
+- **INV-002 — Overlapping bridge ogre corpses · Resolved in M88-R.** Middle-click over the overlapping pixels to highlight the next body, then left-click to loot it. The installed bridge regression opens both original inventories on one tile. Each corpse keeps its location and ownership.
 - **SH-002 — Malochean Hand bridge encounter · P2 · Needs reproduction.** Cross the bridge. The tester expected the Malochean Hand encounter with William Radcliffe, but it did not trigger. Establish the original quest and script prerequisites and repeat the crossing with those conditions met. The relevant quest state or encounter trigger may determine whether the encounter should occur.
 - **DLG-003 — William Radcliffe does not initiate dialogue · P2 · Needs reproduction.** With William present, approach him or walk past him. He does not start the expected conversation. Check when his original script calls for automatic dialogue. Proximity detection, NPC heartbeat dispatch or an authored condition may be involved.
 - **DLG-004 — William Radcliffe’s disabled responses · P2 · Needs reproduction.** With William’s dialogue open, try selecting the greyed-out responses. They cannot be selected. Responses whose authored conditions are met should be selectable. Record the affected lines and character and quest state to distinguish an intended restriction from a response-condition or action the dialogue system cannot evaluate.
@@ -152,22 +152,31 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
 - **INV-003 — Joachim’s note and Virgil · Resolved in M86-R.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat.
 
 - **SH-004 — Shrouded Hills herbalist missing · P2 · Open.** Visit the herbalist’s expected location in Shrouded Hills. The NPC is missing from the world, so the expected interaction is unavailable. Original mobile placement, visibility or activation conditions may be involved. SH-001 records the working Black Root Herbalist greeting and barter at that separate location.
+- **SH-005 — Shrouded Hills guards cannot be spoken to · P1 · Open.** During manual playtesting, clicking town guards no longer initiated dialogue, blocking access to their original Apprentice training in Dodge, Melee, Throwing, Spot Trap, Bow, and Prowling.
+  - **Expected.** Eligible guards start their original dialogue and offer the training that applies to the character’s skills and eligibility.
+  - **Investigate.** Compare the guards’ original dialogue and script attachments, NPC interaction dispatch, and effective runtime actor state with Arcanum-CE. Determine whether a recent change introduced the failure.
 
 M86-R verification used installed resources, Rust tests and semantic RPC. Native input, follower navigation through the inn and presentation remain for manual acceptance.
 
 #### Shrouded Hills — World interactions
 
 - **WORLD-003 — Open windows block traversal · P2 · Open.** Open a window at Jongle Dunne’s house and try to move through it. The open window blocks passage. The tester verified that the same traversal works in vanilla. Check generic window-portal collision and traversal rules against the open state. [WORLD-001](#world-001--incomplete-window-rendering) tracks window appearance.
+- **WORLD-004 — Destructible object HP not displayed on ordinary hover · P2 · Open.** During manual playtesting, the Shrouded Hills steam-engine control box became inspectable and showed its HP only while Ctrl was held. Ordinary hover also failed to show structural HP for chests and other containers.
+  - **Expected.** Ordinary hover over the steam-engine control box, chests, other containers, and portals displays the object’s name and appropriate contextual information in the Classic HUD without Ctrl. Include current structural HP only where the original CE rules give the object applicable durability. Portals retain their original destructibility, including any door-specific exceptions. Preserve CE’s inspection and durability exceptions for other objects as well.
+  - **Investigate.** In a future interaction-compatibility pass, trace object picking through to the HUD display. Assess hover inspection independently of ordinary click interaction and attack eligibility. Ctrl modifies forced-attack targeting only.
 - **NPC-002 — Stationary church rats · P2 · Open.** Enter the Shrouded Hills church and observe the rats near the steam engine. They remain stationary instead of exhibiting their original movement. Ambient NPC movement goals, standpoints or script activation may be involved.
 - **QUEST-004 — Steam-engine control box · Resolved.** The installed control box takes structural damage. Its Bust script damages the adjacent engine, whose own Bust script sets flag 1017. The player accepted quest 1034 at dialogue line 105, broke the box, and returned to Jongle through response 52. Line 121 completed the quest and transferred two healing potions. Breaking the box before accepting also enabled the original response 106.
 
 #### Combat targeting and loot
 
-- **COMBAT-003 — Overlapping actors obstruct target selection · P1 · Open.** With a rat standing in front of Virgil, enter combat mode and try to target Virgil. The rat’s sprite can prevent selection of Virgil. The player should be able to select the intended eligible actor. Compare CE’s sprite hit-testing and target priority where actors overlap.
-- **COMBAT-004 — Combat cursor persists after combat · P2 · Open.** Attack the steam-engine control box in the Shrouded Hills church, then exit combat mode. The combat cursor stays active until the player leaves the church. The ordinary cursor should return as soon as combat mode ends. Check whether combat exit clears the targeting state and refreshes the cursor.
-- **COMBAT-005 — Each attack on destructible scenery needs another click · P2 · Open.** Attack the Shrouded Hills steam-engine control box once and wait. Each further attack required another click, with roughly one second between attacks. Attack input and timing should follow CE’s rules for the active combat mode. Check separately whether CE retains the attack intention between strikes in real-time, turn-based and fast turn-based combat.
-- **COMBAT-006 — Walls show an attack cursor · P2 · Open.** In combat mode, hover over individual wall segments. The cursor offers an attack even on segments that support no such interaction. It should indicate an attack only on eligible targets, including genuinely destructible scenery such as the control box. Compare CE’s target eligibility checks for walls and scenery with the checks used to choose the hover cursor.
-- **INV-004 — Empty loot piles remain visible · P2 · Open.** Transfer every item from a loot pile into the player’s inventory and inspect the pile’s tile. The empty pile remains visible. Expect the pile to disappear when the last item is taken. Verify CE’s removal conditions and whether taking the final item triggers the pile’s cleanup.
+- **COMBAT-003 — Overlapping actors obstruct target selection · Resolved in M88-R.** The ordinary pick follows sprite opacity, scale, depth order and roof occlusion, as in CE’s `sub_43D9F0`. Middle-click adds an explicit way to cycle through overlapping actors. Hover and attack use the same selected identity. The bridge regression selects both living actors before repeating the check on their corpses.
+- **COMBAT-004 — Combat cursor persists after combat · Resolved in M88-R.** Leaving combat clears the pending attack order and hover target. The HUD reads the current stance and hovered target each time it chooses a cursor. The control-box regression exits with an outstanding repeat and verifies that the attack cursor and further strikes stop.
+- **COMBAT-005 — Repeated clicks on destructible scenery · Resolved in M88-R.** Ctrl + left-click orders an attack. In real time, further strikes use the weapon cooldown and stop when the object breaks or the player cancels the order. During an active turn, ordinary and fast turn-based combat both spend AP for one strike per order. This follows CE’s enabled auto-attack path in `anim.c` (`sub_429760`). The installed control-box regression exercises all three modes.
+- **COMBAT-006 — Walls show an attack cursor · Resolved in M88-R.** The HUD previously selected the attack cursor throughout combat stance. Hover and click now share a target check. An ordinary wall has no structural attack target. An intact, damageable control box accepts a forced attack.
+- **COMBAT-007 — Ordinary combat clicks attack friendly actors · P2 · Open.** During combat, an ordinary left-click on Virgil or another friendly follower initiates an attack. As in vanilla Arcanum/CE, an ordinary click should leave allies unharmed. Attacking a follower or any other friendly actor should require an explicit forced attack with Ctrl + left-click.
+- **INV-004 — Empty loot piles remain visible · Resolved in M88-R.** Cleanup previously considered only generated piles. Transfers and Take All now apply CE’s `sub_463540` rule to authored junk piles too. An empty pile disappears. A sole remaining item moves to the pile tile with its original ID. The Crash Site Cave regression covers a rejected transfer, individual transfers, Take All and reload. Live RPC confirmed the pile’s removal and pickup of the surviving item.
+
+M88-R native pointer appearance, middle-click routing and manual gameplay acceptance remain unverified.
 
 #### Classic HUD
 
@@ -176,6 +185,7 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 - **UI-012 — Missing experience progress bar · P2 · Open.** With the Classic HUD visible, gain XP and check progress toward the next level. The original experience progress indicator is absent. Check the original HUD artwork and how it reflects authoritative XP and level state. Any restoration should use the shared theme components and bindings.
 - **UI-013 — Written documents lack their original viewer · P2 · Open.** Read a note, book or newspaper from inventory. Its text appears in the bottom status/message HUD. Reading should open the original document or book interface appropriate to the item. Check how CE selects the viewer and its layout from the item type and original presentation resources.
 - **UI-014 — Action-point indicators appear late · P2 · Open.** Enter turn-based or fast turn-based combat and look at the HUD before taking an action. The AP counter and bar appear only after a subsequent action or state transition. Both should be visible on entering combat. Check when the HUD receives the initial AP state and refreshes the indicators.
+- **UI-015 — Character-sheet world preview extends beyond the glass · P2 · Cosmetic · Open.** The Classic character-sheet world preview renders outside its intended circular glass aperture. It should be clipped to the original circular opening. The reference is the original Arcanum/CE character-sheet composition. This is a visual clipping issue with no known input defect, deferred to a future Classic UI polish milestone.
 
 #### World map
 
@@ -199,6 +209,15 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 - **P2 · Open.** Speak to a merchant who offers the original **Barter** response, such as the Wise Woman. Click that response once and wait for the trading interface. The player reports that it opens only after a second click.
 - **Expected.** A single click on the available **Barter** response opens trading with the speaking merchant.
 - **Investigate.** Trace the first click through shared dialogue action dispatch and merchant service activation. Check when the accepted response requests trading and when the trading interface opens.
+
+### TRADE-003 — Cannot buy part of a merchant’s ammunition stack
+
+- **P1 · Gameplay blocker · Open.** Try to buy a few bullets from a merchant while carrying enough gold for those bullets but too little for the whole stack. Barter offers no quantity selection and can report “insufficient gold or currency limit exceeded.” This prevents players from buying ammunition they can afford and blocks normal firearms play.
+- **Expected.** As in vanilla Arcanum/CE, the player can choose how many rounds to buy. The merchant charges for the selected quantity and keeps the remainder in stock.
+
+### UI-016 — Barter error text appears twice and is poorly placed
+
+- **P2 · Cosmetic · Open.** When barter rejects a purchase, the player reports duplicated error text in a poorly placed part of the barter interface. Show the message once where it is easy to read alongside the transaction.
 
 ### MAP-003 — Installed town-map resources rejected
 
@@ -301,6 +320,12 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 - The default male character can equip Ladies Boots.
 - Verify original gender, race and body-type equipment restrictions against CE.
 - Enforce applicable restrictions through the shared equipment validation system.
+
+### Dread Armour cannot be equipped · P2 · Needs reproduction
+
+- **Reported.** During manual playtesting, the player could not equip Dread Armour.
+- **Expected.** Eligible characters can equip Dread Armour under the original equipment rules.
+- **Reproduction.** Identify the original item prototype and whether the armour is the medium or small variant. Compare the character’s eligibility and any wield-script rejection with Arcanum-CE.
 
 ### UI — Pause menu background
 - Priority: P2

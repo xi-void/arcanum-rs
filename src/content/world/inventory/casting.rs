@@ -397,6 +397,15 @@ impl State {
     pub(super) fn has_spawn(&self, id: OriginalId) -> bool {
         self.spawn(id).is_some()
     }
+    pub(super) fn summoned_critter(
+        &self,
+        id: OriginalId,
+        items: &crate::content::inventory::State,
+    ) -> bool {
+        self.spawn(id)
+            .and_then(|s| self.art.get(&s.model_key(items)))
+            .is_some_and(|model| model.actor)
+    }
     fn spawn(&self, id: OriginalId) -> Option<&Spawn> {
         self.active
             .iter()

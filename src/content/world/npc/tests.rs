@@ -10,7 +10,7 @@ pub(in crate::content::world) fn campaign_at(
     scene_at("5000", Some(tile), save)
 }
 
-fn scene_at(
+pub(in crate::content::world) fn scene_at(
     map: &str,
     tile: Option<Tile>,
     save: Option<&InteractiveWorld>,
@@ -626,6 +626,92 @@ fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
             .iter()
             .all(|r| r.id != Some(27))
     );
+}
+
+#[test]
+#[ignore = "requires the installed bridge crew and their living and dead ART"]
+fn installed_overlapping_actors_and_corpses_keep_individual_targets() {
+    let pc = (90106, 84189);
+    let (mut w, mut reader) = campaign_at(pc, None);
+    let camera = w.region.camera(pc).unwrap();
+    let size = (1280, 720);
+    let actors = actors(&w, Event::Dying, 1043);
+    let pair = &actors[..2];
+    let tile = (pc.0 + 1, pc.1);
+    for &id in pair {
+        let key = w.active_npc(&id.key()).unwrap();
+        let from = w.cache.npc(key).unwrap().1;
+        w.relocate_actor(id, Some(key), from, tile);
+    }
+    w.cache.activate(&w.cache.active.clone());
+    for dead in [false, true] {
+        if dead {
+            w.toggle_combat();
+            for &id in pair {
+                reader.script_kill(&mut w, id, Duration::ZERO).unwrap();
+            }
+            reader.tick_combat(&mut w, Duration::from_secs(3));
+        } else {
+            w.toggle_combat();
+        }
+        let now = Duration::from_secs(4);
+        let keys = pair
+            .iter()
+            .map(|id| w.active_npc(&id.key()).unwrap())
+            .collect::<Vec<_>>();
+        let sprites: Vec<_> = keys
+            .iter()
+            .map(|&key| {
+                let r = &w.cache.ordered[w.cache.raster_index(key).unwrap()];
+                (
+                    w.cache
+                        .interaction_frame(r, now)
+                        .map_or_else(|| r.frame_draw(r.asset_at(now, w.cache.fidget)), |(_, s)| s),
+                    r.scale,
+                )
+            })
+            .collect();
+        let bounds = RasterBounds::scaled(sprites[0].0, sprites[0].1);
+        let point = (bounds.min.1..bounds.max.1)
+            .flat_map(|y| (bounds.min.0..bounds.max.0).map(move |x| (x, y)))
+            .find(|&p| {
+                sprites
+                    .iter()
+                    .all(|&(s, scale)| interaction::hits_scaled(s, p, scale))
+                    && w.cache
+                        .raster_hits(p, w.reference, now, false)
+                        .take(2)
+                        .filter(|k| keys.contains(k))
+                        .count()
+                        == 2
+            })
+            .expect("both original sprites have an unobstructed shared opaque pixel");
+        let (cx, cy) = camera.position();
+        let screen = (
+            (point.0 - i64::from(cx) + 640) as u32,
+            (point.1 - i64::from(cy) + 360) as u32,
+        );
+        w.update_hover(None, size, &camera, now);
+        w.update_hover(Some(screen), size, &camera, now);
+        let mut selected = BTreeSet::new();
+        for _ in 0..2 {
+            let id = w.hovered_npc().unwrap();
+            assert!(selected.insert(id.clone()));
+            w.set_player_destination(screen, size, &camera, false, now);
+            if dead {
+                w.advance_player(now, None);
+                reader.start_npc_interaction(&mut w).unwrap().unwrap();
+                assert_eq!(w.take_container_request().as_deref(), Some(id.as_str()));
+                reader.contents(&w, Some(&id)).unwrap();
+            } else {
+                assert_eq!(w.cache.inventory.combat.request.unwrap().key(), id);
+                assert!(w.hover_attack_cursor());
+            }
+            w.cycle_hovered_actor(screen, size, &camera, now);
+            w.update_hover(Some(screen), size, &camera, now);
+        }
+        assert_eq!(selected, pair.iter().map(|id| id.key()).collect());
+    }
 }
 
 #[test]
