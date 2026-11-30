@@ -717,7 +717,9 @@ impl Viewer<'_> {
             self.clock = next.game_clock();
         }
         **world = next;
+        world.close_written();
         if let Some(hud) = hud {
+            hud.close_written();
             hud.close_inventory();
             hud.show_rest(None);
             hud.close_journal();
@@ -923,7 +925,14 @@ impl Viewer<'_> {
         }
         let previous = self.settings;
         if let Some(audio) = &self.audio {
-            audio.effect(3000, false);
+            audio.effect(
+                match action {
+                    hud::Action::WrittenClose => 3009,
+                    hud::Action::WrittenNext | hud::Action::WrittenPrevious => 3010,
+                    _ => 3000,
+                },
+                false,
+            );
         }
         if let ViewContent::Stream {
             world,
@@ -1112,6 +1121,21 @@ impl Viewer<'_> {
             hud::Action::JournalPrevious | hud::Action::JournalNext => {
                 if let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content {
                     hud.turn_journal(action == hud::Action::JournalPrevious);
+                }
+            }
+            hud::Action::WrittenPrevious | hud::Action::WrittenNext | hud::Action::WrittenClose => {
+                if let ViewContent::Stream {
+                    world,
+                    hud: Some(hud),
+                    ..
+                } = &mut self.content
+                {
+                    if action == hud::Action::WrittenClose {
+                        world.close_written();
+                        hud.close_written();
+                    } else {
+                        hud.turn_written(action);
+                    }
                 }
             }
             hud::Action::EndTurn => {
@@ -2273,6 +2297,7 @@ impl ApplicationHandler for Viewer<'_> {
                         }
                         if let Some(reader) = inventory_reader.as_mut() {
                             redraw |= reader.resolve_targeted_action(world, elapsed);
+                            redraw |= reader.read_scenery(world);
                         }
                         if let Some(reader) = inventory_reader.as_mut()
                             && let Some(result) = reader.start_npc_interaction(world)
@@ -2420,7 +2445,11 @@ impl ApplicationHandler for Viewer<'_> {
                 || !view.window.has_focus()
                 || self.developer.as_ref().is_some_and(Developer::console_open)
                 || hud.as_ref().is_some_and(|h| {
-                    h.inventory_open() || h.sheet_open() || h.journal_open() || h.is_pressed()
+                    h.inventory_open()
+                        || h.sheet_open()
+                        || h.journal_open()
+                        || h.written_open()
+                        || h.is_pressed()
                 });
             if modal || self.settings.follow {
                 self.navigation = Navigation::default();
@@ -2457,6 +2486,7 @@ impl ApplicationHandler for Viewer<'_> {
                 || hud.inventory_open()
                 || hud.sheet_open()
                 || hud.journal_open()
+                || hud.written_open()
                 || world.conversation().is_some()
             {
                 hud::CursorMode::Default
@@ -3083,7 +3113,7 @@ impl Viewer<'_> {
         else {
             return false;
         };
-        if !hud.journal_open() && !hud.sheet_open() {
+        if !hud.journal_open() && !hud.sheet_open() && !hud.written_open() {
             return false;
         }
         let view = self.view.as_ref().unwrap();
@@ -3118,6 +3148,19 @@ impl Viewer<'_> {
                     return true;
                 }
                 match &key.logical_key {
+                    Key::Named(NamedKey::Escape) if hud.written_open() => {
+                        action = Some(hud::Action::WrittenClose)
+                    }
+                    Key::Named(NamedKey::PageUp | NamedKey::ArrowLeft) if hud.written_open() => {
+                        if hud.written_action_visible(Some(hud::Action::WrittenPrevious)) {
+                            action = Some(hud::Action::WrittenPrevious);
+                        }
+                    }
+                    Key::Named(NamedKey::PageDown | NamedKey::ArrowRight) if hud.written_open() => {
+                        if hud.written_action_visible(Some(hud::Action::WrittenNext)) {
+                            action = Some(hud::Action::WrittenNext);
+                        }
+                    }
                     Key::Named(NamedKey::Escape) if hud.sheet_open() => {
                         action = Some(hud.close_sheet_action())
                     }
@@ -3125,7 +3168,7 @@ impl Viewer<'_> {
                         action = Some(hud::Action::ToggleCharacter)
                     }
                     Key::Named(NamedKey::Escape) => action = Some(hud::Action::ToggleJournal),
-                    Key::Character(ch) if !hud.sheet_open() && ch.eq_ignore_ascii_case("l") => {
+                    Key::Character(ch) if hud.journal_open() && ch.eq_ignore_ascii_case("l") => {
                         action = Some(hud::Action::ToggleJournal)
                     }
                     Key::Named(NamedKey::Tab) => hud.advance_focus(*shift),
@@ -3159,7 +3202,7 @@ impl Viewer<'_> {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
                     MouseScrollDelta::PixelDelta(point) => point.y,
                 };
-                if vertical != 0. {
+                if vertical != 0. && hud.journal_open() {
                     hud.journal_scroll(self.cursor, vertical > 0.);
                 }
             }
@@ -3185,7 +3228,7 @@ impl Viewer<'_> {
         else {
             return false;
         };
-        if world.conversation().is_none() {
+        if world.conversation().is_none() || world.script_state().written.is_some() {
             return false;
         }
         let view = self.view.as_ref().unwrap();
@@ -3333,6 +3376,7 @@ impl Viewer<'_> {
                                 hud.as_ref().is_none_or(|hud| {
                                     !hud.journal_open()
                                         && !hud.sheet_open()
+                                        && !hud.written_open()
                                         && hud.hit(point) == hud::Hit::World
                                 })
                             })
@@ -3692,6 +3736,7 @@ impl Viewer<'_> {
                                 elapsed,
                                 settings: self.settings,
                                 menu: menu.as_ref(),
+                                audio: self.audio.as_ref(),
                                 cursor: self.cursor,
                                 hud: hud.as_deref_mut(),
                                 inventory_reader: inventory_reader.as_deref_mut(),
@@ -3821,6 +3866,7 @@ fn adjust_hud_scale(hud: &mut Hud, preferences: &mut Option<ConfigFile>, key: &K
 struct FrameOptions<'a> {
     elapsed: Duration,
     settings: Settings,
+    audio: Option<&'a Audio>,
     menu: Option<&'a classic_menu::Frame>,
     hud: Option<&'a mut Hud>,
     inventory_reader: Option<&'a mut InventoryReader>,
@@ -3841,6 +3887,7 @@ impl WindowSurface {
         let FrameOptions {
             elapsed,
             settings,
+            audio,
             menu,
             hud,
             mut inventory_reader,
@@ -3877,8 +3924,28 @@ impl WindowSurface {
             });
             hud.update_fatigue(world);
 
-            hud.set_dialogue(world.conversation(), npc_at, (size.width, size.height));
+            let dialogue = world
+                .conversation()
+                .filter(|_| world.script_state().written.is_none());
+            hud.set_dialogue(dialogue, npc_at, (size.width, size.height));
             if let Some(reader) = inventory_reader.as_deref_mut() {
+                if let Some(request) = world.script_state().written {
+                    match hud.open_written(reader, &world.progression_rules().interface, request) {
+                        Ok(true) => {
+                            if let Some(audio) = audio {
+                                audio.effect(3008, false);
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(reason) => {
+                            self.window.set_title(&format!("Arcanum-RS | {reason}"));
+                            world.written_error(reason);
+                            hud.close_written();
+                        }
+                    }
+                } else {
+                    hud.close_written();
+                }
                 hud.refresh_journal(&reader.quest_catalog, world);
                 hud.refresh_sheet(reader, world);
                 hud.refresh_party(reader, world);
@@ -3889,7 +3956,10 @@ impl WindowSurface {
         }
         let cursor = cursor.filter(|&point| {
             hud.as_ref().is_none_or(|hud| {
-                !hud.journal_open() && !hud.sheet_open() && hud.hit(point) == hud::Hit::World
+                !hud.journal_open()
+                    && !hud.sheet_open()
+                    && !hud.written_open()
+                    && hud.hit(point) == hud::Hit::World
             })
         });
         if world.playing() {
@@ -3960,6 +4030,7 @@ impl WindowSurface {
             && let Some(binding) = [
                 hud::Binding::InventoryLens,
                 hud::Binding::JournalLens,
+                hud::Binding::WrittenLens,
                 hud::Binding::SheetLens,
                 hud::Binding::SchematicLens,
             ]

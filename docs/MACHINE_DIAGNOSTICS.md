@@ -78,6 +78,7 @@ quit` closes the session cleanly.
   `abilities` reports effective Pick Locks, signed aptitude, college levels, mastery, current fatigue and recovery. Equipped mana stores report current charge and recharge time.
   Counters follow gold, arrows, bullets, charges and fuel.
 - `pos.result.player.navigation.ability` reports targeting, pending work and the last resolution. `spell_effects` alongside it reports active caster and target ART layers, frames and placement.
+- `useitem ITEM_ID` returns the selected document kind and starting resource entry in `result.written`. Once the panel opens, `pos.result.ui.hud.written` reports the winning resource and paper artwork, the zero-based current spread, total spreads, and laid-out text on the visible spread.
 - `itemowner ITEM_ID` reports current placement, quantity, equipment fields
   and original resource provenance. Item IDs can be original GUIDs or
   generated session IDs.

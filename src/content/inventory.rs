@@ -154,6 +154,7 @@ pub(super) struct Item {
     pub effective: Effective,
     pub flags: u32,
     pub scripted: bool,
+    pub opens_document: bool,
     pub carry: Option<crate::content::script::CarryEffect>,
     pub insert_stat: Option<u8>,
     pub stats: ItemStats,
@@ -182,7 +183,13 @@ impl Item {
         }
     }
 
-    pub fn resolve_carry(&mut self, vfs: &mut crate::vfs::Vfs) {
+    pub fn resolve_scripts(&mut self, vfs: &mut crate::vfs::Vfs) {
+        if self.category == 14
+            && let Some(id) = self.effective.appearance.use_script.filter(|&s| s > 0)
+        {
+            self.opens_document = crate::content::script::Script::load(vfs, id)
+                .is_ok_and(|s| s.code().opens_document());
+        }
         if !self.stats.other_inventory_events
             && self.stats.carry_scripts.iter().all(|(id, _)| *id != 0)
         {

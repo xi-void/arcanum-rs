@@ -69,6 +69,71 @@ fn invocation(attachment: &Attachment, hour: u8, tile: Tile, from: Option<Tile>)
     }
 }
 
+impl InventoryReader {
+    pub fn read_scenery(&mut self, world: &mut InteractiveWorld) -> bool {
+        let Some(key) = world.written_scenery.take() else {
+            return false;
+        };
+        let result = (|| -> Result<(), String> {
+            let target = world
+                .cache
+                .target(key)
+                .ok_or("Written scenery unavailable")?;
+            let Action::Written(handler) = &target.action else {
+                return Err("Expected written scenery".into());
+            };
+            let from = world.cache.player.as_ref().ok_or("Missing reader")?.tile();
+            if from.0.abs_diff(target.tile.0) + from.1.abs_diff(target.tile.1) > 1 {
+                return Err("Cannot reach the inscription".into());
+            }
+            let (attachment, program) = handler.as_ref();
+            let mut staged = world.cache.scripts.clone();
+            staged.written = None;
+            staged.print_lines = Some(Vec::new());
+            let result = program
+                .execute_in(
+                    &mut self.vfs,
+                    &invocation(attachment, world.cache.hour, target.tile, Some(from)),
+                    &mut staged,
+                )
+                .map_err(|e| format!("{}: {e}", program.source))?;
+            if !matches!(result.outcome, Outcome::Return { .. }) {
+                return Err("Unexpected scenery Use outcome".into());
+            }
+            let feedback = if let Some(line) = staged.print_lines.take().unwrap().last() {
+                let path = program
+                    .source
+                    .virtual_path
+                    .replace("scr/", "dlg/")
+                    .replace(".scr", ".dlg");
+                let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
+                Some(
+                    table
+                        .printed_line(*line, world.character_statistics().gender == 0)
+                        .ok_or_else(|| format!("{path} lacks printed line {line}"))?
+                        .to_owned(),
+                )
+            } else {
+                None
+            };
+            if let Some(request) = staged.written {
+                self.written_document(request)?;
+            }
+            world
+                .cache
+                .inventory
+                .apply_quest_rewards(&staged.quests, &world.cache.scripts.quests)?;
+            world.cache.scripts = staged;
+            world.ability.message = feedback.unwrap_or_default();
+            Ok(())
+        })();
+        if let Err(reason) = result {
+            world.written_error(reason);
+        }
+        true
+    }
+}
+
 pub(super) fn bed_access(
     handler: &Handler,
     hour: u8,
@@ -108,6 +173,7 @@ pub(super) fn bed_access(
 }
 
 pub(super) enum Action {
+    Written(Arc<(Attachment, Script)>),
     Bed {
         handler: Handler,
         occupied: bool,
@@ -734,7 +800,20 @@ pub(super) fn prepare(
                 occupied: object.bed_occupied,
             }
         } else if object.use_script > 0 {
-            use_action(vfs, object.use_script)
+            let owner = format!("{map}/{sector}:{}", object.record.index);
+            let handler = handler(vfs, &owner, Event::Use, object.use_script, object.use_local)
+                .expect("positive Use script");
+            match handler {
+                Ok(pair) if pair.1.code().opens_document() => Action::Written(pair),
+                Ok(pair) => match crate::content::jumps::decode_use(pair.1.code()) {
+                    Ok(destination) => Action::Travel(destination),
+                    Err(error) => Action::Unsupported(format!(
+                        "Use {} from {}: {error}",
+                        pair.1.source.virtual_path, pair.1.source
+                    )),
+                },
+                Err(error) => Action::Unsupported(error),
+            }
         } else {
             continue;
         };
@@ -747,13 +826,6 @@ pub(super) fn prepare(
         );
     }
     targets
-}
-
-fn use_action(vfs: &mut Vfs, script: i32) -> Action {
-    match super::super::jumps::use_destination(vfs, script) {
-        Ok(destination) => Action::Travel(destination),
-        Err(error) => Action::Unsupported(format!("Use script {script}: {error}")),
-    }
 }
 
 impl SectorCache {
@@ -1216,7 +1288,8 @@ impl SectorCache {
                 Some(Ok(Some(*dst)))
             }
             Action::Unsupported(reason) => Some(Err(reason.clone())),
-            Action::Bed { .. }
+            Action::Written(_)
+            | Action::Bed { .. }
             | Action::Window { .. }
             | Action::Container(_)
             | Action::Pickup(_)

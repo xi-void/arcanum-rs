@@ -803,8 +803,10 @@ impl Command {
                 "colleges",
                 "spells",
                 "degrees",
+                "found_schematics",
                 "sources",
             ],
+            "useitem" => &["item", "message", "written"],
             "itemowner" => &[
                 "id",
                 "prototype",

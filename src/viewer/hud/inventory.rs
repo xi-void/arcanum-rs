@@ -659,7 +659,11 @@ impl Hud {
             if let Some((0, _, item)) = self.grid_item(point)
                 && (world.is_food(&item.id) || world.is_readable(&item.id))
             {
+                let written = world.is_readable(&item.id);
                 self.inventory.error = reader.use_backpack_item(world, &item.id, true).err();
+                if written && self.inventory.error.is_none() {
+                    self.close_inventory();
+                }
             }
         } else if let Some((index, _, item)) = self.grid_item(point)
             && let (Some(from), Some(to)) =

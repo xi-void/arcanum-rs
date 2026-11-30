@@ -41,6 +41,8 @@ pub(in crate::viewer) enum Control {
     Previous,
     Next,
     Combine,
+    Found,
+    Learned,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -102,6 +104,8 @@ pub(super) struct Sheet {
     pub levels: [u32; 4],
     known: u32,
     degree: u32,
+    found: bool,
+    found_ids: Vec<i32>,
     refund_spell: bool,
     refund_degree: bool,
     revision: Option<u64>,
@@ -145,6 +149,8 @@ impl Sheet {
             && match action {
                 Some(Action::ToggleCharacter) => self.page != Page::Schematics,
                 Some(Action::ToggleSchematics) => self.page == Page::Schematics,
+                Some(Action::Sheet(Control::Found)) => self.found,
+                Some(Action::Sheet(Control::Learned)) => !self.found,
                 Some(Action::Sheet(Control::Page(p))) => p == self.page,
                 Some(Action::Sheet(Control::Group(g))) => g == self.group,
                 Some(Action::Sheet(Control::College(c))) => c == self.college,
@@ -257,9 +263,17 @@ impl Sheet {
                 r.degree_titles[s.degrees[self.discipline] as usize],
                 s.expertise[self.discipline]
             ),
-            Value::Recipe => recipe
-                .and_then(|rec| rec.title.as_ref())
-                .map_or_else(|| "No learned schematic".into(), |v| v.text.clone()),
+            Value::Recipe => recipe.and_then(|rec| rec.title.as_ref()).map_or_else(
+                || {
+                    if self.found {
+                        "No found schematic"
+                    } else {
+                        "No learned schematic"
+                    }
+                    .into()
+                },
+                |v| v.text.clone(),
+            ),
             Value::Description => recipe
                 .and_then(|rec| rec.description.as_ref())
                 .map_or_else(String::new, |v| v.text.clone()),
@@ -335,6 +349,7 @@ impl Hud {
                 self.focus = None;
                 self.sheet.open = true;
                 self.sheet.rank = 1;
+                self.sheet.found = false;
                 self.sheet.page = if action == Action::ToggleSchematics {
                     Page::Schematics
                 } else {
@@ -363,13 +378,29 @@ impl Hud {
                     }
                 }
                 Control::Previous => self.sheet.rank = self.sheet.rank.saturating_sub(1).max(1),
+                Control::Found | Control::Learned => {
+                    self.sheet.found = control == Control::Found;
+                    self.sheet.rank = 1;
+                }
                 Control::Next => {
-                    self.sheet.rank = (self.sheet.rank + 1).min(self.sheet.degree.max(1))
+                    let count = if self.sheet.found {
+                        self.sheet.found_ids.len() as u32
+                    } else {
+                        self.sheet.degree
+                    };
+                    self.sheet.rank = (self.sheet.rank + 1).min(count.max(1))
                 }
                 Control::Combine => {
-                    self.sheet.message = reader
-                        .craft(world, self.sheet.discipline, self.sheet.rank)
-                        .unwrap_or_else(|e| e)
+                    self.sheet.message = if self.sheet.found {
+                        self.sheet
+                            .found_ids
+                            .get(self.sheet.rank.saturating_sub(1) as usize)
+                            .ok_or_else(|| "No found schematic".to_owned())
+                            .and_then(|&id| reader.craft_found(world, id))
+                    } else {
+                        reader.craft(world, self.sheet.discipline, self.sheet.rank)
+                    }
+                    .unwrap_or_else(|e| e)
                 }
                 _ => {}
             },
@@ -409,7 +440,23 @@ impl Hud {
         self.sheet.aptitude = s.aptitude;
         self.sheet.levels =
             std::array::from_fn(|i| s.skills[self.sheet.group * 4 + i].level as u32);
-        let recipe = if self.sheet.page == Page::Schematics && self.sheet.degree > 0 {
+        let recipe = if self.sheet.page == Page::Schematics && self.sheet.found {
+            self.sheet.found_ids = reader
+                .found_recipes(world, self.sheet.discipline)
+                .unwrap_or_else(|e| {
+                    self.sheet.message = e;
+                    Vec::new()
+                });
+            self.sheet
+                .found_ids
+                .get(self.sheet.rank.saturating_sub(1) as usize)
+                .and_then(|&id| {
+                    reader
+                        .found_recipe(world, id)
+                        .map_err(|e| self.sheet.message = e)
+                        .ok()
+                })
+        } else if self.sheet.page == Page::Schematics && self.sheet.degree > 0 {
             match reader.learned_recipe(world, self.sheet.discipline, self.sheet.rank) {
                 Ok(report) => Some(report),
                 Err(e) => {

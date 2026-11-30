@@ -311,6 +311,7 @@ impl Records<'_> {
         let field = |slot| object.field(slot).and_then(FieldValue::scalar);
         let inventory_art = field(70).or(proto.defaults.inventory_art);
         let mut item = Item {
+            opens_document: false,
             carry: None,
             insert_stat: None,
             id,
@@ -335,7 +336,7 @@ impl Records<'_> {
                 objects::has_inventory_scripts,
             ),
         };
-        item.resolve_carry(self.vfs);
+        item.resolve_scripts(self.vfs);
         Ok(item)
     }
 
@@ -680,6 +681,7 @@ pub struct InventoryEntry {
 }
 
 pub struct InventoryReader {
+    written: Option<Arc<crate::content::written::Document>>,
     summon_defaults: BTreeMap<u32, (u32, Arc<objects::PrototypeDefaults>)>,
     encounter_rules: Option<Result<casting::encounters::Ruleset, String>>,
     portraits: BTreeMap<(i32, bool), Result<Arc<LoadedFrame>, String>>,
@@ -707,6 +709,7 @@ impl InventoryReader {
         let quest_catalog = super::super::quest::Catalog::load(&mut vfs);
         Self {
             script_atlas: None,
+            written: None,
             vfs,
             frames: FrameCache::default(),
             descriptions,
@@ -1445,7 +1448,7 @@ impl InteractiveWorld {
         } else {
             None
         };
-        let callbacks = if item.scripted && current != destination {
+        let callbacks = if item.scripted && (incoming || current != destination) {
             let mut staged = self.cache.scripts.clone();
             for (place, event, (script, initial)) in [
                 (
@@ -1460,7 +1463,8 @@ impl InteractiveWorld {
                 ),
             ] {
                 let Place::Owned(owner) = place else { continue };
-                if script == 0
+                if (incoming && event == super::super::script::Event::RemoveItem)
+                    || script == 0
                     || staged
                         .detached
                         .get(&item.id.key())
@@ -1493,6 +1497,8 @@ impl InteractiveWorld {
                     met: None,
                 };
                 staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
+                staged.item_written_start =
+                    (item.category == 13).then_some(item.stats.written_start);
                 let execution = program
                     .execute_in(vfs, &invocation, &mut staged)
                     .map_err(|e| format!("{}: {e}", program.source))?;
@@ -1500,6 +1506,9 @@ impl InteractiveWorld {
                     item.flags |= ITEM_NO_DISPLAY;
                 } else {
                     item.flags &= !ITEM_NO_DISPLAY;
+                }
+                if let Some(start) = staged.item_written_start.take() {
+                    item.stats.written_start = start;
                 }
                 staged.last_item_event = Some(
                     json!({"attachment":attachment,"triggerer":triggerer,"source":super::super::diagnostics::source(&program.source),"execution":execution}),

@@ -3,6 +3,7 @@ mod dialogue;
 mod inventory;
 mod journal;
 pub(super) mod sheet;
+mod written;
 use super::{ActiveEventLoop, Duration, ThemeSource, Window};
 use arcanum_rs::{
     art::{DecodedFrame, SpriteFrame},
@@ -52,6 +53,9 @@ pub(super) enum Action {
     JournalBackground,
     JournalPrevious,
     JournalNext,
+    WrittenClose,
+    WrittenPrevious,
+    WrittenNext,
     InventoryScrollUp,
     InventoryScrollDown,
     InventoryTakeAll,
@@ -104,6 +108,8 @@ struct Theme {
     rest_messages: Option<String>,
     party_messages: Option<String>,
     journal: Option<journal::Style>,
+    #[serde(default)]
+    written: BTreeMap<String, written::Style>,
     sheet: Option<sheet::Style>,
     #[serde(default)]
     fonts: BTreeMap<String, Font>,
@@ -152,6 +158,9 @@ pub(super) enum Binding {
     ContainerThumb,
     InventoryLens,
     JournalLens,
+    WrittenLens,
+    WrittenPaper,
+    WrittenText,
     SheetLens,
     SchematicLens,
     SheetValue,
@@ -289,6 +298,8 @@ struct Element {
     inventory_panel: bool,
     #[serde(default)]
     journal_panel: bool,
+    #[serde(default)]
+    written_panel: bool,
     #[serde(default)]
     sheet_panel: bool,
     sheet_page: Option<sheet::Page>,
@@ -482,7 +493,17 @@ impl Text {
     }
 
     fn lines(&self, width: u32, wrap: bool, scale: u32) -> impl Iterator<Item = TextLine> + '_ {
-        let (mut start, mut top) = (0, 0);
+        self.lines_from(0, width, wrap, scale)
+    }
+
+    fn lines_from(
+        &self,
+        mut start: usize,
+        width: u32,
+        wrap: bool,
+        scale: u32,
+    ) -> impl Iterator<Item = TextLine> + '_ {
+        let mut top = 0;
         std::iter::from_fn(move || {
             if start == self.glyphs.len() {
                 return None;
@@ -754,6 +775,8 @@ pub(crate) struct Hud {
     inventory: InventoryPanel,
     journal: journal::Journal,
     journal_style: Option<journal::Style>,
+    written: Option<written::Panel>,
+    written_styles: BTreeMap<String, written::Style>,
     dialogue_open: bool,
     dialogue_layout: dialogue::DialogueLayout,
     dialogue_available: [bool; 5],
@@ -1125,6 +1148,8 @@ impl Hud {
             inventory: InventoryPanel::default(),
             journal: journal::Journal::default(),
             journal_style: theme.journal,
+            written: None,
+            written_styles: theme.written,
             dialogue_open: false,
             dialogue_layout: dialogue::DialogueLayout::default(),
             dialogue_available: [false; 5],
@@ -1392,6 +1417,7 @@ impl Hud {
             && panel.is_none()
             && !self.sheet.open
             && !self.journal.open
+            && self.written.is_none()
             && !self.dialogue_open
             && external_panel.is_none();
         let [mut widest, mut middle] = external_panel.unwrap_or([1, 0]);
@@ -1453,8 +1479,10 @@ impl Hud {
                 }
                 continue;
             }
-            if e.journal_panel {
-                if self.journal.open {
+            if e.journal_panel || e.written_panel {
+                if (e.journal_panel && self.journal.open)
+                    || (e.written_panel && self.written.is_some())
+                {
                     middle = middle.max(e.size[1]);
                     widest = widest.max(e.size[0]);
                 }
@@ -1506,6 +1534,7 @@ impl Hud {
                         || component.config.inventory_panel
                         || component.config.dialogue_only
                         || component.config.journal_panel
+                        || component.config.written_panel
                     {
                         band
                     } else {
@@ -1518,7 +1547,7 @@ impl Hud {
             let placement = parent.and_then(|(parent, clip)| {
                 let nav=matches!(component.config.action,Some(Action::PartyShow|Action::PartyHide|Action::PartyPrevious|Action::PartyNext));
                 if (component.config.party_slot.is_some() || component.config.party_menu || nav)
-                    && (self.dialogue_open || panel.is_some() || self.sheet.open || self.journal.open || self.rest_mode.is_some() || external_panel.is_some()
+                    && (self.dialogue_open || panel.is_some() || self.sheet.open || self.journal.open || self.written.is_some() || self.rest_mode.is_some() || external_panel.is_some()
                         || self.party.is_empty()
                         || match component.config.action {
                             Some(Action::PartyHide)=>self.party_hidden,
@@ -1552,6 +1581,8 @@ impl Hud {
                     || component.config.hidden
                     || (component.config.dialogue_only && !self.dialogue_open)
                     || (component.config.journal_panel && !self.journal.open)
+                    || (component.config.written_panel && self.written.is_none())
+                    || !self.written_action_visible(component.config.action)
                     || (component.config.binding == Some(Binding::NpcContext)
                         && (panel.is_some() || self.spells_open))
                     || (self.dialogue_open
@@ -1669,7 +1700,7 @@ impl Hud {
             .bound(Binding::GameClock)
             .and_then(|i| self.components[i].clock.as_ref()?.sample)
             .map(|(x, phase)| serde_json::json!({"strip_x":x,"moon_phase":phase}));
-        serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.spells_open,"journal":self.journal_diagnostic(),"context_message":label(Binding::InventoryHover),
+        serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.spells_open,"journal":self.journal_diagnostic(),"written":self.written.as_ref().map(written::Panel::diagnostic),"context_message":label(Binding::InventoryHover),
             "party":self.party,"party_controls":party_controls,"party_first":self.party_top,"party_hidden":self.party_hidden,"party_menu":self.party_selection,"npc_context":label(Binding::NpcContext),"npc_gauges":self.npc_gauges,"cursor":self.cursor_diagnostic(),"spell_cursor_frame":self.cursor_frame.filter(|(mode,_)| *mode==CursorMode::Spell).map(|(_,i)| i),"dialogue_responses":responses,"dialogue_scroll":self.dialogue_layout.diagnostics(),
             "map_status":label(Binding::MapStatus),"scale_percent":self.scale,"effective_scale_percent":self.effective_scale,"inventory":self.inventory_diagnostics(),"fonts":self.font_profiles,"image_references":images,
             "focused":control(self.focus),"hovered":control(self.hover),"pressed":control(self.pressed)})
@@ -2100,6 +2131,11 @@ impl Hud {
         let config = &self.components[index].config;
         config.action.filter(|action| {
             !config.disabled
+                && (self.written.is_none()
+                    || matches!(
+                        action,
+                        Action::WrittenClose | Action::WrittenPrevious | Action::WrittenNext
+                    ))
                 && (self.rest_mode.is_none()
                     || matches!(action, Action::ToggleRest | Action::Rest(_)))
                 && (config.spell_slot.is_none()
@@ -2171,7 +2207,13 @@ impl Hud {
                             .is_none_or(|text| text.glyphs.is_empty())
                         && !matches!(
                             component.config.binding,
-                            Some(Binding::MapCanvas | Binding::JournalLeft | Binding::JournalRight)
+                            Some(
+                                Binding::MapCanvas
+                                    | Binding::JournalLeft
+                                    | Binding::JournalRight
+                                    | Binding::WrittenPaper
+                                    | Binding::WrittenText
+                            )
                         ))
                     || component.config.cell.is_some()
                 {
@@ -2234,6 +2276,7 @@ impl Hud {
                         || self.inventory_open()
                         || self.sheet.open
                         || self.journal.open
+                        || self.written.is_some()
                     {
                         return None;
                     }
@@ -2367,7 +2410,7 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
                 != matches!(e.binding, Some(Binding::Backpack | Binding::ContainerGrid))
             || (e.inventory_panel && e.journal_panel)
             || e.sheet_value.is_some() != (e.binding == Some(Binding::SheetValue))
-            || ((e.inventory_panel || e.journal_panel || e.sheet_panel)
+            || ((e.inventory_panel || e.journal_panel || e.sheet_panel || e.written_panel)
                 && (e.parent.is_some()
                     || !matches!(e.anchor, Anchor::Center)
                     || e.offset != [0, 0]
@@ -2611,18 +2654,21 @@ fn font_glyph(
             .or_else(|| u8::try_from(ch).ok())
             .ok_or("character is outside the ART font code page")?;
         let frame = usize::from(byte.checked_sub(31).ok_or("invalid font character")?);
-        let mut glyph = resource(game, files, &font.source, frame)?.decoded.frame;
-        if glyph.width > 64 || glyph.height > 64 || !(0..=128).contains(&glyph.hotspot.0) {
-            return Err("ART font glyph dimensions or advance exceed bounds".into());
-        }
-        for [red, _, _, alpha] in &mut glyph.pixels {
-            if *alpha != 0 {
-                // TIG's source-alpha font blit takes coverage from palette red.
-                *alpha = *red;
-            }
-        }
-        Ok(glyph)
+        font_mask(resource(game, files, &font.source, frame)?.decoded.frame).map_err(Into::into)
     }
+}
+
+fn font_mask(mut glyph: SpriteFrame) -> Result<SpriteFrame, &'static str> {
+    // Newspaper clip art is stored as large glyphs in NewsIconsFont.
+    if glyph.width > 256 || glyph.height > 256 || !(0..=256).contains(&glyph.hotspot.0) {
+        return Err("ART font glyph dimensions or advance exceed bounds");
+    }
+    for [red, _, _, alpha] in &mut glyph.pixels {
+        if *alpha != 0 {
+            *alpha = *red;
+        }
+    }
+    Ok(glyph)
 }
 
 fn draw_text(

@@ -69,6 +69,10 @@ impl Local {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
+    #[serde(skip)]
+    pub written: Option<super::written::Request>,
+    #[serde(skip)]
+    pub(super) item_written_start: Option<i32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub marked_areas: BTreeSet<i32>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -141,6 +145,7 @@ pub struct State {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct SceneryContext {
     pub names: Vec<u32>,
+    pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -717,6 +722,14 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    pub(super) fn opens_document(&self) -> bool {
+        self.statements.iter().any(|row| {
+            [&row.action, &row.otherwise]
+                .iter()
+                .any(|op| matches!(op.opcode, 64 | 65 | 114))
+        })
+    }
+
     pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
         let header = bytes.get(..64).ok_or("truncated script header")?;
         let (rows, tail) = bytes[64..].as_chunks::<132>();
@@ -935,6 +948,7 @@ impl Code {
         let attachment = input.attachment;
         let mut input = Invocation { ..*input };
         let mut attachee = attachment.owner.clone();
+        let mut extra_is_written = false;
         let mut temporaries = [0; 10];
         let mut loop_state: Option<(usize, usize)> = None;
         while calls.remaining > 0 {
@@ -1160,6 +1174,25 @@ impl Code {
             };
             let outcome = match action.opcode {
                 0 => None,
+                64 | 65 | 114 => {
+                    use super::written::{Kind, Request};
+                    let start = value(action, 0).ok_or_else(unresolved)?;
+                    if actor(action.focus(1)) == Some(0) {
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        state.written = Some(Request {
+                            kind: match action.opcode {
+                                64 => Kind::Book,
+                                65 => Kind::Image,
+                                _ => Kind::Plaque,
+                            },
+                            start,
+                            vendigroth: false,
+                        });
+                    }
+                    None
+                }
                 1 | 2 => Some(Outcome::Return {
                     run_default: action.opcode == 2,
                 }),
@@ -1314,6 +1347,46 @@ impl Code {
                 {
                     attachee = "player".to_owned();
                     input.locations[1] = input.locations[0];
+                    None
+                }
+                15 if action.focus(0) == 12
+                    && action.focus(1) == 1
+                    && attachee == attachment.owner
+                    && view.state().item_written_start.is_some() =>
+                {
+                    extra_is_written = true;
+                    None
+                }
+                94 if (action.focus(0) == 1 && attachee == attachment.owner)
+                    || (action.focus(0) == 12 && extra_is_written) =>
+                {
+                    let start = value(action, 1).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    *state.item_written_start.as_mut().ok_or_else(unresolved)? = start;
+                    None
+                }
+                71 if action.focus(0) == 10 && actor(action.focus(1)) == Some(0) => {
+                    let (start, index) = loop_state.ok_or_else(unresolved)?;
+                    if self.statements[start - 1].action.focus(0) != 15 {
+                        return Err(unresolved());
+                    }
+                    let &(x, y) = view
+                        .state()
+                        .scenery
+                        .as_ref()
+                        .and_then(|s| s.tiles.get(index))
+                        .ok_or_else(unresolved)?;
+                    let (px, py) = input.locations[0].ok_or_else(unresolved)?;
+                    let distance = x.abs_diff(px).max(y.abs_diff(py)) as i32;
+                    view.assign(
+                        attachment,
+                        action.operand(2).ok_or_else(unresolved)?,
+                        distance,
+                        &mut temporaries,
+                    )
+                    .ok_or_else(unresolved)?;
                     None
                 }
                 18 if matches!(action.focus(0), 8 | 15 | 17) && loop_state.is_none() => {
@@ -2664,6 +2737,39 @@ mod tests {
                 .operations
                 .contains(&Transfer::Fate)
         );
+    }
+
+    #[test]
+    #[ignore = "requires the original third Clue Master's note Use script"]
+    fn installed_written_clue_note_uses_the_named_stone_and_distance() {
+        let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(root, crate::vfs::Policy::Ce).unwrap();
+        let mut note = attachment("clue note", Event::Use);
+        note.script = 1614;
+        let program = Script::load(&mut vfs, note.script).unwrap();
+        let mut input = invocation(&note);
+        input.locations = [Some((10, 10)); 2];
+        for (name, tile, revealed) in [
+            (1623, (12, 12), true),
+            (1623, (13, 10), false),
+            (1624, (10, 10), false),
+        ] {
+            let mut state = State {
+                item_written_start: Some(0),
+                scenery: Some(SceneryContext {
+                    names: vec![name],
+                    tiles: vec![tile],
+                    actions: Vec::new(),
+                }),
+                ..Default::default()
+            };
+            program.execute_in(&mut vfs, &input, &mut state).unwrap();
+            assert_eq!(
+                state.item_written_start,
+                Some(if revealed { 1130 } else { 1120 })
+            );
+            assert_eq!(state.global_flag(2267), revealed);
+        }
     }
 
     #[test]

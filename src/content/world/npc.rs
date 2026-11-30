@@ -435,6 +435,7 @@ impl super::inventory::InventoryReader {
         };
         let script = Script::load(&mut self.vfs, script)?;
         let mut staged = world.cache.scripts.clone();
+        staged.written = None;
         staged.interaction =
             Some(world.script_inventory(&mut self.vfs, &context.target, reaction)?);
         let invocation = context.entry.invocation(script_start.unwrap_or(0));

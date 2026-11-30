@@ -291,6 +291,7 @@ pub struct InteractiveWorld {
     pub(super) last_rest: Option<serde_json::Value>,
     bed: Option<WorldOrder>,
     bed_request: bool,
+    pub(super) written_scenery: Option<WorldOrder>,
     pub(super) game_second: u64,
     pub(super) npc_request: Option<WorldOrder>,
     pub(super) trade: Option<super::inventory::trade::Merchant>,
@@ -382,6 +383,7 @@ impl InteractiveWorld {
             last_rest: None,
             bed: None,
             bed_request: false,
+            written_scenery: None,
             game_second: 0,
             npc_request: None,
             trade: None,
@@ -1277,6 +1279,10 @@ impl InteractiveWorld {
                 return true;
             }
             match self.cache.target(key).map(|target| &target.action) {
+                Some(interaction::Action::Written(_)) => {
+                    self.written_scenery = Some(key);
+                    return true;
+                }
                 Some(interaction::Action::Npc(_) | interaction::Action::Summon(_)) => {
                     self.npc_request = Some(key);
                     return true;

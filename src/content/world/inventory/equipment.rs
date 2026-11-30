@@ -439,6 +439,7 @@ impl Session {
         let proto = mobile::population::Prototype { source, defaults };
         let inventory_art = proto.defaults.inventory_art;
         let mut item = Item {
+            opens_document: false,
             carry: None,
             insert_stat: None,
             id,
@@ -461,7 +462,7 @@ impl Session {
             stats: proto.defaults.item.map(|stats| *stats).unwrap_or_default(),
             generated: true,
         };
-        item.resolve_carry(vfs);
+        item.resolve_scripts(vfs);
         Ok(item)
     }
 }
@@ -945,6 +946,7 @@ impl InteractiveWorld {
         }).collect::<Vec<_>>();
         json!({
             "statistics": stats, "skills": rules.skills, "colleges": rules.colleges,
+            "found_schematics": self.cache.inventory.character.found_schematics,
             "spells": spells, "degrees": degrees, "wield_effects": wield_effects, "sources": rules.sources
         })
     }

@@ -30,6 +30,7 @@ pub(crate) mod vitals;
 pub use vitals::Difficulty;
 pub mod wall;
 pub mod world;
+pub mod written;
 
 use crate::mes::{self, Encoding, Mes};
 use crate::mod_id::ModId;

@@ -300,7 +300,7 @@ impl WindowRenderer {
     }
 }
 
-fn copy_pixels(
+pub(super) fn copy_pixels(
     device: &Device,
     encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,

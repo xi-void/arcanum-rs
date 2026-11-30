@@ -1,4 +1,4 @@
-//! Learned schematics share the original recipe resolver and the player's inventory grid.
+//! Found and learned schematics share the original recipe resolver and the player's inventory grid.
 use super::*;
 use crate::content::{
     character::progression::recipe_id,
@@ -74,14 +74,73 @@ impl InventoryReader {
         if world.cache.inventory.character.degrees[discipline] < rank {
             return Err("This degree has not been learned".into());
         }
+        self.recipe_report(id.0)
+    }
+
+    fn recipe_report(&mut self, id: i32) -> Result<Arc<SchematicReport>, String> {
         self.schematic_reports
-            .entry(id.0)
+            .entry(id)
             .or_insert_with(|| {
-                schematics::load_schematic(&mut self.vfs, LegacyRecipeId(id.0))
+                schematics::load_schematic(&mut self.vfs, LegacyRecipeId(id))
                     .map(Arc::new)
                     .map_err(|e| e.to_string())
             })
             .clone()
+    }
+
+    pub(super) fn found_discipline(&mut self, id: i32) -> Result<i32, String> {
+        let recipe = self.recipe_report(id)?;
+        if id < 4000 {
+            return Ok(id.saturating_sub(2000).max(0) / 200);
+        }
+        let product = recipe.legacy.variants[0].product;
+        let proto = recipe.items[&product]
+            .prototype
+            .as_ref()
+            .ok_or_else(|| format!("Missing product prototype for schematic {id}"))?;
+        let (_, bytes) = read_bounded(
+            &mut self.vfs,
+            &proto.source.virtual_path,
+            MAX_PROTOTYPE_BYTES,
+        )
+        .map_err(|e| e.to_string())?;
+        let item = objects::prototype_defaults(&bytes, proto.header.id, proto.header.object_type)
+            .map_err(|e| e.to_string())?
+            .item
+            .ok_or_else(|| format!("Missing product fields for schematic {id}"))?;
+        Ok(item.discipline)
+    }
+
+    pub fn found_recipes(
+        &mut self,
+        world: &InteractiveWorld,
+        discipline: usize,
+    ) -> Result<Vec<i32>, String> {
+        let mut ids = Vec::new();
+        for &id in &world.cache.inventory.character.found_schematics {
+            let group = self.found_discipline(id)?;
+            if usize::try_from(group) == Ok(discipline) {
+                ids.push(id);
+            }
+        }
+        Ok(ids)
+    }
+
+    pub fn found_recipe(
+        &mut self,
+        world: &InteractiveWorld,
+        id: i32,
+    ) -> Result<Arc<SchematicReport>, String> {
+        if !world
+            .cache
+            .inventory
+            .character
+            .found_schematics
+            .contains(&id)
+        {
+            return Err("Schematic has not been found".into());
+        }
+        self.recipe_report(id)
     }
 
     pub fn portrait(&mut self, id: i32) -> Result<Arc<LoadedFrame>, String> {
@@ -208,6 +267,19 @@ impl InventoryReader {
         rank: u32,
     ) -> Result<String, String> {
         let report = self.learned_recipe(world, discipline, rank)?;
+        self.craft_report(world, &report)
+    }
+
+    pub fn craft_found(&mut self, world: &mut InteractiveWorld, id: i32) -> Result<String, String> {
+        let report = self.found_recipe(world, id)?;
+        self.craft_report(world, &report)
+    }
+
+    fn craft_report(
+        &mut self,
+        world: &mut InteractiveWorld,
+        report: &SchematicReport,
+    ) -> Result<String, String> {
         let definition = report.definition.as_ref().ok_or_else(|| {
             format!(
                 "Incomplete schematic {}: {:?}",
@@ -215,7 +287,7 @@ impl InventoryReader {
             )
         })?;
         let expertise = world.character_statistics().expertise;
-        let (inputs, product) = components(world, &report).ok_or("No supported recipe variant")?;
+        let (inputs, product) = components(world, report).ok_or("No supported recipe variant")?;
         let mut ingredients = Vec::new();
         for component in inputs {
             let item = component

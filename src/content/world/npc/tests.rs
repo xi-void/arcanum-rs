@@ -30,6 +30,17 @@ fn restored_scene(
     tile: Option<Tile>,
     saved: Option<(&Objects, &SavedDoors, &State)>,
 ) -> (InteractiveWorld, InventoryReader) {
+    let (mut world, camera, reader) = prepared_scene(map, tile, saved);
+    world.start_player().unwrap();
+    world.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+    (world, reader)
+}
+
+fn prepared_scene(
+    map: &str,
+    tile: Option<Tile>,
+    saved: Option<(&Objects, &SavedDoors, &State)>,
+) -> (InteractiveWorld, Camera, InventoryReader) {
     let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
     let open = || Vfs::from_game(&game, crate::vfs::Policy::Ce).unwrap();
     let mut vfs = open();
@@ -51,9 +62,7 @@ fn restored_scene(
     if let Some((_, _, scripts)) = saved {
         world.restore_script_state(scripts.clone());
     }
-    world.start_player().unwrap();
-    world.prepare(&camera, size, (0, 0)).unwrap();
-    (world, InventoryReader::new(open()))
+    (world, camera, InventoryReader::new(open()))
 }
 
 fn actors(world: &InteractiveWorld, event: Event, number: i32) -> Vec<OriginalId> {
@@ -547,10 +556,16 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     assert!(inn.cache.scripts.global_flag(2302));
     reader.use_backpack_item(&mut inn, note, true).unwrap();
     assert!(inn.cache.scripts.global_flag(1100));
+    let request = inn.script_state().written.unwrap();
+    assert_eq!(request.start, 1080);
+    let doc = reader.written_document(request).unwrap();
+    assert!(doc.body[0].text.trim_end().ends_with("Joachim"));
+    assert!(!inn.ability_message().contains("Joachim"));
     assert!(inn.cache.scripts.rumors.contains_key(&2146));
     // Reload the waiting call and drive the actual DLG opening effect (gf2301).
     let (mut inn, mut reader) = campaign_at((90230, 84211), Some(&inn));
     assert!(inn.is_readable(note));
+    assert!(inn.script_state().written.is_none());
     let due = inn.cache.scripts.next_call().unwrap();
     reader.tick_script_calls(&mut inn, due);
     reader.present_script_speech(&mut inn);
@@ -564,6 +579,118 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     reader.use_backpack_item(&mut inn, note, true).unwrap();
     assert!(inn.cache.scripts.next_call().is_none());
     assert!(inn.cache.scripts.speeches.is_empty());
+}
+
+#[test]
+#[ignore = "requires installed Dernholm newspaper object and schematic prototypes"]
+fn installed_written_dernholm_issue_and_schematic_ownership_survive_reload() {
+    use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+    let tile = (79132, 105619);
+    let (mut world, mut reader) = campaign_at(tile, None);
+    let paper = "2:72456153a5542e4b9fb0e4cf1675f35f";
+    reader.pickup(&mut world, paper).unwrap();
+    reader.use_backpack_item(&mut world, paper, false).unwrap();
+    let issue = world.script_state().written.unwrap();
+    assert_eq!(issue.kind, crate::content::written::Kind::Newspaper);
+    assert_eq!(issue.start, 1090);
+    let doc = reader.written_document(issue).unwrap();
+    assert!(doc.body[0].text.contains("WAR ON CALADON"));
+    world.close_written();
+    let items = world
+        .player_command(
+            reader.resources(),
+            PlayerCommand::AddItem(SerializedPrototypeId(14093), 2),
+        )
+        .unwrap();
+    let first = items["items"][0].as_str().unwrap();
+    let second = items["items"][1].as_str().unwrap();
+    reader.use_backpack_item(&mut world, first, true).unwrap();
+    let pamphlet = world
+        .player_command(
+            reader.resources(),
+            PlayerCommand::AddItem(SerializedPrototypeId(14089), 1),
+        )
+        .unwrap();
+    let pamphlet = pamphlet["items"][0].as_str().unwrap();
+    reader
+        .use_backpack_item(&mut world, pamphlet, true)
+        .unwrap();
+    let selected = world.script_state().written.unwrap();
+    assert!((1090..=1130).contains(&selected.start));
+    let (mut world, mut reader) = campaign_at(tile, Some(&world));
+    reader
+        .use_backpack_item(&mut world, pamphlet, true)
+        .unwrap();
+    assert_eq!(world.script_state().written, Some(selected));
+    let manual = world
+        .player_command(
+            reader.resources(),
+            PlayerCommand::AddItem(SerializedPrototypeId(15208), 1),
+        )
+        .unwrap();
+    reader
+        .use_backpack_item(&mut world, manual["items"][0].as_str().unwrap(), true)
+        .unwrap();
+    assert_eq!(world.script_state().written.unwrap().start, 1530);
+    reader.use_backpack_item(&mut world, paper, true).unwrap();
+    assert_eq!(world.script_state().written, Some(issue));
+    world.close_written();
+    reader.use_backpack_item(&mut world, second, false).unwrap();
+    assert!(reader.use_backpack_item(&mut world, first, true).is_err());
+    assert_eq!(world.cache.inventory.character.found_schematics, [4000]);
+    assert_eq!(reader.found_recipes(&world, 0).unwrap(), [4000]);
+    for (id, place) in [(first, "consumed"), (second, "player"), (paper, "player")] {
+        assert_eq!(
+            world.inspect_item_owner(reader.resources(), id).unwrap()["current"]["kind"],
+            place
+        );
+    }
+    assert!(
+        reader
+            .found_recipe(&world, 4000)
+            .unwrap()
+            .illustration
+            .is_some()
+    );
+}
+
+#[test]
+#[ignore = "requires installed Ter'el altar scenery, Use script and plaque text"]
+fn installed_written_altar_use_opens_authored_plaque() {
+    use super::super::interaction::{Action, neighbor};
+    let (mut world, camera, mut reader) = prepared_scene("5000", Some((104170, 35978)), None);
+    world.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+    let key = world
+        .cache
+        .ordered
+        .iter()
+        .find_map(|r| match &world.cache.target(r.key)?.action {
+            Action::Written(handler) if handler.0.script == 2802 => Some(r.key),
+            _ => None,
+        })
+        .expect("missing Ter'el altar Use target");
+    let at = world.cache.target(key).unwrap().tile;
+    let adjacent = [1, 3, 5, 7]
+        .into_iter()
+        .filter_map(|d| neighbor(at, d))
+        .find(|&tile| {
+            world
+                .debug_collision(tile)
+                .is_some_and(|cell| cell.standable)
+        })
+        .expect("altar needs an accessible adjacent tile");
+    world.cache.player.as_mut().unwrap().relocate(adjacent);
+    world.start_player().unwrap();
+    world.approach_interaction(key, false);
+    world.advance_player(Duration::ZERO, None);
+    assert!(reader.read_scenery(&mut world));
+    let request = world
+        .script_state()
+        .written
+        .unwrap_or_else(|| panic!("{}", world.ability_message()));
+    assert_eq!(request.kind, crate::content::written::Kind::Plaque);
+    let doc = reader.written_document(request).unwrap();
+    assert!(doc.body[0].text.contains("Your soul, made of trees"));
 }
 
 #[test]

@@ -47,6 +47,8 @@ struct SavedItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     insert_stat: Option<u8>,
     quantity: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    written_start: Option<i32>,
     place: Place,
     slot: Option<usize>,
     order: usize,
@@ -104,6 +106,7 @@ impl InteractiveWorld {
                         broken: item.broken(),
                         structural_damage: Some(item.stats.hp[2]),
                         quantity: item.stats.quantity,
+                        written_start: (item.category == 13).then_some(item.stats.written_start),
                         place: change.place.clone(),
                         slot: change.slot,
                         order: change.order,
@@ -242,6 +245,12 @@ impl Objects {
                 item.stats.hp[2] = damage;
             }
             item.insert_stat = saved.insert_stat;
+            if let Some(start) = saved.written_start {
+                if item.category != 13 {
+                    return Err("Saved written text on a non-written item".into());
+                }
+                item.stats.written_start = start;
+            }
             item.stats.quantity = saved.quantity;
             match &saved.place {
                 Place::Owned(owner) if saved.slot.is_some() => {
