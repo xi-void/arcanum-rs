@@ -1,7 +1,157 @@
 //! Project saved object identities, forms and poses into the current sector set.
 use super::*;
 
+fn actor_key(tile: Tile, sequence: u64) -> WorldOrder {
+    (
+        true,
+        crate::content::scenery::order(tile, (0, 0), false, usize::MAX - 2 - 2 * sequence as usize),
+    )
+}
+
+impl State {
+    pub(in crate::content::world) fn placed_key(&self, id: OriginalId) -> Option<WorldOrder> {
+        if id.kind == u16::MAX
+            && let Some(spawn) = self.spawn(id)
+        {
+            Some(actor_key(spawn.tile, spawn.sequence()))
+        } else {
+            let placement = self.offsets.get(&id.key())?;
+            Some(actor_key(placement.tile, placement.sequence))
+        }
+    }
+
+    fn resident_raster(
+        &self,
+        id: OriginalId,
+        placement: &Placement,
+        reference: Tile,
+    ) -> Option<Raster> {
+        let (resident, frame) = self.moved.get(&id)?;
+        let anchor = project_world_tile(placement.tile, reference)?;
+        let appearance =
+            mobile::population::Effective::new(&resident.instance(), resident.prototype.as_deref())
+                .appearance;
+        let mut r = Raster::scaled(
+            actor_key(placement.tile, placement.sequence),
+            frame,
+            anchor,
+            appearance.scale.unwrap_or(100).max(1) as u32,
+        );
+        r.facing = self.facing(id);
+        r.actor_art = resident.current_art.value();
+        r.object_light = ObjectLight::Point;
+        Some(r)
+    }
+
+    fn apply_visual(&self, b: &Binding, r: &mut Raster, see_invisible: bool) {
+        if let Some(model) = b
+            .form
+            .and_then(|n| self.art.get(&ModelKey::Form(n, b.form_palette)))
+        {
+            *r = model.raster(
+                r.key,
+                r.anchor,
+                r.facing.unwrap_or(r.frame.decoded.stored_rotation),
+            );
+        }
+        if let Some(clip) = b.stun.and_then(|art| self.stun.get(&art)) {
+            r.frame = clip.frames[0].clone();
+            r.set_animation(clip, 0);
+        }
+        if b.spell & 0x80000 != 0 {
+            r.scale = (r.scale / 2).max(1);
+            r.bounds = RasterBounds::scaled(r.frame_draw(&r.frame), r.scale);
+        }
+        if b.spell & 1 != 0 {
+            r.translucent = true;
+            r.hidden |= !see_invisible;
+        }
+    }
+}
+
+impl Spawn {
+    fn sequence(&self) -> u64 {
+        u64::from_le_bytes(self.id.payload[..8].try_into().unwrap())
+    }
+
+    fn raster(&self, inventory: &Session, reference: Tile) -> Option<Raster> {
+        let model = inventory
+            .magick
+            .art
+            .get(&self.model_key(&inventory.state))?;
+        let anchor = project_world_tile(self.tile, reference)?;
+        let mut r = model.raster(actor_key(self.tile, self.sequence()), anchor, self.facing);
+        r.hidden = self.hidden;
+        Some(r)
+    }
+}
+
 impl SectorCache {
+    /// Update the projection after the authoritative step, before the next actor
+    /// checks collision. Sector activation also reconstructs this from placements.
+    pub(in crate::content::world) fn project_actor_step(
+        &mut self,
+        id: OriginalId,
+        old: WorldOrder,
+        from: Tile,
+        to: Tile,
+    ) -> Option<WorldOrder> {
+        let (_, reference) = self.inventory_context.as_ref().expect("playable map");
+        let state = &self.inventory.magick;
+        let runtime_source = self.dropped_targets.remove(&old).is_some();
+        let visible = self.active.contains(&tile_sector_id(to));
+        let (blocks, action, raster) = if let Some(spawn) = state.spawn(id) {
+            (
+                spawn.blocks,
+                interaction::Action::Summon(id),
+                visible
+                    .then(|| spawn.raster(&self.inventory, *reference))
+                    .flatten(),
+            )
+        } else {
+            let resident = &state.moved[&id].0;
+            let placement = &state.offsets[&id.key()];
+            if !runtime_source && resident.blocks {
+                self.door_states.vacated.entry(from).or_default().mobiles += 1;
+            }
+            (
+                resident.blocks_when_active(),
+                interaction::Action::Npc(id),
+                visible
+                    .then(|| state.resident_raster(id, placement, *reference))
+                    .flatten(),
+            )
+        };
+        if blocks && (!state.down(id) || self.inventory.combat.falling(id, self.effect_time)) {
+            if runtime_source || state.moved.get(&id).is_some_and(|(r, _)| r.initially_off) {
+                self.door_states.leave_actor_tile(from);
+            }
+            self.door_states.occupy_actor_tile(to);
+        }
+        let see_invisible = self.player_spell_flags() & 0x200 != 0;
+        let raster = raster.map(|mut raster| {
+            for binding in state.bindings(&Subject::Mobile(id)) {
+                state.apply_visual(binding, &mut raster, see_invisible);
+            }
+            self.dropped_targets
+                .insert(raster.key, interaction::Target { tile: to, action });
+            raster
+        });
+        let key = raster.as_ref().map(|r| r.key);
+        self.sync_spell_fx |= !state.active.is_empty() || !self.effects.is_empty();
+        self.replace_actor_raster(old, raster);
+        if self.hover == Some(old) {
+            self.hover = key;
+        }
+        if self.speaking_pose.as_ref().is_some_and(|(k, _)| *k == old) {
+            self.speaking_pose = self
+                .speaking_pose
+                .take()
+                .and_then(|(_, art)| Some((key?, art)));
+        }
+        key
+    }
+
     pub(in crate::content::world) fn project_spells(&mut self) {
         let Some((map, reference)) = &self.inventory_context else {
             return;
@@ -19,13 +169,15 @@ impl SectorCache {
                 _ => None,
             })
             .collect();
-        self.door_states.summons = state
+        self.door_states.clear_actor_occupancy();
+        for s in state
             .active
             .iter()
             .flat_map(|r| &r.summons)
             .filter(|s| s.blocks && &s.map == map && !flat(s.id))
-            .map(|s| s.tile)
-            .collect();
+        {
+            self.door_states.occupy_actor_tile(s.tile);
+        }
         self.door_states.vacated.clear();
         for sector in &self.active {
             for r in self.entries[sector]
@@ -39,15 +191,14 @@ impl SectorCache {
                 if disabled {
                     off.insert(r.id);
                 }
-                if state.moved.contains_key(&r.id) {
-                    continue;
-                }
-                if disabled || flat(r.id) {
-                    if r.blocks {
-                        self.door_states.vacated.entry(tile).or_default().mobiles += 1;
+                if !state.moved.contains_key(&r.id) {
+                    if disabled || flat(r.id) {
+                        if r.blocks {
+                            self.door_states.vacated.entry(tile).or_default().mobiles += 1;
+                        }
+                    } else if r.initially_off && r.blocks_when_active() {
+                        self.door_states.occupy_actor_tile(tile);
                     }
-                } else if r.initially_off && r.blocks_when_active() {
-                    self.door_states.summons.insert(tile);
                 }
             }
         }
@@ -71,59 +222,36 @@ impl SectorCache {
                         || state.actors.get(&id.key()).is_some_and(|d| d.decayed)
                 })
             });
-            for (id, (resident, frame)) in &state.moved {
+            for (id, (resident, _)) in &state.moved {
                 let p = &state.offsets[&id.key()];
-                if resident.blocks && p.origin() == map && p.prototype.is_none() {
+                if p.origin() == map && resident.blocks && p.prototype.is_none() {
                     self.door_states
                         .vacated
                         .entry(p.source)
                         .or_default()
                         .mobiles += 1;
                 }
-                if &p.map != map
-                    || !self.active.contains(&tile_sector_id(p.tile))
-                    || state.decayed(&id.key())
-                {
+                if &p.map != map || state.decayed(&id.key()) {
                     continue;
                 }
-                let Some(anchor) = project_world_tile(p.tile, *reference) else {
+                let disabled = self.scripts.actor_off(&id.key(), resident.initially_off);
+                if !disabled && resident.blocks_when_active() && !flat(*id) {
+                    self.door_states.occupy_actor_tile(p.tile);
+                }
+                if !self.active.contains(&tile_sector_id(p.tile)) {
                     continue;
-                };
-                // Runtime actor slots use the saved allocator, shared with summons and item transactions.
-                let key = (
-                    true,
-                    crate::content::scenery::order(
-                        p.tile,
-                        (0, 0),
-                        false,
-                        usize::MAX - 2 - 2 * p.sequence as usize,
-                    ),
-                );
-                // An off actor can still receive an authored activating heartbeat at its live tile.
+                }
+                // Off actors remain eligible for their own activating heartbeat.
                 self.dropped_targets.insert(
-                    key,
+                    actor_key(p.tile, p.sequence),
                     interaction::Target {
                         tile: p.tile,
                         action: interaction::Action::Npc(*id),
                     },
                 );
-                if self.scripts.actor_off(&id.key(), resident.initially_off) {
-                    continue;
+                if !disabled && let Some(raster) = state.resident_raster(*id, p, *reference) {
+                    self.ordered.push(raster);
                 }
-                if resident.blocks_when_active() && !flat(*id) {
-                    self.door_states.summons.insert(p.tile);
-                }
-                let appearance = mobile::population::Effective::new(
-                    &resident.instance(),
-                    resident.prototype.as_deref(),
-                )
-                .appearance;
-                let scale = appearance.scale.unwrap_or(100).max(1) as u32;
-                let mut raster = Raster::scaled(key, frame, anchor, scale);
-                raster.facing = state.facing(*id);
-                raster.actor_art = resident.current_art.value();
-                raster.object_light = ObjectLight::Point;
-                self.ordered.push(raster);
             }
         }
         for spawn in state
@@ -132,27 +260,11 @@ impl SectorCache {
             .flat_map(|r| &r.summons)
             .filter(|s| s.map == *map && self.active.contains(&tile_sector_id(s.tile)))
         {
-            let Some(model) = state.art.get(&spawn.model_key(&self.inventory.state)) else {
+            let Some(r) = spawn.raster(&self.inventory, *reference) else {
                 continue;
             };
-            let Some(anchor) = project_world_tile(spawn.tile, *reference) else {
-                continue;
-            };
-            let sequence = u64::from_le_bytes(spawn.id.payload[..8].try_into().unwrap()) as usize;
-            // Dropped items and runtime mobiles occupy separate parity slots below the PC.
-            let key = (
-                true,
-                crate::content::scenery::order(
-                    spawn.tile,
-                    (0, 0),
-                    false,
-                    usize::MAX - 2 - sequence * 2,
-                ),
-            );
-            let mut r = model.raster(key, anchor, spawn.facing);
-            r.hidden = spawn.hidden;
             self.dropped_targets.insert(
-                key,
+                r.key,
                 interaction::Target {
                     tile: spawn.tile,
                     action: interaction::Action::Summon(spawn.id),
@@ -181,32 +293,12 @@ impl SectorCache {
                     {
                         continue;
                     }
-                    if let Some(model) = b
-                        .form
-                        .and_then(|n| state.art.get(&ModelKey::Form(n, b.form_palette)))
-                    {
-                        *r = model.raster(
-                            r.key,
-                            r.anchor,
-                            r.facing.unwrap_or(r.frame.decoded.stored_rotation),
-                        );
-                    }
-                    if let Some(clip) = b.stun.and_then(|art| state.stun.get(&art)) {
-                        r.frame = clip.frames[0].clone();
-                        r.animation = Some(RasterAnimation::Loop(clip.clone(), 0));
-                        for f in &clip.frames {
-                            r.include_frame(f)
-                        }
-                    }
-                    if b.spell & 0x80000 != 0 {
-                        r.scale = (r.scale / 2).max(1);
-                        r.bounds = RasterBounds::scaled(r.frame_draw(&r.frame), r.scale);
-                    }
-                    if b.spell & 1 != 0 {
-                        r.translucent = true;
-                        r.hidden |= self.inventory.character.spell_flags & 0x200 == 0
-                            && state.flags(&Subject::Player).0 & 0x200 == 0;
-                    }
+                    state.apply_visual(
+                        b,
+                        r,
+                        self.inventory.character.spell_flags & 0x200 != 0
+                            || state.flags(&Subject::Player).0 & 0x200 != 0,
+                    );
                 }
             }
         }

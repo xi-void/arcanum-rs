@@ -296,6 +296,29 @@ pub struct InteractiveWorld {
 }
 
 impl InteractiveWorld {
+    pub(super) fn retarget_actor_step(&mut self, old: WorldOrder, new: Option<WorldOrder>) {
+        for request in [&mut self.pending_use, &mut self.npc_request] {
+            if *request == Some(old) {
+                *request = new;
+            }
+        }
+        if let Some(new) = new {
+            for aim in self
+                .ability
+                .request
+                .iter_mut()
+                .map(|r| &mut r.0)
+                .chain(self.ability.casting.iter_mut().map(|c| &mut c.0))
+            {
+                if let abilities::Aim::Object(key) = aim
+                    && *key == old
+                {
+                    *key = new;
+                }
+            }
+        }
+    }
+
     pub(super) fn new(
         world: WorldStream,
         wake: impl Fn() + Send + 'static,
@@ -304,11 +327,10 @@ impl InteractiveWorld {
         let WorldStream {
             region,
             mut loader,
-            mut cache,
+            cache,
         } = world;
         let reference = loader.reference;
         let map = loader.map.clone();
-        cache.inventory_context = Some((map.clone(), reference));
         let mobile_index = loader.mobile_index.clone();
         let resources = loader.stats();
         let worker = Worker::start(

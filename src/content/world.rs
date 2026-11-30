@@ -235,6 +235,14 @@ pub struct WorldDraw<'a> {
 
 type WorldOrder = (bool, DrawOrder);
 
+fn move_slot<T>(entries: &mut [T], from: usize, to: usize) {
+    if from < to {
+        entries[from..=to].rotate_left(1);
+    } else if from > to {
+        entries[to..=from].rotate_right(1);
+    }
+}
+
 fn roof_key((x, y): (u32, u32)) -> WorldOrder {
     (true, (true, u32::MAX, y, i64::from(x), 0, 0, None))
 }
@@ -913,8 +921,8 @@ struct SectorCache {
     entries: BTreeMap<u64, (CachedSector, Option<u64>)>,
     active: Vec<u64>,
     ordered: Vec<Raster>,
-    actor_rows: Vec<(usize, crate::sector::objects::OriginalId)>,
-    animated: Vec<usize>,
+    active_actors: BTreeMap<WorldOrder, crate::sector::objects::OriginalId>,
+    animated: BTreeSet<WorldOrder>,
     step: u64,
     loads: u64,
     hits: u64,
@@ -1043,7 +1051,19 @@ impl SectorCache {
         self.project_structures();
         self.project_fuses();
         self.ordered.sort_unstable_by_key(|draw| draw.key);
-        self.refresh_actor_rows();
+        self.active_actors.clear();
+        for (key, t) in self
+            .active
+            .iter()
+            .flat_map(|s| &self.entries[s].0.interactions)
+            .chain(&self.dropped_targets)
+        {
+            if let interaction::Action::Npc(id) | interaction::Action::Summon(id) = t.action
+                && self.ordered.binary_search_by_key(key, |r| r.key).is_ok()
+            {
+                self.active_actors.insert(*key, id);
+            }
+        }
         self.restore_visible_corpses();
         self.walk_subject = required.iter().find_map(|id| {
             let (key, walk) = self.entries[id].0.walk.as_ref()?;
@@ -1057,8 +1077,7 @@ impl SectorCache {
         self.animated.extend(
             self.ordered
                 .iter()
-                .enumerate()
-                .filter_map(|(index, raster)| raster.animation.is_some().then_some(index)),
+                .filter_map(|raster| raster.animation.is_some().then_some(raster.key)),
         );
         self.refresh_roofs();
         if self.ambient.is_none() {
@@ -1348,15 +1367,58 @@ impl SectorCache {
         let Some((ambient, moving)) = self.ambient.zip(self.walking.as_ref()) else {
             return;
         };
-        let raster = &moving.raster;
+        self.walking.as_mut().unwrap().shade = self.actor_shade(&moving.raster, ambient.0);
+    }
+
+    fn actor_shade(&self, raster: &Raster, ambient: Ambient) -> PreparedShade {
+        if matches!(raster.object_light, ObjectLight::Additive) {
+            return PreparedShade::Tint(Modulation::Additive);
+        }
         let tile = (raster.key.1.2, raster.key.1.1);
         let base = if self.outdoor(tile) {
-            ambient.0.outdoor
+            ambient.outdoor
         } else {
-            ambient.0.indoor
+            ambient.indoor
         };
         let color = lighting::point(self.light_emitters(), raster.anchor, base);
-        self.walking.as_mut().unwrap().shade = PreparedShade::uniform(color);
+        PreparedShade::uniform(color)
+    }
+
+    fn raster_index(&self, key: WorldOrder) -> Option<usize> {
+        self.ordered.binary_search_by_key(&key, |r| r.key).ok()
+    }
+
+    /// Relocate a single sprite in the existing painter's order. A one-tile step only
+    /// shifts the intervening entries and their already prepared shades.
+    fn replace_actor_raster(&mut self, old: WorldOrder, raster: Option<Raster>) {
+        debug_assert!(self.walk_subject.is_none()); // walk preview and play are mutually exclusive
+        let from = self
+            .raster_index(old)
+            .expect("walking actor is in the active scene");
+        self.animated.remove(&old);
+        let id = self
+            .active_actors
+            .remove(&old)
+            .expect("walking actor in active index");
+        let Some(raster) = raster else {
+            self.ordered.remove(from);
+            if self.ambient.is_some() {
+                self.shades.remove(from);
+            }
+            return;
+        };
+        let key = raster.key;
+        self.active_actors.insert(key, id);
+        let to = self.ordered.partition_point(|r| r.key < key) - usize::from(old < key);
+        if raster.animation.is_some() {
+            self.animated.insert(key);
+        }
+        if let Some((ambient, _)) = self.ambient {
+            self.shades[from] = self.actor_shade(&raster, ambient);
+            move_slot(&mut self.shades, from, to);
+        }
+        self.ordered[from] = raster;
+        move_slot(&mut self.ordered, from, to);
     }
 
     fn light_emitters(&self) -> impl Iterator<Item = &StaticLight> {
@@ -1380,12 +1442,12 @@ impl SectorCache {
     }
 
     fn fidget_poses(&self) -> Option<&DirectionalFidget> {
-        self.animated
-            .iter()
-            .find_map(|&index| match &self.ordered[index].animation {
+        self.animated.iter().find_map(|&key| {
+            match &self.ordered[self.raster_index(key)?].animation {
                 Some(RasterAnimation::Fidget(poses)) => Some(&**poses),
                 _ => None,
-            })
+            }
+        })
     }
 
     fn start_fidget(&mut self, elapsed: Duration) -> bool {
@@ -1726,7 +1788,7 @@ impl SectorCache {
         let viewport = Viewport::new(camera.position(), size);
         self.animated
             .iter()
-            .copied()
+            .filter_map(|&key| self.raster_index(key))
             .filter(|index| {
                 self.walking.is_none()
                     || Some(*index) != self.walk_subject.as_ref().map(|&(index, _)| index)

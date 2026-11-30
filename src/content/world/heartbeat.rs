@@ -7,6 +7,40 @@ use crate::content::script::{
 use crate::sector::objects::OriginalId;
 use serde_json::{Value, json};
 
+#[cfg(test)]
+mod replay;
+
+#[test]
+fn walking_retains_the_scheduled_callback_until_the_actor_leaves() {
+    let id = OriginalId {
+        kind: 2,
+        payload: [7; 16],
+    };
+    let order = |tile| (true, crate::content::scenery::order(tile, (0, 0), false, 9));
+    let next = order((64, 4));
+    let mut scheduler = Scheduler::default();
+    scheduler.activated.insert(id);
+    let due = Duration::from_secs(5);
+    scheduler.pending.insert(
+        id,
+        Pending {
+            key: order((63, 4)),
+            scripts: [(8, Local::default()); 2],
+            first: false,
+            due,
+        },
+    );
+    scheduler.actor_moved(id, Some(next));
+    let pending = &scheduler.pending[&id];
+    assert_eq!(
+        (pending.key, pending.due, pending.first),
+        (next, due, false)
+    );
+    assert!(scheduler.activated.contains(&id));
+    scheduler.actor_moved(id, None);
+    assert!(scheduler.pending.is_empty() && scheduler.activated.is_empty());
+}
+
 impl mobile::population::Resident {
     pub(super) fn script_name(&self) -> Option<u32> {
         let obj = self.instance();
@@ -36,6 +70,17 @@ pub(super) struct Scheduler {
     history: std::collections::VecDeque<Value>,
 }
 impl Scheduler {
+    pub(super) fn actor_moved(&mut self, id: OriginalId, key: Option<WorldOrder>) {
+        if let Some(key) = key {
+            if let Some(pending) = self.pending.get_mut(&id) {
+                pending.key = key;
+            }
+        } else {
+            self.pending.remove(&id);
+            self.activated.remove(&id);
+        }
+    }
+
     fn record(&mut self, record: Value) {
         if !self.history.contains(&record) {
             if self.history.len() >= 64 {
@@ -501,8 +546,8 @@ impl InventoryReader {
         {
             // CE enumerates the tile-aligned bounding rectangle of the projected window.
             let inside = |t| in_vicinity(viewport, tile, t);
-            for &(row, _) in &w.cache.actor_rows {
-                if let Some((actor, at)) = w.cache.npc(w.cache.ordered[row].key)
+            for &key in w.cache.active_actors.keys() {
+                if let Some((actor, at)) = w.cache.npc(key)
                     && inside(at)
                 {
                     vicinity.push(Actor::Npc(actor.id, actor.script_name()));

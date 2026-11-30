@@ -153,9 +153,9 @@ impl SectorCache {
         }
         let combat = &self.inventory.combat;
         self.inventory.combat.settled_bodies = self
-            .actor_rows
-            .iter()
-            .filter_map(|&(_, id)| {
+            .active_actors
+            .values()
+            .filter_map(|&id| {
                 (self.inventory.magick.down(id)
                     && !self.inventory.magick.destroying(id)
                     && !combat.poses.get(&Some(id)).is_some_and(|p| p.dead()))
@@ -678,8 +678,8 @@ impl InventoryReader {
         let invisible = w.player_flags().0 & 1 != 0;
         let perception_range = (w.character_statistics().attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
-        for &(row, _) in &w.cache.actor_rows {
-            let Some((r, tile)) = w.cache.npc(w.cache.ordered[row].key) else {
+        for &key in w.cache.active_actors.keys() {
+            let Some((r, tile)) = w.cache.npc(key) else {
                 continue;
             };
             let id = r.id;
@@ -1363,6 +1363,9 @@ fn approach_step(
     dest: Tile,
     cell: impl Fn(Tile) -> Option<collision::Cell> + Copy,
 ) -> Option<(u8, Tile)> {
+    // A separated follower's intermediate goal can lie beyond the loaded sectors.
+    // No legal final edge exists until collision data for that tile arrives.
+    cell(dest)?;
     // Plan up to the actor using interaction reach on the final edge. The actor
     // still occupies its tile during movement and diagonal corner checks.
     let route = path::find_with(from, dest, |tile, dir| {
@@ -1460,6 +1463,150 @@ mod tests {
         assert_eq!(approach_step((1, 1), dest, cell), Some((5, (2, 1))));
         assert!(collision::can_reach_container((2, 1), dest, cell));
         assert!(approach_step((2, 1), dest, cell).is_none());
+    }
+
+    #[test]
+    fn absent_goal_does_not_search_loaded_sectors() {
+        let missing = (80, 55);
+        assert!(
+            approach_step((62, 54), missing, |at| {
+                assert_eq!(at, missing);
+                None
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed Tarant actors and sectors"]
+    fn walking_actor_matches_reactivation_and_survives_sector_exit_and_reload() {
+        use crate::content::world::npc::tests::campaign_at;
+        let player = (62136, 65665);
+        let (mut w, mut reader) = campaign_at(player, None);
+        let active = w.cache.active.clone();
+        let camera = w.region.camera(player).unwrap();
+        let now = Duration::from_secs(1);
+        let cell = |w: &InteractiveWorld, at| {
+            SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, at)
+        };
+        let (id, from, dir, to) = w
+            .cache
+            .mobile_rasters()
+            .filter_map(|r| {
+                let (npc, at) = w.cache.npc(r.key)?;
+                if !npc.blocks || w.cache.inventory.magick.down(npc.id) {
+                    return None;
+                }
+                (0..8).find_map(|dir| {
+                    let to = collision::step(at, dir, |t| cell(&w, t))?;
+                    (active.contains(&tile_sector_id(to)) && to != player)
+                        .then_some((npc.id, at, dir, to))
+                })
+            })
+            .min_by_key(|(_, at, _, _)| distance(*at, player))
+            .unwrap();
+        let t = reader.fighter(&w, Some(id)).unwrap();
+        w.cache.hover = t.key;
+        w.ability.request = Some((Aim::Object(t.key.unwrap()), abilities::Method::Spell(0)));
+        let step = w.cache.step;
+        reader.walk_actor(&mut w, &t, id, dir, to, now).unwrap();
+        assert_eq!(w.cache.step, step);
+        assert!(w.cache.target(t.key.unwrap()).is_none());
+        let key = w.actor_order(id).unwrap();
+        assert_eq!(w.cache.hover, Some(key));
+        assert!(matches!(w.ability.request.take(), Some((Aim::Object(k), _)) if k == key));
+        assert_eq!(w.cache.npc(key).unwrap().1, to);
+        assert!(!collision::can_stand(cell(&w, to)));
+        let cells = [from, to].map(|at| cell(&w, at));
+        let ordered = |w: &InteractiveWorld| {
+            w.cache
+                .ordered
+                .iter()
+                .map(|r| {
+                    (
+                        r.key,
+                        r.anchor,
+                        r.scale,
+                        r.frame.source.virtual_path.clone(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let pixels = |w: &InteractiveWorld| {
+            let size = (800, 600);
+            let mut out = vec![[0; 3]; (size.0 * size.1) as usize];
+            crate::compositor::blit_modulated(
+                &mut out,
+                size,
+                size.0 as usize,
+                w.visible_modulated_at(&camera, size, now + Duration::from_millis(50)),
+            )
+            .unwrap();
+            out
+        };
+        let scene = ordered(&w);
+        let image = pixels(&w);
+        let animated = w.cache.animated.clone();
+        let mid_step = now + Duration::from_millis(50);
+        let mover = &w.cache.ordered[w.cache.raster_index(key).unwrap()];
+        let (_, sprite) = w.cache.interaction_frame(mover, mid_step).unwrap();
+        let bounds = RasterBounds::scaled(sprite, mover.scale);
+        let hit = (bounds.min.1..bounds.max.1)
+            .flat_map(|y| (bounds.min.0..bounds.max.0).map(move |x| (x, y)))
+            .filter(|&p| interaction::hits_scaled(sprite, p, mover.scale))
+            .find(|&p| w.cache.pick(p, player, mid_step) == Some(key))
+            .expect("walking actor has a selectable texel");
+        w.cache.activate(&active);
+        assert_eq!(w.cache.pick(hit, player, mid_step), Some(key));
+        let rebuilt = ordered(&w);
+        assert_eq!(scene.len(), rebuilt.len());
+        for (incremental, full) in scene.iter().zip(&rebuilt) {
+            assert_eq!(incremental, full);
+        }
+        assert!(image == pixels(&w));
+        assert_eq!(w.cache.animated, animated);
+        assert_eq!(cells, [from, to].map(|at| cell(&w, at)));
+
+        // Stage the same saved identity on a passable sector edge, then take an actual
+        // gait step into a loaded but inactive neighbor. Activating it must restore it once.
+        let (edge, dir, next) = (player.0 - 40..=player.0 + 40)
+            .flat_map(|x| (player.1 - 40..=player.1 + 40).map(move |y| (x, y)))
+            .find_map(|at| {
+                if !active.contains(&tile_sector_id(at)) || !collision::can_stand(cell(&w, at)) {
+                    return None;
+                }
+                (0..8).find_map(|d| {
+                    let next = collision::step(at, d, |t| cell(&w, t))?;
+                    (tile_sector_id(at) != tile_sector_id(next)
+                        && active.contains(&tile_sector_id(next)))
+                    .then_some((at, d, next))
+                })
+            })
+            .unwrap();
+        w.relocate_actor(id, Some(key), to, edge);
+        w.cache.activate(&[tile_sector_id(edge)]);
+        let step = w.cache.step;
+        let t = reader.fighter(&w, Some(id)).unwrap();
+        reader
+            .walk_actor(&mut w, &t, id, dir, next, now + Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(w.cache.step, step);
+        assert!(w.actor_order(id).is_none());
+        assert!(collision::can_stand(cell(&w, edge)));
+        assert!(!collision::can_stand(cell(&w, next)));
+        w.cache.activate(&active);
+        let at = |w: &InteractiveWorld| w.cache.npc(w.actor_order(id).unwrap()).unwrap().1;
+        assert_eq!(at(&w), next);
+        assert_eq!(
+            w.cache
+                .mobile_rasters()
+                .filter(|r| actor_at(&w.cache, r.key) == Some(id))
+                .count(),
+            1
+        );
+        let (restored, _) = campaign_at(next, Some(&w));
+        assert_eq!(at(&restored), next);
+        assert_eq!(cell(&w, next), cell(&restored, next));
     }
     #[test]
     fn fast_gait_belongs_only_to_the_active_actor_and_survives_reload() {

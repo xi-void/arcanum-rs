@@ -19,7 +19,7 @@ impl InventoryReader {
                 .map(|(k, _)| Aim::Object(*k)),
             Subject::Item(id) => Some(Aim::Item(*id)),
             Subject::Tile(map, tile) if map == &w.map => Some(Aim::Tile(*tile)),
-            Subject::Mobile(id) => w.cache.actor_key(*id).map(Aim::Object),
+            Subject::Mobile(id) => w.actor_order(*id).map(Aim::Object),
             Subject::Lock(map, id) if map == &w.map => w
                 .cache
                 .ordered
@@ -756,12 +756,11 @@ impl InteractiveWorld {
     pub(in crate::content::world) fn due_bodies(&self) -> Vec<(OriginalId, Tile)> {
         let actors = &self.cache.inventory.magick.actors;
         let mut due = Vec::new();
-        for &(row, id) in &self.cache.actor_rows {
+        for (&key, &id) in &self.cache.active_actors {
             if actors
                 .get(&id.key())
                 .is_some_and(|d| d.dead && d.decay_at.is_some_and(|at| at <= self.game_second))
             {
-                let key = self.cache.ordered[row].key;
                 due.push((id, (key.1.2, key.1.1)));
             }
         }
