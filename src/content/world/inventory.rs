@@ -12,6 +12,7 @@ mod crafting;
 pub use crafting::SchematicComponent;
 mod creation;
 mod debris;
+pub(super) use debris::junk_pile;
 mod developer;
 mod equipment;
 pub use creation::{CreationBuild, CreationCatalog};
@@ -161,6 +162,30 @@ impl SectorCache {
             return;
         };
         let inventory = &self.inventory;
+        // Older saves recorded the transfers but left the emptied original
+        // pile in place. Reconcile only piles whose authored items all moved.
+        for (id, members) in self
+            .active
+            .iter()
+            .flat_map(|s| &self.entries[s].0.authored_piles)
+        {
+            let object = destruction::ObjectId::Container(*id);
+            if !members.is_empty()
+                && !self.door_states.container_removed(*id)
+                && members
+                    .iter()
+                    .all(|id| inventory.state.changes.contains_key(id))
+            {
+                let owner = Place::Owned(Owner::Container(map.clone(), *id));
+                if !inventory.state.changes.values().any(|c| c.place == owner) {
+                    self.door_states
+                        .structures
+                        .entry(object)
+                        .or_default()
+                        .busted = true;
+                }
+            }
+        }
         self.ordered.retain(|draw| {
             let (_, (_, y, x, _, _, record, _)) = draw.key;
             let Some(index) = record.checked_sub(mobile_draw_slot(0)) else {
@@ -535,13 +560,7 @@ impl Container {
         id: OriginalId,
         hour: u8,
     ) -> Result<(), String> {
-        if world
-            .cache
-            .door_states
-            .structures
-            .get(&destruction::ObjectId::Container(id))
-            .is_some_and(|s| s.busted)
-        {
+        if world.cache.door_states.container_removed(id) {
             return Err("Container has been destroyed".into());
         }
         let player = world
@@ -1202,11 +1221,19 @@ impl InteractiveWorld {
         if current != destination && matches!(current, Place::Owned(_)) {
             check_removal(&item)?;
         }
-        if !authorized && let Place::Owned(Owner::Container(_, source)) = &current {
-            records
-                .container(*source)?
-                .check_access(self, *source, hour)?;
-        }
+        let collapse = if let Place::Owned(Owner::Container(_, source)) = &current {
+            let container = records.container(*source)?;
+            if !authorized {
+                container.check_access(self, *source, hour)?;
+            }
+            if !self.cache.inventory.looting_all && remainder.is_none() && current != destination {
+                container.plan_collapse(&mut records, self, *source, Some(id))?
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         if destination == Place::Owned(Owner::Player) && (incoming || current != destination) {
             if item.category == 8
                 && self.inventory_counters()[0] + u64::from(item.stats.quantity.unwrap_or(0))
@@ -1322,6 +1349,9 @@ impl InteractiveWorld {
                 let container = match owner {
                     Owner::Player => None,
                     Owner::Container(_, target) => {
+                        if self.cache.door_states.container_removed(*target) {
+                            return Err("Container has been destroyed".into());
+                        }
                         let container = records.container(*target)?;
                         if !authorized {
                             container.check_access(self, *target, hour)?;
@@ -1538,9 +1568,10 @@ impl InteractiveWorld {
         if let Some(scripts) = callbacks {
             self.cache.scripts = scripts;
         }
-        let pile_changed = !session.looting_all && session.collapse_piles();
         self.cache.update_character_movement();
-        if world_changed || pile_changed {
+        if let Some(collapse) = collapse {
+            collapse.commit(self);
+        } else if world_changed {
             self.cache.activate(&self.cache.active.clone());
         }
         self.queue_sound(super::SoundEvent::Inventory(sound));
@@ -1567,6 +1598,7 @@ impl InteractiveWorld {
         slots.sort_unstable_by_key(|(_, (slot, _))| *slot);
         let mut remaining = 0;
         let mut reason = None;
+        let revision = self.inventory_revision();
         self.cache.inventory.looting_all = true;
         for (id, _) in slots {
             if !item_visible(&loot.items[&id]) {
@@ -1584,8 +1616,12 @@ impl InteractiveWorld {
             }
         }
         self.cache.inventory.looting_all = false;
-        if self.cache.inventory.collapse_piles() {
-            self.cache.activate(&self.cache.active.clone());
+        if (self.inventory_revision() != revision || loot.items.is_empty())
+            && let Some(container) = container
+            && let Some(collapse) =
+                container.plan_collapse(&mut self.records(vfs), self, id, None)?
+        {
+            collapse.commit(self);
         }
         reason.map_or(Ok(()), |reason| {
             Err(format!("{remaining} item(s) left: {reason}"))

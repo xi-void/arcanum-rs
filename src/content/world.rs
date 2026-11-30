@@ -413,6 +413,8 @@ impl Raster {
 
 struct CachedSector {
     mobiles: Vec<mobile::population::Resident>,
+    authored_piles:
+        BTreeMap<crate::sector::objects::OriginalId, BTreeSet<crate::sector::objects::OriginalId>>,
     terrain_word: Option<u16>,
     townmap: u32,
     aptitude: i32,
@@ -494,6 +496,7 @@ impl CachedSector {
             walk: None,
             collision: None,
             structures: BTreeMap::new(),
+            authored_piles: BTreeMap::new(),
             interactions: BTreeMap::new(),
             doors_at: BTreeMap::new(),
             roofs: BTreeMap::new(),
@@ -723,6 +726,7 @@ impl CachedSector {
             walk: None,
             collision: world.collision,
             structures: BTreeMap::new(),
+            authored_piles: BTreeMap::new(),
             interactions: BTreeMap::new(),
             doors_at: BTreeMap::new(),
             roofs: BTreeMap::new(),
@@ -823,7 +827,12 @@ impl CachedSector {
                         closed_edge: None,
                         proto: entry.instance().prototype.0,
                         flags: props.flags.unwrap_or(0),
-                        subtype: 0,
+                        subtype: entry
+                            .instance()
+                            .field(64)
+                            .and_then(crate::sector::objects::FieldValue::scalar)
+                            .or(proto.defaults.subtype_flags)
+                            .unwrap_or(0),
                         material: props.material,
                         fields: props.structure,
                         tile: caster.tile,
@@ -2953,6 +2962,18 @@ impl SectorLoader {
                     }
                 }
                 if let Some(mobiles) = mobiles {
+                    if self.playing
+                        && let Some(index) = self.mobile_index.get()
+                    {
+                        for r in &mobiles.objects {
+                            if r.category == 2
+                                && inventory::junk_pile(r.prototype_id)
+                                && !r.conflict
+                            {
+                                cached.authored_piles.insert(r.id, index.members(r.id));
+                            }
+                        }
+                    }
                     cached.add_mobiles(mobiles, self.reference, self.playing);
                 }
                 timing.rasters = start.elapsed();

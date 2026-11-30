@@ -68,10 +68,20 @@ impl SectorCache {
         if let Some(resident) = self.inventory.displaced_actor(id) {
             return Some((resident, target.tile));
         }
-        let sector = &self.entries.get(&tile_sector_id(target.tile))?.0;
+        Some((self.original_mobile(key, id)?, target.tile))
+    }
+
+    pub(super) fn original_mobile(
+        &self,
+        key: WorldOrder,
+        id: crate::sector::objects::OriginalId,
+    ) -> Option<&mobile::population::Resident> {
+        let sector = &self.entries.get(&tile_sector_id((key.1.2, key.1.1)))?.0;
         let index = key.1.5.checked_sub(mobile_draw_slot(0))?;
-        let resident = sector.mobiles.get(index)?;
-        (resident.id == id && !resident.conflict).then_some((resident, target.tile))
+        sector
+            .mobiles
+            .get(index)
+            .filter(|r| r.id == id && !r.conflict)
     }
 }
 

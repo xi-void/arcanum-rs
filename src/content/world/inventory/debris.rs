@@ -1,6 +1,12 @@
 //! CE item.c sub_463730 and sub_466EF0. Ejected items retain their identity and ownership.
 use super::*;
 
+const JUNK_PILE: crate::prototype::BasicPrototypeId = crate::prototype::BasicPrototypeId(3023);
+
+pub(in crate::content::world) fn junk_pile(prototype: u32) -> bool {
+    JUNK_PILE.serialized().is_some_and(|p| p.0 == prototype)
+}
+
 pub(super) struct Pile {
     pub map: String,
     pub container: Container,
@@ -14,7 +20,7 @@ impl Pile {
         id: OriginalId,
         tile: Tile,
     ) -> Result<Self, String> {
-        let proto = crate::prototype::BasicPrototypeId(3023)
+        let proto = JUNK_PILE
             .serialized()
             .ok_or("Invalid junk pile prototype")?;
         let instance = objects::Instance::from_prototype(id, proto.0, 2);
@@ -46,6 +52,73 @@ impl Pile {
                 flat: frame.flat,
             },
         })
+    }
+}
+
+/// CE sub_463540 collapses a junk pile when zero or one item remains.
+/// Resolve the survivor and its ground ART before committing a transfer.
+pub(super) struct PileCollapse {
+    id: OriginalId,
+    tile: Tile,
+    survivor: Option<(Item, GroundArt)>,
+}
+
+impl Container {
+    pub(super) fn plan_collapse(
+        &self,
+        records: &mut Records<'_>,
+        w: &InteractiveWorld,
+        id: OriginalId,
+        removing: Option<OriginalId>,
+    ) -> Result<Option<PileCollapse>, String> {
+        if !junk_pile(self.prototype) {
+            return Ok(None);
+        }
+        let owner = Owner::Container(w.map.clone(), id);
+        let mut members = records
+            .layout(&w.cache.inventory.state, &owner, Some(self))?
+            .items;
+        if let Some(id) = removing {
+            members.remove(&id);
+        }
+        if members.len() > 1 {
+            return Ok(None);
+        }
+        let survivor = if let Some((_, item)) = members.pop_first() {
+            let art = records.ground_art(&item, self.tile, w.reference)?;
+            Some((item, art))
+        } else {
+            None
+        };
+        Ok(Some(PileCollapse {
+            id,
+            tile: self.tile,
+            survivor,
+        }))
+    }
+}
+
+impl PileCollapse {
+    pub(super) fn commit(self, w: &mut InteractiveWorld) {
+        let inv = &mut w.cache.inventory;
+        if inv.piles.remove(&self.id).is_none() {
+            // Authored piles keep their immutable record. The same map-local
+            // tombstone as a destroyed chest retires its raster and collision.
+            w.cache.door_states.structures.insert(
+                destruction::ObjectId::Container(self.id),
+                destruction::Damage {
+                    busted: true,
+                    ..Default::default()
+                },
+            );
+        }
+        if let Some((item, art)) = self.survivor {
+            inv.ground.insert(item.id, art);
+            inv.state
+                .put(item, Place::Ground(w.map.clone(), self.tile), None);
+        }
+        inv.revision += 1;
+        w.cache.activate(&w.cache.active.clone());
     }
 }
 
@@ -252,5 +325,64 @@ impl Session {
             self.revision += 1;
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the installed Crash Site Cave junk pile"]
+    fn installed_authored_pile_collapses_on_transfer_and_take_all() {
+        let map = "5078";
+        let tile = Some((2085, 2014));
+        let pile = "2:6c2017625a4ada43b0556eca8722762d";
+        let (mut w, mut reader) = npc::tests::scene_at(map, tile, None);
+        let report = w.inspect_inventory(&mut reader.vfs, pile).unwrap();
+        let ids: Vec<_> = report["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(ids.len() >= 2, "{report}");
+        let key = w.cache.ordered.iter().map(|r| r.key)
+            .find(|&k| matches!(w.cache.target(k).map(|t| &t.action), Some(interaction::Action::Container(id)) if id.key() == pile)).unwrap();
+        assert!(
+            reader
+                .transfer(&mut w, &ids[0], pile, "player", Some(usize::MAX))
+                .is_err()
+        );
+        assert!(w.cache.target(key).is_some());
+        for id in &ids[..ids.len() - 1] {
+            reader.transfer(&mut w, id, pile, "player", None).unwrap();
+        }
+        let last = ids.last().unwrap();
+        assert_eq!(
+            w.inspect_item_owner(&mut reader.vfs, last).unwrap()["current"]["kind"],
+            "world"
+        );
+        assert!(w.cache.target(key).is_none() && w.cache.raster_index(key).is_none());
+        let (mut saved, mut reader) = npc::tests::scene_at(map, tile, Some(&w));
+        assert!(saved.cache.raster_index(key).is_none());
+        reader.pickup(&mut saved, last).unwrap();
+        assert_eq!(
+            saved.inspect_item_owner(&mut reader.vfs, last).unwrap()["current"]["kind"],
+            "player"
+        );
+        let (mut w, mut reader) = npc::tests::scene_at(map, tile, None);
+        reader.take_all(&mut w, pile).unwrap();
+        assert!(w.cache.raster_index(key).is_none() && w.cache.target(key).is_none());
+        for id in ids {
+            assert_eq!(
+                w.inspect_item_owner(&mut reader.vfs, &id).unwrap()["current"]["kind"],
+                "player"
+            );
+        }
+        // A pre-M88 save contains the same transactions without a removal record.
+        w.cache.door_states.structures.clear();
+        let (legacy, _) = npc::tests::scene_at(map, tile, Some(&w));
+        assert!(legacy.cache.raster_index(key).is_none() && legacy.cache.target(key).is_none());
     }
 }

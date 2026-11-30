@@ -2464,7 +2464,9 @@ impl ApplicationHandler for Viewer<'_> {
                 hud::CursorMode::Spell
             } else if world.selecting_skill() {
                 hud::CursorMode::Skill
-            } else if world.combat_ready() {
+            } else if self.cursor.is_some_and(|p| hud.hit(p) == hud::Hit::World)
+                && world.hover_attack_cursor()
+            {
                 hud::CursorMode::Combat
             } else {
                 hud::CursorMode::Default
@@ -3015,6 +3017,10 @@ impl ApplicationHandler for Viewer<'_> {
             if hit != hud::Hit::World {
                 match event {
                     WindowEvent::MouseInput {
+                        button: MouseButton::Middle,
+                        ..
+                    } => return,
+                    WindowEvent::MouseInput {
                         state: ElementState::Pressed,
                         button: MouseButton::Left,
                         ..
@@ -3385,7 +3391,7 @@ impl Viewer<'_> {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
-                button: MouseButton::Left,
+                button: button @ (MouseButton::Left | MouseButton::Middle),
                 ..
             } => {
                 if let (
@@ -3404,9 +3410,16 @@ impl Viewer<'_> {
                     let size = view.window.inner_size();
                     if *last_viewport == (size.width, size.height) {
                         let scale = u32::from(*last_zoom);
+                        let point = (cursor.0 / scale, cursor.1 / scale);
+                        let logical = logical_size(size, *last_zoom);
+                        if button == MouseButton::Middle {
+                            world.cycle_hovered_actor(point, logical, camera, play_elapsed);
+                            view.window.request_redraw();
+                            return;
+                        }
                         world.set_player_destination(
-                            (cursor.0 / scale, cursor.1 / scale),
-                            logical_size(size, *last_zoom),
+                            point,
+                            logical,
                             camera,
                             *shift ^ self.settings.run,
                             play_elapsed,

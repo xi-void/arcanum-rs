@@ -549,7 +549,7 @@ impl InventoryReader {
         if w.force_attack
             && let Some(s) = w.cache.structure(key)
         {
-            return Some(if s.eligible(&w.cache.door_states) {
+            return Some(if s.attackable(&w.cache.door_states) {
                 format!(
                     "HP {}/{}",
                     target.maximum.saturating_sub(target.hp),
