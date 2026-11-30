@@ -778,7 +778,7 @@ impl Viewer<'_> {
                     .ok_or("Gameplay reader unavailable")?
                     .use_backpack_item(world, &id, true)
                     .map_err(|e| Failure::new("item_use_rejected", e))?;
-                json!({"item":id,"message":world.ability_message()})
+                json!({"item":id,"message":world.ability_message(),"written":world.script_state().written})
             }
             Request::Progression => world.progression_report(),
             Request::Inventory(owner) => world

@@ -97,12 +97,16 @@ impl Callbacks {
             .iter()
             .filter_map(|r| {
                 let obj = w.cache.structure(r.key)?;
-                (obj.category == 3 && w.in_script_vicinity(self.tile, obj.tile))
-                    .then_some((r.key, obj.fields.name.unwrap_or(0)))
+                (obj.category == 3 && w.in_script_vicinity(self.tile, obj.tile)).then_some((
+                    r.key,
+                    obj.fields.name.unwrap_or(0),
+                    obj.tile,
+                ))
             })
             .collect();
         staged.scenery = Some(script::SceneryContext {
             names: nearby.iter().map(|v| v.1).collect(),
+            tiles: nearby.iter().map(|v| v.2).collect(),
             actions: vec![],
         });
         let invocation = Invocation {

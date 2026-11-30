@@ -65,7 +65,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 - **Priority** P2. **Status** Deferred.
 - The Classic spellbook executes the installed programs for the 16 colleges through the casting and progression systems. Remaining spell dependencies are tracked in MAG-001.
-- The learned schematic book supports the 56 degree recipes through the installed recipe and inventory definitions. Found schematics, followers supplying components, and powered-device use need further runtime support. Recovery consumables use their installed Use scripts and Item_Used programs. Conditional equipment scripts outside the supported reversible effect operations report the winning script when blocked.
+- The schematic book supports the 56 degree recipes and schematics learned from found documents. Followers supplying components and powered-device use need further runtime support. Recovery consumables use their installed Use scripts and Item_Used programs. Conditional equipment scripts outside the supported reversible effect operations report the winning script when blocked.
 - Manual point allocation, original skill training tiers, dialogue, quest and combat XP, and kill alignment operate for the player. Followers spend earned points using their installed auto-level schemes. Player auto-leveling, pickpocket alignment and college mastery quests remain deferred. Some background and item effect operators remain outside the statistic subset and appear in character diagnostics.
 
 ### MAG-001 — Spell interactions with combat, party and environmental systems
@@ -131,7 +131,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 
 #### Crash Site
 
-- **WORLD-002 — Shrine inscription · P2 · Open.** Click the original shrine at the Crash Site. It should display its authored inscription, but no text appears. The scenery Use handler or the presentation of its text may be involved.
+- **WORLD-002 — Shrine inscription · P2 · Open.** The original Crash Site shrine attaches script 1238 to Examine. That script prints a DLG line. The inscription still needs the scenery Examine path.
 
 #### Shrouded Hills — NPCs, dialogue and quest items
 
@@ -183,9 +183,12 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **Classic HUD draw-count test · Resolved.** M82-R restored the clock pointer, but the test still expected 35 draws. M85-R and master `b48a180` submitted the same 36 draws at 100%. CE's `intgame_clock_refresh` draws interface ART 216 (`TimePnts.ART`) over the time strip. The corrected check asserts the exact total and the order of the clock face, strip and pointer at all four tested scales.
 - **UI-011 — Missing level-up notification on the character-sheet button · P2 · Deferred.** Gain a level and leave character points unspent. The Classic character-sheet HUD button should turn red, but its appearance does not change. Check the level-up notification state and its button artwork in a later UI compatibility pass. [UI-006](#ui-006--missing-inventory-change-notification) tracks the separate inventory-button notification.
 - **UI-012 — Missing experience progress bar · P2 · Open.** With the Classic HUD visible, gain XP and check progress toward the next level. The original experience progress indicator is absent. Check the original HUD artwork and how it reflects authoritative XP and level state. Any restoration should use the shared theme components and bindings.
-- **UI-013 — Written documents lack their original viewer · P2 · Open.** Read a note, book or newspaper from inventory. Its text appears in the bottom status/message HUD. Reading should open the original document or book interface appropriate to the item. Check how CE selects the viewer and its layout from the item type and original presentation resources.
+- **UI-013 — Written documents lack their original viewer · Corrected in M89-R, awaiting manual acceptance.** Manual playtesting found the world still visible after reading an item. RPC reported the resolved document, but the HUD omitted the reader’s paper and text from its draw list. Both layers now draw over the gameplay area. An offscreen Vulkan regression matched Joachim’s rendered note to its original paper and ink. Installed-data tests cover the book’s page arrows, pointer capture, closing the reader, and the original newspaper artwork and text. For manual acceptance, open a note or newspaper from inventory, turn a book forward and back, and close the reader using its lens or Escape.
 - **UI-014 — Action-point indicators appear late · P2 · Open.** Enter turn-based or fast turn-based combat and look at the HUD before taking an action. The AP counter and bar appear only after a subsequent action or state transition. Both should be visible on entering combat. Check when the HUD receives the initial AP state and refreshes the indicators.
 - **UI-015 — Character-sheet world preview extends beyond the glass · P2 · Cosmetic · Open.** The Classic character-sheet world preview renders outside its intended circular glass aperture. It should be clipped to the original circular opening. The reference is the original Arcanum/CE character-sheet composition. This is a visual clipping issue with no known input defect, deferred to a future Classic UI polish milestone.
+- **UI-017 — UI text rasterization and scaling fidelity · P2 · Cosmetic · Open.** At 800×600, manual playtesting found text in the Classic written-document viewer noticeably less crisp than in vanilla Arcanum, particularly in *The Orcish Question*.
+  - **Expected.** Original bitmap fonts retain their intended sharpness, proportions, spacing, and readability across supported resolutions and UI scales.
+  - **Future Classic UI polish.** This cosmetic issue is nonblocking. The cause is unconfirmed. Compare the viewer with Arcanum-CE’s original font rendering, including glyph sampling, texture filtering, and scaling behavior.
 
 #### World map
 

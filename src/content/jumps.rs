@@ -1,9 +1,6 @@
 //! Base-map jump points as serialized by CE's jumppoint_read_all.
 
-use super::{
-    Error, read_bounded,
-    script::{Code, Script},
-};
+use super::{Error, read_bounded, script::Code};
 use crate::vfs::Vfs;
 use std::collections::BTreeMap;
 
@@ -66,16 +63,6 @@ fn decode(bytes: &[u8]) -> Result<Jumps, &'static str> {
 /// Accept only a two-row unconditional Use handler that teleports its triggerer
 /// to literal original coordinates and explicitly returns. Unused operand slots
 /// in original scripts contain uninitialized words.
-pub(super) fn use_destination(vfs: &mut Vfs, id: i32) -> Result<Destination, String> {
-    let script = Script::load(vfs, id)?;
-    decode_use(script.code()).map_err(|error| {
-        format!(
-            "{} from {}: {error}",
-            script.source.virtual_path, script.source
-        )
-    })
-}
-
 pub(super) fn decode_use(code: &Code) -> Result<Destination, &'static str> {
     let unsupported = "Use script requires unsupported behavior";
     code.check_flags().map_err(|_| unsupported)?;

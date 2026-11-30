@@ -4,6 +4,61 @@ scale = 125
 rest_messages = "mes/sleepui.mes"
 party_messages = "mes/follower_ui.mes"
 
+# Coordinates are relative to the written window. Each label names a MES entry,
+# interface font, rectangle (zero width for anchored text), and alignment.
+[written.book]
+background = 477
+color = [0, 0, 0, 255]
+areas = [[227, 57, 200, 290], [476, 57, 200, 290]]
+
+[written.note]
+background = 489
+font = 497
+color = [0, 0, 0, 255]
+areas = [[349, 49, 215, 300]]
+
+[written.newspaper]
+background = 487
+color = [0, 0, 0, 255]
+areas = [[186, 97, 255, 90], [188, 196, 120, 175], [328, 196, 120, 175], [460, 103, 120, 270], [592, 103, 120, 270]]
+labels = [
+  [0, 485, [216, 44, 0, 0], "center"], [1, 484, [453, 41, 0, 0], "center"],
+  [0, 485, [689, 44, 0, 0], "center"], [2, 482, [194, 76, 0, 0], "left"],
+  [3, 482, [449, 76, 0, 0], "center"], [2, 482, [712, 76, 0, 0], "right"],
+]
+
+[written.vendigroth]
+background = 817
+color = [0, 0, 0, 255]
+areas = [[186, 97, 255, 90], [188, 196, 120, 175], [328, 196, 120, 175], [460, 103, 120, 270], [592, 103, 120, 270]]
+labels = [
+  [0, 485, [216, 44, 0, 0], "center"], [4, 815, [453, 41, 0, 0], "center"],
+  [0, 485, [689, 44, 0, 0], "center"], [2, 482, [194, 76, 0, 0], "left"],
+  [5, 482, [449, 76, 0, 0], "center"], [2, 482, [712, 76, 0, 0], "right"],
+]
+
+[written.telegram]
+background = 491
+font = 480
+color = [0, 0, 0, 255]
+areas = [[327, 126, 250, 240]]
+labels = [
+  [1000, 481, [342, 35, 0, 0], "center"], [1001, 481, [342, 41, 0, 0], "center"],
+  [1002, 481, [321, 50, 0, 0], "left"], [1003, 481, [321, 59, 0, 0], "left"],
+  [1004, 481, [321, 68, 0, 0], "left"], [1005, 479, [450, 36, 0, 0], "center"],
+  [1006, 479, [450, 61, 0, 0], "center"], [1007, 481, [558, 35, 0, 0], "center"],
+  [1008, 481, [539, 50, 0, 0], "left"], [1009, 481, [539, 60, 0, 0], "left"],
+  [1010, 481, [539, 69, 0, 0], "left"], [1011, 481, [335, 90, 234, 20], "left"],
+]
+
+[written.plaque]
+background = 633
+color = [255, 255, 255, 255]
+areas = [[269, 40, 428, 327]]
+
+[written.image]
+color = [0, 0, 0, 255]
+
 [cursors]
 default = "vfs:art/interface/cursor.art"
 combat = "vfs:art/interface/battlecur.art"
@@ -1332,6 +1387,67 @@ font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
 text_shadow = [0, 0, 0, 255]
+
+[[hud]]
+id = "written-panel"
+anchor = "center"
+size = [800, 400]
+written_panel = true
+capture = true
+
+[[hud]]
+id = "written-side"
+parent = "written-panel"
+size = [132, 400]
+image = "vfs:art/interface/writensidebar.art"
+
+[[hud]]
+id = "written-lens"
+parent = "written-panel"
+offset = [25, 24]
+size = [89, 89]
+binding = "written-lens"
+action = "written-close"
+
+[[hud]]
+id = "written-lens-cover"
+parent = "written-panel"
+offset = [25, 24]
+size = [89, 89]
+image = "vfs:art/interface/lns_bart.art"
+
+[[hud]]
+id = "written-paper"
+parent = "written-panel"
+offset = [132, 0]
+size = [668, 400]
+binding = "written-paper"
+
+[[hud]]
+id = "written-text"
+parent = "written-panel"
+size = [800, 400]
+binding = "written-text"
+
+[[hud]]
+id = "written-previous"
+parent = "written-panel"
+offset = [213, 36]
+size = [18, 22]
+image = "vfs:art/interface/wrtnbooklarro.art"
+pressed_frame = 1
+hover_frame = 2
+action = "written-previous"
+
+[[hud]]
+id = "written-next"
+parent = "written-panel"
+offset = [675, 36]
+size = [18, 22]
+image = "vfs:art/interface/wrtnbookrarro.art"
+pressed_frame = 1
+hover_frame = 2
+action = "written-next"
 
 [[hud]]
 id = "journal-panel"
@@ -3341,6 +3457,19 @@ parent = "schematic-book"
 offset = [29, 160]
 image = "vfs:art/interface/bgrn_but.art"
 size = [37, 36]
+action = { sheet = "learned" }
+pressed_frame = 1
+selected_frame = 1
+
+[[hud]]
+id = "schematic-found"
+parent = "schematic-book"
+offset = [29, 248]
+image = "vfs:art/interface/bgrn_but.art"
+size = [37, 36]
+action = { sheet = "found" }
+pressed_frame = 1
+selected_frame = 1
 
 [[hud]]
 id = "schematic-tab-0"

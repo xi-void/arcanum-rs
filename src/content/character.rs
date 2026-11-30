@@ -452,6 +452,8 @@ pub(crate) struct Character {
     pub(crate) basic_skills: [u32; 12],
     #[serde(default)]
     pub(crate) degrees: [u32; 8],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) found_schematics: Vec<i32>,
     #[serde(default)]
     pub(crate) health_damage: i32,
     #[serde(default)]
@@ -504,6 +506,7 @@ impl Default for Character {
             legacy_haggle: None,
             basic_skills: [0; 12],
             degrees: [0; 8],
+            found_schematics: Vec::new(),
             health_damage: 0,
             tech_skills: [0; 4],
             colleges: [0; 16],

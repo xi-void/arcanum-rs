@@ -1,18 +1,22 @@
-//! Food Use runs its authored attachment or Item_Used spell against a live actor.
+//! Backpack Use dispatches written items, explosives, recovery items and lockpicks.
 //! Validate the whole action before publishing script writes, effects, AP and ownership.
 use super::*;
 use crate::content::script::{self, Interaction, ItemUse, Transfer};
+use crate::content::written::{Document, Request};
 
 impl InteractiveWorld {
     pub fn is_readable(&self, id: &str) -> bool {
         parse_id(id)
             .ok()
             .and_then(|id| self.cache.inventory.state.changes.get(&id))
-            .is_some_and(|c| {
-                c.item.category == 13
-                    && matches!(c.item.stats.written_type, 1 | 3 | 4)
-                    && c.place == Place::Owned(Owner::Player)
-            })
+            .is_some_and(|c| c.item.category == 13 || c.item.opens_document)
+    }
+    pub fn close_written(&mut self) {
+        self.cache.scripts.written = None;
+    }
+    pub fn written_error(&mut self, reason: String) {
+        self.close_written();
+        self.ability.message = reason;
     }
     pub fn is_food(&self, id: &str) -> bool {
         parse_id(id)
@@ -50,6 +54,17 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    pub fn written_document(&mut self, request: Request) -> Result<Arc<Document>, String> {
+        if let Some(doc) = &self.written
+            && doc.request == request
+        {
+            return Ok(Arc::clone(doc));
+        }
+        let doc = Arc::new(Document::load(&mut self.vfs, request)?);
+        self.written = Some(Arc::clone(&doc));
+        Ok(doc)
+    }
+
     fn read_written_item(
         &mut self,
         w: &mut InteractiveWorld,
@@ -58,14 +73,62 @@ impl InventoryReader {
         if let Some(reason) = w.incapacity() {
             return Err(reason.into());
         }
-        let item = &w.cache.inventory.state.changes[&id].item;
+        let change = &w.cache.inventory.state.changes[&id];
+        if change.place != Place::Owned(Owner::Player) {
+            return Err("Written item must be in your backpack".into());
+        }
+        let item = &change.item;
         if !item_visible(item) {
             return Err("Written item unavailable".into());
         }
+        if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
+            return Err("An action is still in progress".into());
+        }
+        w.cache
+            .inventory
+            .combat
+            .check(None, 4, w.character_statistics().current_fatigue)?;
         let mut staged = w.cache.scripts.clone();
-        if let Some(number) = item.effective.appearance.use_script.filter(|s| *s > 0) {
+        staged.written = None;
+        staged.item_written_start = (item.category == 13).then_some(item.stats.written_start);
+        let mut run_default = true;
+        let owner = id.key();
+        let event = script::Event::Use;
+        let attached = staged
+            .replacements
+            .get(&owner)
+            .and_then(|events| events.get(&event))
+            .copied()
+            .or(item.effective.appearance.use_script);
+        if let Some(number) = attached.filter(|s| *s > 0)
+            && !staged
+                .detached
+                .get(&owner)
+                .is_some_and(|events| events.contains(&event))
+        {
             let tile = w.cache.player.as_ref().ok_or("Missing reader")?.tile();
             let program = script::Script::load(&mut self.vfs, number)?;
+            if program.code().statements.iter().any(|r| {
+                [&r.action, &r.otherwise]
+                    .iter()
+                    .any(|op| op.opcode == 18 && op.focus(0) == 15)
+            }) {
+                let (names, tiles) = w
+                    .cache
+                    .ordered
+                    .iter()
+                    .filter_map(|row| {
+                        let s = w.cache.structure(row.key)?;
+                        (s.category == 3 && w.in_script_vicinity(tile, s.tile))
+                            .then_some((s.fields.name.unwrap_or(0), s.tile))
+                    })
+                    .unzip();
+                staged.scenery = Some(script::SceneryContext {
+                    names,
+                    tiles,
+                    actions: Vec::new(),
+                });
+            }
             let attachment = script::Attachment {
                 owner: id.key(),
                 event: script::Event::Use,
@@ -101,63 +164,73 @@ impl InventoryReader {
                 .execute_in(&mut self.vfs, &input, &mut staged)
                 .map_err(|e| format!("{}: {e}", program.source))?;
             let context = staged.heartbeat.take().unwrap();
+            if staged.scenery.take().is_some_and(|s| !s.actions.is_empty()) {
+                return Err("Unsupported scenery action during written item Use".into());
+            }
             if context.action.is_some() || context.attack_player || context.kill_target.is_some() {
                 return Err("Unsupported actor action during written item Use".into());
             }
             staged.last_item_event = Some(
                 json!({"attachment":attachment,"source":program.source.to_string(),"execution":execution}),
             );
-            if !matches!(
-                execution.outcome,
-                script::Outcome::Return { run_default: true }
-            ) {
-                w.cache.scripts = staged;
-                return Ok(());
-            }
+            let script::Outcome::Return { run_default: allow } = execution.outcome else {
+                return Err("Unexpected written item Use outcome".into());
+            };
+            run_default = allow;
         }
         let kind = item.stats.written_type;
-        let message = match kind {
-            1 | 3 => {
-                let path = if kind == 1 {
-                    "mes/gamenote.mes"
-                } else {
-                    "mes/gametelegram.mes"
-                };
-                let table =
-                    crate::content::load_mes(&mut self.vfs, path).map_err(|e| e.to_string())?;
-                let separator = if kind == 1 {
-                    "\n"
-                } else {
-                    table.mes.get(1012).ok_or("Missing telegram separator")?
-                };
-                let start = item.stats.written_start;
-                let lines: Vec<_> = (0..10)
-                    .map_while(|i| table.mes.get(start.checked_add(i)?))
-                    .collect();
-                if lines.is_empty() {
-                    return Err(format!(
-                        "Missing written text {start} from {}",
-                        table.source
-                    ));
-                }
-                let mut text = lines.join(separator);
-                if kind == 3 {
-                    text.push_str(separator);
-                }
-                text
+        let start = staged
+            .item_written_start
+            .take()
+            .unwrap_or(item.stats.written_start);
+        let mut message = String::new();
+        let mut consume = None;
+        if run_default && item.category == 13 && kind == 5 {
+            let known = w
+                .cache
+                .inventory
+                .character
+                .found_schematics
+                .contains(&start);
+            let key = if known { 88 } else { 89 };
+            let table = crate::content::load_mes(&mut self.vfs, "mes/tech.mes")
+                .map_err(|e| e.to_string())?;
+            message = table
+                .mes
+                .get(key)
+                .ok_or_else(|| format!("Missing schematic message {key}"))?
+                .into();
+            if !known {
+                self.found_discipline(start)?;
+                consume = Some(item.clone());
             }
-            4 => item
-                .description
-                .and_then(|id| {
-                    self.descriptions
-                        .iter()
-                        .find_map(|table| table.mes.get(id as i32))
-                })
-                .unwrap_or("Image")
-                .to_owned(),
-            _ => return Err("Unsupported written item".into()),
-        };
+        } else if run_default && item.category == 13 && staged.written.is_none() {
+            staged.written = Some(Request::item(kind, start, item.prototype)?);
+        }
+        if let Some(request) = staged.written {
+            self.written_document(request)?;
+        }
+        let changed_start = item.stats.written_start != start;
+        let inv = &mut w.cache.inventory;
+        inv.apply_quest_rewards(&staged.quests, &w.cache.scripts.quests)?;
+        if let Some(mut item) = consume {
+            item.stats.written_start = start;
+            inv.character.found_schematics.push(start);
+            inv.state.put(item, Place::Consumed, None);
+        } else if changed_start {
+            inv.state
+                .changes
+                .get_mut(&id)
+                .expect("validated backpack item")
+                .item
+                .stats
+                .written_start = start;
+        }
+        inv.pay_combat_ap(None, 4);
+        inv.revision += 1;
         w.cache.scripts = staged;
+        w.cancel_player_route();
+        w.cancel_ability();
         w.ability.message = message;
         Ok(())
     }
@@ -175,9 +248,14 @@ impl InventoryReader {
             return Ok(());
         }
         if !w.is_food(key) {
-            return w.select_tool(key);
+            return if w.cache.inventory.state.changes.get(&id).is_some_and(|c| {
+                c.item.category == 14 && c.item.stats.equipment_flags.unwrap_or_default() & 2 != 0
+            }) {
+                w.select_tool(key)
+            } else {
+                Err("Item has no supported backpack Use action".into())
+            };
         }
-        let id = parse_id(key)?;
         let method = Method::Consumable(id);
         let result: Result<(), String> = (|| {
             if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending()
