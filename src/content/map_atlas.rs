@@ -136,6 +136,53 @@ impl Atlas {
         town_id == 0 && map_id == self.start_map && self.keyed_maps.get(&world_id) == Some(&map_id)
     }
 
+    /// CE area_of_object uses the object's own location on the primary map.
+    pub(super) fn area_at(
+        &self,
+        vfs: &mut Vfs,
+        directory: &str,
+        tile: Point,
+    ) -> Result<i32, Box<dyn Error>> {
+        let map = self
+            .catalog
+            .maps
+            .iter()
+            .find(|m| m.directory == directory)
+            .ok_or("Unknown script map")?;
+        let area = map.area.unwrap_or(0);
+        if area != 0 || map.id != self.start_map {
+            return Ok(area);
+        }
+        let coords = |(x, y): Point| Coordinates {
+            x: x / 64,
+            y: y / 64,
+        };
+        let mut town_at = |sector| -> Result<u32, Box<dyn Error>> {
+            let (_, bytes) = super::sector::read_base_sector(vfs, directory, sector)?;
+            let floor = crate::sector::decode_floor(&bytes)?;
+            Ok(crate::sector::objects::sector_properties(&bytes, floor.tile_offset)?.townmap)
+        };
+        let sector = coords(tile);
+        let town = town_at(sector)?;
+        if town == 0 {
+            return Ok(0);
+        }
+        let Some(nearest) = self.areas.values().min_by_key(|a| {
+            (
+                tile.0.abs_diff(a.tile.0).max(tile.1.abs_diff(a.tile.1)),
+                a.id,
+            )
+        }) else {
+            return Ok(0);
+        };
+        let origin = coords(nearest.tile);
+        Ok(if sector == origin || town_at(origin)? == town {
+            nearest.id
+        } else {
+            0
+        })
+    }
+
     pub fn discover_all(&mut self) {
         self.discovered.extend(self.areas.keys().copied());
     }

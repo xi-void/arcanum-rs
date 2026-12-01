@@ -14,6 +14,12 @@ impl Session {
 
     pub(super) fn item_report(&self, item: &Item, place: &Place, slot: Option<usize>) -> Value {
         let mut report = item.report(place, slot);
+        if item.category == 5 {
+            report["player_msr"] = json!(item.weapon_min_strength(
+                self.aptitude(),
+                self.equipped(EquipmentSlot::Shield).is_some()
+            ));
+        }
         if item.stats.mana_store > 0 {
             report["current_mana"] = json!(self.available_mana(item));
             report["mana_recharge_due"] =

@@ -121,6 +121,72 @@ fn nearest_script_tile(world: &InteractiveWorld, script: i32, near: Tile) -> Til
 }
 
 #[test]
+#[ignore = "requires installed Shrouded Hills guards, SCRs and training dialogue"]
+fn installed_guard_training_uses_the_speakers_area_and_authored_services() {
+    use crate::developer::PlayerCommand;
+    for (tile, script, offer, skills) in [
+        ((90219, 84158), 1934, 12, &[1, 2, 3, 7][..]),
+        ((90253, 84160), 2877, 14, &[0, 6][..]),
+    ] {
+        let (mut w, mut reader) = campaign_at(tile, None);
+        let id = actors(&w, Event::Dialogue, script)
+            .into_iter()
+            .find(|id| {
+                let key = w.active_npc(&id.key()).unwrap();
+                in_range(tile, w.cache.npc(key).unwrap().1)
+            })
+            .expect("nearby trainer");
+        w.player_command(&mut reader.vfs, PlayerCommand::AddGold(500))
+            .unwrap();
+        for &skill in skills {
+            w.player_command(&mut reader.vfs, PlayerCommand::BuySkill(skill.to_string()))
+                .unwrap();
+        }
+        let key = w.active_npc(&id.key()).unwrap();
+        assert!(w.cache.interactable(key));
+        w.approach_interaction(key, false);
+        w.advance_player(Duration::ZERO, None);
+        reader.start_npc_interaction(&mut w).unwrap().unwrap();
+        assert_eq!(w.conversation().unwrap().turn.line, 1);
+        reply(&mut reader, &mut w, 2);
+        reply(&mut reader, &mut w, offer);
+        let offers = &w.conversation().unwrap().turn.responses;
+        assert_eq!(offers.len(), skills.len() + 1);
+        for (response, &index) in offers.iter().zip(skills) {
+            assert_eq!(response.text, w.progression_rules().skills[index]);
+        }
+        let repeat_offer = if script == 1934 { 23 } else { 20 };
+        for (index, &skill) in skills.iter().enumerate() {
+            let gold = w.inventory_counters()[0];
+            assert!(reader.choose_dialogue_response(&mut w, index));
+            assert_eq!(w.character_statistics().skills[skill].training, 0);
+            assert_eq!(w.inventory_counters()[0], gold);
+            assert!(
+                reader.choose_dialogue_response(&mut w, 0),
+                "{}",
+                w.dialogue_diagnostic()
+            );
+            assert_eq!(w.character_statistics().skills[skill].training, 1);
+            assert!(w.inventory_counters()[0] < gold);
+            assert!(reader.choose_dialogue_response(&mut w, 0));
+            reply(&mut reader, &mut w, repeat_offer);
+        }
+        let gold = w.inventory_counters()[0];
+        assert!(reader.choose_dialogue_response(&mut w, 0));
+        assert_eq!(w.conversation().unwrap().turn.responses.len(), 1);
+        assert!(reader.choose_dialogue_response(&mut w, 0));
+        assert_eq!(w.inventory_counters()[0], gold);
+        let (restored, _) = campaign_at(tile, Some(&w));
+        assert!(
+            skills
+                .iter()
+                .all(|&i| restored.character_statistics().skills[i].training == 1)
+        );
+        assert_eq!(restored.inventory_counters()[0], w.inventory_counters()[0]);
+    }
+}
+
+#[test]
 #[ignore = "requires installed Doc Roberts and bank encounter"]
 fn installed_doctor_reaches_bank_joins_and_collects_reward() {
     let (mut w, mut reader) = campaign_at((90209, 84148), None);
@@ -159,6 +225,19 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         Some(Status::Accepted)
     );
     reply(&mut reader, &mut w, 266);
+    let doc_key = w.active_npc(&doc.key()).unwrap();
+    let armed = w.combat_ready();
+    assert!(w.attack_actor(&doc.key()).is_err());
+    assert_eq!(w.combat_ready(), armed);
+    if !w.combat_ready() {
+        w.toggle_combat();
+    }
+    assert!(!w.can_attack(doc_key));
+    assert!(w.combat_click(doc_key));
+    assert!(w.attack_actor(&doc.key()).is_err());
+    w.set_force_attack(true);
+    assert!(w.can_attack(doc_key));
+    w.set_force_attack(false);
     let placed: Vec<_> = w
         .cache
         .active

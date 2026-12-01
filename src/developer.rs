@@ -27,8 +27,9 @@ pub enum Request {
     Combat,
     Talk(String),
     Reply(i32),
+    ReplyOption(usize),
     Walk((u32, u32)),
-    Attack(String),
+    Attack(String, bool),
     UseItem(String),
     Inventory(String),
     ItemOwner(String),
@@ -59,6 +60,7 @@ pub enum PlayerCommand {
     AddPoints(i32),
     SetStat(String, i32),
     SetSkill(String, u32),
+    BuySkill(String),
     LearnSpell(String),
     LearnAllSpells,
     LearnTech(String),
@@ -344,6 +346,15 @@ const COMMANDS: &[Command] = &[
         }
     ),
     command!(
+        "player buyskill",
+        "player buyskill SKILL",
+        "Purchase one rank using the character sheet's prerequisites and point cost.",
+        |a| {
+            let [skill] = a else { return None };
+            Some(Request::Player(PlayerCommand::BuySkill(skill.clone())))
+        }
+    ),
+    command!(
         "player learnspell",
         "player learnspell SPELL",
         "Learn by spell name or ID 0–79, including earlier ranks in the college.",
@@ -451,10 +462,15 @@ const COMMANDS: &[Command] = &[
     ),
     command!(
         "reply",
-        "reply LINE_ID",
-        "Select an offered authored dialogue response.",
+        "reply LINE_ID|option:N",
+        "Select an authored line or a one-based option in the current dialogue.",
         |a| {
             let [id] = a else { return None };
+            if let Some(n) = id.strip_prefix("option:") {
+                return Some(Request::ReplyOption(
+                    n.parse::<usize>().ok()?.checked_sub(1)?,
+                ));
+            }
             Some(Request::Reply(id.parse().ok()?))
         }
     ),
@@ -466,11 +482,14 @@ const COMMANDS: &[Command] = &[
     ),
     command!(
         "attack",
-        "attack ACTOR_ID",
-        "Request an ordinary combat attack.",
+        "attack ACTOR_ID [force]",
+        "Request a combat attack. Force permits a deliberate attack on an ally.",
         |a| {
-            let [id] = a else { return None };
-            Some(Request::Attack(id.clone()))
+            match a {
+                [id] => Some(Request::Attack(id.clone(), false)),
+                [id, mode] if mode == "force" => Some(Request::Attack(id.clone(), true)),
+                _ => None,
+            }
         }
     ),
     command!(
@@ -834,7 +853,7 @@ impl Command {
             "player addxp" => &["xp", "level", "points"],
             "player addpoints" => &["points"],
             "player setstat" => &["stat", "base"],
-            "player setskill" => &["skill", "investment"],
+            "player setskill" | "player buyskill" => &["skill", "investment"],
             "player learnspell" | "player learnspells" => &["learned_spells"],
             "player learntech" => &["learned_degrees"],
             "tcl" => &["collision_bypass"],

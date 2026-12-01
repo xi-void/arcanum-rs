@@ -173,51 +173,8 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
-    fn player_area(&mut self, w: &InteractiveWorld, tile: Tile, town: u32) -> Result<i32, String> {
-        if self.script_atlas.is_none() {
-            self.script_atlas = Some(
-                crate::content::map_atlas::Atlas::load(&mut self.vfs).map_err(|e| e.to_string())?,
-            );
-        }
-        let atlas = self.script_atlas.as_ref().unwrap();
-        let map = atlas
-            .catalog
-            .maps
-            .iter()
-            .find(|m| m.directory == w.map)
-            .ok_or("Unknown script map")?;
-        if let Some(area) = map.area.filter(|&id| id != 0) {
-            return Ok(area);
-        }
-        if map.id != atlas.start_map || town == 0 {
-            return Ok(0);
-        }
-        let Some(nearest) = atlas.areas.values().min_by_key(|a| {
-            (
-                tile.0.abs_diff(a.tile.0).max(tile.1.abs_diff(a.tile.1)),
-                a.id,
-            )
-        }) else {
-            return Ok(0);
-        };
-        let sector = tile_sector_id(nearest.tile);
-        let origin_town = if let Some((s, _)) = w.cache.entries.get(&sector) {
-            s.townmap
-        } else {
-            let coords = Coordinates::from_id(sector).ok_or("Invalid area sector")?;
-            let (_, bytes) =
-                crate::content::sector::read_base_sector(&mut self.vfs, &w.map, coords)
-                    .map_err(|e| e.to_string())?;
-            let floor = crate::sector::decode_floor(&bytes).map_err(|e| e.to_string())?;
-            crate::sector::objects::sector_properties(&bytes, floor.tile_offset)
-                .map_err(|e| e.to_string())?
-                .townmap
-        };
-        Ok(if origin_town == town { nearest.id } else { 0 })
-    }
-
     fn dispatch_sector_entry(&mut self, w: &mut InteractiveWorld) -> bool {
-        let Some((tile, town)) = w.player_map_position() else {
+        let Some((tile, _)) = w.player_map_position() else {
             return false;
         };
         let sector = tile_sector_id(tile);
@@ -286,7 +243,6 @@ impl InventoryReader {
             let result = (|| {
                 let program = Script::load(&mut self.vfs, a.script)?;
                 let mut staged = w.cache.scripts.clone();
-                staged.area = Some(self.player_area(w, tile, town)?);
                 let input = Invocation {
                     attachment: &a,
                     triggerer: Actor::Player,

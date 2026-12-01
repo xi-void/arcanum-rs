@@ -667,6 +667,7 @@ pub struct InventoryEntry {
     pub equipment: Option<EquipmentSlot>,
     pub quantity: Option<u32>,
     pub detail: String,
+    pub msr_warning: Option<String>,
     pub price: Option<u32>,
     pub category: u32,
     pub ammo_type: Option<u32>,
@@ -691,9 +692,9 @@ pub struct InventoryReader {
     pub(super) frames: FrameCache,
     pub(super) descriptions: Vec<super::super::LoadedMes>,
     key_descriptions: Option<super::super::LoadedMes>,
+    msr_label: String,
     spell_fx: BTreeMap<i32, Result<Option<spell_fx::Definition>, String>>,
     pub quest_catalog: super::super::quest::Catalog,
-    pub(super) script_atlas: Option<super::super::map_atlas::Atlas>,
 }
 
 impl InventoryReader {
@@ -706,14 +707,18 @@ impl InventoryReader {
             .filter_map(|path| super::super::load_mes(&mut vfs, path).ok())
             .collect();
         let key_descriptions = super::super::load_mes(&mut vfs, "mes/gamekey.mes").ok();
+        let msr_label = super::super::load_mes(&mut vfs, "mes/inven_ui.mes")
+            .ok()
+            .and_then(|table| table.mes.get(8).map(str::to_owned))
+            .unwrap_or_else(|| "MSR".into());
         let quest_catalog = super::super::quest::Catalog::load(&mut vfs);
         Self {
-            script_atlas: None,
             written: None,
             vfs,
             frames: FrameCache::default(),
             descriptions,
             key_descriptions,
+            msr_label,
             summon_defaults: BTreeMap::new(),
             encounter_rules: None,
             quest_catalog,
@@ -835,6 +840,15 @@ impl InventoryReader {
                 Some(slot),
             ))
         });
+        let wearer = target.filter(|id| world.cache.scripts.following(&id.key()));
+        let stats = wearer
+            .and_then(|id| self.follower_statistics(world, &id.key()))
+            .unwrap_or_else(|| world.character_statistics());
+        let shield = world
+            .cache
+            .inventory
+            .equipment_change(wearer, EquipmentSlot::Shield)
+            .is_some();
         for (item, slot, cells, equipped) in grid_items.chain(equipped_items) {
             if !item_visible(item) {
                 continue;
@@ -870,7 +884,15 @@ impl InventoryReader {
             let quote = world
                 .trading()
                 .then(|| world.quote(item, trading.is_some()).map(|(p, _)| p));
-            let mut detail = item.detail(world.cache.inventory.aptitude());
+            let mut detail = item.detail(stats.aptitude);
+            let msr_warning = item
+                .weapon_min_strength(stats.aptitude, shield)
+                .filter(|&required| stats.attributes[0] < required)
+                .map(|required| format!("{}: {required}", self.msr_label));
+            if let Some(warning) = &msr_warning {
+                detail.push_str("  ");
+                detail.push_str(warning);
+            }
             if let Some(quote) = &quote {
                 match quote {
                     Ok(price) => detail.push_str(&format!("  {} gold each", price)),
@@ -886,6 +908,7 @@ impl InventoryReader {
                 equipment: equipped,
                 quantity: item.stats.quantity,
                 detail,
+                msr_warning,
                 price: quote.and_then(Result::ok),
                 category: item.category,
                 ammo_type: item.stats.ammo_type,

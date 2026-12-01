@@ -29,8 +29,8 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `coc <map-or-area> [X Y]` | Loads an original map using its in-game map-list entry, or a named world area using its `GameArea.mes` coordinates on the overworld. An exact map name or ID has priority. |
 | `pos` | Shows the current map, player tile, facing, sector, atlas position where available, terrain source, and collision state. |
 | `teleport X Y` | Relocates the player within the active map through the same validated transition path. |
-| `talk ACTOR_ID`, `reply LINE_ID` | Start a conversation within talk range and select an available authored response by its DLG line ID. |
-| `attack ACTOR_ID`, `walk X Y` | Submit a normal combat attack or a ground movement request. Inspect `combat` or `pos` for its outcome. |
+| `talk ACTOR_ID`, `reply LINE_ID`, `reply option:N` | Start a conversation within talk range. Select an available authored response by DLG line ID or a current response by its one-based position. Training choices and price confirmations use positions. |
+| `attack ACTOR_ID [force]`, `walk X Y` | Submit a combat attack or a ground movement request. Attacking an ally requires `force`, equivalent to holding Ctrl when selecting the target in combat stance. Inspect `combat` or `pos` for the outcome. |
 | `useitem ITEM_ID` | Use a backpack item on the player. Readable items run their original Use attachment and open the appropriate Classic document panel. A new found schematic is learned and consumed. A duplicate stays in the backpack. |
 | `tcl` | Toggles collision for mouse routes and developer arrivals. **F6** invokes the same runtime action. |
 | `inspect [X Y]` | Reports the selected object, or available raster and rejection evidence at a loaded tile. A tile with one supported door also selects that door. |
@@ -56,6 +56,7 @@ Enable developer mode and press **F10**. With local RPC enabled, the same comman
 | `player addpoints AMOUNT` | Add unspent character points. The grant must leave at most 56 points. |
 | `player setstat STAT VALUE` | Set a base attribute by installed name, index 0–7 or abbreviation ST, DX, CN, BE, IN, PE, WP, CH. Primary attributes range from 1 to the racial maximum. Alignment (19), fate points (20) and age (25) also accept their original ranges. Equipment, background and temporary effects apply to the base value. |
 | `player setskill SKILL RANK` | Set investment from 0 to 5 by name or index 0–15. Training is preserved. Governing attributes and modifiers determine the effective level. |
+| `player buyskill SKILL` | Purchase one skill rank by name or index through the character-sheet transaction. A successful purchase spends a character point. An insufficient attribute returns the same requirement shown on the sheet. |
 | `player learnspell SPELL` | Learn a spell by installed name or index 0–79, including earlier spells in its college. |
 | `player learnspells all` | Learn all 80 original spells. |
 | `player learntech DEGREE`, `player learntech all` | Learn a schematic by installed title or recipe ID (for example `2410`), including earlier degrees in its discipline. Use `all` for all 56 degrees. |

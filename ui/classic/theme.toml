@@ -976,12 +976,22 @@ hover_message = "Medallion"
 [[hud]]
 id = "equipment-weapon"
 equipment_slot = "weapon"
+msr_tint = [64, 0, 0, 255]
 parent = "inventory-panel"
 inventory_views = ["inventory"]
 offset = [23, 170]
-size = [96, 129]
+size = [96, 128]
 image = "vfs:art/interface/cvr_weapon.art"
 hover_message = "Weapon"
+
+[[hud]]
+id = "equipped-weapon-msr"
+parent = "equipment-weapon"
+anchor = "bottom"
+size = [96, 15]
+binding = "inventory-weapon-msr"
+font = "body"
+align = "center"
 
 [[hud]]
 id = "equipment-shield"

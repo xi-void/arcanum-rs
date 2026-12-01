@@ -136,19 +136,9 @@ impl Session {
             [bound(min), bound(max)]
         });
         let shield = t.spell & 0x2003c == 0 && self.worn(actor, EquipmentSlot::Shield).is_some();
-        let strength = item
-            .weapon_min_strength
-            .unwrap_or(1)
-            .saturating_add(magic(item.magic_strength))
-            .saturating_add(if flags & 8 != 0 {
-                0
-            } else if flags & 4 != 0 && shield {
-                4
-            } else if flags & 4 == 0 && !shield {
-                -2
-            } else {
-                0
-            });
+        let strength = weapon
+            .and_then(|w| w.weapon_min_strength(s.aptitude, shield))
+            .unwrap_or(1);
         Weapon {
             id: weapon.map(|i| i.id),
             skill,
@@ -566,6 +556,9 @@ impl InventoryReader {
         let player = self.target(w, Aim::Player).ok()?;
         let weapon = inv.weapon(None, &player);
         let vital = format!("Level {}", stats.level);
+        if !w.can_attack(key) {
+            return Some(vital);
+        }
         if !reachable(w, player.tile, target.tile, weapon.range) {
             return Some(format!("{vital}  Out of range"));
         }

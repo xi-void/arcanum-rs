@@ -524,9 +524,21 @@ impl InteractiveWorld {
     }
 
     pub(in crate::content::world) fn can_attack(&self, key: WorldOrder) -> bool {
-        if !self.combat_ready() {
-            return false;
-        }
+        self.combat_ready() && self.attack_allowed(key, self.force_attack)
+    }
+
+    fn friendly_actor(&self, id: OriginalId) -> bool {
+        let inv = &self.cache.inventory;
+        self.follower_orders(id).is_some()
+            || inv
+                .combat
+                .party
+                .iter()
+                .any(|p| p.actor == Some(id) && p.ally)
+            || inv.magick.summoned_critter(id, &inv.state)
+    }
+
+    fn attack_allowed(&self, key: WorldOrder, forced: bool) -> bool {
         let Some(row) = self.cache.raster_index(key).map(|i| &self.cache.ordered[i]) else {
             return false;
         };
@@ -535,7 +547,10 @@ impl InteractiveWorld {
         }
         if let Some(id) = actor_at(&self.cache, key) {
             let inv = &self.cache.inventory;
-            if inv.magick.down(id) || inv.magick.destroying(id) {
+            if inv.magick.down(id)
+                || inv.magick.destroying(id)
+                || (!forced && self.friendly_actor(id))
+            {
                 return false;
             }
             if let Some((resident, _)) = self.cache.npc(key) {
@@ -561,7 +576,7 @@ impl InteractiveWorld {
             }
             return inv.magick.summoned_critter(id, &inv.state);
         }
-        if !self.force_attack {
+        if !forced {
             return false;
         }
         if let Some(s) = self.cache.structure(key) {
@@ -585,8 +600,30 @@ impl InteractiveWorld {
     }
 
     pub(in crate::content::world) fn combat_click(&mut self, key: WorldOrder) -> bool {
-        if !self.can_attack(key) {
+        if !self.combat_ready() {
             return false;
+        }
+        if !self.force_attack
+            && let Some(id) = actor_at(&self.cache, key)
+            && self.friendly_actor(id)
+            && self.corpse_tile(id).is_none()
+        {
+            // CE consumes the click on a party member while in combat stance.
+            return true;
+        }
+        self.request_attack(key, self.force_attack)
+    }
+
+    pub(in crate::content::world) fn request_attack(
+        &mut self,
+        key: WorldOrder,
+        forced: bool,
+    ) -> bool {
+        if !self.attack_allowed(key, forced) {
+            return false;
+        }
+        if !self.combat_ready() {
+            self.toggle_combat();
         }
         let actor = actor_at(&self.cache, key);
         let c = &mut self.cache.inventory.combat;

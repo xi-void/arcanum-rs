@@ -81,7 +81,9 @@ quit` closes the session cleanly.
 - `useitem ITEM_ID` returns the selected document kind and starting resource entry in `result.written`. Once the panel opens, `pos.result.ui.hud.written` reports the winning resource and paper artwork, the zero-based current spread, total spreads, and laid-out text on the visible spread.
 - `itemowner ITEM_ID` reports current placement, quantity, equipment fields
   and original resource provenance. Item IDs can be original GUIDs or
-  generated session IDs.
+  generated session IDs. Weapon reports include `player_msr`, the minimum Strength
+  for the player's current aptitude and off hand. The base and magick adjustment
+  from the original item appear in `item_statistics`.
 - `pickup ITEM_ID [SLOT]`, `drop ITEM_ID`, and
   `transfer ITEM_ID FROM TO [SLOT]` apply session transactions. `FROM` and
   `TO` are `player` or eligible container GUIDs. Grid slots are zero-based

@@ -624,16 +624,20 @@ pub struct SkillValue {
 }
 
 impl SkillValue {
-    pub(crate) fn level(packed: u32, modifier: i64, key_stat: i32) -> i32 {
-        let cap = match key_stat {
+    fn attribute_cap(key_stat: i32) -> i32 {
+        match key_stat {
             ..=5 => 3,
             6..=8 => 7,
             9..=11 => 11,
             12..=14 => 15,
             15..=17 => 19,
             _ => 20,
-        };
-        (i64::from(4 * (packed & 63)) + modifier).clamp(0, cap) as i32
+        }
+    }
+
+    pub(crate) fn level(packed: u32, modifier: i64, key_stat: i32) -> i32 {
+        (i64::from(4 * (packed & 63)) + modifier).clamp(0, i64::from(Self::attribute_cap(key_stat)))
+            as i32
     }
 
     fn pick_locks(packed: u32, modifier: i64, dexterity: i32, intelligence: i32) -> Self {

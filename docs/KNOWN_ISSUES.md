@@ -12,6 +12,8 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ## Open issues
 
+- **NPC daily schedules (P2, deferred).** NPCs do not yet follow their original daily schedules or perform the activities associated with them.
+- **Shop doors stay open (P2, open).** The player reports that shop doors remain open indefinitely after use. In CE's `anim.c`, a non-sticky portal enters `AG_PEND_CLOSING_DOOR` after opening. The goal checks at 1,500 ms intervals and starts closing once turn-based combat is inactive and no living PC or NPC occupies the door tile. Check the affected shop portal's `OPF_STICKY` flag and those conditions before deciding the correction.
 - **Kree bandit gear (P2, open).** On the normal installation near map 5000, tile (40664, 76964), targeting either bandit (serialized prototypes 17107 and 17108) with Harm reported unsupported wield behavior from Arcanum2.dat during NPC gear preparation. The cast rejected before charging fatigue. Check the original equipped item and its paired wield scripts when extending equipment script support.
 - **M79 character sheet (P2, open).** The Classic sheet omits the player’s name.
 - **Moving shadows (P2, open).** NPC shadows can lose their anchor while the actor moves.
@@ -152,9 +154,7 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
 - **INV-003 — Joachim’s note and Virgil · Resolved in M86-R.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat.
 
 - **SH-004 — Shrouded Hills herbalist missing · P2 · Open.** Visit the herbalist’s expected location in Shrouded Hills. The NPC is missing from the world, so the expected interaction is unavailable. Original mobile placement, visibility or activation conditions may be involved. SH-001 records the working Black Root Herbalist greeting and barter at that separate location.
-- **SH-005 — Shrouded Hills guards cannot be spoken to · P1 · Open.** During manual playtesting, clicking town guards no longer initiated dialogue, blocking access to their original Apprentice training in Dodge, Melee, Throwing, Spot Trap, Bow, and Prowling.
-  - **Expected.** Eligible guards start their original dialogue and offer the training that applies to the character’s skills and eligibility.
-  - **Investigate.** Compare the guards’ original dialogue and script attachments, NPC interaction dispatch, and effective runtime actor state with Arcanum-CE. Determine whether a recent change introduced the failure.
+- **SH-005 — Shrouded Hills guard training · Resolved in M91-R.** SCR 1934 asks for the speaker's area before choosing a greeting. The interpreter previously accepted only a player-area lookup supplied by a sector event. SCR action 84 now follows CE's `area_of_object` for the selected object's location. DLG 1934 offers Dodge, Melee, Throwing and Spot Trap. The bow guard's separate DLG 2877 offers Bow and Prowling. The original training dialogue checks eligibility, quotes a price, and charges on acceptance.
 
 M86-R verification used installed resources, Rust tests and semantic RPC. Native input, follower navigation through the inn and presentation remain for manual acceptance.
 
@@ -173,7 +173,7 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 - **COMBAT-004 — Combat cursor persists after combat · Resolved in M88-R.** Leaving combat clears the pending attack order and hover target. The HUD reads the current stance and hovered target each time it chooses a cursor. The control-box regression exits with an outstanding repeat and verifies that the attack cursor and further strikes stop.
 - **COMBAT-005 — Repeated clicks on destructible scenery · Resolved in M88-R.** Ctrl + left-click orders an attack. In real time, further strikes use the weapon cooldown and stop when the object breaks or the player cancels the order. During an active turn, ordinary and fast turn-based combat both spend AP for one strike per order. This follows CE’s enabled auto-attack path in `anim.c` (`sub_429760`). The installed control-box regression exercises all three modes.
 - **COMBAT-006 — Walls show an attack cursor · Resolved in M88-R.** The HUD previously selected the attack cursor throughout combat stance. Hover and click now share a target check. An ordinary wall has no structural attack target. An intact, damageable control box accepts a forced attack.
-- **COMBAT-007 — Ordinary combat clicks attack friendly actors · P2 · Open.** During combat, an ordinary left-click on Virgil or another friendly follower initiates an attack. As in vanilla Arcanum/CE, an ordinary click should leave allies unharmed. Attacking a follower or any other friendly actor should require an explicit forced attack with Ctrl + left-click.
+- **COMBAT-007 — Friendly combat targeting · Resolved in M91-R.** The combat cursor and attack order now check party allegiance, including controlled followers and allied summons. An ordinary click in combat stance leaves a living ally unharmed. Ctrl + click permits an intentional attack through the same combat path. Arcanum-RS uses Ctrl for the override that CE checks with Alt in `sub_54ED30`. After Virgil joined, RPC rejected an ordinary attack. A forced order produced a player attack roll against him.
 - **INV-004 — Empty loot piles remain visible · Resolved in M88-R.** Cleanup previously considered only generated piles. Transfers and Take All now apply CE’s `sub_463540` rule to authored junk piles too. An empty pile disappears. A sole remaining item moves to the pile tile with its original ID. The Crash Site Cave regression covers a rejected transfer, individual transfers, Take All and reload. Live RPC confirmed the pile’s removal and pickup of the surviving item.
 
 M88-R native pointer appearance, middle-click routing and manual gameplay acceptance remain unverified.
@@ -268,11 +268,11 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 ### WORLD-001 — Incomplete window rendering
 - **Priority:** P2 | **Status:** Needs reproduction
-- **Observed:** Earlier world-compatibility investigation identified unsupported window portal appearance handling.
+- The player reports empty wall openings where original windows should be visible. Earlier investigation identified unsupported window portal appearance handling.
 - **Reproduce:** Inspect original buildings with windows in Tarant and compare against CE.
 - **Expected:** Original window ART and applicable wall-piece rendering rules are interpreted generically.
 - **Investigation:** Portal appearance resolution and wall-piece rules. Confirm current coverage using world-scan; do not introduce location-specific fixes.
-- **Target:** World-rendering compatibility sweep.
+- Address appearance, inspection and open-window traversal together in a future world-interaction milestone. The traversal report is under WORLD-003.
 
 ### UI-004 — World map HUD toggle
 - Priority: P2
@@ -325,11 +325,13 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - Verify original gender, race and body-type equipment restrictions against CE.
 - Enforce applicable restrictions through the shared equipment validation system.
 
-### Dread Armour cannot be equipped · P2 · Needs reproduction
+### Dread Armour and character feedback
 
-- **Reported.** During manual playtesting, the player could not equip Dread Armour.
-- **Expected.** Eligible characters can equip Dread Armour under the original equipment rules.
-- **Reproduction.** Identify the original item prototype and whether the armour is the medium or small variant. Compare the character’s eligibility and any wield-script rejection with Arcanum-CE.
+- **Dread Armour · Resolved in M91-R.** Installed prototypes 8068 and 8084 carry the medium and small fit flags respectively, with no gender-only flag. CE checks fit before dispatching WieldOn. The rejected operation was the reversible SCR pair 30287/30288. Its attachment counter applies ten copies of reaction effect 283 to the wearer. The equipment transaction now recognizes that fixed-count loop and removes its effect on unequip. Installed tests cover both sizes, wrong-size rejection and save restoration.
+- **Weapon MSR · M91-R, native appearance awaiting manual verification.** The tooltip shows the effective MSR when Strength falls short. Classic keeps CE's red slot tint behind the equipped weapon and centers the localized MSR label at the bottom of the slot. CE's `item_weapon_min_strength` accounts for magick adjustment, hand-count flags and a shield or held item. Each missing Strength point reduces the attack roll's hit chance by five percentage points. Ordinary fit, hand and ART checks still apply.
+- **Skill purchase feedback · Resolved in M91-R.** When the governing attribute is too low, the Classic message window shows the original attribute-specific error and the minimum for the next rank. Basic and technical skills use CE's attribute caps. Character points and training survive a rejected purchase. Native presentation and physical controls await manual acceptance.
+
+M91-R RPC verified paid Melee and Bow training with the two guard dialogues, the Dread Armour reaction change on equip and removal, and the Dexterity 9 requirement for a second Melee rank. At Strength 1 the character equipped a Broadsword (MSR 14), Long Bow (12), Revolver (5) and Boomerang (6).
 
 ### UI — Pause menu background
 - Priority: P2

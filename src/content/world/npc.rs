@@ -113,14 +113,15 @@ impl InteractiveWorld {
     }
 
     pub fn attack_actor(&mut self, id: &str) -> Result<(), String> {
+        self.order_actor_attack(id, false)
+    }
+
+    pub fn order_actor_attack(&mut self, id: &str, forced: bool) -> Result<(), String> {
         let key = self.active_npc(id)?;
         if self.conversation().is_some() || self.unconscious() {
             return Err("Player is unavailable for combat".into());
         }
-        if !self.combat_ready() {
-            self.toggle_combat();
-        }
-        self.combat_click(key)
+        self.request_attack(key, forced)
             .then_some(())
             .ok_or_else(|| "Attack unavailable".into())
     }

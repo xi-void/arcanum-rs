@@ -237,6 +237,30 @@ impl Item {
             * i64::from(quantity)
     }
 
+    /// CE item_weapon_min_strength. A shield occupies the off hand, including a held item.
+    pub fn weapon_min_strength(&self, aptitude: i32, shield: bool) -> Option<i32> {
+        if self.category != 5 {
+            return None;
+        }
+        let flags = self.stats.equipment_flags.unwrap_or_default();
+        let hands = match (flags & 0x0c, shield) {
+            (4, true) => 4,
+            (0, false) => -2,
+            _ => 0,
+        };
+        Some(
+            self.stats
+                .weapon_min_strength
+                .unwrap_or_default()
+                .saturating_add(
+                    self.stats
+                        .adjust_magic(Some(self.stats.magic_strength), aptitude)
+                        as i32,
+                )
+                .saturating_add(hands),
+        )
+    }
+
     pub fn detail(&self, aptitude: i32) -> String {
         let mut detail = self
             .stats
