@@ -155,6 +155,9 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   - Tarant’s welded cover still gives its sealing notice. Caladon’s heavy trapdoor still refuses to open. Both installed checks retain the original artwork and produce no transition.
   - **Full native acceptance pending.** The player confirmed working entrances in Tarant and Caladon. Live RPC also reported Tarant Sewers-01 (5015). Exact return positions, artwork alignment and save/load still await explicit native acceptance.
 
+- **QUEST-005 — Matthew Jameson's Fancy Ring in the Tarant sewers · P2 · Optional quest compatibility · Open.** After the sewer entrances were restored, the player could not find the ring during native playtesting. In vanilla, the ring should be a placed ground item. Whether it appears before the player accepts Jameson's quest remains unverified.
+  - Locate the ring's placement in the installed sewer map and check whether it imports, draws and can be picked up at the authored tile. Compare the same tile before and after quest acceptance, and check the original quest scripts for any condition that changes the ring's visibility.
+
 ### Manual gameplay findings — Crash Site, Shrouded Hills and Classic HUD
 
 These observations come from manual playtesting. The subsystem leads below are hypotheses. P1 marks a blocked gameplay action or quest step.
