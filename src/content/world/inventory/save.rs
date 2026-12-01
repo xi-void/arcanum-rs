@@ -9,6 +9,8 @@ pub struct Objects {
     hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
     #[serde(default)]
     container_art: Vec<(OriginalId, u32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scenery_art: Vec<(String, (u64, usize), u32)>,
     #[serde(default)]
     combat: combat::Combat,
     #[serde(default)]
@@ -74,6 +76,7 @@ impl InteractiveWorld {
         objects.accounts.clear();
         objects.restocks.clear();
         objects.container_art.clear();
+        objects.scenery_art.clear();
         objects
     }
 
@@ -81,6 +84,15 @@ impl InteractiveWorld {
         let session = &self.cache.inventory;
         Objects {
             hotkeys: session.state.hotkeys,
+            scenery_art: session
+                .scenery_art
+                .iter()
+                .flat_map(|(map, changes)| {
+                    changes
+                        .iter()
+                        .map(|(id, (art, _))| (map.clone(), *id, *art))
+                })
+                .collect(),
             container_art: session
                 .container_art
                 .iter()
@@ -183,6 +195,20 @@ impl Objects {
         let mut indices = BTreeMap::new();
         let mut regions = BTreeMap::new();
         let mut frames = FrameCache::default();
+        for (map, id, art) in &self.scenery_art {
+            exact_map(catalog, map)?;
+            let frame = mobile::prop_asset(vfs, &mut frames, &mut BTreeMap::new(), 3, *art)?;
+            if Coordinates::from_id(id.0).is_none()
+                || session
+                    .scenery_art
+                    .entry(map.clone())
+                    .or_default()
+                    .insert(*id, (*art, frame))
+                    .is_some()
+            {
+                return Err("Invalid or duplicate saved scenery ART change".into());
+            }
+        }
         for &(id, art) in &self.container_art {
             let frame = mobile::prop_asset(vfs, &mut frames, &mut BTreeMap::new(), 2, art)?;
             if session.container_art.insert(id, (art, frame)).is_some() {

@@ -856,6 +856,7 @@ impl CachedSector {
                         material: props.material,
                         fields: props.structure,
                         tile: caster.tile,
+                        scenery_script: None,
                         ruin: None,
                     },
                 );
@@ -2067,6 +2068,18 @@ impl SectorCache {
             .is_some_and(|(sector, _)| sector.report.source.is_some())
     }
 
+    fn validate_placed_position(&self, tile: Tile) -> Result<(), String> {
+        if Self::available_tile(&self.entries, tile)
+            && Self::collision_cell(&self.entries, tile).is_some()
+        {
+            Ok(())
+        } else {
+            Err(format!(
+                "Original terrain or collision for placed tile {tile:?} is unavailable"
+            ))
+        }
+    }
+
     fn unrestricted_step(
         entries: &BTreeMap<u64, (CachedSector, Option<u64>)>,
         (x, y): (u32, u32),
@@ -2425,15 +2438,7 @@ impl WorldStream {
     /// A saved position is already occupied by the player and can be inside a
     /// doorway. Require authoritative terrain without applying arrival rules.
     pub fn validate_saved_position(&self, tile: (u32, u32)) -> Result<(), String> {
-        if SectorCache::available_tile(&self.cache.entries, tile)
-            && SectorCache::collision_cell(&self.cache.entries, tile).is_some()
-        {
-            Ok(())
-        } else {
-            Err(format!(
-                "Original terrain or collision for saved tile {tile:?} is unavailable"
-            ))
-        }
+        self.cache.validate_placed_position(tile)
     }
 
     /// Opt in to static surface lighting at a fixed original scheme hour.

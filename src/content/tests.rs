@@ -581,27 +581,56 @@ fn effect_import_distinguishes_missing_malformed_and_unsupported_records() {
     }
 }
 
+fn one_pixel(red: u8) -> Vec<u8> {
+    let mut bytes = vec![0; 1185];
+    for (offset, value) in [
+        (0, 1u32),
+        (4, 8),
+        (8, 8),
+        (12, 1),
+        (32, 1),
+        (1156, 1),
+        (1160, 1),
+        (1164, 1),
+    ] {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes[138] = red;
+    bytes[1184] = 1;
+    bytes
+}
+
+#[test]
+fn scripted_prop_art_uses_original_family_and_resets_frame_only_for_existing_art() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "art/scenery/scenery.mes",
+        b"{3005}{shape.art}\n{3006}{absent.art}",
+    );
+    fixture.write("art/scenery/shape.art", &one_pixel(50));
+    let mut vfs = Vfs::new(Policy::Ordered);
+    vfs.mount_directory(&fixture.0).unwrap();
+    let mut cache = art::FrameCache::default();
+    let family_rotation = 0x4000_0000 | (3 << 6) | (5 << 11);
+    let old = family_rotation | (5 << 19) | (19 << 14);
+    for number in [5, 512, -1] {
+        let (aid, frame) = mobile::changed_prop_art(&mut vfs, &mut cache, 3, old, number)
+            .unwrap()
+            .unwrap();
+        assert_eq!(aid, family_rotation | (5 << 19));
+        assert_eq!(frame.source.virtual_path, "art/scenery/shape.art");
+    }
+    for missing in [6, 7] {
+        assert!(
+            mobile::changed_prop_art(&mut vfs, &mut cache, 3, old, missing)
+                .unwrap()
+                .is_none()
+        );
+    }
+}
+
 #[test]
 fn art_load_uses_mod_precedence_and_reports_the_invalid_winner() {
-    fn one_pixel(red: u8) -> Vec<u8> {
-        let mut bytes = vec![0; 1185];
-        for (offset, value) in [
-            (0, 1u32),
-            (4, 8),
-            (8, 8),
-            (12, 1),
-            (32, 1),
-            (1156, 1),
-            (1160, 1),
-            (1164, 1),
-        ] {
-            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-        }
-        bytes[138] = red;
-        bytes[1184] = 1;
-        bytes
-    }
-
     let fixture = Fixture::new();
     fixture.write("base/art/marker.art", &one_pixel(50));
     let mut vfs = Vfs::new(Policy::Ordered);

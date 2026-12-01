@@ -58,7 +58,8 @@ pub(super) struct Session {
     encounter: casting::encounters::Schedule,
     recharges: BTreeMap<String, use_action::Recharge>,
     state: State,
-    container_art: BTreeMap<OriginalId, (u32, Arc<LoadedFrame>)>,
+    container_art: BTreeMap<OriginalId, mobile::PropArt>,
+    pub(super) scenery_art: BTreeMap<String, SceneryArtChanges>,
     revision: u64,
     pub(super) character: Character,
     rules: Rules,
@@ -70,6 +71,8 @@ pub(super) struct Session {
     decay: BTreeMap<OriginalId, u64>,
     unlocked: BTreeMap<String, BTreeSet<OriginalId>>,
 }
+
+type SceneryArtChanges = BTreeMap<(u64, usize), mobile::PropArt>;
 
 #[derive(Clone)]
 struct GroundArt {

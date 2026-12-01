@@ -86,7 +86,6 @@ impl InventoryReader {
             if world.examined.is_none_or(|(last, _)| last != key) {
                 let structure = world.cache.structure(key)?;
                 let owner = format!("{}/{}", world.map, structure.id.label());
-                let tile = structure.tile;
                 let run = Script::load(&mut self.vfs, script).and_then(|program| {
                     let attachment = Attachment {
                         owner,
@@ -94,7 +93,7 @@ impl InventoryReader {
                         script,
                         initial,
                     };
-                    self.execute_object_script(world, tile, &attachment, &program)
+                    self.execute_object_script(world, key, &attachment, &program)
                 });
                 let allowed = run.unwrap_or_else(|reason| {
                     world.ability.message = reason;
@@ -191,7 +190,7 @@ impl InventoryReader {
                 return Err("Cannot reach the scenery".into());
             }
             let handler = Arc::clone(handler);
-            self.execute_object_script(world, target.tile, &handler.0, &handler.1)?;
+            self.execute_object_script(world, key, &handler.0, &handler.1)?;
             Ok(())
         })();
         if let Err(reason) = result {
@@ -203,12 +202,28 @@ impl InventoryReader {
     fn execute_object_script(
         &mut self,
         world: &mut InteractiveWorld,
-        tile: Tile,
+        key: WorldOrder,
         attachment: &Attachment,
         program: &Script,
     ) -> Result<bool, String> {
         let from = world.cache.player.as_ref().map(Player::tile);
+        let tile = (key.1.2, key.1.1);
         let mut staged = world.cache.scripts.clone();
+        if let Some(structure) = world.cache.structure(key)
+            && let Some((authored_art, script, local)) = structure.scenery_script
+            && let destruction::ObjectId::Record(record) = structure.id
+        {
+            staged.scenery_object = Some(
+                crate::content::script::SceneryObject {
+                    map: world.map.clone(),
+                    record,
+                    tile,
+                    authored_art,
+                    on_use: (script, local),
+                }
+                .invocation(),
+            );
+        }
         staged.written = None;
         staged.print_lines = Some(Vec::new());
         let result = program
@@ -240,15 +255,77 @@ impl InventoryReader {
         if let Some(request) = staged.written {
             self.written_document(request)?;
         }
-        world
-            .cache
-            .inventory
-            .apply_quest_rewards(&staged.quests, &world.cache.scripts.quests)?;
+        let effects = world.cache.inventory.commit_object_script(
+            &mut self.vfs,
+            &mut self.frames,
+            &mut staged,
+            &world.cache.scripts,
+        )?;
         world.cache.scripts = staged;
+        effects.apply(world);
         if attachment.event == Event::Use || feedback.is_some() {
             world.ability.message = feedback.unwrap_or_default();
         }
         Ok(run_default)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ObjectScriptEffects {
+    pub(super) redraw: bool,
+    pub(super) destination: Option<Destination>,
+}
+
+impl ObjectScriptEffects {
+    pub(super) fn apply(self, world: &mut InteractiveWorld) {
+        if self.redraw {
+            world.cache.activate(&world.cache.active.clone());
+        }
+        if let Some(destination) = self.destination {
+            world.transition = Some((destination, world.player_facing().unwrap_or(4)));
+        }
+    }
+}
+
+impl inventory::Session {
+    pub(super) fn commit_object_script(
+        &mut self,
+        vfs: &mut Vfs,
+        frames: &mut FrameCache,
+        staged: &mut State,
+        previous: &State,
+    ) -> Result<ObjectScriptEffects, String> {
+        let mut effects = ObjectScriptEffects::default();
+        let mut change = None;
+        if let Some(invocation) = staged.scenery_object.take() {
+            let object = invocation.object;
+            let mut current = self
+                .scenery_art
+                .get(&object.map)
+                .and_then(|changes| changes.get(&object.record))
+                .map_or(object.authored_art, |a| a.0);
+            for number in invocation.art_numbers {
+                if let Some((art, frame)) =
+                    mobile::changed_prop_art(vfs, frames, 3, current, number)
+                        .map_err(|e| e.to_string())?
+                {
+                    current = art;
+                    change = Some((object.clone(), art, frame));
+                }
+            }
+            effects.destination = invocation.destination;
+        }
+        self.apply_quest_rewards(&staged.quests, &previous.quests)?;
+        if let Some((object, art, frame)) = change {
+            let changes = self.scenery_art.entry(object.map).or_default();
+            if art == object.authored_art {
+                changes.remove(&object.record);
+            } else {
+                changes.insert(object.record, (art, frame));
+            }
+            effects.redraw = true;
+        }
+        Ok(effects)
     }
 }
 
@@ -1488,6 +1565,176 @@ pub(super) fn neighbor((x, y): Tile, direction: u8) -> Option<Tile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn use_scenery(w: &mut InteractiveWorld, reader: &mut InventoryReader, key: WorldOrder) {
+        w.approach_interaction(key, false);
+        for step in 0..40 {
+            w.advance_player(Duration::from_millis(step * 500), None);
+            if reader.read_scenery(w) || w.transition.is_some() {
+                return;
+            }
+        }
+        panic!("Object use did not complete: {}", w.debug_navigation());
+    }
+
+    fn check_grate_frame(w: &InteractiveWorld, key: WorldOrder, expected: &str) {
+        let index = w.cache.raster_index(key).unwrap();
+        let raster = &w.cache.ordered[index];
+        let camera = w.region.camera(w.reference).unwrap();
+        let draw = w
+            .cache
+            .visible_raster(
+                index,
+                Viewport::new(camera.position(), (1280, 720)),
+                Duration::ZERO,
+            )
+            .unwrap();
+        assert_eq!(draw.asset.source.virtual_path, expected);
+        let sprite = raster.frame_draw(draw.asset);
+        let ((left, top), (width, height)) = scaled_sprite_rect(sprite, raster.scale);
+        let pickable = (0..height).any(|y| {
+            (0..width).any(|x| {
+                let point = (left + x, top + y);
+                hits(sprite, point) && w.cache.pick(point, w.reference, Duration::ZERO) == Some(key)
+            })
+        });
+        assert!(pickable, "{expected} has no pickable pixels");
+    }
+
+    fn placed_scene(map: i32, tile: Tile) -> (InteractiveWorld, InventoryReader) {
+        let (mut world, camera, reader) =
+            npc::tests::prepared_scene(&map.to_string(), Some(tile), None);
+        world.start_placed_player().unwrap();
+        world.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+        (world, reader)
+    }
+
+    #[test]
+    #[ignore = "requires installed Tarant and Caladon surface grates, sewer ladders and SCR timers"]
+    fn installed_sewer_grates_open_travel_return_and_close_off_map() {
+        const CLOSED: &str = "art/scenery/manhole-closed.art";
+        const OPEN: &str = "art/scenery/manhole-open.art";
+        for (script, surface, sewer, arrival) in [
+            (1314, (62135, 65666), 5015, (172, 178)),
+            (2854, (102630, 116954), 5008, (233, 238)),
+        ] {
+            let (mut town, mut reader) = placed_scene(5000, surface);
+            let key = town
+                .cache
+                .ordered
+                .iter()
+                .find_map(|r| match &town.cache.target(r.key)?.action {
+                    Action::SceneryUse(h) if h.0.script == script => Some(r.key),
+                    _ => None,
+                })
+                .expect("placed grate Use script");
+            let tile = town.cache.target(key).unwrap().tile;
+            let collision = |w: &InteractiveWorld| {
+                let c = w.debug_collision(tile).unwrap();
+                (c.standable, c.terrain_blocked, c.edges)
+            };
+            let authored_collision = collision(&town);
+            assert_eq!(town.cache.structure(key).unwrap().category, 3);
+            assert!(town.lock_id(key).is_none());
+            check_grate_frame(&town, key, CLOSED);
+            reader.tick_script_calls(&mut town, 100);
+            use_scenery(&mut town, &mut reader, key);
+            assert!(town.take_transition().is_none(), "first use traveled");
+            assert_eq!(town.ability_message(), "");
+            check_grate_frame(&town, key, OPEN);
+            assert_eq!(collision(&town), authored_collision);
+            assert_eq!(town.cache.scripts.next_call(), Some(1300));
+
+            let saved_tile = town.player_map_position().unwrap().0;
+            let (mut restored, mut reader) = npc::tests::campaign_at(saved_tile, Some(&town));
+            drop(town);
+            check_grate_frame(&restored, key, OPEN);
+            assert_eq!(collision(&restored), authored_collision);
+            use_scenery(&mut restored, &mut reader, key);
+            let (down, _) = restored.take_transition().expect("second use descends");
+            assert_eq!(
+                down,
+                Destination {
+                    map: Some(sewer),
+                    tile: arrival
+                }
+            );
+            let (mut underground, mut reader) = placed_scene(down.map.unwrap(), down.tile);
+            underground.inherit_object_state(&mut restored);
+            drop(restored);
+            assert_eq!(underground.player_map_position().unwrap().0, arrival);
+            assert!(!reader.tick_script_calls(&mut underground, 1299));
+            assert!(reader.tick_script_calls(&mut underground, 1300));
+            assert!(!reader.tick_script_calls(&mut underground, 1300));
+            let exit = underground
+                .cache
+                .ordered
+                .iter()
+                .find_map(|r| {
+                    let dst = underground.cache.target(r.key)?.action.destination()?;
+                    (dst.map == Some(5000) && dst.tile == surface).then_some(r.key)
+                })
+                .expect("placed return ladder");
+            use_scenery(&mut underground, &mut reader, exit);
+            let (up, _) = underground
+                .take_transition()
+                .expect("ladder returns to surface");
+            let (mut returned, mut reader) = placed_scene(up.map.unwrap(), up.tile);
+            returned.inherit_object_state(&mut underground);
+            assert_eq!(returned.player_map_position().unwrap().0, surface);
+            check_grate_frame(&returned, key, CLOSED);
+            assert_eq!(collision(&returned), authored_collision);
+            use_scenery(&mut returned, &mut reader, key);
+            assert!(
+                returned.take_transition().is_none(),
+                "timer must reset the original Use counter"
+            );
+            check_grate_frame(&returned, key, OPEN);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed welded Tarant cover and heavy Caladon trapdoor"]
+    fn installed_sealed_sewer_entrances_keep_their_authored_restrictions() {
+        for (tile, script, feedback) in [
+            ((62002, 65715), 2280, "welded shut"),
+            ((102638, 116872), 1531, "too heavy"),
+        ] {
+            let (mut town, mut reader) = placed_scene(5000, tile);
+            let sector = &town.cache.entries[&tile_sector_id(tile)].0;
+            let (&key, structure) = sector
+                .structures
+                .iter()
+                .find(|(_, s)| {
+                    s.tile == tile
+                        && (s.fields.examine.is_some_and(|(id, _)| id == script)
+                            || s.scenery_script.is_some_and(|(_, id, _)| id == script))
+                })
+                .expect("placed restricted entrance");
+            let examine = structure.fields.examine.is_some_and(|(id, _)| id == script);
+            let frame = town.cache.ordered[town.cache.raster_index(key).unwrap()]
+                .frame
+                .clone();
+            assert!(town.lock_id(key).is_none());
+            if examine {
+                town.cache.hover = Some(key);
+                reader.examined_object(&mut town);
+            } else {
+                use_scenery(&mut town, &mut reader, key);
+            }
+            assert!(
+                town.ability_message().contains(feedback),
+                "{}",
+                town.ability_message()
+            );
+            assert!(town.take_transition().is_none());
+            assert!(town.cache.scripts.next_call().is_none());
+            assert!(Arc::ptr_eq(
+                &frame,
+                &town.cache.ordered[town.cache.raster_index(key).unwrap()].frame
+            ));
+        }
+    }
 
     #[test]
     fn leaving_a_shared_actor_tile_preserves_the_other_occupant() {

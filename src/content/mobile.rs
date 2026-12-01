@@ -684,6 +684,14 @@ pub(super) fn item_art_entry(art: u32) -> i32 {
     ((art >> 17) & 0x7ff) as i32 + 20 * (subtype + 50 * kind) + adjust
 }
 
+pub(super) type PropArt = (u32, Arc<LoadedFrame>);
+
+struct PropFrame {
+    path: String,
+    frame: usize,
+    rotation: u8,
+}
+
 pub(super) fn prop_asset(
     vfs: &mut Vfs,
     cache: &mut FrameCache,
@@ -691,6 +699,57 @@ pub(super) fn prop_asset(
     category: u32,
     art: u32,
 ) -> Result<Arc<LoadedFrame>, Box<dyn Error>> {
+    let prop = prop_frame(vfs, names, category, art)?.ok_or("missing ground ART name")?;
+    cache.load_rotated(
+        vfs,
+        &prop.path,
+        prop.frame,
+        ((art >> 4) & 3) as u8,
+        false,
+        prop.rotation,
+    )
+}
+
+/// TIG's number/frame setters for scenery and container AIDs. Out-of-range
+/// numbers leave the number intact; the subsequent frame reset still runs.
+pub(super) fn changed_prop_art(
+    vfs: &mut Vfs,
+    cache: &mut FrameCache,
+    category: u32,
+    current: u32,
+    number: i32,
+) -> Result<Option<PropArt>, Box<dyn Error>> {
+    if !matches!(current >> 28, 4 | 7) {
+        return Err("unsupported scripted prop ART family".into());
+    }
+    let art = if (0..512).contains(&number) {
+        (current & !(0x1ff << 19)) | ((number as u32) << 19)
+    } else {
+        current
+    } & !(31 << 14);
+    let Some(prop) = prop_frame(vfs, &mut BTreeMap::new(), category, art)? else {
+        return Ok(None);
+    };
+    if vfs.resolve(&prop.path)?.winner().is_none() {
+        return Ok(None);
+    }
+    let asset = cache.load_rotated(
+        vfs,
+        &prop.path,
+        prop.frame,
+        ((art >> 4) & 3) as u8,
+        false,
+        prop.rotation,
+    )?;
+    Ok(Some((art, asset)))
+}
+
+fn prop_frame(
+    vfs: &mut Vfs,
+    names: &mut BTreeMap<&'static str, super::LoadedMes>,
+    category: u32,
+    art: u32,
+) -> Result<Option<PropFrame>, Box<dyn Error>> {
     let (dir, table, entry, frame, rotation) = match (category, art >> 28) {
         (5..=14, 6) if (art >> 12) & 3 == 0 => (
             "item",
@@ -726,13 +785,19 @@ pub(super) fn prop_asset(
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => entry.insert(load_mes(vfs, table)?),
     };
-    let name = mes.mes.get(entry).ok_or("missing ground ART name")?.trim();
-    let name = crate::resource_path::normalize(name)?;
+    let Some(name) = mes.mes.get(entry) else {
+        return Ok(None);
+    };
+    let name = crate::resource_path::normalize(name.trim())?;
     if name.contains('/') || !name.ends_with(".art") {
         return Err("invalid ground ART name".into());
     }
     let path = format!("art/{dir}/{name}");
-    cache.load_rotated(vfs, &path, frame, ((art >> 4) & 3) as u8, false, rotation)
+    Ok(Some(PropFrame {
+        path,
+        frame,
+        rotation,
+    }))
 }
 
 pub(super) fn load_prop(

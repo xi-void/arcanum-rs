@@ -197,11 +197,18 @@ impl InteractiveWorld {
         let Some(raster) = raster else { return result };
         let key = raster.key;
         let tile = (key.1.2, key.1.1);
+        let changed_art = self
+            .cache
+            .inventory
+            .scenery_art
+            .get(&self.map)
+            .and_then(|changes| changes.get(&(id, record)));
         let (asset, sprite) = self
             .cache
             .interaction_frame(raster, now)
             .unwrap_or_else(|| {
-                let asset = raster.asset_at(now, self.cache.fidget);
+                let asset =
+                    changed_art.map_or_else(|| raster.asset_at(now, self.cache.fidget), |a| &a.1);
                 (asset, raster.frame_draw(asset))
             });
         let visible = self.cache.raster_revealed(raster);
@@ -227,10 +234,14 @@ impl InteractiveWorld {
                 .map(|f| f as usize),
         };
         result["tile"] = json!(tile);
+        if let Some((art, frame)) = changed_art {
+            result["effective"]["effective_art"] = json!(art);
+            result["effective"]["asset_source"] = super::super::diagnostics::source(&frame.source);
+        }
         result["collision"] = json!(self.debug_collision(tile));
         result["rendering"] = json!({"state": if !active {"inactive_sector"} else if !visible {"roof_or_wall_hidden"}
                 else if !intersects {"outside_viewport"} else {"eligible_for_scene_submission"},
-            "asset":super::super::diagnostics::source(&asset.source),"frame":frame,"stored_rotation":asset.decoded.stored_rotation,
+            "asset":super::super::diagnostics::source(&asset.source),"frame":changed_art.map(|_| 0).or(frame),"stored_rotation":asset.decoded.stored_rotation,
             "palette":asset.decoded.stored_palette,"anchor":sprite.anchor,"scale":raster.scale});
         if let Some(target) = sector.interactions.get(&key) {
             result["interaction"] = match &target.action {

@@ -98,9 +98,21 @@ impl InteractiveWorld {
 
 impl InventoryReader {
     pub fn tick_script_calls(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
-        w.cache.scripts.tick_calls(&mut self.vfs, now, |new, old| {
-            w.cache.inventory.apply_quest_rewards(new, old)
-        })
+        let mut effects = interaction::ObjectScriptEffects::default();
+        let changed = w
+            .cache
+            .scripts
+            .tick_calls(&mut self.vfs, now, |vfs, new, old| {
+                let result =
+                    w.cache
+                        .inventory
+                        .commit_object_script(vfs, &mut self.frames, new, old)?;
+                effects.redraw |= result.redraw;
+                effects.destination = result.destination.or(effects.destination);
+                Ok(())
+            });
+        effects.apply(w);
+        changed
     }
     pub fn rest_mode(&mut self, w: &mut InteractiveWorld, bed: bool) -> Result<RestMode, String> {
         w.check_rest()?;
