@@ -1618,7 +1618,6 @@ fn show_world(
                         } else if let Some(hour) = hour {
                             world = world.with_lighting(current_hour.unwrap_or(hour))?;
                         }
-                        let restore = matches!(&mode, viewer::LocationMode::Save { .. });
                         world = match mode {
                             viewer::LocationMode::Creation(build) => world.with_creation(build)?,
                             viewer::LocationMode::Start(objects, flag) => {
@@ -1635,6 +1634,9 @@ fn show_world(
                             viewer::LocationMode::Travel { bypass } => world
                                 .with_arriving_player(previous)?
                                 .with_collision_bypass(bypass),
+                            viewer::LocationMode::Teleport => {
+                                world.with_arriving_player(previous)?
+                            }
                             viewer::LocationMode::Save { state, doors } => {
                                 world.with_saved_player(doors, &state.objects, &catalog)?
                             }
@@ -1645,11 +1647,6 @@ fn show_world(
                         }
                         world.set_arrival_facing(facing);
                         world.prepare(&camera, viewport)?;
-                        if restore {
-                            world.validate_saved_position(center)?;
-                        } else {
-                            world.validate_arrival(center)?;
-                        }
                         Ok((map.directory.clone(), world, camera))
                     };
                     load().map_err(|error| error.to_string())

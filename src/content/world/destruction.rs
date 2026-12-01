@@ -38,6 +38,7 @@ pub(super) struct Structure {
     pub material: Option<u32>,
     pub fields: StructureFields,
     pub tile: (u32, u32),
+    pub scenery_script: Option<(u32, i32, crate::content::script::Local)>,
     pub ruin: Option<Result<Arc<LoadedFrame>, String>>,
 }
 
@@ -143,6 +144,7 @@ pub(super) fn prepare(
                 fields,
                 material: s.material,
                 tile: s.tile,
+                scenery_script: Some((s.record.art_id, s.use_script, s.use_local)),
                 ruin,
             },
         );
@@ -176,6 +178,7 @@ pub(super) fn prepare(
                 fields: p.structure,
                 material: p.material,
                 tile: p.placement.tile,
+                scenery_script: None,
                 ruin,
             },
         );
@@ -192,7 +195,11 @@ impl SectorCache {
             .get(&key)
     }
     pub(super) fn project_structures(&mut self) {
-        if self.door_states.structures.is_empty() {
+        let changed_art = self
+            .inventory_context
+            .as_ref()
+            .and_then(|(map, _)| self.inventory.scenery_art.get(map));
+        if self.door_states.structures.is_empty() && changed_art.is_none_or(BTreeMap::is_empty) {
             return;
         }
         let entries = &self.entries;
@@ -205,6 +212,13 @@ impl SectorCache {
             };
             let state = s.state(&self.door_states);
             if !state.busted {
+                if let ObjectId::Record(record) = s.id
+                    && let Some((_, frame)) = changed_art.and_then(|m| m.get(&record))
+                {
+                    r.frame = frame.clone();
+                    r.animation = None;
+                    r.bounds = r.frame_bounds(frame);
+                }
                 return true;
             }
             if s.category == 2 && s.flags & 0x400 == 0 {

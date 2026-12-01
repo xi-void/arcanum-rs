@@ -733,15 +733,26 @@ impl InteractiveWorld {
     }
 
     pub fn start_player(&mut self) -> Result<(), String> {
+        self.start_player_with(SectorCache::validate_arrival)
+    }
+
+    /// CE places teleported objects at the scripted location, including on an
+    /// object. Loading a saved player restores the same occupied location.
+    pub fn start_placed_player(&mut self) -> Result<(), String> {
+        self.start_player_with(SectorCache::validate_placed_position)
+    }
+
+    fn start_player_with(
+        &mut self,
+        validate: fn(&SectorCache, Tile) -> Result<(), String>,
+    ) -> Result<(), String> {
         if self.player_started {
             return Ok(());
         }
         if let Some(player) = &self.cache.player {
-            self.cache
-                .validate_arrival(player.tile())
-                .map_err(|error| {
-                    format!("{error}; choose another starting tile with --center X Y")
-                })?;
+            validate(&self.cache, player.tile()).map_err(|error| {
+                format!("{error}; choose another starting tile with --center X Y")
+            })?;
         }
         self.cache.update_character_sector();
         self.player_started = true;

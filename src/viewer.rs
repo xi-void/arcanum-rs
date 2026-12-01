@@ -194,6 +194,7 @@ pub type TravelLoader<'a> = Box<
 pub(crate) enum LocationMode<'a> {
     Creation(&'a arcanum_rs::content::world::CreationBuild),
     Start(&'a arcanum_rs::content::world::Objects, Option<i32>),
+    Teleport,
     Travel {
         bypass: bool,
     },
@@ -632,15 +633,16 @@ impl Viewer<'_> {
                 Some((state.clock.0 % 24) as u8),
                 false,
             ),
-            LocationMode::Travel { bypass } => (
+            LocationMode::Travel { .. } | LocationMode::Teleport => (
                 None,
                 self.clock
                     .as_ref()
                     .map(|clock| clock.hour(self.game_elapsed(Instant::now()))),
-                *bypass,
+                matches!(mode, LocationMode::Travel { bypass: true }),
             ),
         };
         let restoring = map_hint.is_some();
+        let placed = restoring || matches!(mode, LocationMode::Teleport);
         let view = self.view.as_mut().ok_or("World window is unavailable")?;
         let ViewContent::Stream {
             world,
@@ -684,6 +686,11 @@ impl Viewer<'_> {
                 *trace,
             )
             .map_err(|err| err.to_string())?;
+        if placed {
+            next.start_placed_player()?;
+        } else {
+            next.start_player()?;
+        }
         if let Some(scripts) = saved_scripts {
             next.restore_script_state(scripts.clone());
         } else if fresh {
@@ -2410,7 +2417,7 @@ impl ApplicationHandler for Viewer<'_> {
             }
         }
         if let Some((target, facing)) = transition
-            && let Err(error) = self.change_location(target, facing)
+            && let Err(error) = self.enter_location(target, facing, LocationMode::Teleport)
         {
             eprintln!("Cannot travel to {target:?}: {error}");
             if let Some(view) = &self.view {

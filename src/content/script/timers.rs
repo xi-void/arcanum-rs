@@ -8,6 +8,8 @@ pub(super) struct Call {
     pub(super) owner: String,
     pub(super) triggerer: Actor,
     pub(super) map: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) scenery: Option<SceneryObject>,
 }
 
 impl State {
@@ -19,10 +21,7 @@ impl State {
         &mut self,
         vfs: &mut Vfs,
         now: u64,
-        mut rewards: impl FnMut(
-            &crate::content::quest::Ledger,
-            &crate::content::quest::Ledger,
-        ) -> Result<(), String>,
+        mut commit: impl FnMut(&mut Vfs, &mut State, &State) -> Result<(), String>,
     ) -> bool {
         self.game_second = now;
         let mut changed = false;
@@ -44,13 +43,10 @@ impl State {
                 }
                 staged.game_second = due;
                 staged.game_minute = due / 60;
-                let locals = staged
-                    .attachments
-                    .get_mut(&call.owner)
-                    .and_then(|events| events.remove(&Event::Use));
+                staged.scenery_object = call.scenery.clone().map(SceneryObject::invocation);
                 let attachment = Attachment {
                     owner: call.owner.clone(),
-                    event: Event::Use,
+                    event: Event::Standalone,
                     script: call.script,
                     initial: script.initial,
                 };
@@ -59,7 +55,7 @@ impl State {
                     triggerer: call.triggerer,
                     position: call.line,
                     hour: ((due / 3600) % 24) as u8,
-                    locations: [None, None],
+                    locations: [None, call.scenery.as_ref().map(|s| s.tile)],
                     npc_flags: None,
                     follows_player: None,
                     met: None,
@@ -70,10 +66,8 @@ impl State {
                 if !matches!(execution.outcome, Outcome::Return { .. }) {
                     return Err("Unsupported timer outcome".into());
                 }
-                if let Some(local) = locals {
-                    staged.set_local(&attachment, local)
-                } else if let Some(events) = staged.attachments.get_mut(&call.owner) {
-                    events.remove(&Event::Use);
+                if let Some(events) = staged.attachments.get_mut(&call.owner) {
+                    events.remove(&Event::Standalone);
                     if events.is_empty() {
                         staged.attachments.remove(&call.owner);
                     }
@@ -81,7 +75,7 @@ impl State {
                 staged.game_second = now;
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
-                rewards(&staged.quests, &self.quests)?;
+                commit(vfs, &mut staged, self)?;
                 *self = staged;
                 Ok(script.source.to_string())
             });

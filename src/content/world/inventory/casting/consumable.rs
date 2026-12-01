@@ -460,22 +460,15 @@ impl InventoryReader {
             let (id, _, Some(previous)) = container.ok_or("Unsupported tool ART target")? else {
                 return Err("Missing container ART".into());
             };
-            if !matches!(previous >> 28, 4 | 7) || num > 511 {
-                return Err("Unsupported tool ART number".into());
-            }
-            let art = (previous & !(0x1ff << 19 | 0x1f << 14)) | (num << 19);
-            Some((
-                id,
-                art,
-                mobile::prop_asset(
-                    &mut self.vfs,
-                    &mut self.frames,
-                    &mut BTreeMap::new(),
-                    2,
-                    art,
-                )
-                .map_err(|e| e.to_string())?,
-            ))
+            let current = w
+                .cache
+                .inventory
+                .container_art
+                .get(&id)
+                .map_or(previous, |a| a.0);
+            mobile::changed_prop_art(&mut self.vfs, &mut self.frames, 2, current, num)
+                .map_err(|e| e.to_string())?
+                .map(|(art, frame)| (id, art, frame))
         } else {
             None
         };

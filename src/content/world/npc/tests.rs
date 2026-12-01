@@ -31,12 +31,16 @@ fn restored_scene(
     saved: Option<(&Objects, &SavedDoors, &State)>,
 ) -> (InteractiveWorld, InventoryReader) {
     let (mut world, camera, reader) = prepared_scene(map, tile, saved);
-    world.start_player().unwrap();
+    if saved.is_some() {
+        world.start_placed_player().unwrap();
+    } else {
+        world.start_player().unwrap();
+    }
     world.prepare(&camera, (1280, 720), (0, 0)).unwrap();
     (world, reader)
 }
 
-fn prepared_scene(
+pub(in crate::content::world) fn prepared_scene(
     map: &str,
     tile: Option<Tile>,
     saved: Option<(&Objects, &SavedDoors, &State)>,

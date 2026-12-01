@@ -149,7 +149,10 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 #### Sewer entrances
 
-- **WORLD-006 — Tarant and Caladon sewer grates · P1 · Open.** In vanilla the first interaction opens the grate and the second descends. An earlier grate test reported `unresolved script action 59 at statement 2`. In CE's `script.c`, action 59 (`SAT_CHANGE_ART_NUM`) changes the object's art number and resets its frame to zero if the new art exists. Identify the grate's Use script and check whether this action blocks opening. At each city's entrance verify closed and open artwork, collision, persistence across save/load and, separately, the second interaction's destination map and arrival tile.
+- **WORLD-006 — Tarant and Caladon sewer grates · Corrected in M95, pending native acceptance.** The installed Use scripts stopped at action 59, statement 2. They now switch from `manhole-closed.art` to `manhole-open.art` on first use and teleport on second use. These scenery objects retain their authored collision flags and have no portal lock. Delayed SCR 1337 restores the closed artwork and calls the original Use attachment at statement 7 to clear its counter.
+  - Installed round trips cover Tarant SCR 1314 to map 5015 at (172, 178), returning via the ladder to (62135, 65666), and Caladon park SCR 2854 to map 5008 at (233, 238), returning to (102630, 116954). CE places the player at the scripted coordinates even when ordinary walking cannot enter that tile. Tests cover save/load while open, picking the displayed frame, approaching the grate and expiring the timer while underground.
+  - Tarant’s welded cover still gives its sealing notice. Caladon’s heavy trapdoor still refuses to open. Both installed checks retain the original artwork and produce no transition.
+  - **Full native acceptance pending.** The player confirmed a working Tarant entrance and live RPC reported Tarant Sewers-01 (5015). The Tarant return, Caladon round trip, artwork alignment and save/load still await explicit native acceptance.
 
 ### Manual gameplay findings — Crash Site, Shrouded Hills and Classic HUD
 

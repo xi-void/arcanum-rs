@@ -22,6 +22,7 @@ const GLOBAL_VARIABLES: i32 = 2000;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Ord, PartialOrd)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Event {
+    Standalone,
     Tile,
     Sector,
     NewSector,
@@ -112,6 +113,8 @@ pub struct State {
     pub(super) heartbeat: Option<HeartbeatContext>,
     #[serde(skip)]
     pub(super) scenery: Option<SceneryContext>,
+    #[serde(skip)]
+    pub(super) scenery_object: Option<SceneryInvocation>,
     flags: BTreeMap<i32, bool>,
     variables: BTreeMap<i32, i32>,
     attachments: BTreeMap<String, BTreeMap<Event, Local>>,
@@ -152,6 +155,37 @@ pub(super) enum SceneryAction {
     Damage(usize, usize, i32),
     Eye(i32),
     ScriptEye(i32),
+}
+
+/// Immutable target facts retained by a delayed call even after its sector unloads.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SceneryObject {
+    pub map: String,
+    pub record: (u64, usize),
+    pub tile: (u32, u32),
+    pub authored_art: u32,
+    pub on_use: (i32, Local),
+}
+
+impl SceneryObject {
+    fn owner(&self) -> String {
+        format!("{}/{}:{}", self.map, self.record.0, self.record.1)
+    }
+
+    pub(super) fn invocation(self) -> SceneryInvocation {
+        SceneryInvocation {
+            object: self,
+            art_numbers: Vec::new(),
+            destination: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct SceneryInvocation {
+    pub object: SceneryObject,
+    pub art_numbers: Vec<i32>,
+    pub destination: Option<super::jumps::Destination>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -206,7 +240,7 @@ pub(super) struct Interaction {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ItemUse {
     pub extra: Option<(String, Option<u32>)>,
-    pub extra_art_number: Option<u32>,
+    pub extra_art_number: Option<i32>,
     pub attackers: BTreeSet<crate::sector::objects::OriginalId>,
     pub dead: BTreeSet<String>,
     pub target_stats: [Option<i32>; 28],
@@ -424,9 +458,14 @@ impl State {
     }
 
     pub fn validate_maps(&self, catalog: &super::maps::Catalog) -> Result<(), String> {
-        for map in self.sector_toggles.keys() {
+        let timer_maps = self
+            .calls
+            .values()
+            .flatten()
+            .filter_map(|call| call.scenery.as_ref().map(|s| &s.map));
+        for map in self.sector_toggles.keys().chain(timer_maps) {
             if !catalog.maps.iter().any(|entry| &entry.directory == map) {
-                return Err(format!("Saved sector block map {map:?} is unavailable"));
+                return Err(format!("Saved script map {map:?} is unavailable"));
             }
         }
         Ok(())
@@ -550,11 +589,20 @@ impl State {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
-        if self
-            .calls
-            .values()
-            .any(|batch| batch.is_empty() || batch.iter().any(|c| c.script <= 0))
-        {
+        if self.calls.values().any(|batch| {
+            batch.is_empty()
+                || batch.iter().any(|c| {
+                    c.script <= 0
+                        || c.scenery.as_ref().is_some_and(|s| {
+                            s.owner() != c.owner
+                                || sector_operand(
+                                    i32::try_from(s.tile.0).ok(),
+                                    i32::try_from(s.tile.1).ok(),
+                                ) != Some(s.record.0)
+                                || s.authored_art >> 28 != 4
+                        })
+                })
+        }) {
             return Err("Invalid saved script timer".into());
         }
         if self.followers.iter().any(|(key, f)| {
@@ -1518,10 +1566,46 @@ impl Code {
                         .insert(*id);
                     None
                 }
+                44 if actor(action.focus(0)) == Some(0)
+                    && view.state().scenery_object.is_some() =>
+                {
+                    let destination = super::jumps::Destination {
+                        map: Some(
+                            value(action, 1)
+                                .filter(|id| *id >= 5000)
+                                .ok_or_else(unresolved)?,
+                        ),
+                        tile: (
+                            value(action, 2)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .ok_or_else(unresolved)?,
+                            value(action, 3)
+                                .and_then(|v| u32::try_from(v).ok())
+                                .ok_or_else(unresolved)?,
+                        ),
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.scenery_object.as_mut().unwrap().destination = Some(destination);
+                    None
+                }
+                59 if action.focus(0) == 1 => {
+                    let number = value(action, 1).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .scenery_object
+                        .as_mut()
+                        .filter(|s| s.object.owner() == attachee)
+                        .ok_or_else(unresolved)?
+                        .art_numbers
+                        .push(number);
+                    None
+                }
                 59 if action.focus(0) == 12 => {
-                    let n = value(action, 1)
-                        .and_then(|v| u32::try_from(v).ok())
-                        .ok_or_else(unresolved)?;
+                    let n = value(action, 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
@@ -1642,6 +1726,55 @@ impl Code {
                     };
                     if !state.switched_off.remove(&attachment.owner) {
                         state.switched_off.insert(attachment.owner.clone());
+                    }
+                    None
+                }
+                81 if action.focus(0) == 1 && view.state().scenery_object.is_some() => {
+                    let object = &view.state().scenery_object.as_ref().unwrap().object;
+                    if object.owner() != attachee || value(action, 1) != Some(1) {
+                        return Err(unresolved());
+                    }
+                    let position = value(action, 2)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or_else(unresolved)?;
+                    let triggerer = match action.focus(3) {
+                        0 => input.triggerer,
+                        21 => Actor::Player,
+                        _ => return Err(unresolved()),
+                    };
+                    let nested = Attachment {
+                        owner: attachee.clone(),
+                        event: Event::Use,
+                        script: object.on_use.0,
+                        initial: object.on_use.1,
+                    };
+                    if nested.script > 0 {
+                        if calls.depth >= 32 {
+                            return Err(fault("Nested script call depth exhausted".into()));
+                        }
+                        let program = Script::load(
+                            calls.vfs.as_deref_mut().ok_or_else(unresolved)?,
+                            nested.script,
+                        )
+                        .map_err(fault)?;
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        let invocation = Invocation {
+                            attachment: &nested,
+                            position,
+                            triggerer,
+                            ..input
+                        };
+                        calls.depth += 1;
+                        let result = program.code.run_with(
+                            &invocation,
+                            View::Writable(state),
+                            &program.source,
+                            calls,
+                        );
+                        calls.depth -= 1;
+                        result.map_err(|e| fault(format!("{}: {e}", program.source)))?;
                     }
                     None
                 }
@@ -1814,6 +1947,11 @@ impl Code {
                         .push_back(timers::Call {
                             script,
                             line,
+                            scenery: state
+                                .scenery_object
+                                .as_ref()
+                                .filter(|s| s.object.owner() == owner)
+                                .map(|s| s.object.clone()),
                             owner,
                             triggerer,
                             map: state.sector_map.as_ref().map(|pair| pair.0.clone()),
@@ -2595,6 +2733,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scenery_use_takes_the_authored_branch_and_resolves_art_and_travel_operands() {
+        let object = SceneryObject {
+            map: "fixture".into(),
+            record: (99, 2),
+            tile: (10, 10),
+            authored_art: 0x40100000,
+            on_use: (10, Local::default()),
+        };
+        let owner = attachment(&object.owner(), Event::Use);
+        let input = invocation(&owner);
+        let code = Code::decode(&original_rows(
+            6,
+            &[
+                // If counter 0 == 1, jump to row 4.
+                (64, 4),
+                (68, 0x0300),
+                (80, 1),
+                (108, 3),
+                (112, 3),
+                (120, 4),
+                // Counter 0 = 1. Change attachee ART to that counter's value.
+                (240, 10),
+                (244, 0x0300),
+                (256, 1),
+                (372, 59),
+                (376, 1),
+                (504, 1),
+                // Teleport the player, taking X from the counter.
+                (636, 44),
+                (640, 0x03000300),
+                (652, 5010),
+                (660, 21),
+                (768, 2),
+            ],
+        ))
+        .unwrap();
+        let mut state = State {
+            scenery_object: Some(object.clone().invocation()),
+            ..Default::default()
+        };
+        let first = code
+            .run(&input, View::Writable(&mut state), &source())
+            .unwrap();
+        assert_eq!(first.outcome, Outcome::Return { run_default: false });
+        let effects = state.scenery_object.take().unwrap();
+        assert_eq!(effects.art_numbers, [1]);
+        assert_eq!(effects.destination, None);
+        state = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        state.scenery_object = Some(object.invocation());
+        let second = code
+            .run(&input, View::Writable(&mut state), &source())
+            .unwrap();
+        assert_eq!(second.outcome, Outcome::Return { run_default: true });
+        let effects = state.scenery_object.unwrap();
+        assert!(effects.art_numbers.is_empty());
+        assert_eq!(
+            effects.destination,
+            Some(super::super::jumps::Destination {
+                map: Some(5010),
+                tile: (1, 21)
+            })
+        );
+    }
+
+    #[test]
     fn dialogue_conditions_use_invocation_locations_and_meeting_history() {
         let bytes = original_rows(
             2,
@@ -3010,12 +3213,12 @@ mod tests {
         assert_eq!(state.next_call(), Some(7200));
         let mut state: State =
             serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
-        assert!(!state.tick_calls(&mut vfs, 7199, |_, _| Ok(())));
+        assert!(!state.tick_calls(&mut vfs, 7199, |_, _, _| Ok(())));
         assert!(!state.global_flag(2069));
-        assert!(state.tick_calls(&mut vfs, 10000, |_, _| Ok(())));
+        assert!(state.tick_calls(&mut vfs, 10000, |_, _, _| Ok(())));
         assert!(state.global_flag(2069));
         assert_eq!(state.next_call(), None);
-        assert!(!state.tick_calls(&mut vfs, 11000, |_, _| Ok(())));
+        assert!(!state.tick_calls(&mut vfs, 11000, |_, _, _| Ok(())));
     }
 
     #[test]
