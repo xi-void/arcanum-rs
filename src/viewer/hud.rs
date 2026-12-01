@@ -60,6 +60,7 @@ pub(super) enum Action {
     InventoryScrollDown,
     InventoryTakeAll,
     InventoryArrange,
+    Quantity(inventory::QuantityAction),
     MapLocal,
     MapWorld,
     MapZoomIn,
@@ -189,6 +190,9 @@ pub(super) enum Binding {
     MerchantGold,
     MerchantPortrait,
     MerchantOffer,
+    QuantityPanel,
+    QuantityAmount,
+    QuantityItem,
     InventoryArrows,
     InventoryBullets,
     InventoryCharges,
@@ -229,6 +233,7 @@ impl Binding {
                 | Self::InventoryHover
                 | Self::MerchantName
                 | Self::MerchantOffer
+                | Self::QuantityAmount
                 | Self::MerchantGold
                 | Self::InventoryGold
                 | Self::InventoryArrows
@@ -384,6 +389,7 @@ impl Rect {
 struct Component {
     config: Element,
     parent: Option<usize>,
+    quantity_layer: bool,
     base: SpriteFrame,
     text: Option<Text>,
     label: Option<Label>,
@@ -806,7 +812,7 @@ impl Hud {
         }
         let font_profiles = theme.fonts.iter().map(|(name,font)|
             (name.clone(), serde_json::json!({"source":font.source,"size":font.size,"fallback":font.fallback}))).collect();
-        let mut components = Vec::new();
+        let mut components: Vec<Component> = Vec::new();
         let mut indices = BTreeMap::new();
         let mut glyphs = BTreeMap::new();
         for config in theme.hud {
@@ -989,6 +995,8 @@ impl Hud {
                 }
             }
             let mut component = Component {
+                quantity_layer: config.binding == Some(Binding::QuantityPanel)
+                    || parent.is_some_and(|i| components[i].quantity_layer),
                 config,
                 parent,
                 base,
@@ -1588,6 +1596,7 @@ impl Hud {
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
                     || (component.config.inventory_panel && panel.is_none())
+                    || (component.config.binding == Some(Binding::QuantityPanel) && !self.barter_quantity())
                     || (!component.config.inventory_views.is_empty()
                         && panel
                             .is_none_or(|view| !component.config.inventory_views.contains(&view)))
@@ -2044,6 +2053,7 @@ impl Hud {
     }
 
     fn select(&self, point: (u32, u32)) -> Option<usize> {
+        let quantity = self.barter_quantity();
         self.placed
             .iter()
             .enumerate()
@@ -2051,6 +2061,7 @@ impl Hud {
             .find_map(|(index, placement)| {
                 let config = &self.components[index].config;
                 (placement.as_ref()?.rect.contains(point)
+                    && (!quantity || self.components[index].quantity_layer)
                     && (config.capture || config.action.is_some() || config.response.is_some()))
                 .then_some(index)
             })
@@ -2131,6 +2142,7 @@ impl Hud {
         let config = &self.components[index].config;
         config.action.filter(|action| {
             !config.disabled
+                && (!self.choosing_quantity() || matches!(action, Action::Quantity(_)))
                 && (self.written.is_none()
                     || matches!(
                         action,
@@ -2171,12 +2183,35 @@ impl Hud {
     }
 
     pub fn draws(&self, running: bool) -> impl Iterator<Item = OverlayDraw<'_>> {
+        self.base_draws(running).chain(self.quantity_draws())
+    }
+
+    pub(super) fn quantity_draws(&self) -> impl Iterator<Item = OverlayDraw<'_>> {
+        self.barter_quantity()
+            .then(|| self.component_draws(false, true))
+            .into_iter()
+            .flatten()
+    }
+
+    fn component_draws(
+        &self,
+        running: bool,
+        quantity_layer: bool,
+    ) -> impl Iterator<Item = OverlayDraw<'_>> {
         self.placed
             .iter()
             .enumerate()
             .filter_map(move |(index, placement)| {
                 let p = placement.as_ref()?;
                 let component = &self.components[index];
+                if quantity_layer != component.quantity_layer {
+                    return None;
+                }
+                if component.config.binding == Some(Binding::QuantityItem) {
+                    let asset = self.quantity_item()?.icon.as_ref().ok()?;
+                    let rect = inventory::equipment_icon(p, asset);
+                    return Some(overlay(asset, rect, rect.intersect(p.rect)?));
+                }
                 if component
                     .config
                     .equipment_slot
@@ -2336,6 +2371,10 @@ impl Hud {
                 }
                 Some(overlay(asset, p.full, p.rect))
             })
+    }
+
+    pub(super) fn base_draws(&self, running: bool) -> impl Iterator<Item = OverlayDraw<'_>> {
+        self.component_draws(running, false)
             .chain(
                 self.components
                     .iter()

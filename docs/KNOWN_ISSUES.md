@@ -213,10 +213,11 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **Expected.** A single click on the available **Barter** response opens trading with the speaking merchant.
 - **Investigate.** Trace the first click through shared dialogue action dispatch and merchant service activation. Check when the accepted response requests trading and when the trading interface opens.
 
-### TRADE-003 — Cannot buy part of a merchant’s ammunition stack
+### TRADE-003 — Ammunition quantity selection
 
-- **P1 · Gameplay blocker · Open.** Try to buy a few bullets from a merchant while carrying enough gold for those bullets but too little for the whole stack. Barter offers no quantity selection and can report “insufficient gold or currency limit exceeded.” This prevents players from buying ammunition they can afford and blocks normal firearms play.
-- **Expected.** As in vanilla Arcanum/CE, the player can choose how many rounds to buy. The merchant charges for the selected quantity and keeps the remainder in stock.
+- **Corrected in M90-R, awaiting manual UI acceptance.** Right-clicking ammunition previously traded the whole stack immediately. In the starting shop and ordinary barter, right-clicking a stack or dragging it between owners opens the Classic quantity selector. Type an amount or use the plus, minus and all buttons. Enter or the check mark trades the selected units at the displayed unit price. Escape or the cancel button leaves both inventories and purses intact. Single units trade directly.
+- **Verified.** Installed-data regressions cover the starting shop’s arrow stack, all four ammunition types across the two shops, insufficient funds on either side, rejected quantities and restored inventory and merchant balances. During RPC barter, Ristezze paid 6 gold for three units of fuel. Buying back two cost 32 gold and left one in his stock.
+- **Manual check.** Right-click the starting merchant’s arrows, choose three and confirm. Right-click the purchased arrows, choose two and cancel, then repeat and confirm. Check the arrow count and both gold balances. The same controls apply to bullets, charges and fuel at merchants who stock or buy them.
 
 ### UI-016 — Barter error text appears twice and is poorly placed
 

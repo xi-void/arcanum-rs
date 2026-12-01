@@ -1698,6 +1698,81 @@ binding = "merchant-offer"
 font = "counters"
 
 [[hud]]
+id = "barter-quantity"
+parent = "bottom"
+offset = [196, 51]
+size = [416, 112]
+image = "vfs:art/interface/multimove_base.art"
+binding = "quantity-panel"
+capture = true
+
+[[hud]]
+id = "quantity-item"
+parent = "barter-quantity"
+offset = [65, 27]
+size = [54, 54]
+binding = "quantity-item"
+
+[[hud]]
+id = "quantity-amount"
+parent = "barter-quantity"
+offset = [200, 51]
+size = [80, 24]
+binding = "quantity-amount"
+font = "counters"
+align = "center"
+
+[[hud]]
+id = "quantity-all"
+parent = "barter-quantity"
+offset = [168, 56]
+size = [23, 23]
+image = "vfs:art/interface/sm_rightarrow.art"
+pressed_frame = 1
+hover_frame = 2
+action = { quantity = "all" }
+
+[[hud]]
+id = "quantity-plus"
+parent = "barter-quantity"
+offset = [283, 55]
+size = [13, 10]
+image = "vfs:art/interface/oldchar_plus.art"
+pressed_frame = 1
+hover_frame = 2
+action = { quantity = "plus" }
+
+[[hud]]
+id = "quantity-minus"
+parent = "barter-quantity"
+offset = [283, 67]
+size = [13, 10]
+image = "vfs:art/interface/oldchar_minus.art"
+pressed_frame = 1
+hover_frame = 2
+action = { quantity = "minus" }
+
+[[hud]]
+id = "quantity-confirm"
+parent = "barter-quantity"
+offset = [349, 14]
+size = [38, 37]
+image = "vfs:art/interface/done_big.art"
+pressed_frame = 1
+hover_frame = 2
+action = { quantity = "confirm" }
+
+[[hud]]
+id = "quantity-cancel"
+parent = "barter-quantity"
+offset = [349, 65]
+size = [38, 37]
+image = "vfs:art/interface/cncl_big.art"
+pressed_frame = 1
+hover_frame = 2
+action = { quantity = "cancel" }
+
+[[hud]]
 id = "gambling-disabled"
 parent = "inventory-panel"
 inventory_views = ["trade"]

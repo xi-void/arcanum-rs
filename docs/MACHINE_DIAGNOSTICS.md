@@ -86,7 +86,11 @@ quit` closes the session cleanly.
   `transfer ITEM_ID FROM TO [SLOT]` apply session transactions. `FROM` and
   `TO` are `player` or eligible container GUIDs. Grid slots are zero-based
   row-major. `transferqty ITEM_ID FROM TO QUANTITY [SLOT]` also supports
-  `ground` as a destination for partial drops.
+  `ground` as a destination for partial drops. In barter, pass the active
+  merchant ID and `player` as the owners. The result includes `unit_price`
+  and the gold `total`. While the HUD is choosing a quantity, its inventory
+  diagnostics include the item, source, destination, stack maximum, input,
+  unit price and selected total.
 - `equip EQUIPMENT_SLOT ITEM_ID` and `unequip EQUIPMENT_SLOT [SLOT]`
   change player equipment. Inspect `pos.result.player.appearance` for the
   resolved standing critter ART ID and `statistics` for current values.
