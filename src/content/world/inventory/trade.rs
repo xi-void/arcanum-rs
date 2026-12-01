@@ -971,7 +971,7 @@ impl InteractiveWorld {
 
 #[cfg(test)]
 mod tests {
-    use super::unit_price;
+    use super::*;
 
     #[test]
     fn price_preserves_original_integer_rounding_and_damage() {
@@ -980,5 +980,155 @@ mod tests {
         assert!(unit_price(false, 2, 110, 10, 43, [0; 3]).is_err());
         assert_eq!(unit_price(false, 100, 100, 10, 43, [100, 0, 50]), Ok(27));
         assert_eq!(unit_price(true, 20, 0, 10, 100, [0; 3]), Ok(21));
+    }
+
+    #[test]
+    #[ignore = "requires installed Shrouded Hills merchant, stock and ammo prototypes"]
+    fn installed_barter_ammunition_balances_rejections_and_reload() {
+        use crate::content::world::npc::tests::campaign_at;
+        use crate::developer::PlayerCommand;
+        use crate::prototype::SerializedPrototypeId;
+
+        let tile = (90243, 84157);
+        let (mut world, mut reader) = campaign_at(tile, None);
+        // Expert Haggle permits ammunition sales to the blacksmith outside his buy list.
+        world.cache.inventory.character.basic_skills[9] |= 2 << 6;
+        let npc = "2:b134117462fad3118f1d00e02920220c";
+        world
+            .open_trade(reader.resources(), npc, "Lloyd Gurloes".into(), 50, (0, 0))
+            .unwrap();
+        let stock = world.trade.as_ref().unwrap().stock.key();
+        let snapshot = |w: &InteractiveWorld| serde_json::to_value(w.save_objects()).unwrap();
+
+        for (kind, prototype) in [7058, 7059, 7060, 7061].into_iter().enumerate() {
+            let grant = world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(prototype), 8),
+                )
+                .unwrap();
+            let id = grant["items"][0].as_str().unwrap();
+            let carried = reader.contents(&world, None).unwrap();
+            let item = carried.entries.iter().find(|i| i.id == id).unwrap();
+            if kind == 0 {
+                // With Lloyd's 110% retail multiplier a low-value arrow rounds to zero.
+                let before = snapshot(&world);
+                assert!(
+                    reader
+                        .transfer_quantity(&mut world, id, ("player", npc), None, 2)
+                        .unwrap_err()
+                        .contains("no valid trade price")
+                );
+                assert_eq!(snapshot(&world), before);
+                continue;
+            }
+            let sell = item
+                .price
+                .unwrap_or_else(|| panic!("{}: {}", item.name, item.detail));
+            let player_units = item.quantity.unwrap();
+            let seller = ("player", npc);
+            let purse = world.npc_gold(reader.resources(), npc).unwrap();
+            world
+                .adjust_npc_gold(
+                    reader.resources(),
+                    npc,
+                    i64::from(sell) * 4 - i64::from(purse),
+                )
+                .unwrap();
+            let before = snapshot(&world);
+            assert!(
+                reader
+                    .transfer_quantity(&mut world, id, seller, None, 5)
+                    .unwrap_err()
+                    .contains("Merchant has insufficient gold")
+            );
+            assert_eq!(snapshot(&world), before);
+            let counts = world.inventory_counters();
+            let sale = reader
+                .transfer_quantity(&mut world, id, seller, None, 4)
+                .unwrap();
+            assert_eq!(sale["unit_price"], sell);
+            assert_eq!(sale["total"], 4 * sell);
+            assert_eq!(sale["remaining_quantity"], player_units - 4);
+            assert_eq!(world.npc_gold(reader.resources(), npc).unwrap(), 0);
+            assert_eq!(
+                world.inventory_counters()[0],
+                counts[0] + u64::from(4 * sell)
+            );
+            assert_eq!(world.inventory_counters()[kind + 1], counts[kind + 1] - 4);
+
+            let stock_id = sale["merged_into"]
+                .as_str()
+                .or(sale["id"].as_str())
+                .unwrap();
+            let contents = reader.contents(&world, Some(npc)).unwrap();
+            let item = contents.entries.iter().find(|i| i.id == stock_id).unwrap();
+            let buy = item.price.unwrap();
+            let units = item.quantity.unwrap();
+            world
+                .adjust_player_gold(
+                    reader.resources(),
+                    i64::from(units + 1) * i64::from(buy) - world.inventory_counters()[0] as i64,
+                )
+                .unwrap();
+            let before = snapshot(&world);
+            assert!(
+                reader
+                    .transfer_quantity(&mut world, stock_id, (npc, "player"), None, units + 1)
+                    .unwrap_err()
+                    .contains("current stack size")
+            );
+            assert_eq!(snapshot(&world), before);
+            // Enough gold for exactly two units, even if an original stack was already in stock.
+            world
+                .adjust_player_gold(
+                    reader.resources(),
+                    i64::from(2 * buy) - world.inventory_counters()[0] as i64,
+                )
+                .unwrap();
+            let before = snapshot(&world);
+            // These have enough gold to reach the item ownership check or a zero total.
+            assert!(
+                reader
+                    .transfer_quantity(&mut world, id, (npc, "player"), None, 1)
+                    .unwrap_err()
+                    .contains("does not belong")
+            );
+            assert_eq!(snapshot(&world), before);
+            assert!(
+                reader
+                    .transfer_quantity(&mut world, stock_id, (npc, "player"), None, 0)
+                    .is_err()
+            );
+            assert_eq!(snapshot(&world), before);
+            assert!(
+                reader
+                    .transfer_quantity(&mut world, stock_id, (npc, "player"), None, 3)
+                    .unwrap_err()
+                    .contains("Insufficient gold")
+            );
+            assert_eq!(snapshot(&world), before);
+            let purchase = reader
+                .transfer_quantity(&mut world, stock_id, (npc, "player"), None, 2)
+                .unwrap();
+            assert_eq!(purchase["merged_into"], id);
+            assert_eq!(purchase["remaining_quantity"], units - 2);
+            assert_eq!(purchase["unit_price"], buy);
+            assert_eq!(purchase["total"], 2 * buy);
+            assert_eq!(world.npc_gold(reader.resources(), npc).unwrap(), 2 * buy);
+            assert_eq!(world.inventory_counters()[0], 0);
+            assert_eq!(world.inventory_counters()[kind + 1], counts[kind + 1] - 2);
+        }
+        let before = snapshot(&world);
+        let (loaded, mut reader) = campaign_at(tile, Some(&world));
+        assert_eq!(loaded.inventory_counters(), world.inventory_counters());
+        assert_eq!(snapshot(&loaded)["items"], before["items"]);
+        assert_eq!(snapshot(&loaded)["accounts"], before["accounts"]);
+        assert_eq!(
+            loaded
+                .inspect_inventory(reader.resources(), &stock)
+                .unwrap()["items"],
+            world.inspect_inventory(reader.resources(), &stock).unwrap()["items"]
+        );
     }
 }

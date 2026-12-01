@@ -281,6 +281,10 @@ impl Viewer<'_> {
                 Some(theme.panel_canvas(physical, scale)),
             );
             hud.hover(self.cursor);
+            if hud.quantity_event(reader, world, &event, self.cursor) {
+                self.view.as_ref().unwrap().window.request_redraw();
+                return;
+            }
             let drag = hud.dragging_inventory();
             let handled = match &event {
                 WindowEvent::KeyboardInput { event: key, .. }
@@ -294,19 +298,12 @@ impl Viewer<'_> {
                     hud.cancel_inventory_drag();
                     false
                 }
-                WindowEvent::KeyboardInput { event: key, .. } if hud.choosing_quantity() => {
-                    if key.state.is_pressed() {
-                        hud.inventory_quantity_key(reader, world, &key.logical_key);
-                    }
-                    true
-                }
                 WindowEvent::KeyboardInput { event: key, .. }
                     if drag && key.logical_key == Key::Named(NamedKey::Escape) =>
                 {
                     hud.cancel_inventory_drag();
                     true
                 }
-                WindowEvent::MouseInput { .. } if hud.choosing_quantity() => true,
                 WindowEvent::MouseInput { state, button, .. } if !nav || drag => {
                     let point = self.cursor;
                     if drag {
@@ -476,9 +473,16 @@ impl Viewer<'_> {
             [0; 3],
             std::iter::empty(),
             panel_hud
+                .as_deref()
                 .into_iter()
-                .flat_map(|h| h.draws(false))
-                .chain(frame.draws()),
+                .flat_map(|h| h.base_draws(false))
+                .chain(frame.draws())
+                .chain(
+                    panel_hud
+                        .as_deref()
+                        .into_iter()
+                        .flat_map(|h| h.quantity_draws()),
+                ),
             &view.window,
             false,
         )?;

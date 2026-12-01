@@ -223,6 +223,13 @@ Text bindings for the existing inventory counters are `inventory-gold`,
 `inventory-fuel`. Paper-doll summary labels support `inventory-weight`,
 `inventory-burden`, `inventory-speed` and `inventory-defense`.
 
+The starting shop and ordinary merchants share the barter quantity selector.
+Bind its parent to `quantity-panel` and its children to `quantity-item`
+and `quantity-amount` for the ammunition icon and selected count.
+Buttons use `action = { quantity = "plus" }` with `plus`, `minus`, `all`,
+`confirm` or `cancel`. The `merchant-offer` label shows the available units,
+unit price and selected total. Digits, Backspace, Enter and Escape also work
+with the existing `inventory-hover` prompt.
 
 ## Pause packages
 

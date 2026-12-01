@@ -4,6 +4,7 @@ use arcanum_rs::content::world::{
     InteractiveWorld, InventoryContents, InventoryEntry, InventoryReader,
 };
 use serde_json::{Value, json};
+use winit::event::{MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, serde::Serialize)]
@@ -60,6 +61,76 @@ struct Quantity {
     max: u32,
     input: String,
     replace: bool,
+    unit_price: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(in crate::viewer) enum QuantityAction {
+    Plus,
+    Minus,
+    All,
+    Confirm,
+    Cancel,
+}
+
+impl Quantity {
+    fn for_transfer(
+        item: &InventoryEntry,
+        from: &str,
+        to: &str,
+        slot: Option<usize>,
+        barter: bool,
+    ) -> Option<Self> {
+        let max = item.quantity?;
+        if from == to || (barter && item.category != 6) || (!barter && max <= 1) {
+            return None;
+        }
+        Some(Self {
+            id: item.id.clone(),
+            from: from.into(),
+            to: to.into(),
+            slot,
+            max,
+            input: if barter { "0".into() } else { max.to_string() },
+            replace: true,
+            unit_price: item.price.filter(|_| barter),
+        })
+    }
+
+    fn amount(&self) -> Option<u32> {
+        self.input.parse().ok().filter(|&n| n <= self.max)
+    }
+
+    fn total(&self) -> Option<u64> {
+        Some(u64::from(self.unit_price?) * u64::from(self.amount()?))
+    }
+
+    fn edit(&mut self, key: &Key) -> Option<QuantityAction> {
+        match key {
+            Key::Named(NamedKey::Enter) => return Some(QuantityAction::Confirm),
+            Key::Named(NamedKey::Escape) => return Some(QuantityAction::Cancel),
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) => {
+                self.input.pop();
+                self.replace = false;
+            }
+            Key::Character(key) if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
+                if self.replace {
+                    self.input.clear();
+                    self.replace = false;
+                }
+                if self.input.len() < 10 {
+                    self.input.push_str(key);
+                }
+            }
+            _ => return None,
+        }
+        if self.unit_price.is_some() {
+            let amount = self.input.parse::<u64>().unwrap_or(0);
+            self.input = amount.min(u64::from(self.max)).to_string();
+        }
+        None
+    }
 }
 
 struct Drag {
@@ -225,12 +296,19 @@ impl Hud {
         let scroll = self.inventory.scroll;
         let vertical = self.inventory.vertical;
         let error = self.inventory.error.take();
+        let quantity = self.inventory.quantity.take();
         let target = self.inventory.target.clone();
         match self.open_inventory(reader, world, target) {
             Ok(()) => {
                 self.inventory.scroll = scroll;
                 self.inventory.vertical = vertical;
                 self.inventory.error = error;
+                self.inventory.quantity = quantity.filter(|q| {
+                    q.unit_price.is_some()
+                        && self.quantity_source(q).is_some_and(|item| {
+                            item.quantity == Some(q.max) && item.price == q.unit_price
+                        })
+                });
             }
             Err(error) => {
                 if world.trading() {
@@ -453,57 +531,117 @@ impl Hud {
     }
 
     pub(in crate::viewer) fn cancel_inventory_drag(&mut self) -> bool {
-        self.inventory.drag.take().is_some() | self.inventory.quantity.take().is_some()
+        let dragging = self.inventory.drag.take().is_some();
+        if self.inventory.quantity.take().is_some() {
+            self.cancel_press();
+            self.clear_layout();
+            self.inventory_hover(self.inventory.pointer);
+            return true;
+        }
+        dragging
     }
 
-    pub(in crate::viewer) fn choosing_quantity(&self) -> bool {
+    pub(super) fn choosing_quantity(&self) -> bool {
         self.inventory.quantity.is_some()
     }
 
-    pub(in crate::viewer) fn inventory_quantity_key(
+    pub(super) fn barter_quantity(&self) -> bool {
+        self.inventory
+            .quantity
+            .as_ref()
+            .is_some_and(|q| q.unit_price.is_some())
+    }
+
+    fn quantity_source(&self, q: &Quantity) -> Option<&InventoryEntry> {
+        self.inventory
+            .contents(usize::from(q.from != "player"))?
+            .entries
+            .iter()
+            .find(|i| i.id == q.id)
+    }
+
+    pub(super) fn quantity_item(&self) -> Option<&InventoryEntry> {
+        self.quantity_source(self.inventory.quantity.as_ref()?)
+    }
+
+    pub(in crate::viewer) fn quantity_event(
         &mut self,
         reader: &mut InventoryReader,
         world: &mut InteractiveWorld,
-        key: &Key,
+        event: &WindowEvent,
+        point: Option<(u32, u32)>,
+    ) -> bool {
+        let Some(q) = &mut self.inventory.quantity else {
+            return false;
+        };
+        let action = match event {
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } if key.state.is_pressed() => q.edit(&key.logical_key),
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => point.and_then(|p| {
+                if state.is_pressed() {
+                    self.press(p);
+                } else if let Some(Action::Quantity(action)) = self.release(p) {
+                    return Some(action);
+                }
+                None
+            }),
+            WindowEvent::MouseInput { .. }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::KeyboardInput { .. } => None,
+            _ => return false,
+        };
+        if let Some(action) = action {
+            self.quantity_action(reader, world, action);
+        }
+        self.inventory_hover(point);
+        true
+    }
+
+    fn quantity_action(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+        action: QuantityAction,
     ) {
-        let Some(quantity) = &mut self.inventory.quantity else {
+        if action == QuantityAction::Confirm && self.barter_quantity() {
+            if world.trade_target() != self.inventory.target.as_deref() {
+                self.cancel_inventory_drag();
+                return;
+            }
+            self.refresh_inventory(reader, world);
+        }
+        let Some(q) = &mut self.inventory.quantity else {
             return;
         };
-        match key {
-            Key::Named(NamedKey::Enter) => {
-                if let Some(value) = quantity
-                    .input
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|value| (1..=quantity.max).contains(value))
-                {
-                    let quantity = self.inventory.quantity.take().expect("pending quantity");
-                    self.inventory.error = reader
-                        .transfer_quantity(
-                            world,
-                            &quantity.id,
-                            (&quantity.from, &quantity.to),
-                            quantity.slot,
-                            value,
-                        )
-                        .err();
+        let amount = q.amount();
+        let next = match action {
+            QuantityAction::Plus => amount.unwrap_or(0).saturating_add(1).min(q.max),
+            QuantityAction::Minus => amount.unwrap_or(0).saturating_sub(1),
+            QuantityAction::All => q.max,
+            QuantityAction::Confirm | QuantityAction::Cancel => {
+                if action == QuantityAction::Confirm {
+                    let Some(n) = amount else { return };
+                    if n > 0 {
+                        self.inventory.error = reader
+                            .transfer_quantity(world, &q.id, (&q.from, &q.to), q.slot, n)
+                            .err();
+                    } else if q.unit_price.is_none() {
+                        return;
+                    }
                 }
+                self.cancel_inventory_drag();
+                return;
             }
-            Key::Named(NamedKey::Backspace) => {
-                quantity.input.pop();
-                quantity.replace = false;
-            }
-            Key::Character(key) if key.len() == 1 && key.as_bytes()[0].is_ascii_digit() => {
-                if quantity.replace {
-                    quantity.input.clear();
-                    quantity.replace = false;
-                }
-                if quantity.input.len() < 10 {
-                    quantity.input.push_str(key);
-                }
-            }
-            _ => {}
-        }
+        };
+        q.input = next.to_string();
+        q.replace = false;
         self.inventory_hover(self.inventory.pointer);
     }
 
@@ -606,22 +744,16 @@ impl Hud {
             .slot
             .and_then(|(index, _)| self.inventory.owner(index))
             .unwrap_or("ground");
-        if from != to
-            && let Some(max) = self
-                .dragged_item(&drag)
-                .and_then(|item| item.quantity)
-                .filter(|&n| n > 1)
-        {
-            self.inventory.quantity = Some(Quantity {
-                id: drag.id,
-                from: from.into(),
-                to: to.into(),
-                slot: preview.slot.map(|(_, cell)| cell),
-                max,
-                input: max.to_string(),
-                replace: true,
-            });
-            self.inventory_hover(point);
+        if let Some(q) = self.dragged_item(&drag).and_then(|item| {
+            Quantity::for_transfer(
+                item,
+                from,
+                to,
+                preview.slot.map(|(_, cell)| cell),
+                self.inventory.view == Some(InventoryView::Trade) && preview.slot.is_some(),
+            )
+        }) {
+            self.request_quantity(reader, world, q, point);
             return;
         }
         let result = if let Some((index, slot)) = preview.slot {
@@ -669,8 +801,47 @@ impl Hud {
             && let (Some(from), Some(to)) =
                 (self.inventory.owner(index), self.inventory.owner(1 - index))
         {
-            self.inventory.error = reader.transfer(world, &item.id, from, to, None).err();
+            if self.inventory.view == Some(InventoryView::Trade)
+                && let Some(q) = Quantity::for_transfer(item, from, to, None, true)
+            {
+                self.request_quantity(reader, world, q, Some(point));
+            } else {
+                self.inventory.error = reader.transfer(world, &item.id, from, to, None).err();
+            }
         }
+    }
+
+    fn request_quantity(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+        quantity: Quantity,
+        point: Option<(u32, u32)>,
+    ) {
+        // Even a stale or refused ammunition quote must never fall back to a whole-stack trade.
+        if self.inventory.view == Some(InventoryView::Trade) && quantity.to != "ground" {
+            if quantity.unit_price.is_none() {
+                self.inventory.error = self.quantity_source(&quantity).map(|i| i.detail.clone());
+                return;
+            }
+            if quantity.max <= 1 {
+                self.inventory.error = reader
+                    .transfer_quantity(
+                        world,
+                        &quantity.id,
+                        (&quantity.from, &quantity.to),
+                        quantity.slot,
+                        quantity.max,
+                    )
+                    .err();
+                return;
+            }
+        }
+        self.inventory.quantity = Some(quantity);
+        self.inventory.error = None;
+        self.cancel_press();
+        self.clear_layout();
+        self.inventory_hover(point);
     }
 
     pub(in crate::viewer) fn inventory_action(
@@ -680,6 +851,7 @@ impl Hud {
         action: Action,
     ) {
         self.inventory.error = match action {
+            Action::Quantity(action) => return self.quantity_action(reader, world, action),
             Action::InventoryTakeAll => self
                 .inventory
                 .target
@@ -745,13 +917,28 @@ impl Hud {
                 .unwrap_or_default()
         };
         if self.inventory.view == Some(InventoryView::Trade) {
-            let offer = self.inventory.error.clone().unwrap_or_else(|| {
-                item.map_or_else(String::new, |i| {
-                    i.price
-                        .map_or_else(|| "No offer".into(), |n| format!("{n} gold each"))
-                })
+            let quote = self.inventory.quantity.as_ref().and_then(|q| {
+                Some(format!(
+                    "{} of {} at {} gold = {}",
+                    q.input,
+                    q.max,
+                    q.unit_price?,
+                    q.total()?
+                ))
             });
+            let offer = quote
+                .or_else(|| self.inventory.error.clone())
+                .unwrap_or_else(|| {
+                    item.map_or_else(String::new, |i| {
+                        i.price
+                            .map_or_else(|| "No offer".into(), |n| format!("{n} gold each"))
+                    })
+                });
             self.set_label(Binding::MerchantOffer, &offer);
+            if let Some(q) = &self.inventory.quantity {
+                let amount = q.input.clone();
+                self.set_label(Binding::QuantityAmount, &amount);
+            }
         }
         let item_changed = self.inventory.hovered != id;
         self.inventory.hovered = id;
@@ -954,7 +1141,8 @@ impl Hud {
                 "art":item.and_then(|item| item.icon.as_ref().ok()).map(|art|&art.source.virtual_path)})))
         }).collect();
         json!({"mode":self.inventory.view,"equipment":equipment,"quantity":self.inventory.quantity.as_ref()
-            .map(|quantity| json!({"max":quantity.max,"input":quantity.input})),"container_id":self.inventory.target,
+            .map(|q| json!({"max":q.max,"input":q.input,"item":q.id,"from":q.from,"to":q.to,
+                "unit_price":q.unit_price,"total":q.total()})),"container_id":self.inventory.target,
             "panel_bounds":panel_bounds,"lens_bounds":component_bounds(Binding::InventoryLens),
             "backpack":owner(0),"container":owner(1),"hovered_item":self.inventory.hovered,
             "error":self.inventory.error,"drag":drag,"controls":controls})
@@ -998,6 +1186,154 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn barter_quantity_editing_clamps_to_stock_and_quotes_exact_units() {
+        let mut q = Quantity {
+            id: "arrows".into(),
+            from: "merchant".into(),
+            to: "player".into(),
+            slot: None,
+            max: 100,
+            input: "0".into(),
+            replace: true,
+            unit_price: Some(3),
+        };
+        for (digit, expected) in [("2", 2), ("7", 27), ("8", 100)] {
+            assert_eq!(q.edit(&Key::Character(digit.into())), None);
+            assert_eq!(q.total(), Some(3 * expected));
+        }
+        q.edit(&Key::Named(NamedKey::Backspace));
+        assert_eq!(q.amount(), Some(10));
+        assert_eq!(
+            q.edit(&Key::Named(NamedKey::Escape)),
+            Some(QuantityAction::Cancel)
+        );
+        assert_eq!(
+            q.edit(&Key::Named(NamedKey::Enter)),
+            Some(QuantityAction::Confirm)
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed starting merchant, ammunition and Classic HUD resources"]
+    fn installed_barter_right_click_arrows_waits_for_quantity_in_starting_shop() {
+        use arcanum_rs::content::{
+            maps::Catalog,
+            world::{CreationCatalog, WorldStream},
+        };
+
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut data = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let catalog = Catalog::load(&mut data).unwrap();
+        let creation = CreationCatalog::load(&mut data).unwrap();
+        let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
+        let portrait = creation.choices(0, 1).0[0];
+        let (build, _) = reader
+            .creation_preview(&creation, None, 0, 1, 0, portrait)
+            .unwrap();
+        let shop = catalog.shopping().unwrap().unwrap();
+        let region = shop.files(&mut data).unwrap().bounds();
+        let size = (800, 600);
+        let mut stream =
+            WorldStream::new(data, shop.directory.clone(), region, shop.map_list_center)
+                .unwrap()
+                .with_creation(&build)
+                .unwrap();
+        stream
+            .prepare(&region.camera(shop.map_list_center).unwrap(), size)
+            .unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let npc = reader.open_starting_shop(&mut world).unwrap().unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        hud.open_inventory(&mut reader, &world, Some(npc)).unwrap();
+        hud.layout(size);
+        // Call the right-click handler directly on the in-memory grid.
+        let arrows = |hud: &mut Hud, side| {
+            let contents = hud.inventory.contents(side).unwrap();
+            let stack = contents
+                .entries
+                .iter()
+                .find(|i| i.ammo_type == Some(0) && i.category == 6)
+                .unwrap();
+            let (slot, columns, cells) = (stack.slot, contents.columns, stack.cells);
+            let price = stack.price.expect("merchant quotes arrows");
+            hud.inventory.scroll[side] = slot / columns;
+            let (grid, _) = hud.grid(side).unwrap();
+            let rect = grid.item_area(slot, columns, cells);
+            ((rect.x as u32 + 1, rect.y as u32 + 1), price)
+        };
+        let before = serde_json::to_value(world.save_objects()).unwrap();
+        let counts = world.inventory_counters();
+        let (point, buy) = arrows(&mut hud, 1);
+        hud.quick_inventory_transfer(&mut reader, &mut world, point);
+        assert!(hud.barter_quantity());
+        assert_eq!(hud.inventory.quantity.as_ref().unwrap().amount(), Some(0));
+        hud.layout(size);
+        assert_eq!(hud.quantity_draws().count(), 8);
+        for (index, c) in hud.components.iter().enumerate() {
+            if let Some(action @ Action::Quantity(_)) = c.config.action {
+                let area = hud.placed[index].as_ref().unwrap().rect;
+                let center = (area.x as u32 + area.w / 2, area.y as u32 + area.h / 2);
+                assert_eq!(hud.hit(center), Hit::Button(action));
+            }
+        }
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::All);
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::Cancel);
+        assert!(!hud.choosing_quantity());
+        assert_eq!(serde_json::to_value(world.save_objects()).unwrap(), before);
+        hud.layout(size);
+        hud.quick_inventory_transfer(&mut reader, &mut world, point);
+        for _ in 0..3 {
+            hud.quantity_action(&mut reader, &mut world, QuantityAction::Plus);
+        }
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::Confirm);
+        assert_eq!(world.inventory_counters()[1], counts[1] + 3);
+        assert_eq!(
+            world.inventory_counters()[0],
+            counts[0] - u64::from(3 * buy)
+        );
+        hud.refresh_inventory(&mut reader, &world);
+        hud.layout(size);
+        let (point, sell) = arrows(&mut hud, 0);
+        hud.quick_inventory_transfer(&mut reader, &mut world, point);
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::All);
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::Minus);
+        hud.quantity_action(&mut reader, &mut world, QuantityAction::Confirm);
+        assert_eq!(world.inventory_counters()[1], 1);
+        assert_eq!(
+            world.inventory_counters()[0],
+            counts[0] - u64::from(3 * buy) + u64::from(sell) * (counts[1] + 2)
+        );
+        reader.equip_starting_possessions(&mut world).unwrap();
+        let start = catalog.new_game().unwrap();
+        let region = start.files(reader.resources()).unwrap().bounds();
+        let tile = start.map_list_center;
+        let mut stream = WorldStream::new(
+            Vfs::from_game(game, Policy::Ce).unwrap(),
+            start.directory.clone(),
+            region,
+            tile,
+        )
+        .unwrap()
+        .with_saved_player(Default::default(), &world.starting_possessions(), &catalog)
+        .unwrap();
+        stream.prepare(&region.camera(tile).unwrap(), size).unwrap();
+        let started = stream.into_interactive(|| {}, false).unwrap();
+        assert_eq!(started.inventory_counters(), world.inventory_counters());
+
+        hud.refresh_inventory(&mut reader, &world);
+        hud.layout(size);
+        let (point, sell) = arrows(&mut hud, 0);
+        hud.quick_inventory_transfer(&mut reader, &mut world, point);
+        assert!(!hud.choosing_quantity());
+        assert_eq!(world.inventory_counters()[1], 0);
+        assert_eq!(
+            world.inventory_counters()[0],
+            started.inventory_counters()[0] + u64::from(sell)
+        );
+    }
 
     #[test]
     fn scrolled_footprints_and_icons_share_fractional_grid_edges() {

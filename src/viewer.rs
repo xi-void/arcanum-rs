@@ -1161,7 +1161,9 @@ impl Viewer<'_> {
                     eprintln!("Inventory: {error}");
                 }
             }
-            hud::Action::InventoryTakeAll | hud::Action::InventoryArrange => {
+            hud::Action::InventoryTakeAll
+            | hud::Action::InventoryArrange
+            | hud::Action::Quantity(_) => {
                 if let ViewContent::Stream {
                     hud: Some(hud),
                     inventory_reader: Some(reader),
@@ -2630,6 +2632,18 @@ impl ApplicationHandler for Viewer<'_> {
             self.front_event(event_loop, id, event);
             return;
         }
+        if self.pause.is_none()
+            && let ViewContent::Stream {
+                hud: Some(hud),
+                inventory_reader: Some(reader),
+                world,
+                ..
+            } = &mut self.content
+            && hud.quantity_event(reader, world, &event, self.cursor)
+        {
+            self.view.as_ref().unwrap().window.request_redraw();
+            return;
+        }
         if self.developer_event(event_loop, &event) {
             return;
         }
@@ -2797,33 +2811,6 @@ impl ApplicationHandler for Viewer<'_> {
             view.window.set_title(&format!("Arcanum-RS | {message}"));
             view.window.request_redraw();
             return;
-        }
-        if let ViewContent::Stream {
-            hud: Some(hud),
-            inventory_reader: Some(reader),
-            world,
-            ..
-        } = &mut self.content
-            && hud.choosing_quantity()
-        {
-            if let WindowEvent::KeyboardInput {
-                event: key,
-                is_synthetic: false,
-                ..
-            } = &event
-                && key.state.is_pressed()
-            {
-                hud.inventory_quantity_key(reader, world, &key.logical_key);
-                self.view.as_ref().unwrap().window.request_redraw();
-            }
-            if matches!(
-                event,
-                WindowEvent::KeyboardInput { .. }
-                    | WindowEvent::MouseInput { .. }
-                    | WindowEvent::MouseWheel { .. }
-            ) {
-                return;
-            }
         }
         if playing
             && let WindowEvent::KeyboardInput {
