@@ -260,6 +260,7 @@ pub(super) struct Playback {
     pub(super) tile: (u32, u32),
     anchor: (i32, i32),
     pub light: Option<StaticLight>,
+    pub(super) actor_owner: Option<crate::sector::objects::OriginalId>,
 }
 
 impl Playback {
@@ -409,6 +410,7 @@ impl SectorCache {
                 tile,
                 anchor: from,
                 light: None,
+                actor_owner: None,
             },
         );
     }
@@ -597,6 +599,7 @@ impl InteractiveWorld {
             tile,
             anchor,
             light,
+            actor_owner: object.and_then(|key| self.cache.active_actors.get(&key).copied()),
         };
         let delay = fx.action_delay();
         let mut report = fx.report(now);

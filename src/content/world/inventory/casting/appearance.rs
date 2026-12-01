@@ -40,6 +40,7 @@ pub(in crate::content::world) struct Model {
     pub(super) actor: bool,
     pub(super) hidden: bool,
     pub(in crate::content::world) additive: bool,
+    shadow: Option<mobile::ShadowStyle>,
     click_through: bool,
     scale: u32,
     offset: (i32, i32),
@@ -87,6 +88,7 @@ impl Model {
         r.click_through = self.click_through;
         r.facing = Some(direction);
         r.actor_art = self.actor.then_some(self.art);
+        r.shadow = self.shadow;
         if clip.frames.len() > 1 {
             r.set_animation(clip, 0)
         }
@@ -124,6 +126,7 @@ fn actor(
     let mut model = Model {
         art,
         actor: true,
+        shadow: None,
         hidden: false,
         click_through: false,
         additive,
@@ -244,6 +247,7 @@ pub(super) fn spawn_frame(
             false,
         )?;
         model.click_through = a.flags.unwrap_or(0) & CLICK_THROUGH != 0;
+        model.shadow = mobile::ShadowStyle::from_appearance(a);
         return Ok(model);
     }
     let frame = mobile::prop_asset(vfs, cache, &mut BTreeMap::new(), category, art)
@@ -251,6 +255,7 @@ pub(super) fn spawn_frame(
     Ok(Model {
         art,
         actor: false,
+        shadow: None,
         click_through: a.flags.unwrap_or(0) & CLICK_THROUGH != 0,
         hidden: a.flags.unwrap_or(0) & 0x100 != 0,
         scale,

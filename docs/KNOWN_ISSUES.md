@@ -12,11 +12,10 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ## Open issues
 
-- **NPC daily schedules (P2, deferred).** NPCs do not yet follow their original daily schedules or perform the activities associated with them.
+- **NPC activation and daily schedules (P2, open).** Some NPCs stood still until the player approached, then abruptly began wandering. Recheck the same actor from a distance and on approach at the same game time. Compare its activation radius, elapsed time while inactive and authored standpoints or daily schedule with CE. Original scheduled activities remain incomplete. The cause of the abrupt start is unconfirmed.
 - **Shop doors stay open (P2, open).** The player reports that shop doors remain open indefinitely after use. In CE's `anim.c`, a non-sticky portal enters `AG_PEND_CLOSING_DOOR` after opening. The goal checks at 1,500 ms intervals and starts closing once turn-based combat is inactive and no living PC or NPC occupies the door tile. Check the affected shop portal's `OPF_STICKY` flag and those conditions before deciding the correction.
-- **Kree bandit gear (P2, open).** On the normal installation near map 5000, tile (40664, 76964), targeting either bandit (serialized prototypes 17107 and 17108) with Harm reported unsupported wield behavior from Arcanum2.dat during NPC gear preparation. The cast rejected before charging fatigue. Check the original equipped item and its paired wield scripts when extending equipment script support.
+- **Unsupported wield scripts (open, P1 for blocked actions, P2 for diagnostics alone).** On the normal installation near map 5000, tile (40664, 76964), targeting either Kree bandit (serialized prototypes 17107 and 17108) with Harm rejected the cast during gear preparation, before charging fatigue. The campaign playtest also repeatedly reported `Unsupported wield behavior in Arcanum2.dat` around Tarant and in other encounters. Identify the actor, equipped item, paired wield scripts and affected action in each case. Only the Kree report identifies a blocked cast.
 - **M79 character sheet (P2, open).** The Classic sheet omits the player’s name.
-- **Moving shadows (P2, open).** NPC shadows can lose their anchor while the actor moves.
 - Configurable floating damage numbers remain an optional future enhancement.
 - **Audio output (P2, Needs reproduction).** One native Linux session repeatedly logged an ALSA `poll() returned POLLERR` after combat. The log reached 75 MiB before clean exit. A fresh launch completed the same gameplay checks. The device condition and recovery path need reproduction.
 
@@ -69,6 +68,10 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - The Classic spellbook executes the installed programs for the 16 colleges through the casting and progression systems. Remaining spell dependencies are tracked in MAG-001.
 - The schematic book supports the 56 degree recipes and schematics learned from found documents. Followers supplying components and powered-device use need further runtime support. Recovery consumables use their installed Use scripts and Item_Used programs. Conditional equipment scripts outside the supported reversible effect operations report the winning script when blocked.
 - Manual point allocation, original skill training tiers, dialogue, quest and combat XP, and kill alignment operate for the player. Followers spend earned points using their installed auto-level schemes. Player auto-leveling, pickpocket alignment and college mastery quests remain deferred. Some background and item effect operators remain outside the statistic subset and appear in character diagnostics.
+
+### PROG-002 — Fate Points
+
+- **P2 · Deferred.** The player lacks the full original Fate Point interface and spending system. QUEST-003 already records the conditional point award from the bridge crew's Dying script. A dedicated milestone could cover other authored rewards, the displayed balance and the choice of guaranteed skill or combat outcomes using CE's `fate_ui.c` and `fate.c`. A queued effect must survive save/load and apply once to the next eligible action.
 
 ### MAG-001 — Spell interactions with combat, party and environmental systems
 
@@ -126,6 +129,26 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   its attachee. The bridge copy starts with `OF_OFF`. The Wise Woman and
   Black Root Herbalist have no First Heartbeat or Heartbeat attachment.
 - Outside the four M86-R scenarios, RPC recorded an unresolved action 71 at statement 5 of `01330molochean_agent1_hb.scr`. That agent's heartbeat remains open (P2).
+- **Tarant paperboy (P2, open).** During M93 verification, `pos` reported that the first heartbeat in `01499paperboy_first_heartbeat.scr` from `Arcanum2.dat` rejected action 54 at statement 1.
+
+### Campaign playtest — Tarant and Caladon
+
+#### Tarant terrain and navigation
+
+- **WORLD-005 — Missing terrain · P1 · Open.** Black diamond-shaped holes appear near the canal bridge and Bates Mansion. At the mansion, entire diagonal strips of ground sometimes disappear, leaving large black areas. A fresh game started at the Crash Site followed by `coc` to Tarant also reproduces the holes, ruling out an old save as a prerequisite. Compare M92/master and M93 at identical tiles and camera positions with the same installed data. Trace a missing tile through terrain import, sector streaming, scene-cache invalidation and renderer composition. Attribution to M93 shadows is pending that comparison.
+- **MOVE-001 — Repeated destination rejection · P1 · Open.** The Tarant playtest repeatedly reported `cannot reach the destination`, including near Bates Mansion. Independently of the terrain investigation, record the clicked tile and the player's starting tile. Check whether the player selected an inaccessible destination, collision incorrectly marked a tile as blocked, or pathfinding rejected a reachable route. The earlier Crash Site report on apparently clear ground still needs revalidation.
+
+#### P. Schuyler & Sons
+
+- **NPC-003 — Missing burial-complex encounters · P1 · Open.** The player encountered none of the expected zombies and other undead in the burial complex. Trace an expected undead placement from the installed map through import and activation, then check its effective visibility and rendered appearance.
+- **TRAP-001 — Poisoned chests · P1 · Open.** The interface identified `scr/30006trap_poison.scr`, but using the chest did not produce the expected trap effect. Check detection, the triggering interaction and the script's damage or poison outcome against CE's `trap_attempt_spot` and `trap_invoke`. Verify that discovery and armed or spent state survive leaving and reloading. Other original trap types still need testing.
+- **INV-005 — Randomized chest contents · P1 · Open.** The magickal chest lacked its expected randomly generated contents. Check its installed inventory source, generation timing and `OCOF_INVEN_SPAWN_ONCE` flag. CE's `sub_463E20` rolls each inventory-source entry at its authored probability and clears the source on a spawn-once container. Leaving, returning and reloading should preserve the original roll and keep looted items out of the chest.
+- **NPC-004 — Pelonius Schuyler's seated corpse · P2 · Open.** The patriarch's seated corpse sprite was missing. Check the placed object's artwork, pose and visibility flags. Whether the dialogue can summon his spirit remains a separate, untested interaction.
+- **COMBAT-008 — Magnus and the Schuyler betrayal · P1 · Needs reproduction.** The player attempted to attack Magnus and did not see the expected hostility. Record Magnus's party allegiance and whether Ctrl + left-click in combat stance accepts a forced attack and starts combat. COMBAT-007 covers the verified ally override. Separately, follow the original Schuyler betrayal dialogue with its required conditions and check Magnus's scripted reaction, allegiance and hostility without issuing an attack.
+
+#### Sewer entrances
+
+- **WORLD-006 — Tarant and Caladon sewer grates · P1 · Open.** In vanilla the first interaction opens the grate and the second descends. An earlier grate test reported `unresolved script action 59 at statement 2`. In CE's `script.c`, action 59 (`SAT_CHANGE_ART_NUM`) changes the object's art number and resets its frame to zero if the new art exists. Identify the grate's Use script and check whether this action blocks opening. At each city's entrance verify closed and open artwork, collision, persistence across save/load and, separately, the second interaction's destination map and arrival tile.
 
 ### Manual gameplay findings — Crash Site, Shrouded Hills and Classic HUD
 
@@ -162,7 +185,7 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 
 - **WORLD-003 — Open windows block traversal · Resolved in M92.** Collision treated the wall behind an open window as solid. Eligible actors can now cross straight through the opening from either side. The installed Jongle Dunne regression approaches the south window from outside, checks its night lock, opens it during the day, crosses the sill and restores the open state on reload. Fixed bars still block passage. The M92 manual playtest confirmed that traversal works.
   - Release RPC confirmed the player walked from (90272, 84179) to (90272, 84178) with collision enabled and the south window on frame 1. The nearby barred window reported one fixed, closed pose.
-- **Window traversal animation · P2 · Open.** During the M92 manual playtest, the player used the ordinary walking animation when passing through an eligible window. In vanilla and CE, the character grabs the ledge and climbs through. Defer the animation change to a future milestone and preserve the working traversal mechanic.
+- **Window traversal animation · P2 · Open.** During the M92 manual playtest, the player used the ordinary walking animation when passing through an eligible window. In vanilla the character grabs the ledge and climbs through. CE routes the crossing through `AG_JUMP_WINDOW` in `anim.c`. Preserve the working traversal verified in WORLD-003 when restoring the pose.
 - **WORLD-004 — Destructible object HP not displayed on ordinary hover · P2 · Open.** During manual playtesting, the Shrouded Hills steam-engine control box became inspectable and showed its HP only while Ctrl was held. Ordinary hover also failed to show structural HP for chests and other containers.
   - **Expected.** Ordinary hover over the steam-engine control box, chests, other containers, and portals displays the object’s name and appropriate contextual information in the Classic HUD without Ctrl. Include current structural HP only where the original CE rules give the object applicable durability. Portals retain their original destructibility, including any door-specific exceptions. Preserve CE’s inspection and durability exceptions for other objects as well.
   - **Investigate.** In a future interaction-compatibility pass, trace object picking through to the HUD display. Assess hover inspection independently of ordinary click interaction and attack eligibility. Ctrl modifies forced-attack targeting only.
@@ -182,6 +205,7 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 #### Classic HUD
 
+- **UI-018 — Empty ammunition counter · P2 · Open.** The rectangular counter beside the lower-left health meter stayed empty. CE's `intgame_counters_refresh` displays the equipped weapon's ammunition count and matching icon for bullets, arrows, charges or fuel. With no ammunition-using weapon it shows gold, except that a weapon with a positive `OBJ_F_ITEM_MANA_STORE` displays its stored mana and icon. Check the counter immediately after firing, transferring ammunition and equipping or unequipping a weapon.
 - **Classic HUD draw-count test · Resolved.** M82-R restored the clock pointer, but the test still expected 35 draws. M85-R and master `b48a180` submitted the same 36 draws at 100%. CE's `intgame_clock_refresh` draws interface ART 216 (`TimePnts.ART`) over the time strip. The corrected check asserts the exact total and the order of the clock face, strip and pointer at all four tested scales.
 - **UI-011 — Missing level-up notification on the character-sheet button · P2 · Deferred.** Gain a level and leave character points unspent. The Classic character-sheet HUD button should turn red, but its appearance does not change. Check the level-up notification state and its button artwork in a later UI compatibility pass. [UI-006](#ui-006--missing-inventory-change-notification) tracks the separate inventory-button notification.
 - **UI-012 — Missing experience progress bar · P2 · Open.** With the Classic HUD visible, gain XP and check progress toward the next level. The original experience progress indicator is absent. Check the original HUD artwork and how it reflects authoritative XP and level state. Any restoration should use the shared theme components and bindings.
@@ -239,6 +263,10 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **Priority:** P2 | **Status:** Needs reproduction
 - M69-R native fixture discovery reported SchemeIndex ID 29 on Void and
   Tulla Interior – Battle – Morph. Map playback and dialogue testing continued.
+
+### AUD-003 — Music in Zeramin's House of Darke Magick
+
+- **P2 · Open.** Entering the shop in Tarant did not reproduce its original Void-associated soundtrack. Compare the interior's authored sound scheme and track with the scheme selected on entry. The playtest did not identify a scheme number or establish a connection to AUD-002.
 
 ### AUD-001 — Missing resources in the authored wasteland scheme
 
@@ -303,8 +331,10 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - Using charges, fuel and other ammunition depends on their associated gameplay mechanics.
 
 ### UI-008 — Quick-access hotbar
-- Status: Planned
-- Implement original hotbar assignment, removal and item activation behavior once the necessary gameplay systems exist.
+
+- **P1 · Planned for M94.** The Classic hotbar is missing. The campaign playtest also found no working native way to activate a spell scroll. Restore the ten slots (`1`–`0`) for assigning, removing and using spells, skills and items. Use CE's `hotkey_ui.c` for slot ownership, refresh and save/load behavior.
+- A physical item can occupy its hotbar slot in place of backpack-grid space. Consumable slots show the available quantity and replenish from identical items in inventory after use. Preserve assignments, item identity, quantity and remaining item state across save/load.
+- Cover potions, scrolls, shovel use, lockpicks, grenades, Molotov cocktails and dynamite, plus deployment and retrieval of Automatons and Mechanized Arachnids. Route slot activation through the existing inventory, spell, skill and combat operations. The Caladon and Roseborough grave checks depend on targeted shovel use.
 
 ### WORLD — Missing merchant signs
 
@@ -363,7 +393,6 @@ The M61 rollback removed the first M62–M64 implementation. The following obser
 | ID | Priority | Observation / reproduction | Expected behavior |
 | --- | --- | --- | --- |
 | MAP-001 | P2 | Open Tarant's local map. An earlier build reported `townmap/tarant/tarant.tmi: invalid atlas tile grid`. | Decode and display the original local atlas through normal VFS precedence. |
-| MOVE-001 | P1 if ordinary movement is blocked | Click unobstructed ground at Crash Site; earlier logs repeatedly reported `cannot reach the destination`. It is unclear whether the clicked tiles were actually reachable. | Navigate to reachable destinations and reject genuinely blocked ones. |
 | NPC-001 | P2 | Recheck Tulla Interior and previously unresolved scaled NPC/creature appearances against CE. | Resolve original appearance data through the generic mobile renderer. |
 | UI-002 | P2 | Inspect the top HUD time/sky display. M63-R screenshots show an empty pale field. Determine whether this is an inactive component or a rendering discrepancy. | Display the applicable original ART/state once its dependencies are available. |
 
@@ -376,6 +405,12 @@ These are planned capabilities, not regressions. Implement in their own mileston
 - **Later systems:** combat, broader script and spell execution, and uses of crafted devices.
 - **Use action:** the inventory Use box accepts original lockpicks. Other targeted items need their own gameplay mechanics.
 
+### Pending campaign checks and optional field repair
+
+- **Grave digging · Campaign test pending.** Once M94 supports targeted shovel use, use the shovel on the quest graves in Caladon and Roseborough. Check the original grave interaction and resulting quest state at each location.
+- **Tulla mural and plate puzzle · Campaign test pending.** When the main quest reaches Tulla, compare the mural and plate interactions with the original scripts. Verify the required order and resulting puzzle state changes.
+- **Field repairs · Optional QoL · Deferred.** Allow Repair to target a deployed mechanical companion in the field without first retrieving it into inventory. This would extend vanilla behavior.
+
 ### MAP-004 — Random encounters during world-map travel
 
 - **Deferred feature.** World-map travel lacks original random encounters. A dedicated travel milestone should use CE’s encounter selection and the original resources to determine when travel is interrupted, which encounter map loads and what spawns there.
@@ -386,12 +421,16 @@ The original control box, steam engine, Simon Plough’s locked barrel and a tem
 
 The temple door lost its blocked edge when it broke, and the player walked through it. Native Take All transferred both original barrel items to the player. A warehouse combatant subsequently occupied the former barrel tile and blocked the player there. An M84-R save loaded with its original player location and an empty device queue.
 
-Guard hearing and responses to property damage share the outstanding guard-AI dependency in LOCK-001. General trap invocation on a trapped container, alternate explosive devices with unsupported spell components, and a comprehensive audit of original object scripts remain open. Timed devices in an unloaded sector resolve when the sector becomes active again.
+Guard hearing and responses to property damage share the outstanding guard-AI dependency in LOCK-001. TRAP-001 tracks trapped-container invocation and the Schuyler poisoned chest. Alternate explosive devices with unsupported spell components and a comprehensive audit of original object scripts remain open. Timed devices in an unloaded sector resolve when the sector becomes active again.
 
 The initial M85-R installed-data run passed 79 of 83 checks. After the Classic HUD test correction, 80 of 83 passed, including the HUD and authored control-box checks. The remaining failures are the documented Bates lighting, dining-room mobile shadow and Kna Tha rabbit cases.
 
 ## Regression watchlist — previously corrected
 
+- **Dynamic actor shadows (M93).** A caster used to stay at its authored spawn tile after its NPC moved or disappeared. Shadow membership now follows the active raster, including follower and summoned critter placements. Movement samples the sprite's current gait offset against the original light lookup. CE's `object_draw` skips flat bodies, `sub_42FF40` sets the flat flag as a death animation finishes, and the decay event destroys the object. The shadow pass follows those transitions and derives membership anew when loading a save or activating sectors. Native visual acceptance is pending.
+  - The installed Bates kitchen stride changed the directional mask with zero uploads on warm Vulkan replay. Tarant sector exit and reactivation, Virgil's relocation, scripted deactivation and corpse decay across restart passed. The full M93 installed suite passed 109 of 112 checks and reproduced the three historical preview failures listed above.
+  - Live `objects` RPC reported a Tarant NPC authored at (62139, 65663) casting at (62137, 65648). After a trip to Bates and back, the same identity cast at the latter tile with the current nighttime masks.
+  - WORLD-005 tracks the Tarant terrain holes. A matched M92/master comparison is pending before they can be classified as an M93 regression.
 - **NPC movement and scene activation (M87-R).** Walking previously reran sector activation for each successful step. A step now updates the actor's draw order, shade, target and occupancy, and moves its scheduled heartbeat to the new tile. Sector activation reconstructs the same state from saved placements when the active sectors change. The active actor index continues to limit corpse decay to present actors, and script-enabled actors use their effective flags for rendering, collision and combat targeting. [Installed replay and timings](PERFORMANCE_BASELINE.md#m87-r-npc-movement).
 - **Warm sector changes (P2, deferred).** A Tarant camera traversal required 36 real activations with zero reads or evictions. Median time to a ready view was 31.10 ms and p95 was 60.96 ms. Check ordering and lighting preparation on genuine footprint changes before changing the streaming or GPU upload policy. At a fixed camera, CPU preparation of visible draws averaged 1.48–1.63 ms across the three tested locations. Frame presentation remains for manual acceptance.
 

@@ -167,6 +167,12 @@ impl SectorCache {
     }
 }
 
+impl Session {
+    pub(in crate::content::world) fn flat_corpse(&self, id: OriginalId, elapsed: Duration) -> bool {
+        self.magick.down(id) && !self.combat.falling(id, elapsed)
+    }
+}
+
 impl Combat {
     pub(super) fn validate(&self) -> Result<(), String> {
         let ids: BTreeSet<_> = self.party.iter().map(|p| p.actor).collect();
@@ -1627,6 +1633,101 @@ mod tests {
         );
     }
 
+    fn kitchen_actor_step() -> (InteractiveWorld, OriginalId, Duration) {
+        let source = (80, 81);
+        let (mut w, mut reader) =
+            crate::content::world::npc::tests::scene_at("5011", Some((80, 102)), None);
+        let id = w
+            .cache
+            .active_actors
+            .iter()
+            .find_map(|(&k, &id)| {
+                ((k.1.2, k.1.1) == source && w.cache.shadows.contains_key(&k)).then_some(id)
+            })
+            .expect("upright kitchen NPC");
+        let t = reader.fighter(&w, Some(id)).unwrap();
+        let before = w.debug_actor_shadow(id, Duration::ZERO).unwrap();
+        let effect = spell_fx::Definition::load(&mut reader.vfs, 322)
+            .unwrap()
+            .unwrap();
+        w.play_spell_effect(
+            &mut reader.vfs,
+            &mut reader.frames,
+            &effect,
+            t.key,
+            Duration::ZERO,
+            spell_fx::Cue::Silent,
+        )
+        .unwrap();
+        assert_eq!(w.debug_actor_shadow(id, Duration::ZERO).unwrap(), before);
+        assert!(
+            before["masks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|m| m["direction"] == 31 && m["frame"] == 2)
+        );
+        let (dir, to) = (0..8)
+            .find_map(|dir| {
+                let to = collision::step(source, dir, |at| {
+                    SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, at)
+                })?;
+                Some((dir, to))
+            })
+            .unwrap();
+        let step = w.cache.step;
+        let duration = reader
+            .walk_actor(&mut w, &t, id, dir, to, Duration::ZERO)
+            .unwrap();
+        assert_eq!(w.cache.step, step);
+        let start = w.debug_actor_shadow(id, Duration::ZERO).unwrap();
+        // The attached light still has its original playback key during this step.
+        assert!(
+            w.cache
+                .shadow_candidates(w.actor_order(id))
+                .any(|light| light.owned_by_caster)
+        );
+        assert_eq!(start["anchor"], before["anchor"]);
+        assert_eq!(start["masks"], before["masks"]);
+        (w, id, duration)
+    }
+
+    #[test]
+    #[ignore = "requires installed Bates kitchen actor, light list and shadow ART"]
+    fn actor_shadow_reselects_directional_masks_during_a_stride() {
+        let (w, id, duration) = kitchen_actor_step();
+        let start = w.debug_actor_shadow(id, Duration::ZERO).unwrap();
+        let middle = w.debug_actor_shadow(id, duration / 2).unwrap();
+        let end = w.debug_actor_shadow(id, duration).unwrap();
+        assert_ne!(middle["anchor"], start["anchor"]);
+        assert_ne!(middle["anchor"], end["anchor"]);
+        assert_ne!(start["masks"], end["masks"]);
+    }
+
+    #[cfg(feature = "windowed")]
+    #[test]
+    #[ignore = "requires the installed Bates kitchen and a hardware Vulkan adapter"]
+    fn warm_actor_shadow_stride_reuses_gpu_textures() {
+        let (w, id, duration) = kitchen_actor_step();
+        let key = w.actor_order(id).unwrap();
+        let shadow = &w.cache.shadows[&key];
+        let sample = |t| w.cache.actor_shadow_sample(key, shadow, t).unwrap();
+        let size = (320, 220);
+        let view = Viewport::new(sample(Duration::ZERO).anchor, size);
+        let adapter = crate::gpu::hardware_adapter(&crate::gpu::instance(), None).unwrap();
+        let mut gpu =
+            crate::gpu::Compositor::new(&adapter, wgpu::TextureFormat::Rgba8Unorm, false).unwrap();
+        for warm in [false, true] {
+            for time in [Duration::ZERO, duration / 2, duration] {
+                let prepared = gpu.prepare(size, sample(time).draws(view)).unwrap();
+                assert!(prepared.draws > 0);
+                if warm {
+                    assert_eq!(prepared.uploaded, 0);
+                }
+            }
+        }
+    }
+
     #[test]
     #[ignore = "requires installed Tarant actors and sectors"]
     fn walking_actor_matches_reactivation_and_survives_sector_exit_and_reload() {
@@ -1644,7 +1745,7 @@ mod tests {
             .mobile_rasters()
             .filter_map(|r| {
                 let (npc, at) = w.cache.npc(r.key)?;
-                if !npc.blocks || w.cache.inventory.magick.down(npc.id) {
+                if !npc.blocks || w.debug_actor_shadow(npc.id, now).is_none() {
                     return None;
                 }
                 (0..8).find_map(|dir| {
@@ -1656,6 +1757,10 @@ mod tests {
             .min_by_key(|(_, at, _, _)| distance(*at, player))
             .unwrap();
         let t = reader.fighter(&w, Some(id)).unwrap();
+        let old_key = t.key.unwrap();
+        let bank = Arc::clone(w.cache.player_shadows.as_ref().unwrap());
+        let original_shadow = w.debug_actor_shadow(id, now).unwrap();
+        assert_eq!(original_shadow["tile"], json!(from));
         w.cache.hover = t.key;
         w.ability.request = Some((Aim::Object(t.key.unwrap()), abilities::Method::Spell(0)));
         let step = w.cache.step;
@@ -1663,6 +1768,7 @@ mod tests {
         assert_eq!(w.cache.step, step);
         assert!(w.cache.target(t.key.unwrap()).is_none());
         let key = w.actor_order(id).unwrap();
+        assert!(!w.cache.shadows.contains_key(&old_key));
         assert_eq!(w.cache.hover, Some(key));
         assert!(matches!(w.ability.request.take(), Some((Aim::Object(k), _)) if k == key));
         assert_eq!(w.cache.npc(key).unwrap().1, to);
@@ -1700,6 +1806,12 @@ mod tests {
         let mid_step = now + Duration::from_millis(50);
         let mover = &w.cache.ordered[w.cache.raster_index(key).unwrap()];
         let (_, sprite) = w.cache.interaction_frame(mover, mid_step).unwrap();
+        let shadow = w.debug_actor_shadow(id, mid_step).unwrap();
+        assert_eq!(shadow["anchor"], json!(sprite.anchor));
+        assert_ne!(sprite.anchor, mover.anchor, "sample an in-progress gait");
+        assert_eq!(shadow["tile"], json!(to));
+        assert!(!shadow["masks"].as_array().unwrap().is_empty());
+        assert!(Arc::ptr_eq(&bank, w.cache.player_shadows.as_ref().unwrap()));
         let bounds = RasterBounds::scaled(sprite, mover.scale);
         let hit = (bounds.min.1..bounds.max.1)
             .flat_map(|y| (bounds.min.0..bounds.max.0).map(move |x| (x, y)))
@@ -1707,6 +1819,7 @@ mod tests {
             .find(|&p| w.cache.pick(p, player, mid_step) == Some(key))
             .expect("walking actor has a selectable texel");
         w.cache.activate(&active);
+        assert_eq!(w.debug_actor_shadow(id, mid_step).unwrap(), shadow);
         assert_eq!(w.cache.pick(hit, player, mid_step), Some(key));
         let rebuilt = ordered(&w);
         assert_eq!(scene.len(), rebuilt.len());
@@ -1742,6 +1855,7 @@ mod tests {
             .unwrap();
         assert_eq!(w.cache.step, step);
         assert!(w.actor_order(id).is_none());
+        assert!(w.cache.shadows.values().all(|s| s.actor != Some(id)));
         assert!(collision::can_stand(cell(&w, edge)));
         assert!(!collision::can_stand(cell(&w, next)));
         w.cache.activate(&active);
@@ -1757,6 +1871,23 @@ mod tests {
         let (restored, _) = campaign_at(next, Some(&w));
         assert_eq!(at(&restored), next);
         assert_eq!(cell(&w, next), cell(&restored, next));
+        for world in [&w, &restored] {
+            assert_eq!(
+                world
+                    .cache
+                    .shadows
+                    .values()
+                    .filter(|s| s.actor == Some(id))
+                    .count(),
+                1
+            );
+            assert!(
+                world
+                    .cache
+                    .shadows
+                    .contains_key(&world.actor_order(id).unwrap())
+            );
+        }
     }
     #[test]
     fn fast_gait_belongs_only_to_the_active_actor_and_survives_reload() {

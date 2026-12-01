@@ -164,10 +164,30 @@ impl Pose {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Caster {
     pub tile: (u32, u32),
     pub anchor: (i32, i32),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ShadowStyle {
+    pub disallow_wading: bool,
+    pub water_walking: bool,
+}
+
+impl ShadowStyle {
+    pub fn from_appearance(f: objects::AppearanceFields) -> Option<Self> {
+        let flags = f.flags?;
+        (f.shadow_art == Some(VERIFIED_SHADOW)
+            && flags & (1 | 4 | population::DONT_DRAW | population::INVISIBLE) == 0
+            && f.critter_flags.unwrap_or_default() & 1 == 0)
+            .then_some(Self {
+                disallow_wading: flags & 0x0400_0000 != 0,
+                water_walking: flags & 0x0004_0000 != 0
+                    || f.spell_flags.unwrap_or(0) & 0x0020_0000 != 0,
+            })
+    }
 }
 
 pub(super) struct MobileFrame {
@@ -178,7 +198,7 @@ pub(super) struct MobileFrame {
     pub asset: Arc<LoadedFrame>,
     pub scale: u32,
     pub diagnostic: String,
-    pub casts_shadow: bool,
+    pub shadow: Option<ShadowStyle>,
     pub fidget: Option<Arc<DirectionalFidget>>,
     pub walk: Option<Arc<Walk>>,
 }
@@ -245,10 +265,6 @@ pub(super) struct MobileShadows {
 }
 
 impl MobileShadows {
-    pub fn frame(&self, mask: shadow::Mask) -> Arc<LoadedFrame> {
-        Arc::clone(self.asset(mask))
-    }
-
     pub fn asset(&self, mask: shadow::Mask) -> &Arc<LoadedFrame> {
         &self.frames[usize::from(mask.direction) * 7 + usize::from(mask.frame)]
     }
@@ -465,7 +481,7 @@ pub(super) fn prepare(
             }
         }
     }
-    if lighting && result.frames.iter().any(|mobile| mobile.casts_shadow) {
+    if lighting && result.frames.iter().any(|mobile| mobile.shadow.is_some()) {
         let start = std::time::Instant::now();
         let art = shadow::Art::decode(VERIFIED_SHADOW).expect("verified shadow ID");
         match MobileShadows::load(vfs, cache, art) {
@@ -512,8 +528,8 @@ fn load_critter(
         return Err(format!("unsupported mobile appearance (flags {flags:#x}, critter {critter:#x}, scale {:?}, blit {:?})", f.scale, f.blit_flags).into());
     }
     let shadow_id = f.shadow_art.unwrap_or(u32::MAX);
-    let casts_shadow = shadow_id == VERIFIED_SHADOW;
-    let shadow_note = if casts_shadow {
+    let shadow = ShadowStyle::from_appearance(f);
+    let shadow_note = if shadow.is_some() {
         "verified"
     } else {
         "not prepared"
@@ -650,7 +666,7 @@ fn load_critter(
         asset,
         scale,
         diagnostic,
-        casts_shadow,
+        shadow,
         fidget,
         walk,
     })
@@ -765,7 +781,7 @@ pub(super) fn load_prop(
         asset,
         scale: 100,
         diagnostic: format!("placed mobile prop {path} at {tile:?}"),
-        casts_shadow: false,
+        shadow: None,
         fidget: None,
         walk: None,
     })
@@ -774,6 +790,31 @@ pub(super) fn load_prop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actor_shadow_requires_upright_visible_critter_with_authored_mask() {
+        let mut f = objects::AppearanceFields {
+            flags: Some(0),
+            shadow_art: Some(VERIFIED_SHADOW),
+            ..Default::default()
+        };
+        assert_eq!(
+            ShadowStyle::from_appearance(f),
+            Some(ShadowStyle::default())
+        );
+        for flag in [1, 4, population::DONT_DRAW, population::INVISIBLE] {
+            f.flags = Some(flag);
+            assert!(ShadowStyle::from_appearance(f).is_none());
+        }
+        // OF_OFF is resolved by script projection and can later be cleared.
+        f.flags = Some(2);
+        assert!(ShadowStyle::from_appearance(f).is_some());
+        f.critter_flags = Some(1);
+        assert!(ShadowStyle::from_appearance(f).is_none());
+        f.critter_flags = Some(0);
+        f.shadow_art = Some(u32::MAX);
+        assert!(ShadowStyle::from_appearance(f).is_none());
+    }
 
     #[test]
     fn standing_paths_follow_original_clothing_and_body_substitution() {
@@ -912,9 +953,9 @@ fn installed_mobile_poses_and_shadow_bank_share_decoded_resources() {
         frame: 2,
         gray: 41,
     };
-    let reference = bank.frame(mask);
-    let repeated = bank.frame(shadow::Mask { gray: 32, ..mask });
-    assert!(Arc::ptr_eq(&reference, &repeated));
+    let reference = bank.asset(mask);
+    let repeated = bank.asset(shadow::Mask { gray: 32, ..mask });
+    assert!(Arc::ptr_eq(reference, repeated));
     assert_eq!(
         reference.source.virtual_path,
         "art/light/med_critter_s3.art"
@@ -952,7 +993,7 @@ fn installed_standing_rabbit_supplies_authored_fidget_frames() {
         (rabbit.caster.tile, rabbit.caster.anchor),
         ((420, 814), (0, 0))
     );
-    assert!(rabbit.casts_shadow);
+    assert!(rabbit.shadow.is_some());
     let walk = rabbit.walk.as_ref().expect(&rabbit.diagnostic);
     assert_eq!(walk.period, Duration::from_millis(41));
     assert_eq!(walk.deadline(23), Duration::from_millis(943));
