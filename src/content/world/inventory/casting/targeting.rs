@@ -149,12 +149,6 @@ impl InventoryReader {
                     .ok_or("The selected object cannot receive this spell")?;
                 let (kind, flags, diff, notify) = match &selected.action {
                     interaction::Action::Door(d) => (Kind::Portal, d.flags, d.difficulty, d.notify),
-                    interaction::Action::Window {
-                        flags,
-                        difficulty,
-                        notify,
-                        ..
-                    } => (Kind::Portal, *flags, *difficulty, *notify),
                     interaction::Action::Container(id) => {
                         let c = w.records(&mut self.vfs).container(*id)?;
                         if c.flags & (UNAVAILABLE | CLICK_THROUGH | 0x1000) != 0 {
@@ -170,6 +164,9 @@ impl InventoryReader {
                 t.notify = notify;
                 if let Some(s) = w.cache.structure(key) {
                     t.structure(s, &w.cache.door_states);
+                    if let interaction::Action::Door(door) = &selected.action {
+                        t.object_flags = door.object_flags(&w.cache.door_states, t.object_flags);
+                    }
                 }
                 Ok(t)
             }

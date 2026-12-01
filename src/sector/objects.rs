@@ -59,6 +59,8 @@ pub struct AppearanceFields {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct StructureFields {
     pub name: Option<u32>,
+    pub description: Option<u32>,
+    pub examine: Option<(i32, crate::content::script::Local)>,
     pub destroyed_art: Option<u32>,
     pub armor_class: Option<i32>,
     pub hp: [Option<i32>; 3],
@@ -70,6 +72,8 @@ impl StructureFields {
     pub fn inherit(self, parent: Self) -> Self {
         Self {
             name: self.name.or(parent.name),
+            description: self.description.or(parent.description),
+            examine: self.examine.or(parent.examine),
             destroyed_art: self.destroyed_art.or(parent.destroyed_art),
             armor_class: self.armor_class.or(parent.armor_class),
             hp: std::array::from_fn(|i| self.hp[i].or(parent.hp[i])),
@@ -706,6 +710,13 @@ impl Fields {
                 crate::content::script::Local::from_attachment,
             ));
             self.appearance.use_script = Some(script(1));
+            self.appearance.structure.examine = Some((
+                script(0),
+                value.array_entry(0).map_or(
+                    Default::default(),
+                    crate::content::script::Local::from_attachment,
+                ),
+            ));
             self.appearance.unlock_script = Some(script(3));
             self.appearance.unlock_local = Some(value.array_entry(3).map_or(
                 Default::default(),
@@ -766,6 +777,7 @@ impl Fields {
             18 => self.appearance.flags = Some(value),
             19 => self.appearance.spell_flags = Some(value),
             21 => self.appearance.structure.name = Some(value),
+            22 => self.appearance.structure.description = Some(value),
             24 => self.appearance.structure.destroyed_art = Some(value),
             25 => self.appearance.structure.armor_class = Some(value as i32),
             26..=28 => self.appearance.structure.hp[index - 26] = Some(value as i32),

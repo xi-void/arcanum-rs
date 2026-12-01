@@ -68,12 +68,18 @@ CE's `a_name_portal_aid_to_fname` uses the first token from
 number plus 1001 for windows. Damaged artwork has a separate
 filename convention. CE's `portal.c` identifies frame 0 as
 closed. The rotation-5 leaves above store the open animation's
-frame 3. The native preview draws the verified undamaged
+frame 3. The original Bates preview drew the verified undamaged
 closed-door variants for rotation 1 / palette 0 and rotation
 7 / palette 1 and the verified fully-open variant at frame 3,
-rotation 5, palette 0, with mirroring disabled. Other nonzero
-frames, windows, damaged appearances, and non-default scaling
-or blending produce explicit diagnostics.
+rotation 5, palette 0, with mirroring disabled.
+
+The playable importer also resolves original window leaves. CE associates window
+wall pieces 10, 13, 14 and 17–19 with the leaf at the same tile and rotation.
+The leaf draws after the wall. A two-frame window uses frame 0 when closed and
+frame 1 when open. A one-frame barred window stays fixed. Opening a window
+changes the shoot-through and movement flags and preserves its sight flag.
+The wall allows an eligible actor to cross straight through an open window.
+The portal's lock and script checks use the same path as a door.
 
 The portal ART uses one stored direction and seven frames.
 TIG's `tig_art_frame_data` uses the same directional hotspot

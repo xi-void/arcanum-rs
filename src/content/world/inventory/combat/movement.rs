@@ -29,7 +29,7 @@ impl InventoryReader {
         let retreat =
             close && (inv.combat.party[index].withdrawing || inv.skill_random.below(20) == 0);
         let step = retreat
-            .then(|| combat_step(w, actor.tile, enemy, true))
+            .then(|| combat_step(w, actor, enemy, true))
             .flatten();
         w.cache.inventory.combat.party[index].withdrawing = step.is_some();
         step
@@ -252,7 +252,7 @@ impl InventoryReader {
             } else {
                 goal
             };
-            let step = combat_step(w, at, goal, retreat).or_else(|| {
+            let step = combat_step(w, &t, goal, retreat).or_else(|| {
                 let following = w.cache.scripts.following(&id.key());
                 if retreat || (!following && !w.cache.scripts.walk_targets.contains_key(&id.key()))
                 {
@@ -267,7 +267,8 @@ impl InventoryReader {
                 if w.progression_rules().ai_packets.get(&packet)?[16] == 0 {
                     return None;
                 }
-                w.cache.npc_door_step(at, goal, now, following)
+                let can_jump = actor_can_jump_window(w, &t);
+                w.cache.npc_door_step(at, goal, now, following, can_jump)
             });
             if let Some((dir, to)) = step {
                 match self.walk_actor(w, &t, id, dir, to, now) {

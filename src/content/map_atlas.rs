@@ -43,6 +43,7 @@ pub struct Atlas {
     pub catalog: Catalog,
     pub areas: BTreeMap<i32, Area>,
     pub discovered: BTreeSet<i32>,
+    pub town_notes: BTreeMap<u32, Vec<TownNote>>,
     pub destination: Option<Selection>,
     towns: BTreeMap<u32, (String, bool)>,
     keyed_maps: BTreeMap<i32, i32>,
@@ -120,6 +121,7 @@ impl Atlas {
             catalog,
             areas,
             discovered,
+            town_notes: BTreeMap::new(),
             destination: None,
             towns,
             keyed_maps,
@@ -297,7 +299,7 @@ impl Atlas {
         let dir = normalize(name)?;
         let path = format!("townmap/{dir}/{dir}.tmi");
         let (source, data) = read_bounded(vfs, &path, 48)?;
-        Town::parse(id, name, dir.clone(), *waitable, &data)
+        Town::parse(name, dir.clone(), *waitable, &data)
             .map(Some)
             .map_err(|err| format!("{path} from {source}: {err}").into())
     }
@@ -395,16 +397,68 @@ pub struct Town {
     pub sheet: Sheet,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TownNote {
+    pub pixel: Point,
+    pub text: String,
+}
+
+impl TownNote {
+    /// CE uses the largest installed map icon for both picking and duplicate checks.
+    pub fn hit_radius(vfs: &mut Vfs) -> Result<Point, Box<dyn Error>> {
+        let names = load_mes(vfs, "art/interface/interface.mes")?;
+        let mut radius = (0, 0);
+        for id in [141, 142, 143, 144, 204, 205, 206, 814] {
+            let name = names.mes.get(id).ok_or("missing town-map icon name")?;
+            let icon = super::art::load_frame(vfs, &format!("art/interface/{}", name.trim()), 0)?;
+            let frame = icon.decoded.frame;
+            radius = (
+                radius.0.max(frame.width / 2),
+                radius.1.max(frame.height / 2),
+            );
+        }
+        Ok(radius)
+    }
+
+    pub fn covers(&self, pixel: Point, radius: Point) -> bool {
+        self.pixel.0.abs_diff(pixel.0) <= radius.0 && self.pixel.1.abs_diff(pixel.1) <= radius.1
+    }
+}
+
+impl Atlas {
+    pub fn mark_scenery(
+        &mut self,
+        town: &Town,
+        player_town: u32,
+        object_town: u32,
+        tile: Point,
+        text: &str,
+        hit_radius: Point,
+    ) -> bool {
+        if player_town == 0 || player_town != object_town || text.is_empty() {
+            return false;
+        }
+        let Some(pixel) = town.pixel(tile) else {
+            return false;
+        };
+        let notes = self.town_notes.entry(player_town).or_default();
+        if notes.iter().any(|note| note.covers(pixel, hit_radius)) {
+            return false;
+        }
+        notes.push(TownNote {
+            pixel,
+            text: text.to_owned(),
+        });
+        true
+    }
+}
+
 impl Town {
-    fn parse(
-        id: u32,
-        name: &str,
-        dir: String,
-        waitable: bool,
-        data: &[u8],
-    ) -> Result<Self, Box<dyn Error>> {
-        if data.len() != 48 || word(data, 0)? != 2 || word(data, 8)? != id {
-            return Err("invalid town map version, ID or length".into());
+    fn parse(name: &str, dir: String, waitable: bool, data: &[u8]) -> Result<Self, Box<dyn Error>> {
+        // CE townmap_info selects by the sector's MES key. The embedded map
+        // member can be zero in an authored version-2 file.
+        if data.len() != 48 || word(data, 0)? != 2 {
+            return Err("invalid town map version or length".into());
         }
         let unscaled = (word(data, 12)?, word(data, 16)?);
         let grid = (word(data, 20)?, word(data, 24)?);
@@ -466,7 +520,9 @@ impl Sheet {
     ) -> Result<Self, &'static str> {
         if grid.0 == 0
             || grid.1 == 0
-            || grid.0.saturating_mul(grid.1) > 16_384
+            // Town BMP names carry six index digits. Tarant alone has
+            // 19,600 cells; only visible tiles are decoded.
+            || grid.0.saturating_mul(grid.1) > 1_000_000
             || chunk.0 == 0
             || chunk.1 == 0
             || chunk.0 > 1024
@@ -599,12 +655,12 @@ mod tests {
         ] {
             input[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
-        let town = Town::parse(37, "Bates", "bates".into(), false, &input).unwrap();
+        let town = Town::parse("Bates", "bates".into(), false, &input).unwrap();
         assert_eq!(town.sheet.chunk, (64, 32));
         assert_eq!(town.pixel((96, 96)), Some((640, 320)));
         assert_eq!(town.pixel((97, 96)), Some((630, 325)));
         assert_eq!(town.pixel((0, 0)), None);
-        assert!(Town::parse(37, "Bates", "bates".into(), false, &input[..47]).is_err());
+        assert!(Town::parse("Bates", "bates".into(), false, &input[..47]).is_err());
     }
 
     #[test]

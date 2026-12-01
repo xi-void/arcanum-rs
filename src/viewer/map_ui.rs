@@ -3,7 +3,7 @@ use super::ThemeSource;
 use super::hud::{Action, Binding, Hit, Hud, MapView as Mode, Rect};
 use arcanum_rs::{
     art::SpriteFrame,
-    content::map_atlas::{Atlas, Bitmap, Point, Sheet, Town, world_pixel},
+    content::map_atlas::{Atlas, Bitmap, Point, Sheet, Town, TownNote, world_pixel},
     content::travel::{self, Journey, TravelMap},
     vfs::Vfs,
 };
@@ -70,6 +70,7 @@ pub(crate) struct MapUi {
     vfs: Vfs,
     town: Option<Town>,
     town_id: u32,
+    town_note_radius: Point,
     explored: BTreeMap<u32, BTreeSet<u32>>,
     world: Sheet,
     continent: Option<Bitmap>,
@@ -123,6 +124,11 @@ impl MapUi {
             .map_err(|err| err.to_string());
         let world = atlas.world(&mut vfs, 0)?;
         let hud = Hud::load(path, &mut vfs, scale)?;
+        let town_note_radius = TownNote::hit_radius(&mut vfs).unwrap_or_else(|error| {
+            eprintln!("Town-map note hit bounds: {error}");
+            hud.marker(Binding::TownNoteMarker)
+                .map_or((0, 0), |m| (m.width / 2, m.height / 2))
+        });
         if !hud.has_canvas() {
             return Err("map theme needs a visible map-canvas binding".into());
         }
@@ -144,6 +150,7 @@ impl MapUi {
             travel_message: None,
             town: None,
             town_id: 0,
+            town_note_radius,
             explored: BTreeMap::new(),
             tile: None,
             world_tile: None,
@@ -195,6 +202,7 @@ impl MapUi {
     pub(super) fn save_discovery(&self, state: &mut arcanum_rs::content::save::State) {
         state.discovered.clone_from(&self.atlas.discovered);
         state.explored.clone_from(&self.explored);
+        state.town_notes.clone_from(&self.atlas.town_notes);
     }
 
     pub(super) fn reset_discovery(&mut self) {
@@ -205,6 +213,7 @@ impl MapUi {
         }
         self.atlas.destination = None;
         self.explored.clear();
+        self.atlas.town_notes.clear();
         self.waypoints.clear();
         self.journey = None;
         self.origin_map = None;
@@ -217,6 +226,7 @@ impl MapUi {
         self.atlas.discovered = state.discovered;
         self.atlas.destination = None;
         self.explored = state.explored;
+        self.atlas.town_notes = state.town_notes;
         self.origin_map = None;
         self.tile = None;
         self.invalidate_sheet();
@@ -259,6 +269,19 @@ impl MapUi {
     pub(super) fn set_scale(&mut self, scale: u16) {
         self.hud.set_scale(scale);
         self.dirty = true;
+    }
+
+    pub(super) fn mark_scenery(&mut self, object_town: u32, tile: Point, text: &str) {
+        if let Some(town) = &self.town {
+            self.dirty |= self.atlas.mark_scenery(
+                town,
+                self.town_id,
+                object_town,
+                tile,
+                text,
+                self.town_note_radius,
+            );
+        }
     }
 
     pub(super) fn observe(
@@ -973,9 +996,21 @@ impl MapUi {
             .and_then(|point| self.pick(point))
             .and_then(|id| self.atlas.areas.get(&id));
         if let Some(hud) = gameplay_hud {
+            let note = cursor_pixel
+                .filter(|_| self.mode == Mode::Local)
+                .and_then(|pixel| {
+                    self.atlas
+                        .town_notes
+                        .get(&self.town_id)?
+                        .iter()
+                        .rev()
+                        .find(|n| n.covers(pixel, self.town_note_radius))
+                });
             hud.set_label(
                 Binding::InventoryHover,
-                hovered_area.map_or("", |area| area.description.as_str()),
+                note.map(|n| n.text.as_str())
+                    .or_else(|| hovered_area.map(|area| area.description.as_str()))
+                    .unwrap_or(""),
             );
         }
         let data_error = if hovered_area.is_none() {
@@ -1012,7 +1047,22 @@ impl MapUi {
             } else {
                 self.paint_sheet(t, &sheet, &mut canvas);
             }
-            if self.mode != Mode::Local {
+            if self.mode == Mode::Local {
+                for note in self
+                    .atlas
+                    .town_notes
+                    .get(&self.town_id)
+                    .into_iter()
+                    .flatten()
+                {
+                    draw_marker(
+                        &mut canvas,
+                        t,
+                        note.pixel,
+                        self.hud.marker(Binding::TownNoteMarker),
+                    );
+                }
+            } else {
                 for area in self
                     .atlas
                     .areas

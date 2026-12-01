@@ -1,4 +1,4 @@
-//! Static appearances of original doors in supported wall openings.
+//! Original door and window leaves.
 
 use super::{LoadedMes, Source, art, load_mes, sector::read_static_prototype};
 use crate::{
@@ -23,13 +23,31 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Window,
     Door,
 }
 
-/// Verified visual state of a stored door frame.
+impl Kind {
+    /// CE a_name_portal_aid_from_wall and object_calc_traversal_cost_func.
+    pub(super) fn opening(piece: u8) -> Option<Self> {
+        match piece {
+            10 | 13 | 14 | 17 | 18 | 19 => Some(Self::Window),
+            22 | 25 | 26 | 29..=32 => Some(Self::Door),
+            _ => None,
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Window => "window",
+            Self::Door => "door",
+        }
+    }
+}
+
+/// Resting pose of the authored portal leaf.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortalState {
     Closed,
@@ -93,8 +111,8 @@ impl PortalArt {
     }
 
     pub fn visual_state(self) -> Result<PortalState, Box<dyn Error>> {
-        if self.kind == Kind::Window && self.frame == 0 {
-            return Ok(if self.damaged {
+        if self.kind == Kind::Window && self.frame <= 1 {
+            return Ok(if self.damaged || self.frame == 1 {
                 PortalState::Open
             } else {
                 PortalState::Closed
@@ -170,7 +188,7 @@ impl PortalAppearance {
         );
         // Lock and busted flags do not select the stored ART word.
         if scale != 100
-            || flags & !0x404430 != 0
+            || flags & !0x404c30 != 0
             || portal_flags & !0x1ff != 0
             || blit != (Some(0), Some(0xff_ffff), Some(255))
         {

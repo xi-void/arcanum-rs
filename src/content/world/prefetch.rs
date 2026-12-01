@@ -291,7 +291,8 @@ pub struct InteractiveWorld {
     pub(super) last_rest: Option<serde_json::Value>,
     bed: Option<WorldOrder>,
     bed_request: bool,
-    pub(super) written_scenery: Option<WorldOrder>,
+    pub(super) scenery_use: Option<WorldOrder>,
+    pub(super) examined: Option<(WorldOrder, bool)>,
     pub(super) game_second: u64,
     pub(super) npc_request: Option<WorldOrder>,
     pub(super) trade: Option<super::inventory::trade::Merchant>,
@@ -383,7 +384,8 @@ impl InteractiveWorld {
             last_rest: None,
             bed: None,
             bed_request: false,
-            written_scenery: None,
+            scenery_use: None,
+            examined: None,
             game_second: 0,
             npc_request: None,
             trade: None,
@@ -983,6 +985,11 @@ impl InteractiveWorld {
                 if self.force_attack && self.combat_ready() {
                     return self.can_attack(key).then_some(key);
                 }
+                if self.cache.structure(key).is_some_and(|s| {
+                    s.category == 3 && s.fields.description.is_some_and(|id| id != 0)
+                }) {
+                    return Some(key);
+                }
                 (self.cache.interactable(key)
                     && !matches!(
                         self.cache.target(key)?.action,
@@ -993,7 +1000,11 @@ impl InteractiveWorld {
         if self.cycled_actor != target.and_then(|k| self.cache.active_actors.get(&k).copied()) {
             self.cycled_actor = None;
         }
-        std::mem::replace(&mut self.cache.hover, target) != target
+        let changed = std::mem::replace(&mut self.cache.hover, target) != target;
+        if changed {
+            self.examined = None;
+        }
+        changed
     }
 
     fn route_to(&mut self, tile: (u32, u32), run: bool) {
@@ -1279,8 +1290,8 @@ impl InteractiveWorld {
                 return true;
             }
             match self.cache.target(key).map(|target| &target.action) {
-                Some(interaction::Action::Written(_)) => {
-                    self.written_scenery = Some(key);
+                Some(interaction::Action::SceneryUse(_)) => {
+                    self.scenery_use = Some(key);
                     return true;
                 }
                 Some(interaction::Action::Npc(_) | interaction::Action::Summon(_)) => {
@@ -1322,14 +1333,12 @@ impl InteractiveWorld {
                     if let Some(interaction::Action::Door(door)) =
                         self.cache.target(key).map(|target| &target.action)
                     {
-                        self.notice = Some(
-                            if self.cache.door_states.is_open(door) {
-                                "door opened"
-                            } else {
-                                "door closed"
-                            }
-                            .into(),
-                        );
+                        let state = if self.cache.door_states.is_open(door) {
+                            "opened"
+                        } else {
+                            "closed"
+                        };
+                        self.notice = Some(format!("{} {state}", door.kind.name()));
                     }
                     if let Some((tile, run)) = self.route_goal {
                         if let Some(delay) = self.cache.door_opening_delay(key, now) {

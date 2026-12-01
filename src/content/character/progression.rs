@@ -70,6 +70,7 @@ pub struct ProgressionRules {
     pub stat_names: Vec<String>,
     pub sheet_labels: Vec<String>,
     skill_requirement_labels: Vec<String>,
+    pub(crate) lock_labels: [String; 4],
     pub interface: BTreeMap<i32, String>,
     pub colleges: Vec<String>,
     pub disciplines: Vec<String>,
@@ -241,6 +242,7 @@ impl ProgressionRules {
         let labels = load("mes/charedit.mes")?;
         rules.sheet_labels = (0..45).map(|i| name(&labels, i)).collect();
         let messages = load("mes/intgame.mes")?;
+        rules.lock_labels = [9, 10, 26, 27].map(|i| name(&messages, i));
         rules.skill_requirement_labels = (28..36).map(|i| name(&messages, i)).collect();
         rules.interface = load("art/interface/interface.mes")?
             .entries()

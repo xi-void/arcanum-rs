@@ -31,6 +31,7 @@ pub(crate) enum Event {
     Bust,
     Destroy,
     Unlock,
+    Examine,
     Use,
     BuyObject,
     Dying,

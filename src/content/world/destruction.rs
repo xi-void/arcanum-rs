@@ -42,6 +42,10 @@ pub(super) struct Structure {
 }
 
 impl Structure {
+    pub(super) fn marks_townmap(&self) -> bool {
+        self.category == 3 && self.subtype & 8 != 0
+    }
+
     pub(super) fn removed_on_bust(&self) -> bool {
         match self.category {
             1 => self.ruin.is_none(),
@@ -88,6 +92,8 @@ impl Structure {
             "hp":self.maximum().saturating_sub(state.damage).max(0),"busted":state.busted,"respawn":state.respawn,
             "eligible":self.eligible(states),"attackable":self.attackable(states),"material":self.material,"armor_class":self.fields.armor_class,
             "resistances":self.fields.resistance,"material_reduction":self.reduction(),"callbacks":self.fields.scripts.map(|a|a.map(|s|s.0)),
+            "description_id":self.fields.description,"marks_townmap":self.marks_townmap(),
+            "examine_script":self.fields.examine.map(|(id,_)|id).filter(|id|*id>0),
             "destroyed_art":self.fields.destroyed_art,"art_error":self.ruin.as_ref().and_then(|r|r.as_ref().err())})
     }
 }

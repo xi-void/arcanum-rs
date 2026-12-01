@@ -1170,7 +1170,7 @@ impl InventoryReader {
             if let Some(goal) = command.and_then(|f| f.destination) {
                 if goal != t.tile
                     && t.spell & 0x01000000 == 0
-                    && let Some((dir, to)) = combat_step(w, t.tile, goal, false)
+                    && let Some((dir, to)) = combat_step(w, &t, goal, false)
                 {
                     let result = w
                         .cache
@@ -1363,7 +1363,7 @@ impl InventoryReader {
                 return Err("Entangle prevents movement".into());
             }
             Some(
-                combat_step(w, attacker.tile, target.tile, flee)
+                combat_step(w, &attacker, target.tile, flee)
                     .ok_or("No reachable attack position")?,
             )
         } else {
@@ -1474,10 +1474,25 @@ impl InventoryReader {
     }
 }
 
-fn combat_step(w: &InteractiveWorld, from: Tile, dest: Tile, flee: bool) -> Option<(u8, Tile)> {
+fn actor_can_jump_window(w: &InteractiveWorld, actor: &Target) -> bool {
+    let Some(key) = actor.key else {
+        return w.cache.player_can_jump_window();
+    };
+    let art = w
+        .cache
+        .raster_index(key)
+        .and_then(|i| w.cache.ordered[i].actor_art)
+        .or_else(|| w.cache.npc(key)?.0.current_art.value());
+    art.is_some_and(|art| collision::can_jump_window(art, actor.spell))
+}
+
+fn combat_step(w: &InteractiveWorld, actor: &Target, dest: Tile, flee: bool) -> Option<(u8, Tile)> {
+    let from = actor.tile;
+    let can_jump = actor_can_jump_window(w, actor);
     let pc = w.cache.player.as_ref()?.tile();
     let cell = |tile| {
-        let c = SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile)?;
+        let c = SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile)?
+            .for_window_traversal(can_jump);
         Some(if tile == pc && from != pc {
             c.occupied()
         } else {

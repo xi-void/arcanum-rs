@@ -125,7 +125,6 @@ impl InteractiveWorld {
     pub(super) fn lock_id(&self, key: WorldOrder) -> Option<LockId> {
         match &self.cache.target(key)?.action {
             interaction::Action::Door(door) => Some(LockId::Door(door.id)),
-            interaction::Action::Window { id, .. } => Some(LockId::Door(*id)),
             interaction::Action::Container(id) => Some(LockId::Container(*id)),
             _ => None,
         }

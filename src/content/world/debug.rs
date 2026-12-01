@@ -21,7 +21,10 @@ pub struct DebugCollision {
 
 impl InteractiveWorld {
     pub fn debug_collision(&self, tile: Tile) -> Option<DebugCollision> {
-        let cell = SectorCache::player_cell(&self.cache.entries, &self.cache.door_states, tile)?;
+        let cell = SectorCache::player_cell(&self.cache.entries, &self.cache.door_states, tile)?
+            .for_window_traversal(
+                self.cache.player.is_none() || self.cache.player_can_jump_window(),
+            );
         Some(DebugCollision {
             standable: collision::can_stand(Some(cell)),
             terrain_blocked: cell.terrain_blocked,
@@ -90,6 +93,7 @@ impl InteractiveWorld {
     pub fn debug_sectors(&self) -> Value {
         let cached: Vec<_> = self.cache.entries.values().map(|(sector, _)| {
             let r = &sector.report;
+            let (doors, windows) = sector.portal_target_counts();
             json!({"id":r.id,"coordinates":Coordinates::from_id(r.id),
                 "active":self.cache.active.contains(&r.id),
                 "source":r.source_details,"kind":r.source_details.as_ref().and_then(|source|source["path"].as_str())
@@ -97,7 +101,7 @@ impl InteractiveWorld {
                 "terrain_available":r.source.is_some(),"collision_available":r.collision_available,
                 "surfaces":r.surfaces,"decoded_records":r.decoded_records,
                 "object_preparation_bytes":r.object_preparation_bytes,
-                "door_targets":sector.doors_at.values().map(Vec::len).sum::<usize>(),
+                "door_targets":doors,"window_targets":windows,
                 "interaction_targets":sector.interactions.len(),
                 "tile_scripts":sector.tile_scripts.iter().map(|(i,(s,_))|
                     json!({"tile":Coordinates::from_id(r.id).and_then(|c| c.world_tile((i%64) as u8,(i/64) as u8)),"script":s})).collect::<Vec<_>>(),
@@ -214,8 +218,13 @@ impl InteractiveWorld {
             "palette":asset.decoded.stored_palette,"anchor":sprite.anchor,"scale":raster.scale});
         if let Some(target) = sector.interactions.get(&key) {
             result["interaction"] = match &target.action {
-                interaction::Action::Written(pair) => {
-                    json!({"kind":"written","script":pair.1.source.virtual_path})
+                interaction::Action::SceneryUse(pair) => {
+                    let kind = if pair.1.code().opens_document() {
+                        "written"
+                    } else {
+                        "scenery_use"
+                    };
+                    json!({"kind":kind,"script":pair.1.source.virtual_path})
                 }
                 interaction::Action::Bed { handler, occupied } => {
                     json!({"kind":"bed","occupied":occupied,"use_script":handler.as_ref().and_then(|h|h.as_ref().ok()).map(|h|h.1.source.virtual_path.as_str())})
@@ -224,16 +233,11 @@ impl InteractiveWorld {
                 interaction::Action::Door(door) => {
                     result["rendering"]["frame"] =
                         json!(door.art_frame(&self.cache.door_states, now));
+                    if let Some(s) = sector.structures.get(&key) {
+                        result["effective"]["flags"] =
+                            json!(door.object_flags(&self.cache.door_states, s.flags));
+                    }
                     self.cache.door_states.diagnostic(door, &self.cache)
-                }
-                interaction::Action::Window {
-                    id,
-                    flags,
-                    difficulty,
-                    notify,
-                    ..
-                } => {
-                    json!({"kind":"window","difficulty":difficulty,"flags":flags,"notify_npc":notify,"effective_flags":self.cache.door_states.flags(abilities::LockId::Door(*id), *flags),"lock_change":self.cache.door_states.locks.get(&abilities::LockId::Door(*id))})
                 }
                 interaction::Action::Travel(dst) => json!({"kind":"transition","destination":dst}),
                 interaction::Action::Container(id) => json!({

@@ -72,6 +72,14 @@ color = [255, 255, 255, 255]
 source = "vfs:art/interface/flare12font.art"
 color = [255, 56, 56, 255]
 
+[fonts.object-name]
+source = "vfs:art/interface/morph15font.art"
+color = [255, 255, 255, 255]
+
+[fonts.object-detail]
+source = "vfs:art/interface/flare12font.art"
+color = [255, 0, 0, 255]
+
 [fonts.fatigue]
 source = "vfs:art/interface/flare12font.art"
 color = [80, 144, 255, 255]
@@ -1266,6 +1274,39 @@ size = [383, 84]
 binding = "npc-context"
 font = "body"
 wrap = true
+
+[[hud]]
+id = "object-portrait"
+parent = "bottom"
+offset = [217, 69]
+size = [64, 64]
+binding = "object-portrait"
+
+[[hud]]
+id = "object-context"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 55]
+binding = "object-context"
+font = "object-name"
+wrap = true
+
+[[hud]]
+id = "object-lock"
+parent = "bottom"
+offset = [290, 123]
+size = [291, 18]
+binding = "object-lock"
+font = "object-detail"
+
+[[hud]]
+id = "object-hp"
+parent = "bottom"
+offset = [290, 123]
+size = [291, 18]
+binding = "object-hp"
+font = "object-detail"
+align = "right"
 
 [[hud]]
 id = "npc-health-empty"

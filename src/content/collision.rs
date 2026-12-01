@@ -18,6 +18,11 @@ type Tile = (u32, u32);
 const INACTIVE: u32 = 0x3; // OF_DESTROYED | OF_OFF
 const NO_BLOCK: u32 = 0x400;
 
+/// CE critter_can_jump_window and the polymorph traversal restriction.
+pub(super) fn can_jump_window(art: u32, spell_flags: u32) -> bool {
+    spell_flags & 0x0002_0000 == 0 && (art >> 28 == 2 || art >> 28 == 12 && (art >> 23) & 31 == 2)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Cell {
     blocked: bool,
@@ -25,10 +30,17 @@ pub(super) struct Cell {
     scenery: u32,
     pub(super) terrain_blocked: bool,
     edges: u8,
+    window_edges: u8,
     portals: [u16; 4],
 }
 
 impl Cell {
+    pub(super) fn for_window_traversal(mut self, can_jump: bool) -> Self {
+        if !can_jump {
+            self.edges |= self.window_edges;
+        }
+        self
+    }
     pub(super) fn vacate(mut self, count: u32) -> Self {
         self.mobiles = self.mobiles.saturating_sub(count);
         self
@@ -159,10 +171,12 @@ impl Collision {
         let edge = 1 << (((art >> 11) & 7) | 1);
         match category {
             StaticCategory::Wall if art >> 28 == 1 => {
-                let piece = (art >> 14) & 63;
-                let opening = matches!(piece, 22 | 25 | 26 | 29 | 30 | 31 | 32);
-                if !opening && fields.spell_flags.unwrap_or(0) & 0x0010_0000 == 0 {
-                    cell.edges |= edge;
+                match super::portal::Kind::opening(((art >> 14) & 63) as u8) {
+                    Some(super::portal::Kind::Window) => cell.window_edges |= edge,
+                    None if fields.spell_flags.unwrap_or(0) & 0x0010_0000 == 0 => {
+                        cell.edges |= edge
+                    }
+                    _ => {}
                 }
             }
             // CE's portal_is_open uses the current ART frame, not the lock flags.
@@ -222,10 +236,11 @@ pub(super) fn step(tile: Tile, direction: u8, cell: impl Fn(Tile) -> Option<Cell
         let (dx, dy) = DIRECTIONS[usize::from(direction)];
         Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?))
     };
+    let direction_is_cardinal = direction & 1 != 0;
     let cardinal = |from, direction| {
         let to = neighbor(from, direction)?;
-        let source = cell(from)?;
-        let target = cell(to)?;
+        let source = cell(from)?.for_window_traversal(direction_is_cardinal);
+        let target = cell(to)?.for_window_traversal(direction_is_cardinal);
         (!target.blocked
             && target.mobiles == 0
             && target.scenery == 0
@@ -399,6 +414,39 @@ mod tests {
         assert_eq!(step(a, 3, blocked), Some((63, 11)));
         assert_eq!(step(a, 5, |tile| (tile == a).then(Cell::default)), None);
         assert_eq!(step(a, 5, |_| Some(Cell::default())), Some(b));
+    }
+
+    #[test]
+    fn window_edges_require_an_eligible_actor_and_straight_crossing() {
+        let tile = (10, 10);
+        let fields = AppearanceFields::default();
+        for piece in [10, 13, 14, 17, 18, 19] {
+            let mut grid = Collision {
+                cells: Box::new([Cell::default(); SIDE * SIDE]),
+            };
+            grid.apply(
+                tile,
+                StaticCategory::Wall,
+                0x1000_2800 | piece << 14,
+                fields,
+            );
+            let eligible = |at| Some(grid.cell(at));
+            assert_eq!(step(tile, 5, eligible), Some((11, 10)));
+            assert_eq!(step((11, 10), 1, eligible), Some(tile));
+            assert_eq!(step(tile, 4, eligible), None);
+            assert_eq!(
+                step(tile, 5, |at| Some(
+                    grid.cell(at).for_window_traversal(false)
+                )),
+                None
+            );
+            grid.apply(tile, StaticCategory::Portal, 0x3000_2800, fields);
+            assert_eq!(step(tile, 5, |at| Some(grid.cell(at))), None);
+        }
+        assert!(can_jump_window(0x2000_0000, 0));
+        assert!(can_jump_window(0xc100_0000, 0));
+        assert!(!can_jump_window(0xc000_0000, 0));
+        assert!(!can_jump_window(0x2000_0000, 0x20000));
     }
 
     #[test]
