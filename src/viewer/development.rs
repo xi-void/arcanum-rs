@@ -783,6 +783,24 @@ impl Viewer<'_> {
                     .map_err(|e| Failure::new("item_use_rejected", e))?;
                 json!({"item":id,"message":world.ability_message(),"written":world.script_state().written})
             }
+            Request::HotkeyAssign(slot, ability, item) => {
+                inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .assign_hotkey(world, slot, ability, item.as_deref())?;
+                json!(world.hotkeys())
+            }
+            Request::HotkeySwap(from, to) => {
+                world.swap_hotkeys(from, to)?;
+                json!(world.hotkeys())
+            }
+            Request::HotkeyUse(slot, self_target) => {
+                inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .activate_hotkey(world, slot, self_target)?;
+                json!({"hotkeys":world.hotkeys(), "message":world.ability_message()})
+            }
             Request::Progression => world.progression_report(),
             Request::Inventory(owner) => world
                 .inspect_inventory(&mut dev.vfs, &owner)

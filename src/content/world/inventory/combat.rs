@@ -1945,6 +1945,87 @@ mod tests {
         restored.leave();
         assert!(!restored.armed && !restored.timed() && restored.ap == 0);
     }
+
+    fn damaged_weapon() -> (Session, OriginalId) {
+        let mut inv = Session::default();
+        inv.character.tech_skills[0] = 1;
+        let id = inv.state.generated_id();
+        let mut item = crate::content::inventory::tests::fixture_item(id, 6053, 5);
+        item.stats.hp = [100, 0, 50];
+        inv.state.put(item, Place::Owned(Owner::Player), Some(0));
+        (inv, id)
+    }
+
+    #[test]
+    fn repair_rejected_by_turn_or_ap_preserves_item_and_rng() {
+        let (mut inv, id) = damaged_weapon();
+        inv.combat.mode.turn_based = true;
+        inv.combat
+            .join(opponent(), 7, false, 0, 8, Some(opponent()));
+        let assert_rejected = |inv: &mut Session, reason| {
+            let snapshot = |s: &Session| {
+                let item = &s.state.changes[&id].item;
+                (
+                    item.stats.hp,
+                    item.broken(),
+                    s.skill_random,
+                    s.combat.ap,
+                    s.character.fatigue_damage,
+                    s.revision,
+                )
+            };
+            let before = snapshot(inv);
+            assert_eq!(inv.repair_item(id).unwrap_err(), reason);
+            assert_eq!(snapshot(inv), before);
+        };
+        assert_rejected(&mut inv, "Wait for your turn");
+        inv.combat.next_turn();
+        inv.combat.spend(6);
+        inv.character.fatigue_damage = i32::try_from(inv.statistics().max_fatigue - 1).unwrap();
+        assert_rejected(&mut inv, "Requires 4 AP (2 available)");
+        inv.combat.spend(2);
+        inv.character.fatigue_damage = 0;
+        assert_rejected(&mut inv, "Requires 4 AP (0 available)");
+    }
+
+    #[test]
+    fn carried_and_equipped_repair_pay_four_ap_even_on_a_failed_roll() {
+        let (mut inv, id) = damaged_weapon();
+        inv.combat.mode.turn_based = true;
+        inv.combat.join(opponent(), 7, false, 0, 8, None);
+        for (place, slot, seed, success, remaining) in [
+            (Place::Owned(Owner::Player), Some(0), 5, true, 4),
+            (Place::Equipped(EquipmentSlot::Weapon), None, 1, false, 0),
+        ] {
+            let item = inv.state.changes[&id].item.clone();
+            let damage = item.stats.hp[2];
+            inv.state.put(item, place.clone(), slot);
+            inv.skill_random = serde_json::from_value(json!(seed)).unwrap();
+            let report = inv.repair_item(id).unwrap();
+            assert_eq!(
+                report["roll"].as_i64().unwrap() <= report["effectiveness"].as_i64().unwrap(),
+                success
+            );
+            assert_eq!(report["ap_spent"], 4);
+            assert_eq!(inv.combat.ap, remaining);
+            assert_eq!(inv.character.fatigue_damage, 0);
+            let change = &inv.state.changes[&id];
+            assert_eq!(change.place, place);
+            assert!(change.item.stats.hp[2] < damage);
+        }
+    }
+
+    #[test]
+    fn repair_outside_combat_keeps_the_skill_roll_and_costs_no_ap() {
+        let (mut inv, id) = damaged_weapon();
+        inv.skill_random = serde_json::from_value(json!(5)).unwrap();
+        let report = inv.repair_item(id).unwrap();
+        assert_eq!(report["roll"], 6);
+        assert_eq!(inv.state.changes[&id].item.stats.hp, [100, -10, 34]);
+        assert_eq!(report["ap_spent"], 0);
+        assert_eq!(inv.character.fatigue_damage, 0);
+        assert!(!inv.combat.active());
+    }
     #[test]
     fn reinforcements_preserve_the_current_subturn_and_act_before_the_next_player_turn() {
         let mut c = Combat {

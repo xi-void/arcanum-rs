@@ -705,6 +705,12 @@ impl Hud {
         let Some(drag) = self.inventory.drag.take() else {
             return;
         };
+        if let Some(Hit::Button(Action::Hotkey(n))) = point.map(|p| self.hit(p)) {
+            if drag.source == 0 && drag.equipped.is_none() {
+                self.inventory.error = reader.assign_hotkey(world, n, None, Some(&drag.id)).err();
+            }
+            return;
+        }
         if let Some((rect, _)) = self.bounds(Binding::InventoryUse)
             && point.is_some_and(|p| rect.contains(p))
         {
@@ -812,6 +818,32 @@ impl Hud {
                 self.inventory.error = reader.transfer(world, &item.id, from, to, None).err();
             }
         }
+    }
+
+    pub(super) fn remove_hotkey_at(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+        index: usize,
+        point: (u32, u32),
+    ) -> Result<(), String> {
+        if let Some(arcanum_rs::content::world::Hotkey::Item { id, .. }) = &world.hotkeys()[index] {
+            for side in 0..GRIDS.len() {
+                if let Some((grid, contents)) = self.grid(side)
+                    && let Some([x, y]) = grid.cell_at(point)
+                    && let Some(owner) = self.inventory.owner(side)
+                {
+                    let cell = (y as usize + grid.offset) * contents.columns + x as usize;
+                    reader.transfer(world, id, "player", owner, Some(cell))?;
+                    return Ok(());
+                }
+            }
+            if let Some((slot, _)) = self.equipment_at(point) {
+                reader.change_equipment(world, slot, Some(id), None)?;
+                return Ok(());
+            }
+        }
+        reader.assign_hotkey(world, index, None, None)
     }
 
     fn request_quantity(

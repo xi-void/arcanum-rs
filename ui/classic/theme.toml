@@ -439,7 +439,8 @@ parent = "bottom"
 offset = [198, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 0 }
+font = "object-name"
 
 [[hud]]
 id = "slot-2"
@@ -447,7 +448,8 @@ parent = "bottom"
 offset = [237, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 1 }
+font = "object-name"
 
 [[hud]]
 id = "slot-3"
@@ -455,7 +457,8 @@ parent = "bottom"
 offset = [276, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 2 }
+font = "object-name"
 
 [[hud]]
 id = "slot-4"
@@ -463,7 +466,8 @@ parent = "bottom"
 offset = [315, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 3 }
+font = "object-name"
 
 [[hud]]
 id = "slot-5"
@@ -471,7 +475,8 @@ parent = "bottom"
 offset = [354, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 4 }
+font = "object-name"
 
 [[hud]]
 id = "slot-6"
@@ -479,7 +484,8 @@ parent = "bottom"
 offset = [418, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 5 }
+font = "object-name"
 
 [[hud]]
 id = "slot-7"
@@ -487,7 +493,8 @@ parent = "bottom"
 offset = [456, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 6 }
+font = "object-name"
 
 [[hud]]
 id = "slot-8"
@@ -495,7 +502,8 @@ parent = "bottom"
 offset = [495, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 7 }
+font = "object-name"
 
 [[hud]]
 id = "slot-9"
@@ -503,7 +511,8 @@ parent = "bottom"
 offset = [534, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 8 }
+font = "object-name"
 
 [[hud]]
 id = "slot-10"
@@ -511,7 +520,8 @@ parent = "bottom"
 offset = [573, 4]
 size = [32, 32]
 image = "vfs:art/interface/hkslt1.art"
-disabled = true
+action = { hotkey = 9 }
+font = "object-name"
 
 [[hud]]
 id = "message-background"
@@ -595,7 +605,53 @@ parent = "bottom"
 offset = [693, 15]
 size = [39, 39]
 image = "vfs:art/interface/skills_button.art"
-disabled = true
+action = "toggle-skills"
+hover_message = "Skills"
+
+[[hud]]
+id = "skill-panel"
+parent = "bottom"
+offset = [196, 51]
+size = [410, 105]
+image = "vfs:art/interface/skill_ro.art"
+skill_panel = true
+capture = true
+
+[[hud]]
+id = "prowling"
+parent = "skill-panel"
+offset = [92, 22]
+size = [32, 32]
+image = "vfs:art/interface/skl_conceal.art"
+pressed_frame = 1
+action = { use-skill = 6 }
+
+[[hud]]
+id = "pick-pocket"
+parent = "skill-panel"
+offset = [155, 22]
+size = [32, 32]
+image = "vfs:art/interface/skl_pickpocket.art"
+pressed_frame = 1
+action = { use-skill = 5 }
+
+[[hud]]
+id = "disarm-traps"
+parent = "skill-panel"
+offset = [218, 22]
+size = [32, 32]
+image = "vfs:art/interface/skl_traps.art"
+pressed_frame = 1
+action = { use-skill = 15 }
+
+[[hud]]
+id = "repair"
+parent = "skill-panel"
+offset = [281, 22]
+size = [32, 32]
+image = "vfs:art/interface/skl_repair.art"
+pressed_frame = 1
+action = { use-skill = 12 }
 
 [[hud]]
 id = "spells"

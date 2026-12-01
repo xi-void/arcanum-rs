@@ -451,6 +451,7 @@ impl InteractiveWorld {
         }
         let state = &mut self.cache.inventory.state;
         let mut records = Records {
+            scripts: None,
             vfs,
             map: &self.map,
             index: self.mobile_index.get(),

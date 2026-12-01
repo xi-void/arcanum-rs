@@ -166,6 +166,13 @@ native bounds and original positions.
 CE `hotkey_ui.c` uses x = 198, 237, 276, 315, 354, 418, 456, 495, 534
 and 573 for the slots. `intgame_hotkey_refresh` draws the 32×32
 `HKSlt1.ART` background at local y = 4 for every unassigned slot.
+The Classic package binds those rectangles to `{ hotkey = 0 }` through
+`{ hotkey = 9 }`. The slot font draws the available quantity. Item
+icons use inventory ART up to 32×32 and CE's compact interface icon for
+larger items. Right-drag a learned spell or skill from its panel, or
+drag a backpack item onto the bank. Right-drag between slots to swap
+them, or off the bank to clear one. Left-click or press the corresponding
+digit to activate. Shift requests self-use for items that accept it.
 The message window uses `DialogueWindow.ART` at (196,51) in the
 bottom panel. CE's bar draw reads `clrvial.art` for the empty region
 and crops its upper-left 28×88 pixels. Classic shows that neutral

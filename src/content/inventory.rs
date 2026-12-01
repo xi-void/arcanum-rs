@@ -16,6 +16,15 @@ use std::collections::BTreeMap;
 pub(super) type Tile = (u32, u32);
 pub(super) const COLUMNS: usize = 10;
 pub(super) const PLAYER_ROWS: usize = 12;
+pub(super) const HOTKEY_START: usize = 2000;
+pub const HOTKEY_COUNT: usize = 10;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HotkeyAbility {
+    Spell(usize),
+    Skill(usize),
+}
 pub(super) const CONTAINER_ROWS: usize = 96;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -167,13 +176,17 @@ impl Item {
             .is_some_and(|v| v >> 28 == 6 && v & 0x400 != 0)
     }
     pub fn set_broken(&mut self) {
+        self.set_broken_art(true);
+        self.stats.hp[2] = 0;
+    }
+    pub fn set_broken_art(&mut self, broken: bool) {
+        let update = |id| (id & !0x400) | (u32::from(broken) << 10);
         self.inventory_art = self
             .inventory_art
-            .map(|id| if id >> 28 == 6 { id | 0x400 } else { id });
+            .map(|id| if id >> 28 == 6 { update(id) } else { id });
         if let Some(id) = self.effective.current_art.value().filter(|v| v >> 28 == 6) {
-            self.effective.current_art = super::mobile::population::Property::Instance(id | 0x400);
+            self.effective.current_art = super::mobile::population::Property::Instance(update(id));
         }
-        self.stats.hp[2] = 0;
     }
     pub fn worth(&self) -> i32 {
         if self.stats.complexity.unwrap_or_default() > 0 && self.flags & 1 == 0 {
@@ -373,8 +386,26 @@ pub(super) struct Change {
     pub order: usize,
 }
 
+impl Change {
+    pub fn hotkey(&self) -> Option<usize> {
+        (self.place == Place::Owned(Owner::Player))
+            .then_some(self.slot)
+            .flatten()?
+            .checked_sub(HOTKEY_START)
+            .filter(|&n| n < HOTKEY_COUNT)
+    }
+
+    pub fn backpack_copy(&self, prototype: u32) -> bool {
+        self.item.prototype == prototype
+            && self.place == Place::Owned(Owner::Player)
+            && self.slot.is_some_and(|s| s < COLUMNS * PLAYER_ROWS)
+            && self.item.flags & 0x10 == 0
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct State {
+    pub hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
     pub changes: BTreeMap<OriginalId, Change>,
     pub next_generated: u64,
 }
@@ -425,6 +456,16 @@ impl State {
     }
 
     pub fn put(&mut self, item: Item, destination: Place, slot: Option<usize>) {
+        if destination == Place::Consumed
+            && let Some(index) = self.changes.get(&item.id).and_then(Change::hotkey)
+            && let Some(next) = self
+                .changes
+                .values_mut()
+                .filter(|c| c.backpack_copy(item.prototype))
+                .min_by_key(|c| (c.slot, c.order))
+        {
+            next.slot = Some(HOTKEY_START + index);
+        }
         let order = self
             .changes
             .get(&item.id)
@@ -442,7 +483,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn id(n: u8) -> OriginalId {
@@ -467,5 +508,74 @@ mod tests {
         grid.items.insert(id(1), (0, [COLUMNS, rows]));
         assert_eq!(grid.fit(id(2), [1, 1], rows, None), None);
         assert_eq!(grid.fit(id(2), [1, 1], CONTAINER_ROWS, None), Some(120));
+    }
+
+    pub(in crate::content) fn fixture_item(id: OriginalId, prototype: u32, category: u32) -> Item {
+        let source = Source {
+            virtual_path: "fixture".into(),
+            mount_id: crate::vfs::MountId::GENERATED,
+            mount_path: Default::default(),
+            loose_path: None,
+            storage: crate::vfs::Storage::Loose,
+            mod_id: None,
+        };
+        Item {
+            id,
+            category,
+            description: None,
+            prototype,
+            instance_source: source.clone(),
+            prototype_source: source,
+            origin_map: String::new(),
+            original: Place::Owned(Owner::Player),
+            authored_slot: None,
+            inventory_art: None,
+            footprint: Footprint {
+                cells: [1, 1],
+                source: None,
+                fallback_reason: None,
+            },
+            effective: Effective::new(
+                &crate::sector::objects::Instance::from_prototype(id, prototype, category),
+                None,
+            ),
+            flags: 0,
+            scripted: false,
+            opens_document: false,
+            carry: None,
+            insert_stat: None,
+            stats: ItemStats::default(),
+            generated: false,
+        }
+    }
+
+    #[test]
+    fn hotkey_replenishes_only_from_carried_copies_and_preserves_instance_state() {
+        let mut item = fixture_item(id(1), 123, 9);
+        let mut state = State::default();
+        let owner = Place::Owned(Owner::Player);
+        state.put(item.clone(), owner.clone(), Some(HOTKEY_START + 9));
+        item.id = id(2);
+        state.put(
+            item.clone(),
+            Place::Owned(Owner::Container("test".into(), id(6))),
+            Some(0),
+        );
+        item.id = id(3);
+        item.stats.hp[2] = 7;
+        state.put(item.clone(), owner.clone(), Some(25));
+        item.id = id(4);
+        item.prototype = 124;
+        state.put(item, owner.clone(), Some(4));
+        state.put(state.changes[&id(1)].item.clone(), Place::Consumed, None);
+        let replacement = &state.changes[&id(3)];
+        assert_eq!(
+            (replacement.hotkey(), replacement.item.stats.hp[2]),
+            (Some(9), 7)
+        );
+        state.put(replacement.item.clone(), Place::Consumed, None);
+        assert!(state.changes.values().all(|c| c.hotkey().is_none()));
+        assert_eq!(state.changes[&id(4)].slot, Some(4));
+        assert_eq!(state.changes[&id(2)].slot, Some(0));
     }
 }

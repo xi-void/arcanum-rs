@@ -15,7 +15,11 @@ mod debris;
 pub(super) use debris::junk_pile;
 mod developer;
 mod equipment;
+mod hotkeys;
+use crate::content::inventory::HOTKEY_START;
+pub use crate::content::inventory::{HOTKEY_COUNT, HotkeyAbility};
 pub use creation::{CreationBuild, CreationCatalog};
+pub use hotkeys::{ACTIVE_SKILLS, Hotkey};
 pub(super) mod rest;
 mod save;
 mod stock;
@@ -54,6 +58,7 @@ pub(super) struct Session {
     encounter: casting::encounters::Schedule,
     recharges: BTreeMap<String, use_action::Recharge>,
     state: State,
+    container_art: BTreeMap<OriginalId, (u32, Arc<LoadedFrame>)>,
     revision: u64,
     pub(super) character: Character,
     rules: Rules,
@@ -155,6 +160,21 @@ impl SectorCache {
 
     pub(super) fn project_inventory(&mut self) {
         self.dropped_targets.clear();
+        if !self.inventory.container_art.is_empty() {
+            for draw in &mut self.ordered {
+                let sector = tile_sector_id((draw.key.1.2, draw.key.1.1));
+                if let Some(interaction::Action::Container(id)) = self
+                    .entries
+                    .get(&sector)
+                    .and_then(|s| s.0.interactions.get(&draw.key))
+                    .map(|t| &t.action)
+                    && let Some((_, art)) = self.inventory.container_art.get(id)
+                {
+                    draw.frame = art.clone();
+                    draw.bounds = draw.frame_bounds(art);
+                }
+            }
+        }
         if self.inventory.state.changes.is_empty() {
             return;
         }
@@ -233,6 +253,7 @@ impl SectorCache {
 }
 
 struct Records<'a> {
+    scripts: Option<&'a crate::content::script::State>,
     vfs: &'a mut Vfs,
     map: &'a str,
     index: Option<&'a Index>,
@@ -401,7 +422,15 @@ impl Records<'_> {
                 self.vfs,
                 &id.key(),
                 super::super::script::Event::Use,
-                effective.appearance.use_script.unwrap_or_default(),
+                self.scripts
+                    .and_then(|s| {
+                        s.replacements
+                            .get(&id.key())?
+                            .get(&crate::content::script::Event::Use)
+                    })
+                    .copied()
+                    .or(effective.appearance.use_script)
+                    .unwrap_or_default(),
                 effective.appearance.use_local.unwrap_or_default(),
             ),
             key_id: effective
@@ -497,10 +526,12 @@ impl Records<'_> {
         for (&id, change) in &state.changes {
             if matches!(&change.place, Place::Owned(current) if current == owner) {
                 let slot = change.slot.expect("owned items have a grid slot");
-                layout
-                    .grid
-                    .items
-                    .insert(id, (slot, change.item.footprint.cells));
+                if change.hotkey().is_none() {
+                    layout
+                        .grid
+                        .items
+                        .insert(id, (slot, change.item.footprint.cells));
+                }
                 layout.items.insert(id, change.item.clone());
             }
         }
@@ -947,6 +978,7 @@ impl InteractiveWorld {
 
     fn records<'a>(&'a self, vfs: &'a mut Vfs) -> Records<'a> {
         Records {
+            scripts: Some(&self.cache.scripts),
             vfs,
             map: &self.map,
             index: self.mobile_index.get(),
@@ -1036,7 +1068,12 @@ impl InteractiveWorld {
             "character":(owner == Owner::Player).then(|| self.character_statistics()),
             "counters":(owner == Owner::Player).then(|| self.inventory_counters()),
             "equipment":equipment,
-            "items":items.into_iter().map(|item| self.cache.inventory.item_report(item, &place, layout.grid.items.get(&item.id).map(|entry| entry.0))).collect::<Vec<_>>() }),
+            "hotkeys":(owner == Owner::Player).then(|| self.hotkeys()),
+            "items":items.into_iter().map(|item| {
+                let slot = self.cache.inventory.state.changes.get(&item.id).and_then(|c| c.slot)
+                    .or_else(|| layout.grid.items.get(&item.id).map(|entry| entry.0));
+                self.cache.inventory.item_report(item, &place, slot)
+            }).collect::<Vec<_>>() }),
         )
     }
 

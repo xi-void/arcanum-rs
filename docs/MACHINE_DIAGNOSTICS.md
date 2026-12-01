@@ -76,10 +76,12 @@ quit` closes the session cleanly.
 - For a portal, `objects id SECTOR:RECORD` reports its door or window kind, whether its ART can move, its open and locked state, its current rendering frame and its effective object flags. For scenery, `structure.description_id`, `structure.examine_script` and `structure.marks_townmap` identify the original examination data. The rendering entry includes the winning artwork and its projected anchor.
 - `combat` reports the effective mode and retained turn-based speed, current turn and AP, participants, projectiles, poses and recent decisions. Movement events include source and destination tiles, AP and whether the actor skipped its gait. For a structure, `objects` reports `structure.attackable`, damage and busted state. See the [native combat comparisons](AGENT_WORKFLOW.md#combat).
 - `inventory [OWNER]` reports the grid and items for `player` or a container
-  GUID. Player results include `equipment`, `character`, `abilities` and `counters`.
+  GUID. Player results include `equipment`, `character`, `abilities`, `counters` and `hotkeys`.
+  The ten hotkeys follow keyboard order from `1` through `0`. A physical slot reports the current item ID and available quantity. Its inventory location is 2000 through 2009.
   `abilities` reports effective Pick Locks, signed aptitude, college levels, mastery, current fatigue and recovery. Equipped mana stores report current charge and recharge time.
   Counters follow gold, arrows, bullets, charges and fuel.
 - `pos.result.player.navigation.ability` reports targeting, pending work and the last resolution. `spell_effects` alongside it reports active caster and target ART layers, frames and placement.
+- `hotkey 6 use self` activates slot six with the same self-use request as Shift in the HUD. Use `help hotkey` for assignment, swapping and removal.
 - `useitem ITEM_ID` returns the selected document kind and starting resource entry in `result.written`. Once the panel opens, `pos.result.ui.hud.written` reports the winning resource and paper artwork, the zero-based current spread, total spreads, and laid-out text on the visible spread.
 - `itemowner ITEM_ID` reports current placement, quantity, equipment fields
   and original resource provenance. Item IDs can be original GUIDs or

@@ -1,5 +1,6 @@
 //! Declarative HUD layout, assets and hit testing, in physical window pixels.
 mod dialogue;
+mod hotkeys;
 mod inventory;
 mod journal;
 pub(super) mod sheet;
@@ -41,6 +42,9 @@ pub(super) enum Action {
     OpenMap,
     ToggleInventory,
     ToggleSpells,
+    ToggleSkills,
+    UseSkill(usize),
+    Hotkey(usize),
     CastCantrip, // Existing external packages may still bind this action.
     CastSpell(usize),
     DismissSpell(usize),
@@ -328,6 +332,8 @@ struct Element {
     dialogue_only: bool,
     #[serde(default)]
     spell_panel: bool,
+    #[serde(default)]
+    skill_panel: bool,
     required_conveyance: Option<u32>,
     spell_slot: Option<usize>,
     maintained_slot: Option<usize>,
@@ -788,6 +794,8 @@ pub(crate) struct Hud {
     rest_mode: Option<arcanum_rs::content::world::RestMode>,
     rest_messages: Option<arcanum_rs::mes::Mes>,
     spells_open: bool,
+    skills_open: bool,
+    hotkeys: hotkeys::Bank,
     college_levels: [u32; 16],
     maintained: Vec<usize>,
     spell_college: usize,
@@ -932,6 +940,7 @@ impl Hud {
                     base = thumb;
                 }
                 let dynamic = config.binding.is_some_and(Binding::is_label)
+                    || (matches!(config.action, Some(Action::Hotkey(_))) && config.font.is_some())
                     || (config.rest_label.is_some() || config.party_label.is_some());
                 if let Some(text) = config.text.as_deref().or(dynamic.then_some("")) {
                     let id = config
@@ -1166,6 +1175,8 @@ impl Hud {
                 .map(|path| arcanum_rs::content::load_mes(game, &path).map(|t| t.mes))
                 .transpose()?,
             spells_open: false,
+            skills_open: false,
+            hotkeys: Default::default(),
             college_levels: [0; 16],
             maintained: Vec::new(),
             spell_college: 0,
@@ -1182,6 +1193,7 @@ impl Hud {
     }
 
     pub fn reset_character(&mut self) {
+        self.hotkeys = Default::default();
         self.close_sheet();
         self.fatigue_revision = None;
         self.close_spells();
@@ -1207,14 +1219,17 @@ impl Hud {
         self.set_label(Binding::FatigueValue, &format!("{current:03}"));
     }
     pub fn toggle_spells(&mut self) {
+        self.skills_open = false;
         self.spells_open = !self.spells_open;
         self.clear_layout();
     }
     pub fn close_spells(&mut self) -> bool {
-        if !self.spells_open {
+        if !self.spells_open && !self.skills_open {
             return false;
         }
-        self.toggle_spells();
+        self.skills_open = false;
+        self.spells_open = false;
+        self.clear_layout();
         true
     }
     pub fn choose_college(&mut self, i: usize) {
@@ -1590,8 +1605,9 @@ impl Hud {
                         !component.config.map_views.is_empty()
                             && !component.config.map_views.contains(&mode)
                     })
-                    || (component.config.spell_panel
-                        && (!self.spells_open
+                    || ((component.config.spell_panel || component.config.skill_panel)
+                        && ((component.config.spell_panel && !self.spells_open)
+                            || (component.config.skill_panel && !self.skills_open)
                             || self.dialogue_open
                             || panel.is_some()
                             || self.journal.open
@@ -1609,7 +1625,7 @@ impl Hud {
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
                     || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
-                        && (panel.is_some() || self.spells_open))
+                        && (panel.is_some() || self.spells_open || self.skills_open))
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
                     || (component.config.inventory_panel && panel.is_none())
@@ -1750,7 +1766,7 @@ impl Hud {
         mode: CursorMode,
         now: Duration,
     ) {
-        let dragging = self.inventory_cursor().is_some();
+        let dragging = self.inventory_cursor().is_some() || self.hotkeys.drag.is_some();
         if self.cursor_hidden != dragging {
             window.set_cursor_visible(!dragging);
             self.cursor_hidden = dragging;
@@ -2112,6 +2128,7 @@ impl Hud {
         })
     }
     pub fn hover(&mut self, point: Option<(u32, u32)>) -> bool {
+        let moved = std::mem::replace(&mut self.hotkeys.pointer, point) != point;
         let hover = point.and_then(|point| self.select(point)).filter(|&index| {
             self.available_action(index).is_some()
                 || self.components[index]
@@ -2120,7 +2137,7 @@ impl Hud {
                     .is_some_and(|row| self.dialogue_available[row])
         });
         let controls_changed = std::mem::replace(&mut self.hover, hover) != hover;
-        self.inventory_hover(point) || controls_changed
+        self.inventory_hover(point) || controls_changed || moved && self.hotkeys.drag.is_some()
     }
 
     pub(super) fn press(&mut self, point: (u32, u32)) -> bool {
@@ -2195,9 +2212,15 @@ impl Hud {
                         .spell_slot
                         .is_some_and(|r| r < self.college_levels[self.spell_college] as usize))
                 && Some(*action) != self.unavailable_action
+                && (!matches!(action, Action::Hotkey(_))
+                    || !self.dialogue_open && self.inventory.view() != Some(InventoryView::Trade))
                 && (!matches!(
                     action,
-                    Action::ToggleSpells | Action::CastCantrip | Action::CastSpell(_)
+                    Action::ToggleSpells
+                        | Action::CastCantrip
+                        | Action::CastSpell(_)
+                        | Action::ToggleSkills
+                        | Action::UseSkill(_)
                 ) || !self.inventory_open() && !self.dialogue_open)
                 && (!self.sheet.open
                     || matches!(
@@ -2460,6 +2483,7 @@ impl Hud {
                     .flatten(),
             )
             .chain(self.inventory_draws())
+            .chain(self.hotkey_draws())
     }
 }
 
@@ -2481,6 +2505,8 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
     let mut pixels = 0;
     for e in &theme.hud {
         if e.ap_offsets.iter().any(|n| !(0..=4096).contains(n))
+            || matches!(e.action, Some(Action::Hotkey(n)) if n >= arcanum_rs::content::world::HOTKEY_COUNT)
+            || matches!(e.action, Some(Action::UseSkill(n)) if !arcanum_rs::content::world::ACTIVE_SKILLS.contains(&n))
             || (!e.ap_offsets.is_empty() && e.parent.is_none())
             || e.id.is_empty()
             || e.size.iter().any(|&v| !(1..=1024).contains(&v))
@@ -3124,6 +3150,22 @@ mod tests {
             let effective = u32::from(scale).min(180);
             assert_eq!(hud.effective_scale, effective);
             let left = (1920 - 8 * effective) / 2;
+            for (slot, x) in [198, 237, 276, 315, 354, 418, 456, 495, 534, 573]
+                .into_iter()
+                .enumerate()
+            {
+                let i = hud
+                    .components
+                    .iter()
+                    .position(|c| c.config.action == Some(Action::Hotkey(slot)))
+                    .unwrap();
+                let rect = hud.placed[i].as_ref().unwrap().rect;
+                assert_eq!(rect.x as u32, left + x * effective / 100);
+                assert_eq!(
+                    hud.hit((rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2)),
+                    Hit::Button(Action::Hotkey(slot))
+                );
+            }
             let button = hud.placed[2].as_ref().unwrap().rect;
             assert_eq!(button.x as u32, left + 4 * effective / 100);
             assert_eq!(button.y as u32, 2 * effective / 100);

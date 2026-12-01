@@ -849,7 +849,7 @@ impl InteractiveWorld {
                     super::super::scenery::order(player.tile, player.offset, false, usize::MAX),
                 );
                 let self_allowed = match method {
-                    abilities::Method::Spell(id) => {
+                    abilities::Method::Spell(id) | abilities::Method::Scroll(_, id) => {
                         self.cache.inventory.program(id).is_ok_and(|p| {
                             !p.targets
                                 .iter()
@@ -873,7 +873,7 @@ impl InteractiveWorld {
                         point,
                         self.cache.player_scale(),
                     );
-                let aim = if matches!(method, abilities::Method::Spell(id) if self.aims_at_ground(id))
+                let aim = if matches!(method, abilities::Method::Spell(id) | abilities::Method::Scroll(_, id) if self.aims_at_ground(id))
                 {
                     crate::isometric::world_tile_at_pixel(point, self.reference)
                         .map(abilities::Aim::Tile)

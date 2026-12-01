@@ -64,6 +64,8 @@ Enable developer mode and press **F10**. With local RPC enabled, the same comman
 
 Learning grants bypass study prerequisites and cost no character points. Repeating a grant preserves the learned rank and aptitude. Normal cast eligibility, spell execution support, component requirements and expertise still apply. Use `progression` to inspect IDs and requirements and `inventory` or `itemowner` to inspect the resulting possessions. Save normally to keep grants.
 
+`hotkey DIGIT spell ID`, `hotkey DIGIT skill ID` and `hotkey DIGIT item ITEM_ID` assign the same slots as the HUD. Use a digit from `1234567890` and an owned item's instance ID from `inventory`. For example, `hotkey 1 swap 0` exchanges the first and last slots. `hotkey DIGIT clear` returns a physical item to the backpack if it fits. `hotkey DIGIT use` activates the slot, and `use self` requests self-targeting for an item. The player inventory report includes all ten slots in keyboard order, with the current item ID and available count.
+
 God Mode prevents additional player health, fatigue and poison damage. Casting and upkeep consume zero fatigue and item mana, and player combat actions spend zero AP and ammunition. Normal turn order, manual end turn, existing injuries, consumables, ingredients and prices still apply. God Mode follows the player across map transitions and switches off on save **load**, new game or process restart.
 
 ## Collision and map loading
