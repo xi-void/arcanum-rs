@@ -244,7 +244,6 @@ impl InventoryReader {
         if let Some(reason) = w.incapacity() {
             return Err(reason.into());
         }
-        let stats = w.character_statistics();
         match (skill, aim) {
             (5, abilities::Aim::Object(key)) => {
                 let id = w.cache.npc(key).ok_or("Select a character")?.0.id;
@@ -257,54 +256,10 @@ impl InventoryReader {
                 Ok(("Loot".into(), json!({"skill":skill,"corpse":id.key()})))
             }
             (15, _) => Err("Disarming world traps is not implemented".into()),
-            (12, abilities::Aim::Item(id)) => {
-                let inv = &mut w.cache.inventory;
-                let rank = stats.skills[skill];
-                let c = inv
-                    .state
-                    .changes
-                    .get_mut(&id)
-                    .filter(|c| {
-                        matches!(c.place, Place::Owned(Owner::Player) | Place::Equipped(_))
-                            && item_visible(&c.item)
-                    })
-                    .ok_or("Select a carried item")?;
-                let item = &mut c.item;
-                let [base, adj, damage] = item.stats.hp;
-                let maximum = i64::from(base.saturating_add(adj).max(0));
-                let broken = item.broken();
-                if maximum == 0 || damage <= 0 && !(broken && rank.training == 3) {
-                    return Err("Nothing to repair".into());
-                }
-                let effectiveness = inv
-                    .difficulty
-                    .adjust(4 * rank.level + if stats.attributes[4] >= 20 { 10 } else { 0 })
-                    .clamp(0, 95);
-                let roll = inv.skill_random.below(100) as i32 + 1;
-                let crit_roll = inv.skill_random.below(100) as i64 + 1;
-                let miss = inv.rules.pick_modifiers()[2];
-                let critical_miss = roll > effectiveness
-                    && crit_roll <= ((100 - i64::from(effectiveness)) / 2 + miss).max(2);
-                let percent = match rank.training {
-                    0 => 10,
-                    1 => 5,
-                    2 => 1,
-                    _ if broken => {
-                        item.set_broken_art(false);
-                        5
-                    }
-                    _ => i64::from(critical_miss),
-                };
-                let repair =
-                    (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0));
-                item.stats.hp[2] = damage.saturating_sub(repair as i32).max(0);
-                item.stats.hp[1] = adj.saturating_sub((maximum * percent / 100) as i32);
-                inv.revision += 1;
-                Ok((
-                    "Repair attempted".into(),
-                    json!({"skill":skill, "item":id.key(),"effectiveness":effectiveness,"roll":roll,"hp":item.stats.hp}),
-                ))
-            }
+            (12, abilities::Aim::Item(id)) => Ok((
+                "Repair attempted".into(),
+                w.cache.inventory.repair_item(id)?,
+            )),
             _ => Err("Invalid skill target".into()),
         }
     }
@@ -344,6 +299,63 @@ impl InventoryReader {
                 .ok()?,
         };
         Some((name, frame))
+    }
+}
+
+impl Session {
+    pub(super) fn repair_item(&mut self, id: OriginalId) -> Result<Value, String> {
+        // CE anim.c sub_42A2A0 charges for invoking the skill, including a failed roll.
+        const AP_COST: i32 = 4;
+        let stats = self.statistics();
+        let rank = stats.skills[12];
+        let change = self
+            .state
+            .changes
+            .get_mut(&id)
+            .filter(|c| {
+                matches!(c.place, Place::Owned(Owner::Player) | Place::Equipped(_))
+                    && item_visible(&c.item)
+            })
+            .ok_or("Select a carried item")?;
+        let item = &mut change.item;
+        let [base, adj, damage] = item.stats.hp;
+        let maximum = i64::from(base.saturating_add(adj).max(0));
+        let broken = item.broken();
+        if maximum == 0 || damage <= 0 && !(broken && rank.training == 3) {
+            return Err("Nothing to repair".into());
+        }
+        self.combat.check(None, AP_COST, stats.current_fatigue)?;
+        let effectiveness = self
+            .difficulty
+            .adjust(4 * rank.level + if stats.attributes[4] >= 20 { 10 } else { 0 })
+            .clamp(0, 95);
+        let roll = self.skill_random.below(100) as i32 + 1;
+        let crit_roll = self.skill_random.below(100) as i64 + 1;
+        let miss = self.rules.pick_modifiers()[2];
+        let critical_miss = roll > effectiveness
+            && crit_roll <= ((100 - i64::from(effectiveness)) / 2 + miss).max(2);
+        let percent = match rank.training {
+            0 => 10,
+            1 => 5,
+            2 => 1,
+            _ if broken => {
+                item.set_broken_art(false);
+                5
+            }
+            _ => i64::from(critical_miss),
+        };
+        let repair = (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0));
+        let hp = [
+            base,
+            adj.saturating_sub((maximum * percent / 100) as i32),
+            damage.saturating_sub(repair as i32).max(0),
+        ];
+        item.stats.hp = hp;
+        let spent = self.pay_combat_ap(None, AP_COST);
+        self.revision += 1;
+        Ok(
+            json!({"skill":12,"item":id.key(),"effectiveness":effectiveness,"roll":roll,"hp":hp,"ap_spent":spent}),
+        )
     }
 }
 
@@ -577,6 +589,8 @@ mod tests {
             "{:?}",
             w.ability.last
         );
+        assert_eq!(w.ability.last.as_ref().unwrap()["ap_spent"], 0);
+        assert_eq!(w.combat_ap(), None);
         let hp = w.cache.inventory.state.changes[&id].item.stats.hp;
         r.assign_hotkey(&mut w, 1, None, Some(&key)).unwrap();
         r.activate_hotkey(&mut w, 1, false).unwrap();

@@ -483,7 +483,7 @@ impl State {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn id(n: u8) -> OriginalId {
@@ -510,8 +510,7 @@ mod tests {
         assert_eq!(grid.fit(id(2), [1, 1], CONTAINER_ROWS, None), Some(120));
     }
 
-    #[test]
-    fn hotkey_replenishes_only_from_carried_copies_and_preserves_instance_state() {
+    pub(in crate::content) fn fixture_item(id: OriginalId, prototype: u32, category: u32) -> Item {
         let source = Source {
             virtual_path: "fixture".into(),
             mount_id: crate::vfs::MountId::GENERATED,
@@ -520,11 +519,11 @@ mod tests {
             storage: crate::vfs::Storage::Loose,
             mod_id: None,
         };
-        let mut item = Item {
-            id: id(1),
-            category: 9,
+        Item {
+            id,
+            category,
             description: None,
-            prototype: 123,
+            prototype,
             instance_source: source.clone(),
             prototype_source: source,
             origin_map: String::new(),
@@ -537,7 +536,7 @@ mod tests {
                 fallback_reason: None,
             },
             effective: Effective::new(
-                &crate::sector::objects::Instance::from_prototype(id(1), 123, 9),
+                &crate::sector::objects::Instance::from_prototype(id, prototype, category),
                 None,
             ),
             flags: 0,
@@ -547,7 +546,12 @@ mod tests {
             insert_stat: None,
             stats: ItemStats::default(),
             generated: false,
-        };
+        }
+    }
+
+    #[test]
+    fn hotkey_replenishes_only_from_carried_copies_and_preserves_instance_state() {
+        let mut item = fixture_item(id(1), 123, 9);
         let mut state = State::default();
         let owner = Place::Owned(Owner::Player);
         state.put(item.clone(), owner.clone(), Some(HOTKEY_START + 9));
