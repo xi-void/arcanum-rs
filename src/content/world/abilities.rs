@@ -57,6 +57,7 @@ pub(super) enum Method {
     PickLocks(OriginalId),
     Consumable(OriginalId),
     Explosive(OriginalId),
+    Trap(Tile),
     ScriptItem(OriginalId),
     Skill(usize),
     Scroll(OriginalId, usize),

@@ -157,7 +157,7 @@ impl InteractiveWorld {
         Ok(result)
     }
 
-    fn grant_items(
+    pub(super) fn grant_items(
         &mut self,
         vfs: &mut Vfs,
         prototype: SerializedPrototypeId,

@@ -24,6 +24,7 @@ pub(super) mod rest;
 mod save;
 mod stock;
 pub(super) mod trade;
+pub(super) mod traps;
 pub(super) mod use_action;
 use super::*;
 use crate::prototype::MAX_PROTOTYPE_BYTES;
@@ -35,8 +36,8 @@ use serde_json::{Value, json};
 const ITEM_NO_DISPLAY: u32 = 0x10;
 const ITEM_NO_DROP: u32 = 0x20;
 const ITEM_NO_DECAY: u32 = 0x20000;
-// Destroyed, off, hidden, extinct or trapped objects require other gameplay systems.
-const UNAVAILABLE: u32 = 0x0380_0303;
+// Destroyed, off, hidden or extinct.
+const UNAVAILABLE: u32 = 0x0080_0303;
 const CLICK_THROUGH: u32 = 0x800;
 
 #[derive(Default)]
@@ -595,6 +596,32 @@ impl Container {
         id: OriginalId,
         hour: u8,
     ) -> Result<(), String> {
+        self.check_open(world, id, hour)?;
+        if let Some(trap) = self.trap() {
+            if trap.state(&world.cache.scripts).armed() && world.open_trapped_container != Some(id)
+            {
+                return Err("The container's Use trap is armed".into());
+            }
+        } else {
+            interaction::check_handler(
+                &self.on_use,
+                hour,
+                &world.cache.scripts,
+                self.tile,
+                world.cache.player.as_ref().map(Player::tile),
+            )?;
+        }
+        if self.scripted {
+            return Err("Container requires unsupported inventory scripts".into());
+        }
+        Ok(())
+    }
+
+    fn trap(&self) -> Option<traps::Trap> {
+        traps::Trap::from_handler(&self.on_use, self.tile, self.flags, 0)
+    }
+
+    fn check_open(&self, world: &InteractiveWorld, id: OriginalId, hour: u8) -> Result<(), String> {
         if world.cache.door_states.container_removed(id) {
             return Err("Container has been destroyed".into());
         }
@@ -610,7 +637,7 @@ impl Container {
             return Err("Container is outside loaded interaction reach".into());
         }
         if self.flags & (UNAVAILABLE | CLICK_THROUGH | 0x1000) != 0 {
-            return Err("Container is hidden, inactive, trapped or otherwise unavailable".into());
+            return Err("Container is hidden, inactive or otherwise unavailable".into());
         }
         if self.subtype_flags & 0x80 == 0 {
             interaction::check_handler(
@@ -630,16 +657,6 @@ impl Container {
                 world.container_unlocked(id)
                     || world.cache.inventory.matching_key(self.key_id).is_some(),
             )?;
-        }
-        interaction::check_handler(
-            &self.on_use,
-            hour,
-            &world.cache.scripts,
-            self.tile,
-            Some(player.tile()),
-        )?;
-        if self.scripted {
-            return Err("Container requires unsupported inventory scripts".into());
         }
         Ok(())
     }
@@ -732,6 +749,26 @@ pub struct InventoryReader {
 }
 
 impl InventoryReader {
+    pub(in crate::content::world) fn use_container(
+        &mut self,
+        world: &mut InteractiveWorld,
+        id: OriginalId,
+    ) -> Result<(), String> {
+        world.close_container_access();
+        let container = world.records(&mut self.vfs).container(id)?;
+        container.check_open(world, id, world.cache.hour)?;
+        if let Some(trap) = container.trap() {
+            if !self.use_trap(world, &trap)? {
+                return Ok(());
+            }
+            if trap.state(&world.cache.scripts).armed() {
+                // A repeatable custom trap may explicitly return and run the default Use.
+                world.open_trapped_container = Some(id);
+            }
+        }
+        world.container_request = Some(id);
+        Ok(())
+    }
     pub fn resources(&mut self) -> &mut Vfs {
         &mut self.vfs
     }
@@ -1062,6 +1099,7 @@ impl InteractiveWorld {
                     report["effective_flags"]=json!(self.cache.door_states.flags(lock_id,container.subtype_flags));
                     report["lock_change"]=json!(self.cache.door_states.locks.get(&lock_id));
                     report["access_error"] = json!(container.check_access(self, id, self.cache.hour).err());
+                    report["trap"] = json!(container.trap().map(|t| t.report(&self.cache.scripts)));
                     report["matching_key"] = json!(self.cache.inventory.matching_key(container.key_id).map(OriginalId::key));
                     report["developer_unlock"] = json!(self.container_unlocked(id));
                 }

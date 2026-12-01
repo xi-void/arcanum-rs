@@ -153,13 +153,18 @@ impl InventoryReader {
         now: Duration,
     ) {
         let mut targets = Vec::new();
+        let source = r
+            .trap_origin
+            .as_ref()
+            .map(|(map, tile)| Subject::Tile(map.clone(), *tile))
+            .unwrap_or_else(|| r.caster.map_or(Subject::Player, Subject::Mobile));
         if phase == Phase::Maintain && !p.maintain_targets.is_empty() {
             if let Some((map, center)) = &r.center
                 && map == &w.map
             {
                 let mut area = p.clone();
                 area.targets = p.maintain_targets.clone();
-                if let Ok(t) = self.spell_targets(w, &area, Aim::Tile(*center)) {
+                if let Ok(t) = self.program_targets(w, &area, Aim::Tile(*center), &source) {
                     targets = t
                 }
             }
@@ -192,16 +197,21 @@ impl InventoryReader {
                 .map_or(0, |b| b.resistance);
             for c in p.components.iter().filter(|c| c.phase == phase) {
                 if ((has(&c.targets, "tgt_self") || has(&c.apply, "tgt_self"))
-                    && t.subject != Subject::Player)
-                    || (!(c.targets.is_empty() || t.matches(&c.targets) == Ok(true)))
+                    && t.subject != source)
+                    || (!(c.targets.is_empty() || t.matches_from(&c.targets, &source) == Ok(true)))
                     || c.spell_flags != 0 && t.spell & c.spell_flags == 0
                 {
                     continue;
                 }
                 match &c.operation {
-                    Operation::Vital { .. } => {
-                        self.apply_actor_vital(w, &mut t, c, r.aptitude, resisted, r.caster)
-                    }
+                    Operation::Vital { .. } => self.apply_actor_vital(
+                        w,
+                        &mut t,
+                        c,
+                        r.aptitude,
+                        resisted,
+                        r.trap_origin.is_none().then_some(&source),
+                    ),
                     Operation::Flag { field, mask, on } if phase == Phase::Callback => w
                         .cache
                         .inventory
@@ -292,6 +302,7 @@ impl InventoryReader {
             .enumerate()
             .filter(|(_, r)| {
                 !r.ending
+                    && r.trap_origin.is_none()
                     && w.cache
                         .inventory
                         .program(r.spell)
@@ -483,7 +494,9 @@ impl InventoryReader {
                 } else {
                     0
                 });
-                if stats.current_fatigue > 0
+                if run.trap_origin.is_some() {
+                    keep = true;
+                } else if stats.current_fatigue > 0
                     && stats.current_health > 0
                     && stats.attributes[4] >= 5
                     && stats.attributes[6]

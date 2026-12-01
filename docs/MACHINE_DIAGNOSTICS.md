@@ -77,6 +77,7 @@ quit` closes the session cleanly.
 - `combat` reports the effective mode and retained turn-based speed, current turn and AP, participants, projectiles, poses and recent decisions. Movement events include source and destination tiles, AP and whether the actor skipped its gait. For a structure, `objects` reports `structure.attackable`, damage and busted state. See the [native combat comparisons](AGENT_WORKFLOW.md#combat).
 - `inventory [OWNER]` reports the grid and items for `player` or a container
   GUID. Player results include `equipment`, `character`, `abilities`, `counters` and `hotkeys`.
+  For a trapped container, `container.trap` reports the winning Use SCR, flags, four attachment counters, tile, difficulty and state. States are `armed`, `discovered`, `disarmed` and `triggered`. Inspection preserves the state. Placed floor traps expose the same fields under `trap` in `objects id SECTOR:RECORD`.
   The ten hotkeys follow keyboard order from `1` through `0`. A physical slot reports the current item ID and available quantity. Its inventory location is 2000 through 2009.
   `abilities` reports effective Pick Locks, signed aptitude, college levels, mastery, current fatigue and recovery. Equipped mana stores report current charge and recharge time.
   Counters follow gold, arrows, bullets, charges and fuel.

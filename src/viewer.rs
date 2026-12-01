@@ -2278,6 +2278,9 @@ impl ApplicationHandler for Viewer<'_> {
                     }
                 }
                 if world.playing() {
+                    if !hud.as_ref().is_some_and(|h| h.inventory_open()) {
+                        world.close_container_access();
+                    }
                     redraw |= world.advance_effects(elapsed);
                     if !*waiting
                         && !view.occluded
@@ -2321,6 +2324,7 @@ impl ApplicationHandler for Viewer<'_> {
                                     self.settings.follow.then_some(&mut *camera),
                                 );
                                 if !inventory_reader.as_mut().is_some_and(|reader| {
+                                    redraw |= reader.tick_tile_scripts(world);
                                     reader.continue_fast_player_route(world, elapsed)
                                 }) {
                                     break;
@@ -4084,13 +4088,18 @@ impl WindowSurface {
         if world.conversation().is_none()
             && let Some(hud) = hud.as_deref_mut()
         {
-            let (context, gauges) = inventory_reader.map_or((None, None), |r| {
+            let (mut context, gauges) = inventory_reader.map_or((None, None), |r| {
                 if object_text.is_some() {
                     (object_text, None)
                 } else {
                     (r.npc_context(world), r.hovered_vitals(world))
                 }
             });
+            if world.hovered_trap_discovered() {
+                context = Some(
+                    context.map_or_else(|| "Trapped".into(), |text| format!("{text} · Trapped")),
+                );
+            }
             hud.set_npc_gauges(gauges);
             let combat_message = world.combat_status();
             let sheet_message = hud.sheet_open().then(|| hud.sheet_message().to_owned());

@@ -61,8 +61,8 @@ and forced entry remain unimplemented.
 The Tarant importer also recognizes the original INT32 portal
 notification field and the original common scenery fields used by
 the winning sector. Unknown categories still fail closed. The
-adjacent sector 68786586569 has an unsupported category 17 trap at
-record 199. That sector currently has no playable collision data.
+adjacent sector 68786586569 contains a category 17 trap at record 199.
+The sector reader now decodes that category and continues to the following records.
 
 ## Tarant pedestrian gate and gatehouses
 

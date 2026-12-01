@@ -150,7 +150,8 @@ impl InteractiveWorld {
     }
 
     pub fn restore_script_state(&mut self, state: State) {
-        let reproject = state.switched_off != self.cache.scripts.switched_off;
+        let reproject = state.switched_off != self.cache.scripts.switched_off
+            || state.traps != self.cache.scripts.traps;
         self.install_script_state(state);
         if reproject && !self.cache.active.is_empty() {
             self.cache.activate(&self.cache.active.clone());

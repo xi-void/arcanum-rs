@@ -182,6 +182,52 @@ impl InventoryReader {
         };
         let result = (|| -> Result<(), String> {
             let target = world.cache.target(key).ok_or("Scenery unavailable")?;
+            if let Action::Container(id) = target.action {
+                return self.use_container(world, id);
+            }
+            if let Action::Door(d) = &target.action {
+                let from = world.cache.player.as_ref().ok_or("Missing player")?.tile();
+                if !d.within_reach(from)
+                    || world
+                        .cache
+                        .door_opening_delay(key, world.cache.effect_time)
+                        .is_some()
+                {
+                    return Err("Cannot use the portal here".into());
+                }
+                if !world.cache.door_states.is_open(d) {
+                    d.may_open(
+                        &world.cache.door_states,
+                        world.cache.hour,
+                        world.cache.key_or_egress(d, from)
+                            || world.cache.door_states.developer_unlocked.contains(&d.id),
+                        &world.cache.scripts,
+                        from,
+                    )?;
+                }
+                if let Some(trap) = self.object_trap(world, key)?
+                    && !self.use_trap(world, &trap)?
+                {
+                    world.route_goal = None;
+                    return Ok(());
+                }
+                let sector = &world.cache.entries[&tile_sector_id((key.1.2, key.1.1))].0;
+                let Action::Door(d) = &sector.interactions[&key].action else {
+                    unreachable!()
+                };
+                let open = world
+                    .cache
+                    .door_states
+                    .toggle_pose(d, world.cache.effect_time)?;
+                let sound = d
+                    .sound_effect
+                    .filter(|s| *s > 0)
+                    .and_then(|s| s.checked_add(i32::from(!open)));
+                if let Some(sound) = sound {
+                    world.queue_sound(SoundEvent::Effect(sound));
+                }
+                return Ok(());
+            }
             let Action::SceneryUse(handler) = &target.action else {
                 return Err("Scenery has no Use script".into());
             };
@@ -190,6 +236,10 @@ impl InventoryReader {
                 return Err("Cannot reach the scenery".into());
             }
             let handler = Arc::clone(handler);
+            if let Some(trap) = self.object_trap(world, key)? {
+                self.use_trap(world, &trap)?;
+                return Ok(());
+            }
             self.execute_object_script(world, key, &handler.0, &handler.1)?;
             Ok(())
         })();
@@ -425,7 +475,7 @@ pub(super) struct Door {
     rotation: u8,
     offset: (i32, i32),
     use_script: i32,
-    on_use: Handler,
+    pub(super) on_use: Handler,
     destination: Option<Destination>,
     frames: Vec<(Arc<LoadedFrame>, (i32, i32), usize)>,
     period: Duration,
@@ -742,30 +792,45 @@ impl DoorStates {
         }
         if let Some(handler) = &door.on_use {
             let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
-            let mut staged = scripts.clone();
-            let result = script
-                .execute(
-                    &invocation(attachment, hour, door.tile, Some(from)),
-                    &mut staged,
-                )
-                .map_err(|error| {
-                    format!(
-                        "Use {} from {}: {error}",
-                        script.source.virtual_path, script.source
+            if script.code().trap_flags().is_some() {
+                if scripts
+                    .traps
+                    .get(&attachment.owner)
+                    .is_none_or(|s| s.armed())
+                {
+                    return Err("The portal's Use trap is armed".into());
+                }
+            } else {
+                let mut staged = scripts.clone();
+                let result = script
+                    .execute(
+                        &invocation(attachment, hour, door.tile, Some(from)),
+                        &mut staged,
                     )
-                })?;
-            if result.outcome != (Outcome::Return { run_default: true }) {
-                return Err(format!(
-                    "Use {} disallows the default action at statement {}",
-                    script.source.virtual_path, result.statement
-                ));
+                    .map_err(|error| {
+                        format!(
+                            "Use {} from {}: {error}",
+                            script.source.virtual_path, script.source
+                        )
+                    })?;
+                if result.outcome != (Outcome::Return { run_default: true }) {
+                    return Err(format!(
+                        "Use {} disallows the default action at statement {}",
+                        script.source.virtual_path, result.statement
+                    ));
+                }
+                inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
+                *scripts = staged;
             }
-            inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
-            *scripts = staged;
         }
+        self.toggle_pose(door, tick)
+    }
+
+    fn toggle_pose(&mut self, door: &Door, tick: Duration) -> Result<bool, String> {
         if door.frames.len() == 1 {
             return Err(format!("{} cannot be moved", door.kind.name()));
         }
+        let open = !self.is_open(door);
         self.poses.insert(
             door.id,
             Change {
@@ -1009,7 +1074,11 @@ pub(super) fn prepare(
             let handler = handler(vfs, &owner, Event::Use, object.use_script, object.use_local)
                 .expect("positive Use script");
             match handler {
-                Ok(pair) if pair.1.code().opens_document() => Action::SceneryUse(pair),
+                Ok(pair)
+                    if pair.1.code().opens_document() || pair.1.code().trap_flags().is_some() =>
+                {
+                    Action::SceneryUse(pair)
+                }
                 Ok(pair) => match crate::content::jumps::decode_use(pair.1.code()) {
                     Ok(destination) => Action::Travel(destination),
                     Err(_) => Action::SceneryUse(pair),
@@ -1206,7 +1275,13 @@ impl SectorCache {
                     )
                     .ok()?;
                 }
-                Some((next, if door.is_some() { 20 } else { 0 }))
+                let known_trap = self.floor_trap(next).is_some_and(|t| {
+                    t.state(&self.scripts) == crate::content::script::TrapState::Discovered
+                });
+                Some((
+                    next,
+                    20 * u64::from(door.is_some()) + 80 * u64::from(known_trap),
+                ))
             })
         };
         if let Some(mut route) = find(false) {

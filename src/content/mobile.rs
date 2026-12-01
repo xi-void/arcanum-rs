@@ -751,6 +751,20 @@ fn prop_frame(
     art: u32,
 ) -> Result<Option<PropFrame>, Box<dyn Error>> {
     let (dir, table, entry, frame, rotation) = match (category, art >> 28) {
+        (17, 14) => {
+            let names = load_mes(vfs, "art/eye_candy/eye_candy.mes")?;
+            let Some(name) = names.mes.get(((art >> 19) & 511) as i32) else {
+                return Ok(None);
+            };
+            let suffix = ["f", "b", "u"]
+                .get(((art >> 6) & 3) as usize)
+                .ok_or("Invalid trap EyeCandy layer")?;
+            return Ok(Some(PropFrame {
+                path: format!("art/eye_candy/{name}_{suffix}.art"),
+                frame: ((art >> 12) & 127) as usize,
+                rotation: ((art >> 9) & 7) as u8,
+            }));
+        }
         (5..=14, 6) if (art >> 12) & 3 == 0 => (
             "item",
             "art/item/item_ground.mes",
@@ -766,7 +780,7 @@ fn prop_frame(
             ((art >> 11) & 7) as u8,
         ),
         // Original containers can use furniture and other scenery ART.
-        (2 | 3, 4) => {
+        (2 | 3 | 17, 4) => {
             let art = super::scenery::SceneryArt::decode(art)?;
             (
                 "scenery",

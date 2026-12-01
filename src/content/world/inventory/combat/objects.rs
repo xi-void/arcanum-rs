@@ -32,7 +32,7 @@ enum Effect {
     ScriptEye(i32),
 }
 
-type DamageQueue = std::collections::VecDeque<(WorldOrder, i32, script::Actor, bool)>;
+type DamageQueue = std::collections::VecDeque<(WorldOrder, i32, script::Actor, bool, Option<Aim>)>;
 
 struct Callbacks {
     owner: String,
@@ -172,6 +172,7 @@ impl Callbacks {
                             CHANNELS[ch].after_resistance(n, &resistance),
                             script::Actor::None,
                             dispatch,
+                            None,
                         ));
                     }
                 }
@@ -237,7 +238,11 @@ impl InventoryReader {
                 self.damage_ground_item(w, t, amount, script::Actor::Player)?;
             } else {
                 let key = t.key.ok_or("Missing object identity")?;
-                self.damage_structure(w, key, amount, script::Actor::Player)?;
+                let melee = (weapon.skill == 2).then_some(Aim::Player);
+                self.apply_damage_queue(
+                    w,
+                    DamageQueue::from([(key, amount, script::Actor::Player, true, melee)]),
+                )?;
                 t.hp = w
                     .cache
                     .structure(key)
@@ -400,14 +405,14 @@ impl InventoryReader {
         amount: i32,
         source: script::Actor,
     ) -> Result<(), String> {
-        self.apply_damage_queue(w, DamageQueue::from([(key, amount, source, true)]))
+        self.apply_damage_queue(w, DamageQueue::from([(key, amount, source, true, None)]))
     }
     fn apply_damage_queue(
         &mut self,
         w: &mut InteractiveWorld,
         mut pending: DamageQueue,
     ) -> Result<(), String> {
-        while let Some((key, amount, source, taking_damage)) = pending.pop_front() {
+        while let Some((key, amount, source, taking_damage, trap_victim)) = pending.pop_front() {
             let s = w
                 .cache
                 .structure(key)
@@ -442,6 +447,11 @@ impl InventoryReader {
             } else {
                 false
             };
+            let trap = if destroy && matches!(s.category, 1..=3) {
+                self.object_trap(w, key)?
+            } else {
+                None
+            };
             if destroy && let ObjectId::Container(id) = s.id {
                 self.spill_container(w, id, s.tile)?;
             }
@@ -472,6 +482,9 @@ impl InventoryReader {
                 w.cache.inventory.combat.log(json!({"event":"object_damage","object":s.id.label(),"before":old.damage,"damage":damage,"busted":destroy,"maximum":s.maximum()}));
             }
             callbacks.commit(self, w, Some(key), &mut pending);
+            if let Some(trap) = trap {
+                self.invoke_trap(w, &trap, trap_victim)?;
+            }
             if destroy {
                 w.cache.inventory.revision += 1;
                 w.cache.activate(&w.cache.active.clone());

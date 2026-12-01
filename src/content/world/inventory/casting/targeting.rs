@@ -181,14 +181,6 @@ pub(super) fn sees(w: &InteractiveWorld, from: Tile, to: Tile, portal: bool) -> 
     collision::sight(from, to, portal, cell)
 }
 impl InventoryReader {
-    pub(super) fn spell_targets(
-        &mut self,
-        w: &InteractiveWorld,
-        p: &Program,
-        aim: Aim,
-    ) -> Result<Vec<Target>, String> {
-        self.program_targets(w, p, aim, &Subject::Player)
-    }
     pub(super) fn program_targets(
         &mut self,
         w: &InteractiveWorld,
@@ -198,10 +190,10 @@ impl InventoryReader {
     ) -> Result<Vec<Target>, String> {
         let main = self.target(w, aim)?;
         let player_tile = w.cache.player.as_ref().ok_or("Caster unavailable")?.tile();
-        let from = if matches!(source, Subject::Item(_)) {
-            main.tile
-        } else {
-            player_tile
+        let from = match source {
+            Subject::Item(_) => main.tile,
+            Subject::Tile(_, tile) => *tile,
+            _ => player_tile,
         };
         if distance(from, main.tile) > p.range {
             return Err("Target outside spell range".into());
@@ -335,7 +327,7 @@ impl InventoryReader {
             if has(&p.targets, "tgt_tile_empty") && !empty(main.tile) {
                 return Err("The target tile is occupied".into());
             }
-            if !main.matches(&p.targets)? {
+            if !main.matches_from(&p.targets, source)? {
                 return Err("Invalid spell target".into());
             }
             targets.push(main);
@@ -352,7 +344,7 @@ impl InventoryReader {
                     let member = self.target(w, Aim::Object(raster.key))?;
                     if (member.spell & 0x08000000 != 0
                         || matches!(member.subject, Subject::Mobile(id) if w.cache.scripts.following(&id.key())))
-                        && member.matches(&p.targets)?
+                        && member.matches_from(&p.targets, source)?
                     {
                         targets.push(member);
                     }

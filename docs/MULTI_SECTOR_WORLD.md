@@ -110,8 +110,10 @@ teleports the triggerer to map 5032 at `(2051,2038)`. There is no additional
 access condition in that script. Destination sector `2080374816.sec` used
 to fail at record 91, a trap with prototype 26021. CE's trap schema defines
 three 32-bit fields followed by 32-bit and 64-bit sparse arrays. The loader
-now validates those fields and continues with the following records.
-Trap detection and effects remain unsupported.
+validates those fields and continues with the following records.
+The Vendigroth trap inherits its mechanical Use script from the prototype.
+Spotting it stops the approach and reveals its original artwork. Entering
+its tile while it is armed applies the authored damage.
 
 
 ### Coverage and remaining mechanisms

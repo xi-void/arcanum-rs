@@ -176,22 +176,13 @@ impl Program {
     pub(crate) fn remaining_dependencies(&self) -> std::collections::BTreeSet<&'static str> {
         let mut dependencies = std::collections::BTreeSet::new();
         for c in &self.components {
-            match c.operation {
-                Operation::Flag {
-                    field: Field::Spell,
-                    mask: 0x100,
-                    on: true,
-                } => {
-                    dependencies.insert("trap_discovery");
-                }
-                Operation::Flag {
-                    field: Field::Critter,
-                    mask: 0x80,
-                    on: true,
-                } => {
-                    dependencies.insert("sleep_and_noise");
-                }
-                _ => {}
+            if let Operation::Flag {
+                field: Field::Critter,
+                mask: 0x80,
+                on: true,
+            } = c.operation
+            {
+                dependencies.insert("sleep_and_noise");
             }
         }
         dependencies
