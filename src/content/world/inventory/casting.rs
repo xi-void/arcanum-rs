@@ -664,7 +664,13 @@ impl InventoryReader {
 
 impl InteractiveWorld {
     pub fn selecting_spell_destination(&self) -> bool {
-        matches!(self.ability.selected,Some(Method::Spell(id)) if self.cache.inventory.program(id).is_ok_and(|p|p.components.iter().any(|c|matches!(&c.operation,Operation::Move(mode) if mode=="teleport_tile"))))
+        self.selected_spell().is_some_and(|id| {
+            self.cache.inventory.program(id).is_ok_and(|p| {
+                p.components
+                    .iter()
+                    .any(|c| matches!(&c.operation,Operation::Move(mode) if mode=="teleport_tile"))
+            })
+        })
     }
     pub fn select_spell_destination(&mut self, dest: crate::content::jumps::Destination) {
         if self.selecting_spell_destination() {
@@ -681,7 +687,13 @@ impl InteractiveWorld {
             .is_ok_and(|p| p.targets.iter().any(|s| s.starts_with("tgt_tile")))
     }
     pub fn selecting_spell_item(&self) -> bool {
-        matches!(self.ability.selected,Some(Method::Spell(id)) if self.cache.inventory.program(id).is_ok_and(|p|has(&p.targets,"tgt_obj_inven")))
+        matches!(self.ability.selected, Some(Method::Skill(12)))
+            || self.selected_spell().is_some_and(|id| {
+                self.cache
+                    .inventory
+                    .program(id)
+                    .is_ok_and(|p| has(&p.targets, "tgt_obj_inven"))
+            })
     }
     pub fn select_spell_item(&mut self, item: &str) -> bool {
         if !self.selecting_spell_item() {
@@ -751,16 +763,6 @@ fn saving_throw(
 }
 
 impl InventoryReader {
-    pub(super) fn cast_spell(
-        &mut self,
-        w: &mut InteractiveWorld,
-        id: usize,
-        aim: Aim,
-        now: Duration,
-        impact: bool,
-    ) -> Result<(String, Value), String> {
-        self.run_program(w, id, aim, now, impact, None)
-    }
     pub(in crate::content::world::inventory) fn run_program(
         &mut self,
         w: &mut InteractiveWorld,
@@ -768,9 +770,20 @@ impl InventoryReader {
         aim: Aim,
         now: Duration,
         impact: bool,
-        device: Option<OriginalId>,
+        method: Method,
     ) -> Result<(String, Value), String> {
         let program = w.cache.inventory.program(id)?;
+        let device = if let Method::Explosive(item) = method {
+            Some(item)
+        } else {
+            None
+        };
+        let scroll = if let Method::Scroll(item, _) = method {
+            w.scroll_spell(item)?;
+            Some(item)
+        } else {
+            None
+        };
         let stats = w.character_statistics();
         let (caster_flags, critter) = w.player_flags();
         let source = device.map_or(Subject::Player, Subject::Item);
@@ -797,14 +810,14 @@ impl InventoryReader {
             let study = &w.progression_rules().spells[id];
             let name = study.name.clone();
             let wp = study.willpower.clone()?;
-            if stats.colleges[id / 5] as usize <= id % 5 {
+            if scroll.is_none() && stats.colleges[id / 5] as usize <= id % 5 {
                 return Err("Spell has not been learned".into());
             }
             if w.unconscious() {
                 return Err("Caster is incapacitated".into());
             }
             if stats.attributes[4] < 5
-                || stats.attributes[6] < wp
+                || scroll.is_none() && stats.attributes[6] < wp
                 || caster_flags & (0x1800 | program.disallowed_caster) != 0
                 || (critter | w.cache.inventory.character.critter_flags) & 0x60 != 0
             {
@@ -1104,13 +1117,15 @@ impl InventoryReader {
         }
         let cost = program.cost;
         let ap_spent = if impact && device.is_none() {
-            w.cache.inventory.charge_spell(
-                (id / 5) as u32,
-                cost,
-                stats.current_fatigue,
-                w.game_second,
-                false,
-            )?;
+            if scroll.is_none() {
+                w.cache.inventory.charge_spell(
+                    (id / 5) as u32,
+                    cost,
+                    stats.current_fatigue,
+                    w.game_second,
+                    false,
+                )?;
+            }
             if program.aggressive
                 || program
                     .components
@@ -1131,7 +1146,7 @@ impl InventoryReader {
             0
         };
         let xp_before = w.cache.inventory.character.base[18];
-        let (fatigue, mana) = if device.is_some() {
+        let (fatigue, mana) = if device.is_some() || scroll.is_some() {
             (0, 0)
         } else {
             w.cache.inventory.charge_spell(
@@ -1142,7 +1157,7 @@ impl InventoryReader {
                 impact,
             )?
         };
-        let mut result = json!({"method":Method::Spell(id),"spell":id,"name":name,"aptitude":stats.aptitude,
+        let mut result = json!({"method":method,"spell":id,"name":name,"aptitude":stats.aptitude,
             "remaining_dependencies":program.remaining_dependencies(),"spell_source":w.progression_rules().spell_source.as_ref().map(crate::content::diagnostics::source),"fatigue_cost":0,"target":targets.first().map(|t|&t.subject)});
         if !impact {
             let tile = targets[0].tile;
@@ -1175,7 +1190,7 @@ impl InventoryReader {
             } else {
                 None
             };
-            w.ability.casting = Some((aim, Method::Spell(id), now + delay));
+            w.ability.casting = Some((aim, method, now + delay));
             result["casting_effect"] = fx;
             result["outcome"] = json!("casting");
             return Ok((format!("Casting {name}"), result));
@@ -1661,6 +1676,11 @@ impl InventoryReader {
         } else {
             information.unwrap_or_else(|| format!("{name} succeeded"))
         };
+        if let Some(item) = scroll {
+            let state = &mut w.cache.inventory.state;
+            state.put(state.changes[&item].item.clone(), Place::Consumed, None);
+            w.ability.selected = None;
+        }
         Ok((message, result))
     }
 }

@@ -176,6 +176,7 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
   - **Tarant performance follow-up.** Both implementations completed 14 of 14 NPC route steps per 31 ticks with 98 actors present. Each step rebuilt the active scene through `SectorCache::activate`, accounting for 9.48 ms of the corrected 10.07 ms mean tick. Pathfinding averaged 0.03 ms and corpse processing 0.08 ms. Incremental scene updates after movement are a separate performance opportunity.
 - **QUEST-003 — Constable Owens · Resolved in M86-R.** All three bridge crew members run Dying script 1043. The third death sets flag 1016 and grants a fate point if the alternative resolution flag 1015 is clear. RPC verified the assignment, all three deaths through combat, and Owens's turn-in at line 125. The journal completed quest 1032 and the player gained 50 coins and 1,000 XP. The installed regression checks the repeat greeting after payment.
 - **INV-003 — Joachim’s note and Virgil · Resolved in M86-R.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat.
+- **NPC-005 — Cannot start conversation with Virgil inside the Shrouded Hills church · P2 · Needs investigation.** A player reported that Virgil was present in the church but attempting to talk to him did not open dialogue. The original conditions remain unverified. In a separate investigation, record party and quest state, check Virgil's installed dialogue attachment and greeting conditions against CE, and compare the same interaction inside and outside the church.
 
 - **SH-004 — Shrouded Hills herbalist missing · P2 · Open.** Visit the herbalist’s expected location in Shrouded Hills. The NPC is missing from the world, so the expected interaction is unavailable. Original mobile placement, visibility or activation conditions may be involved. SH-001 records the working Black Root Herbalist greeting and barter at that separate location.
 - **SH-005 — Shrouded Hills guard training · Resolved in M91-R.** SCR 1934 asks for the speaker's area before choosing a greeting. The interpreter previously accepted only a player-area lookup supplied by a sector event. SCR action 84 now follows CE's `area_of_object` for the selected object's location. DLG 1934 offers Dodge, Melee, Throwing and Spot Trap. The bow guard's separate DLG 2877 offers Bow and Prowling. The original training dialogue checks eligibility, quotes a price, and charges on acceptance.
@@ -333,9 +334,9 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 ### UI-008 — Quick-access hotbar
 
-- **P1 · Planned for M94.** The Classic hotbar is missing. The campaign playtest also found no working native way to activate a spell scroll. Restore the ten slots (`1`–`0`) for assigning, removing and using spells, skills and items. Use CE's `hotkey_ui.c` for slot ownership, refresh and save/load behavior.
-- A physical item can occupy its hotbar slot in place of backpack-grid space. Consumable slots show the available quantity and replenish from identical items in inventory after use. Preserve assignments, item identity, quantity and remaining item state across save/load.
-- Cover potions, scrolls, shovel use, lockpicks, grenades, Molotov cocktails and dynamite, plus deployment and retrieval of Automatons and Mechanized Arachnids. Route slot activation through the existing inventory, spell, skill and combat operations. The Caladon and Roseborough grave checks depend on targeted shovel use.
+- **M94 · Awaiting native acceptance.** The ten Classic slots hold learned spells, active skills or owned item instances. Installed regressions exercise the mage loadout, matching potion replacement, scroll casting without learning the spell, targeted shovel and lockpick selection, and grenade, Molotov and dynamite use. Native checks still cover drag feedback, numeric keys, quantity placement and scaling.
+- **Mechanical companions · Open.** The Automaton's hit/miss SCR 30008 transforms the thrown item into an actor (action 40) and adds it as a follower. SCR 30009 handles the reverse transformation. The simulation lacks that persistent item-to-critter transformation. Automaton and Mechanized Arachnid deployment and retrieval remain pending.
+- **Active skill targets · Open.** Pick Pocket can open a corpse. Living theft needs the original contested inventory and detection rules. Disarm Traps needs armed, detected and spent trap state (TRAP-001). Both skills can be assigned and select a target.
 
 ### WORLD — Missing merchant signs
 
@@ -408,7 +409,7 @@ These are planned capabilities, not regressions. Implement in their own mileston
 
 ### Pending campaign checks and optional field repair
 
-- **Grave digging · Campaign test pending.** Once M94 supports targeted shovel use, use the shovel on the quest graves in Caladon and Roseborough. Check the original grave interaction and resulting quest state at each location.
+- **Grave digging · Campaign test pending.** M94 runs the shovel's SCR 2942 against an original grave. The changed artwork and replacement Use script survive a reload. The specific quest outcomes at Caladon and Roseborough still need a campaign check.
 - **Tulla mural and plate puzzle · Campaign test pending.** When the main quest reaches Tulla, compare the mural and plate interactions with the original scripts. Verify the required order and resulting puzzle state changes.
 - **Field repairs · Optional QoL · Deferred.** Allow Repair to target a deployed mechanical companion in the field without first retrieving it into inventory. This would extend vanilla behavior.
 

@@ -1,0 +1,695 @@
+use super::*;
+use crate::content::inventory::Change;
+
+// skill_ui.c presents these four active skills in this order.
+pub const ACTIVE_SKILLS: [usize; 4] = [6, 5, 15, 12];
+
+impl HotkeyAbility {
+    pub(super) fn valid(self) -> bool {
+        match self {
+            Self::Spell(id) => id < 80,
+            Self::Skill(id) => ACTIVE_SKILLS.contains(&id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Hotkey {
+    Ability(HotkeyAbility),
+    Item { id: String, quantity: usize },
+}
+
+impl InteractiveWorld {
+    fn hotkey_item(&self, index: usize) -> Option<&Change> {
+        self.cache
+            .inventory
+            .state
+            .changes
+            .values()
+            .find(|c| c.hotkey() == Some(index))
+    }
+
+    pub fn hotkeys(&self) -> [Option<Hotkey>; HOTKEY_COUNT] {
+        let state = &self.cache.inventory.state;
+        let mut slots = state.hotkeys.map(|entry| entry.map(Hotkey::Ability));
+        for change in state.changes.values() {
+            if let Some(i) = change.hotkey() {
+                slots[i] = Some(Hotkey::Item {
+                    id: change.item.id.key(),
+                    quantity: 1 + state
+                        .changes
+                        .values()
+                        .filter(|c| c.backpack_copy(change.item.prototype))
+                        .count(),
+                });
+            }
+        }
+        slots
+    }
+
+    pub fn swap_hotkeys(&mut self, from: usize, to: usize) -> Result<(), String> {
+        if from >= HOTKEY_COUNT || to >= HOTKEY_COUNT {
+            return Err("Invalid hotkey slot".into());
+        }
+        if let Some(e) = self.incapacity() {
+            return Err(e.into());
+        }
+        let inv = &mut self.cache.inventory;
+        for c in inv.state.changes.values_mut() {
+            match c.hotkey() {
+                Some(i) if i == from => c.slot = Some(HOTKEY_START + to),
+                Some(i) if i == to => c.slot = Some(HOTKEY_START + from),
+                _ => (),
+            }
+        }
+        inv.state.hotkeys.swap(from, to);
+        inv.revision += 1;
+        Ok(())
+    }
+}
+
+impl InventoryReader {
+    pub fn assign_hotkey(
+        &mut self,
+        world: &mut InteractiveWorld,
+        index: usize,
+        ability: Option<HotkeyAbility>,
+        item: Option<&str>,
+    ) -> Result<(), String> {
+        if index >= HOTKEY_COUNT || (ability.is_some() && item.is_some()) {
+            return Err("Invalid hotkey assignment".into());
+        }
+        if let Some(reason) = world.incapacity() {
+            return Err(reason.into());
+        }
+        if let Some(ability) = ability {
+            if !ability.valid() {
+                return Err("Unknown hotkey ability".into());
+            }
+            match ability {
+                HotkeyAbility::Spell(id) if world.college_levels()[id / 5] as usize <= id % 5 => {
+                    return Err("Spell has not been learned".into());
+                }
+                HotkeyAbility::Skill(id) if world.character_statistics().skills[id].level <= 0 => {
+                    return Err("Skill has not been learned".into());
+                }
+                _ => (),
+            }
+        }
+        let state = &world.cache.inventory.state;
+        let incoming = item.map(parse_id).transpose()?;
+        if let Some(id) = incoming {
+            let c = state
+                .changes
+                .get(&id)
+                .filter(|c| c.place == Place::Owned(Owner::Player))
+                .ok_or("Select a player inventory item")?;
+            if let Some(from) = c.hotkey() {
+                return world.swap_hotkeys(from, index);
+            }
+            check_move(&c.item, state)?;
+            if matches!(c.item.category, 6 | 8) {
+                return Err("Ammunition and money cannot occupy hotkeys".into());
+            }
+            if state.changes.values().any(|other| {
+                other.item.prototype == c.item.prototype
+                    && other.hotkey().is_some_and(|s| s != index)
+            }) {
+                return Err("A matching item already occupies a hotkey".into());
+            }
+        }
+        let displaced = if let Some(old) = world.hotkey_item(index) {
+            let mut grid = world
+                .records(&mut self.vfs)
+                .layout(state, &Owner::Player, None)?
+                .grid;
+            if let Some(id) = incoming {
+                grid.items.remove(&id);
+            }
+            let cell = grid
+                .fit(
+                    old.item.id,
+                    old.item.footprint.cells,
+                    Owner::Player.rows(),
+                    None,
+                )
+                .ok_or("No backpack space for the displaced item")?;
+            Some((old.item.id, cell))
+        } else {
+            None
+        };
+        let inv = &mut world.cache.inventory;
+        if let Some((id, cell)) = displaced {
+            inv.state.changes.get_mut(&id).unwrap().slot = Some(cell);
+        }
+        if let Some(id) = incoming {
+            inv.state.changes.get_mut(&id).unwrap().slot = Some(HOTKEY_START + index);
+        }
+        inv.state.hotkeys[index] = ability;
+        inv.revision += 1;
+        Ok(())
+    }
+
+    pub fn activate_hotkey(
+        &mut self,
+        w: &mut InteractiveWorld,
+        index: usize,
+        self_target: bool,
+    ) -> Result<(), String> {
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
+            return Err("An action is still in progress".into());
+        }
+        let ability = *w
+            .cache
+            .inventory
+            .state
+            .hotkeys
+            .get(index)
+            .ok_or("Invalid hotkey slot")?;
+        if ability.is_none() && w.hotkey_item(index).is_none() {
+            return Ok(());
+        }
+        w.cancel_ability();
+        if let Some(a) = ability {
+            match a {
+                HotkeyAbility::Spell(id) => w.select_spell(id),
+                HotkeyAbility::Skill(id) => self.activate_skill(w, id)?,
+            }
+        } else if let Some(c) = w.hotkey_item(index) {
+            let item = &c.item;
+            let key = item.id.key();
+            if matches!(item.category, 5 | 7)
+                && (item.flags & 0x80 == 0 || item.flags & 0x10000 != 0)
+            {
+                let slot = EquipmentSlot::ALL
+                    .into_iter()
+                    .find(|s| {
+                        s.accepts(
+                            item.category,
+                            item.inventory_art,
+                            item.stats.equipment_flags.unwrap_or_default(),
+                        )
+                    })
+                    .ok_or("No compatible equipment slot")?;
+                self.change_equipment(w, slot, Some(&key), None)?;
+            } else {
+                self.use_backpack_item(w, &key, self_target)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn activate_skill(&mut self, w: &mut InteractiveWorld, id: usize) -> Result<(), String> {
+        if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
+            return Err("An action is still in progress".into());
+        }
+        if !ACTIVE_SKILLS.contains(&id) || w.character_statistics().skills[id].level <= 0 {
+            return Err("Skill has not been learned".into());
+        }
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        if id == ACTIVE_SKILLS[0] {
+            let flags = &mut w.cache.inventory.character.critter_flags;
+            if *flags & 1 == 0 {
+                *flags |= 3;
+            } else {
+                *flags &= !3;
+            }
+            w.ability.message = if w.cache.player_concealed() {
+                "Prowling"
+            } else {
+                "Prowling ended"
+            }
+            .into();
+            w.cache.inventory.revision += 1;
+            return Ok(());
+        }
+        w.cancel_player_route();
+        w.ability.selected = Some(abilities::Method::Skill(id));
+        w.ability.message = format!("{} — select a target", w.progression_rules().skills[id]);
+        Ok(())
+    }
+
+    pub(super) fn resolve_skill(
+        &mut self,
+        w: &mut InteractiveWorld,
+        skill: usize,
+        aim: abilities::Aim,
+    ) -> Result<(String, Value), String> {
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        let stats = w.character_statistics();
+        match (skill, aim) {
+            (5, abilities::Aim::Object(key)) => {
+                let id = w.cache.npc(key).ok_or("Select a character")?.0.id;
+                if w.corpse_tile(id).is_none() {
+                    return Err(
+                        "Stealing from a living character requires the theft inventory".into(),
+                    );
+                }
+                self.open_corpse(w, id)?;
+                Ok(("Loot".into(), json!({"skill":skill,"corpse":id.key()})))
+            }
+            (15, _) => Err("Disarming world traps is not implemented".into()),
+            (12, abilities::Aim::Item(id)) => {
+                let inv = &mut w.cache.inventory;
+                let rank = stats.skills[skill];
+                let c = inv
+                    .state
+                    .changes
+                    .get_mut(&id)
+                    .filter(|c| {
+                        matches!(c.place, Place::Owned(Owner::Player) | Place::Equipped(_))
+                            && item_visible(&c.item)
+                    })
+                    .ok_or("Select a carried item")?;
+                let item = &mut c.item;
+                let [base, adj, damage] = item.stats.hp;
+                let maximum = i64::from(base.saturating_add(adj).max(0));
+                let broken = item.broken();
+                if maximum == 0 || damage <= 0 && !(broken && rank.training == 3) {
+                    return Err("Nothing to repair".into());
+                }
+                let effectiveness = inv
+                    .difficulty
+                    .adjust(4 * rank.level + if stats.attributes[4] >= 20 { 10 } else { 0 })
+                    .clamp(0, 95);
+                let roll = inv.skill_random.below(100) as i32 + 1;
+                let crit_roll = inv.skill_random.below(100) as i64 + 1;
+                let miss = inv.rules.pick_modifiers()[2];
+                let critical_miss = roll > effectiveness
+                    && crit_roll <= ((100 - i64::from(effectiveness)) / 2 + miss).max(2);
+                let percent = match rank.training {
+                    0 => 10,
+                    1 => 5,
+                    2 => 1,
+                    _ if broken => {
+                        item.set_broken_art(false);
+                        5
+                    }
+                    _ => i64::from(critical_miss),
+                };
+                let repair =
+                    (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0));
+                item.stats.hp[2] = damage.saturating_sub(repair as i32).max(0);
+                item.stats.hp[1] = adj.saturating_sub((maximum * percent / 100) as i32);
+                inv.revision += 1;
+                Ok((
+                    "Repair attempted".into(),
+                    json!({"skill":skill, "item":id.key(),"effectiveness":effectiveness,"roll":roll,"hp":item.stats.hp}),
+                ))
+            }
+            _ => Err("Invalid skill target".into()),
+        }
+    }
+
+    pub fn hotkey_item_art(
+        &mut self,
+        world: &InteractiveWorld,
+        id: &str,
+    ) -> Option<(String, Arc<LoadedFrame>)> {
+        let item = &world
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&parse_id(id).ok()?)?
+            .item;
+        let name = item
+            .description
+            .and_then(|n| self.descriptions.iter().find_map(|t| t.mes.get(n as i32)))
+            .unwrap_or("Item")
+            .to_owned();
+        let inventory = crate::content::inventory::inventory_frame(
+            &mut self.vfs,
+            &mut self.frames,
+            item.inventory_art,
+        )
+        .ok();
+        let frame = match inventory {
+            Some(frame) if frame.decoded.frame.width <= 32 && frame.decoded.frame.height <= 32 => {
+                frame
+            }
+            _ => self
+                .sheet_art(
+                    world.progression_rules().interface.get(&item_icon(item)?)?,
+                    0,
+                )
+                .ok()?,
+        };
+        Some((name, frame))
+    }
+}
+
+// intgame_item_icon_get supplies compact interface ART for oversized inventory sprites.
+fn item_icon(item: &Item) -> Option<i32> {
+    let complexity = item.stats.complexity.unwrap_or_default();
+    let variant = match complexity.signum() {
+        1 => 1,
+        -1 => 2,
+        _ => 0,
+    };
+    let subtype = item
+        .stats
+        .use_art
+        .filter(|n| n >> 28 == 6)
+        .map_or(0, |n| (n >> 6) & 15);
+    let coverage = item.inventory_art.map_or(0, |n| (n >> 14) & 7);
+    if item.flags & 0x40 != 0 && (complexity <= 0 || item.flags & 1 != 0) {
+        return Some(match (item.category, subtype, coverage) {
+            (5, 8, _) => 792,
+            (5, 2..=5 | 7 | 13, _) => 791,
+            (7, 1 | 8, 0) => 794,
+            (7, 5, 0) => 797,
+            (7, _, 5) => 796,
+            (7, _, 6) => 795,
+            (7, _, _) => 793,
+            _ => 440,
+        });
+    }
+    Some(match item.category {
+        5 => {
+            (match subtype {
+                6 | 10 => 392,
+                8 => 395,
+                _ => 391,
+            }) + variant
+        }
+        7 => {
+            (match coverage {
+                0 if matches!(subtype, 0 | 1 | 8) => 402,
+                0 if subtype == 5 => 408,
+                5 => 411,
+                6 => 414,
+                _ => 405,
+            }) + variant
+        }
+        9 => match (complexity.signum(), item.stats.discipline) {
+            (1, _) => 418,
+            (-1, 0) => 420,
+            (-1, 1) => 421,
+            (-1, 7) => 419,
+            _ => 423,
+        },
+        10 => 425,
+        11 => 426,
+        12 => 427,
+        13 => *[428, 429, 431, 430, 428, 462, 428].get(item.stats.written_type as usize)?,
+        14 => 432 + variant,
+        _ => return None,
+    })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+
+    fn grant(
+        reader: &mut InventoryReader,
+        w: &mut InteractiveWorld,
+        prototype: u32,
+        quantity: u32,
+    ) -> Vec<String> {
+        let value = w
+            .player_command(
+                &mut reader.vfs,
+                PlayerCommand::AddItem(SerializedPrototypeId(prototype), quantity),
+            )
+            .unwrap();
+        serde_json::from_value(value["items"].clone()).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires installed original game data"]
+    fn installed_classic_hotkey_mage_loadout() {
+        let scene = |save: Option<&InteractiveWorld>| {
+            crate::content::world::npc::tests::scene_at("5011", Some((80, 102)), save)
+        };
+        let (mut w, mut r) = scene(None);
+        let names = [
+            (0, "Harm"),
+            (1, "Stun"),
+            (2, "Disintegrate"),
+            (3, "Unlocking Cantrip"),
+            (4, "Teleportation"),
+            (8, "Fireflash"),
+        ];
+        let ids = names.map(|(slot, name)| {
+            (
+                slot,
+                w.progression_rules()
+                    .spells
+                    .iter()
+                    .position(|s| s.name.eq_ignore_ascii_case(name))
+                    .unwrap(),
+            )
+        });
+        assert!(
+            r.assign_hotkey(&mut w, 2, Some(HotkeyAbility::Spell(ids[2].1)), None)
+                .is_err()
+        );
+        w.player_command(&mut r.vfs, PlayerCommand::LearnAllSpells)
+            .unwrap();
+        for (slot, id) in ids {
+            r.assign_hotkey(&mut w, slot, Some(HotkeyAbility::Spell(id)), None)
+                .unwrap();
+            r.activate_hotkey(&mut w, slot, false).unwrap();
+            assert_eq!(w.selected_spell(), Some(id));
+        }
+        w.cancel_ability();
+        let mut items = Vec::new();
+        for (slot, proto, qty) in [(5, 10155, 2), (6, 10156, 1), (7, 10158, 1), (9, 15146, 1)] {
+            let keys = grant(&mut r, &mut w, proto, qty);
+            let (name, art) = r
+                .hotkey_item_art(&w, &keys[0])
+                .expect("installed compact item icon");
+            assert_ne!(name, "Item");
+            if proto == 15146 {
+                assert!(
+                    art.source
+                        .virtual_path
+                        .eq_ignore_ascii_case(&w.progression_rules().interface[&432])
+                );
+            } else {
+                assert!(
+                    art.source.virtual_path.starts_with("art/interface/")
+                        || art.decoded.frame.width <= 32 && art.decoded.frame.height <= 32
+                );
+            }
+            r.assign_hotkey(&mut w, slot, None, Some(&keys[0])).unwrap();
+            assert_eq!(
+                w.inspect_item_owner(&mut r.vfs, &keys[0]).unwrap()["slot"],
+                HOTKEY_START + slot
+            );
+            assert!(
+                r.contents(&w, None)
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .all(|i| i.id != keys[0])
+            );
+            items.push(keys);
+        }
+        let bank = w.hotkeys();
+        w.swap_hotkeys(0, 5).unwrap();
+        w.swap_hotkeys(0, 5).unwrap();
+        assert_eq!(bank, w.hotkeys());
+        assert!(
+            r.assign_hotkey(&mut w, 1, None, Some(&items[0][1]))
+                .is_err()
+        );
+        let (mut w, mut r) = scene(Some(&w));
+        assert_eq!(bank, w.hotkeys());
+        for (slot, keys) in (5..8).zip(&items) {
+            for (i, key) in keys.iter().enumerate() {
+                assert_eq!(
+                    w.hotkeys()[slot],
+                    Some(Hotkey::Item {
+                        id: key.clone(),
+                        quantity: keys.len() - i
+                    })
+                );
+                w.cache.inventory.character.fatigue_damage = 5;
+                r.activate_hotkey(&mut w, slot, true).unwrap();
+                assert_eq!(
+                    w.cache.inventory.state.changes[&parse_id(key).unwrap()].place,
+                    Place::Consumed
+                );
+            }
+            assert!(w.hotkeys()[slot].is_none());
+        }
+        r.activate_hotkey(&mut w, 9, false).unwrap();
+        assert!(matches!(
+            w.ability.selected,
+            Some(abilities::Method::ScriptItem(_))
+        ));
+        w.cancel_ability();
+        r.assign_hotkey(&mut w, 9, None, None).unwrap();
+        assert!(
+            r.contents(&w, None)
+                .unwrap()
+                .entries
+                .iter()
+                .any(|i| i.id == items[3][0])
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed original game data"]
+    fn installed_hotkey_skill_equipment_and_transfers() {
+        let scene = |save: Option<&InteractiveWorld>| {
+            crate::content::world::npc::tests::scene_at("5011", Some((80, 102)), save)
+        };
+        let (mut w, mut r) = scene(None);
+        for id in ACTIVE_SKILLS {
+            w.player_command(&mut r.vfs, PlayerCommand::SetSkill(id.to_string(), 1))
+                .unwrap();
+            r.assign_hotkey(&mut w, 0, Some(HotkeyAbility::Skill(id)), None)
+                .unwrap();
+            r.activate_hotkey(&mut w, 0, false).unwrap();
+            if id == 6 {
+                assert!(w.cache.player_concealed());
+            } else {
+                assert!(matches!(w.ability.selected,Some(abilities::Method::Skill(n)) if n == id));
+            }
+        }
+        let key = grant(&mut r, &mut w, 6053, 1).remove(0);
+        let id = parse_id(&key).unwrap();
+        w.cache
+            .inventory
+            .state
+            .changes
+            .get_mut(&id)
+            .unwrap()
+            .item
+            .stats
+            .hp[2] = 2;
+        w.ability.request = Some((abilities::Aim::Item(id), abilities::Method::Skill(12)));
+        r.resolve_targeted_action(&mut w, Duration::ZERO);
+        assert!(
+            w.cache.inventory.state.changes[&id].item.stats.hp[2] < 2,
+            "{:?}",
+            w.ability.last
+        );
+        let hp = w.cache.inventory.state.changes[&id].item.stats.hp;
+        r.assign_hotkey(&mut w, 1, None, Some(&key)).unwrap();
+        r.activate_hotkey(&mut w, 1, false).unwrap();
+        assert!(w.hotkeys()[1].is_none());
+        assert_eq!(
+            w.cache.inventory.state.changes[&id].place,
+            Place::Equipped(EquipmentSlot::Weapon)
+        );
+        r.change_equipment(&mut w, EquipmentSlot::Weapon, None, None)
+            .unwrap();
+        r.assign_hotkey(&mut w, 1, None, Some(&key)).unwrap();
+        r.drop_item(&mut w, &key).unwrap();
+        assert!(w.hotkeys()[1].is_none());
+        let (mut w, mut r) = scene(Some(&w));
+        assert_eq!(w.cache.inventory.state.changes[&id].item.stats.hp, hp);
+        assert!(matches!(
+            w.cache.inventory.state.changes[&id].place,
+            Place::Ground(..)
+        ));
+        w.pickup_item(&mut r.vfs, &key, None).unwrap();
+        assert_eq!(
+            w.cache.inventory.state.changes[&id].place,
+            Place::Owned(Owner::Player)
+        );
+        assert!(w.hotkeys()[1].is_none());
+    }
+
+    #[test]
+    #[ignore = "requires installed original game data"]
+    fn installed_hotkey_scroll_uses_original_spell_without_learning_or_fatigue() {
+        let (mut w, mut r) =
+            crate::content::world::npc::tests::scene_at("5011", Some((80, 102)), None);
+        let ids = grant(&mut r, &mut w, 11089, 2); // Vitality of Air
+        let scroll = parse_id(&ids[0]).unwrap();
+        let spell = w.cache.inventory.state.changes[&scroll].item.stats.spells[0].unwrap() as usize;
+        assert_eq!(w.college_levels()[spell / 5], 0);
+        r.assign_hotkey(&mut w, 0, None, Some(&ids[0])).unwrap();
+        r.activate_hotkey(&mut w, 0, true).unwrap();
+        let before = w.cache.inventory.character.fatigue_damage;
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(w.ability.casting.is_some(), "{:?}", w.ability.last);
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        assert_eq!(w.ability.last.as_ref().unwrap()["fatigue_cost"], 0);
+        assert_eq!(before, w.cache.inventory.character.fatigue_damage);
+        assert_eq!(
+            w.cache.inventory.state.changes[&scroll].place,
+            Place::Consumed
+        );
+        assert_eq!(
+            w.hotkeys()[0],
+            Some(Hotkey::Item {
+                id: ids[1].clone(),
+                quantity: 1
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed original game data"]
+    fn installed_hotkey_targeted_tools_and_devices() {
+        let tile = (111952, 96855);
+        let (mut w, mut r) = crate::content::world::npc::tests::campaign_at(tile, None);
+        let grave = parse_id("2:1730a11e9059f149be4740731afd952a").unwrap();
+        let key = w.cache.ordered.iter().find(|row| matches!(w.cache.target(row.key).map(|t| &t.action),Some(interaction::Action::Container(id)) if *id == grave)).unwrap().key;
+        let shovel = grant(&mut r, &mut w, 15146, 1).remove(0);
+        r.assign_hotkey(&mut w, 9, None, Some(&shovel)).unwrap();
+        r.activate_hotkey(&mut w, 9, false).unwrap();
+        w.ability.request = Some((abilities::Aim::Object(key), w.ability.selected.unwrap()));
+        r.resolve_targeted_action(&mut w, Duration::ZERO);
+        assert_eq!(
+            w.cache
+                .scripts
+                .replacements
+                .get(&grave.key())
+                .and_then(|m| m.get(&crate::content::script::Event::Use)),
+            Some(&2943),
+            "{:?}",
+            w.ability.last
+        );
+        let (w, mut r) = crate::content::world::npc::tests::campaign_at(tile, Some(&w));
+        assert_eq!(w.cache.inventory.container_art[&grave].0 >> 19 & 511, 9);
+        assert_eq!(
+            w.records(&mut r.vfs)
+                .container(grave)
+                .unwrap()
+                .on_use
+                .unwrap()
+                .unwrap()
+                .0
+                .script,
+            2943
+        );
+        let (mut w, mut r) =
+            crate::content::world::npc::tests::scene_at("5011", Some((80, 102)), None);
+        for proto in [15104, 15152, 15229, 15154] {
+            let item = grant(&mut r, &mut w, proto, 1).remove(0);
+            r.assign_hotkey(&mut w, 0, None, Some(&item)).unwrap();
+            r.activate_hotkey(&mut w, 0, false).unwrap();
+            let method = w.ability.selected.unwrap();
+            if proto == 15104 {
+                assert!(matches!(method, abilities::Method::PickLocks(_)));
+                w.cancel_ability();
+                continue;
+            }
+            assert!(matches!(method, abilities::Method::Explosive(_)));
+            // The same pending request that native targeting hands to the resolver.
+            w.ability.request = Some((abilities::Aim::Tile((80, 102)), method));
+            r.resolve_targeted_action(&mut w, Duration::ZERO);
+            assert!(w.hotkeys()[0].is_none(), "{:?}", w.ability.last);
+            assert_eq!(
+                w.cache.inventory.state.changes[&parse_id(&item).unwrap()].place,
+                Place::Consumed
+            );
+        }
+    }
+}

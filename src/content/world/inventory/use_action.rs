@@ -239,6 +239,14 @@ impl InventoryReader {
             return false;
         };
         let result = match (method, key) {
+            (Method::Skill(skill), aim) => {
+                world.ability.selected = None;
+                self.resolve_skill(world, skill, aim)
+            }
+            (Method::ScriptItem(id), aim) => {
+                world.ability.selected = None;
+                self.use_script_item(world, id, aim)
+            }
             (Method::Explosive(id), aim) => {
                 world.ability.selected = None;
                 self.use_explosive(world, id, aim, now)
@@ -247,7 +255,9 @@ impl InventoryReader {
                 world.ability.selected = None;
                 self.consume(world, id, aim, now)
             }
-            (Method::Spell(id), aim) => self.cast_spell(world, id, aim, now, impact),
+            (Method::Spell(id) | Method::Scroll(_, id), aim) => {
+                self.run_program(world, id, aim, now, impact, method)
+            }
             (Method::PickLocks(_), abilities::Aim::Object(key)) => {
                 self.resolve_action(world, key, method)
             }

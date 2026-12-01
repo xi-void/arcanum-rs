@@ -5,6 +5,28 @@ use crate::content::script::{self, Interaction, ItemUse, Transfer};
 use crate::content::written::{Document, Request};
 
 impl InteractiveWorld {
+    pub(super) fn scroll_spell(&self, id: OriginalId) -> Result<usize, String> {
+        let item = &self
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .filter(|c| c.place == Place::Owned(Owner::Player))
+            .ok_or("Scroll is no longer carried")?
+            .item;
+        if item.category != 10 || !item_visible(item) || item.flags & 0x80 == 0 {
+            return Err("Scroll is unavailable".into());
+        }
+        if self.character_statistics().attributes[4] < 5 {
+            return Err("Insufficient intelligence to read scroll".into());
+        }
+        let spell = item.stats.spells[0]
+            .filter(|&n| n < 80)
+            .ok_or("Scroll has no castable spell")? as usize;
+        self.cache.inventory.program(spell)?;
+        Ok(spell)
+    }
     pub fn is_readable(&self, id: &str) -> bool {
         parse_id(id)
             .ok()
@@ -241,6 +263,33 @@ impl InventoryReader {
         self_target: bool,
     ) -> Result<(), String> {
         let id = parse_id(key)?;
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
+            return Err("An action is still in progress".into());
+        }
+        if w.cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .is_some_and(|c| c.item.category == 10)
+        {
+            let spell = w.scroll_spell(id)?;
+            let method = Method::Scroll(id, spell);
+            w.cancel_ability();
+            w.cancel_player_route();
+            w.select_magic(method, spell);
+            if self_target
+                && w.selected_spell().is_some()
+                && !w.selecting_spell_destination()
+                && !w.selecting_spell_item()
+            {
+                w.ability.request = Some((Aim::Player, method));
+            }
+            return Ok(());
+        }
         if w.is_readable(key) {
             return self.read_written_item(w, id);
         }
@@ -248,6 +297,23 @@ impl InventoryReader {
             return Ok(());
         }
         if !w.is_food(key) {
+            if let Some(c) = w.cache.inventory.state.changes.get(&id)
+                && c.place == Place::Owned(Owner::Player)
+                && item_visible(&c.item)
+                && c.item.category == 14
+                && c.item.flags & 0x180 == 0x180
+                && c.item
+                    .effective
+                    .appearance
+                    .use_script
+                    .is_some_and(|s| s > 0)
+            {
+                w.cancel_ability();
+                w.cancel_player_route();
+                w.ability.selected = Some(Method::ScriptItem(id));
+                w.ability.message = "Select an object to use the item on".into();
+                return Ok(());
+            }
             return if w.cache.inventory.state.changes.get(&id).is_some_and(|c| {
                 c.item.category == 14 && c.item.stats.equipment_flags.unwrap_or_default() & 2 != 0
             }) {
@@ -278,6 +344,157 @@ impl InventoryReader {
             w.ability.reject(method, reason);
         }
         result
+    }
+
+    pub(in crate::content::world::inventory) fn use_script_item(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        aim: Aim,
+    ) -> Result<(String, Value), String> {
+        let change = w
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .filter(|c| c.place == Place::Owned(Owner::Player) && item_visible(&c.item))
+            .ok_or("Tool is no longer carried")?;
+        let item = &change.item;
+        if let Some(reason) = w.incapacity() {
+            return Err(reason.into());
+        }
+        let Aim::Object(key) = aim else {
+            return Err("Select an object".into());
+        };
+        let target = w.cache.target(key).ok_or("Target unavailable")?;
+        let tile = target.tile;
+        let at = w.cache.player.as_ref().ok_or("Player unavailable")?.tile();
+        if item.flags & 0x100000 != 0
+            && !collision::can_reach_container(at, tile, |p| {
+                SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, p)
+            })
+        {
+            return Err("Cannot reach the target".into());
+        }
+        let container = if let interaction::Action::Container(id) = target.action {
+            let r = w
+                .cache
+                .original_mobile(key, id)
+                .ok_or("Original container unavailable")?;
+            Some((id, r.script_name(), r.current_art.value()))
+        } else {
+            None
+        };
+        let extra = container
+            .map(|(id, name, _)| (id.key(), name))
+            .or_else(|| w.cache.npc(key).map(|(r, _)| (r.id.key(), r.script_name())));
+        let number = item
+            .effective
+            .appearance
+            .use_script
+            .filter(|&s| s > 0)
+            .ok_or("Missing item Use attachment")?;
+        let attachment = script::Attachment {
+            owner: id.key(),
+            event: script::Event::Use,
+            script: number,
+            initial: item.effective.appearance.use_local.unwrap_or_default(),
+        };
+        let program = script::Script::load(&mut self.vfs, number)?;
+        w.cache
+            .inventory
+            .combat
+            .check(None, 4, w.character_statistics().current_fatigue)?;
+        let mut staged = w.cache.scripts.clone();
+        let mut plan = ItemUse {
+            extra,
+            ..Default::default()
+        };
+        let mut vicinity = vec![script::Actor::Player];
+        for &key in w.cache.active_actors.keys() {
+            if let Some((r, pos)) = w.cache.npc(key)
+                && w.in_script_vicinity(at, pos)
+            {
+                if w.corpse_tile(r.id).is_some() {
+                    plan.dead.insert(r.id.key());
+                }
+                vicinity.push(script::Actor::Npc(r.id, r.script_name()));
+            }
+        }
+        staged.interaction = Some(Interaction {
+            item_use: Some(plan),
+            ..Default::default()
+        });
+        staged.heartbeat = Some(script::HeartbeatContext {
+            vicinity,
+            ..Default::default()
+        });
+        let input = script::Invocation {
+            attachment: &attachment,
+            triggerer: script::Actor::Player,
+            position: 0,
+            hour: w.cache.hour,
+            follows_player: None,
+            npc_flags: None,
+            locations: [Some(at), Some(at)],
+            met: None,
+        };
+        let execution = program
+            .execute_in(&mut self.vfs, &input, &mut staged)
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        let context = staged.heartbeat.take().unwrap();
+        let facts = staged.interaction.take().unwrap();
+        let plan = facts.item_use.unwrap();
+        if !matches!(execution.outcome, script::Outcome::Return { .. })
+            || !facts.operations.is_empty()
+            || context.action.is_some()
+            || context.attack_player
+            || context.kill_target.is_some()
+            || !plan.visuals.is_empty()
+            || plan.poison_heal != 0
+        {
+            return Err("Unsupported scripted tool effect".into());
+        }
+        let art = if let Some(num) = plan.extra_art_number {
+            let (id, _, Some(previous)) = container.ok_or("Unsupported tool ART target")? else {
+                return Err("Missing container ART".into());
+            };
+            if !matches!(previous >> 28, 4 | 7) || num > 511 {
+                return Err("Unsupported tool ART number".into());
+            }
+            let art = (previous & !(0x1ff << 19 | 0x1f << 14)) | (num << 19);
+            Some((
+                id,
+                art,
+                mobile::prop_asset(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    &mut BTreeMap::new(),
+                    2,
+                    art,
+                )
+                .map_err(|e| e.to_string())?,
+            ))
+        } else {
+            None
+        };
+        for actor in plan.attackers {
+            self.engage(w, actor, false, Some(actor))?;
+        }
+        if let Some((id, art, frame)) = art {
+            w.cache.inventory.container_art.insert(id, (art, frame));
+        }
+        if plan.destroy {
+            let state = &mut w.cache.inventory.state;
+            state.put(state.changes[&id].item.clone(), Place::Consumed, None);
+        }
+        let report = json!({"method":Method::ScriptItem(id),"target":plan.extra,"source":program.source.to_string(),"execution":execution,"ap_spent":w.cache.inventory.pay_combat_ap(None,4)});
+        staged.last_item_event = Some(report.clone());
+        w.cache.scripts = staged;
+        w.cache.inventory.revision += 1;
+        w.cache.activate(&w.cache.active.clone());
+        Ok(("Item used".into(), report))
     }
 
     pub(in crate::content::world::inventory) fn consume(

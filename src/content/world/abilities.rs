@@ -57,13 +57,20 @@ pub(super) enum Method {
     PickLocks(OriginalId),
     Consumable(OriginalId),
     Explosive(OriginalId),
+    ScriptItem(OriginalId),
+    Skill(usize),
+    Scroll(OriginalId, usize),
     Spell(usize),
 }
 impl Method {
     pub fn is_skill(self) -> bool {
         matches!(
             self,
-            Self::PickLocks(_) | Self::Consumable(_) | Self::Explosive(_)
+            Self::PickLocks(_)
+                | Self::Consumable(_)
+                | Self::Explosive(_)
+                | Self::ScriptItem(_)
+                | Self::Skill(_)
         )
     }
 }
@@ -136,7 +143,7 @@ impl InteractiveWorld {
         self.cache.inventory.combat.armed
     }
     pub fn selected_spell(&self) -> Option<usize> {
-        if let Some(Method::Spell(id)) = self.ability.selected {
+        if let Some(Method::Spell(id) | Method::Scroll(_, id)) = self.ability.selected {
             Some(id)
         } else {
             None
@@ -149,6 +156,9 @@ impl InteractiveWorld {
     }
     pub fn ability_message(&self) -> &str {
         &self.ability.message
+    }
+    pub fn ability_feedback(&mut self, message: String) {
+        self.ability.message = message;
     }
     pub fn cancel_ability(&mut self) -> bool {
         if self.follower_aim.take().is_some() || self.ability.cancel() {
@@ -164,14 +174,19 @@ impl InteractiveWorld {
     pub fn select_spell(&mut self, id: usize) {
         self.cancel_player_route();
         let method = Method::Spell(id);
-        let Some(study) = self.progression_rules().spells.get(id) else {
+        if self.progression_rules().spells.get(id).is_none() {
             self.ability.reject(method, "Unknown spell");
             return;
-        };
+        }
         if self.college_levels()[id / 5] as usize <= id % 5 {
             self.ability.reject(method, "Spell has not been learned");
             return;
         }
+        self.select_magic(method, id);
+    }
+
+    pub(super) fn select_magic(&mut self, method: Method, id: usize) {
+        let study = &self.progression_rules().spells[id];
         let program = match &study.program {
             Ok(p) => p,
             Err(e) => {

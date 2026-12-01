@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 pub struct Objects {
     #[serde(default)]
+    hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
+    #[serde(default)]
+    container_art: Vec<(OriginalId, u32)>,
+    #[serde(default)]
     combat: combat::Combat,
     #[serde(default)]
     encounter: casting::encounters::Schedule,
@@ -43,6 +47,8 @@ struct SavedItem {
     #[serde(default)]
     structural_damage: Option<i32>,
     #[serde(default)]
+    durability_adjustment: Option<i32>,
+    #[serde(default)]
     broken: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     insert_stat: Option<u8>,
@@ -67,12 +73,19 @@ impl InteractiveWorld {
         }
         objects.accounts.clear();
         objects.restocks.clear();
+        objects.container_art.clear();
         objects
     }
 
     pub fn save_objects(&self) -> Objects {
         let session = &self.cache.inventory;
         Objects {
+            hotkeys: session.state.hotkeys,
+            container_art: session
+                .container_art
+                .iter()
+                .map(|(id, (art, _))| (*id, *art))
+                .collect(),
             combat: session.combat.snapshot(self.cache.effect_time),
             encounter: session.encounter.clone(),
             accounts: session.accounts.clone(),
@@ -105,6 +118,7 @@ impl InteractiveWorld {
                         insert_stat: item.insert_stat,
                         broken: item.broken(),
                         structural_damage: Some(item.stats.hp[2]),
+                        durability_adjustment: Some(item.stats.hp[1]),
                         quantity: item.stats.quantity,
                         written_start: (item.category == 13).then_some(item.stats.written_start),
                         place: change.place.clone(),
@@ -159,9 +173,22 @@ impl Objects {
         let mut orders = BTreeSet::new();
         let mut equipment = BTreeMap::new();
         let mut owners = BTreeSet::new();
+        let mut occupied = self.hotkeys.map(|entry| entry.is_some());
+        for ability in self.hotkeys.iter().flatten() {
+            if !ability.valid() {
+                return Err("Invalid saved hotkey ability".into());
+            }
+        }
+        session.state.hotkeys = self.hotkeys;
         let mut indices = BTreeMap::new();
         let mut regions = BTreeMap::new();
         let mut frames = FrameCache::default();
+        for &(id, art) in &self.container_art {
+            let frame = mobile::prop_asset(vfs, &mut frames, &mut BTreeMap::new(), 2, art)?;
+            if session.container_art.insert(id, (art, frame)).is_some() {
+                return Err("Duplicate container ART change".into());
+            }
+        }
         for (id, map, tile) in &self.piles {
             if id.kind != u16::MAX
                 || id.payload[8..] != [0; 8]
@@ -238,6 +265,10 @@ impl Objects {
             if saved.broken {
                 item.set_broken();
             }
+            if let Some(adj) = saved.durability_adjustment {
+                item.stats.hp[1] = adj;
+                item.set_broken_art(saved.broken);
+            }
             if let Some(damage) = saved.structural_damage {
                 if damage < 0 {
                     return Err("Invalid saved item damage".into());
@@ -253,6 +284,18 @@ impl Objects {
             }
             item.stats.quantity = saved.quantity;
             match &saved.place {
+                Place::Owned(Owner::Player)
+                    if saved.slot.is_some_and(|s| {
+                        (HOTKEY_START..HOTKEY_START + HOTKEY_COUNT).contains(&s)
+                    }) =>
+                {
+                    let index = saved.slot.unwrap() - HOTKEY_START;
+                    if std::mem::replace(&mut occupied[index], true)
+                        || matches!(item.category, 6 | 8)
+                    {
+                        return Err("Invalid or occupied physical hotkey location".into());
+                    }
+                }
                 Place::Owned(owner) if saved.slot.is_some() => {
                     if let Owner::Container(map, id) = owner
                         && let Some(pile) = session.piles.get(id)
@@ -451,6 +494,7 @@ impl Objects {
 
 pub(super) fn records<'a>(vfs: &'a mut Vfs, map: &'a str, index: Option<&'a Index>) -> Records<'a> {
     Records {
+        scripts: None,
         vfs,
         map,
         index,

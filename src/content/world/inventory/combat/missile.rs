@@ -187,7 +187,7 @@ impl InventoryReader {
                         Aim::Tile(shot.destination),
                         now,
                         true,
-                        Some(device),
+                        crate::content::world::abilities::Method::Explosive(device),
                     );
                     w.cache.inventory.combat.log(json!({"event":"grenade_detonated","item":device.key(),"tile":shot.destination,"result":result}));
                     continue;

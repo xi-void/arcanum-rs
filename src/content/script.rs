@@ -205,6 +205,10 @@ pub(super) struct Interaction {
 /// Staged extra-object context for an item Use attachment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ItemUse {
+    pub extra: Option<(String, Option<u32>)>,
+    pub extra_art_number: Option<u32>,
+    pub attackers: BTreeSet<crate::sector::objects::OriginalId>,
+    pub dead: BTreeSet<String>,
     pub target_stats: [Option<i32>; 28],
     pub power_ratio: i32,
     pub destroy: bool,
@@ -1080,6 +1084,33 @@ impl Code {
                     .heartbeat
                     .as_ref()
                     .map(|h| view.state().actor_off(&attachment.owner, h.initially_off)),
+                20 if cond.focus(0) == 12
+                    && view.state().interaction.as_ref().is_some_and(|i| {
+                        i.item_use.as_ref().is_some_and(|u| u.extra.is_some())
+                    }) =>
+                {
+                    let name = view
+                        .state()
+                        .interaction
+                        .as_ref()
+                        .and_then(|i| i.item_use.as_ref()?.extra.as_ref()?.1);
+                    value(cond, 1).map(|n| name.is_some_and(|name| i64::from(name) == i64::from(n)))
+                }
+                22 if cond.focus(0) == 10 => loop_state.and_then(|(_, i)| {
+                    let state = view.state();
+                    let Actor::Npc(id, _) = state.heartbeat.as_ref()?.vicinity.get(i)? else {
+                        return None;
+                    };
+                    Some(
+                        state
+                            .interaction
+                            .as_ref()?
+                            .item_use
+                            .as_ref()?
+                            .dead
+                            .contains(&id.key()),
+                    )
+                }),
                 20 if cond.focus(0) == 10 => loop_state.and_then(|(start, index)| {
                     let state = view.state();
                     let name = match self.statements[start - 1].action.focus(0) {
@@ -1224,6 +1255,26 @@ impl Code {
                         });
                     }
                     Some(Outcome::Return { run_default: false })
+                }
+                23 if action.focus(1) == 10 => {
+                    let line = value(action, 0).ok_or_else(unresolved)?;
+                    let (_, i) = loop_state.ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let Some(Actor::Npc(id, _)) =
+                        state.heartbeat.as_ref().and_then(|h| h.vicinity.get(i))
+                    else {
+                        return Err(unresolved());
+                    };
+                    state.speeches.push(Speech {
+                        owner: id.key(),
+                        script: attachment.script,
+                        statement: pc,
+                        line,
+                        dialogue: false,
+                    });
+                    None
                 }
                 23 if action.focus(1) == 1 && calls.vfs.is_some() => {
                     let line = value(action, 0).ok_or_else(unresolved)?;
@@ -1446,6 +1497,59 @@ impl Code {
                     if heartbeat.kill_target.replace(*id).is_some() {
                         return Err(unresolved());
                     }
+                    None
+                }
+                36 if action.focus(0) == 10 && action.focus(1) == 21 => {
+                    let (_, i) = loop_state.ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let Some(Actor::Npc(id, _)) =
+                        state.heartbeat.as_ref().and_then(|h| h.vicinity.get(i))
+                    else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .interaction
+                        .as_mut()
+                        .and_then(|i| i.item_use.as_mut())
+                        .ok_or_else(unresolved)?
+                        .attackers
+                        .insert(*id);
+                    None
+                }
+                59 if action.focus(0) == 12 => {
+                    let n = value(action, 1)
+                        .and_then(|v| u32::try_from(v).ok())
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .interaction
+                        .as_mut()
+                        .and_then(|i| i.item_use.as_mut())
+                        .filter(|u| u.extra.is_some())
+                        .ok_or_else(unresolved)?
+                        .extra_art_number = Some(n);
+                    None
+                }
+                99 if action.focus(0) == 12 && value(action, 1) == Some(1) => {
+                    let script = value(action, 2).filter(|n| *n > 0).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let owner = &state
+                        .interaction
+                        .as_ref()
+                        .and_then(|i| i.item_use.as_ref()?.extra.as_ref())
+                        .ok_or_else(unresolved)?
+                        .0;
+                    state
+                        .replacements
+                        .entry(owner.clone())
+                        .or_default()
+                        .insert(Event::Use, script);
                     None
                 }
                 36 if action.focus(0) == 1 && action.focus(1) == 10 => {

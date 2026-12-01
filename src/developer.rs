@@ -31,6 +31,13 @@ pub enum Request {
     Walk((u32, u32)),
     Attack(String, bool),
     UseItem(String),
+    HotkeyAssign(
+        usize,
+        Option<crate::content::world::HotkeyAbility>,
+        Option<String>,
+    ),
+    HotkeySwap(usize, usize),
+    HotkeyUse(usize, bool),
     Inventory(String),
     ItemOwner(String),
     Pickup(String, Option<usize>),
@@ -68,6 +75,47 @@ pub enum PlayerCommand {
 
 fn positive(text: &str) -> Option<i32> {
     text.parse().ok().filter(|n| *n > 0)
+}
+
+fn hotkey_command(args: &[String]) -> Option<Request> {
+    use crate::content::world::HotkeyAbility;
+    let digit = |s: &str| "1234567890".find(s).filter(|_| s.len() == 1);
+    match args {
+        [slot, op] if op == "clear" => Some(Request::HotkeyAssign(digit(slot)?, None, None)),
+        [slot, op] if op == "use" => Some(Request::HotkeyUse(digit(slot)?, false)),
+        [slot, op, arg] => match op.as_str() {
+            "use" if arg == "self" => Some(Request::HotkeyUse(digit(slot)?, true)),
+            "swap" => Some(Request::HotkeySwap(digit(slot)?, digit(arg)?)),
+            "spell" => Some(Request::HotkeyAssign(
+                digit(slot)?,
+                Some(HotkeyAbility::Spell(arg.parse().ok()?)),
+                None,
+            )),
+            "skill" => Some(Request::HotkeyAssign(
+                digit(slot)?,
+                Some(HotkeyAbility::Skill(arg.parse().ok()?)),
+                None,
+            )),
+            "item" => Some(Request::HotkeyAssign(digit(slot)?, None, Some(arg.clone()))),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[test]
+fn hotkey_commands_use_classic_digit_order() {
+    for (i, digit) in "1234567890".chars().enumerate() {
+        assert_eq!(
+            hotkey_command(&[digit.to_string(), "use".into()]),
+            Some(Request::HotkeyUse(i, false))
+        );
+    }
+    assert_eq!(
+        hotkey_command(&["0".into(), "swap".into(), "1".into()]),
+        Some(Request::HotkeySwap(9, 0))
+    );
+    assert!(hotkey_command(&["10".into(), "clear".into()]).is_none());
 }
 
 fn add_item(args: &[String]) -> Option<Request> {
@@ -500,6 +548,12 @@ const COMMANDS: &[Command] = &[
             let [id] = a else { return None };
             Some(Request::UseItem(id.clone()))
         }
+    ),
+    command!(
+        "hotkey",
+        "hotkey DIGIT clear|use [self]|swap DIGIT|spell ID|skill ID|item ITEM_ID",
+        "Assign, exchange, clear or activate a player hotkey.",
+        hotkey_command
     ),
     query!(
         "inventory",

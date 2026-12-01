@@ -49,8 +49,8 @@ pub use interaction::{DoorStates, Examination, SavedDoors};
 pub use inventory::combat::CombatMode;
 pub use inventory::rest::RestMode;
 pub use inventory::{
-    CreationBuild, CreationCatalog, InventoryContents, InventoryEntry, InventoryReader, Objects,
-    PartyPortrait, SchematicComponent,
+    ACTIVE_SKILLS, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey, HotkeyAbility,
+    InventoryContents, InventoryEntry, InventoryReader, Objects, PartyPortrait, SchematicComponent,
 };
 pub use lighting::DynamicLightState;
 pub use prefetch::{DeveloperAction, InteractiveWorld, PrefetchStats, SoundEvent};

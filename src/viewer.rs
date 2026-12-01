@@ -942,7 +942,9 @@ impl Viewer<'_> {
         {
             if !matches!(
                 action,
-                hud::Action::ToggleSpells | hud::Action::SpellCollege(_)
+                hud::Action::ToggleSpells
+                    | hud::Action::ToggleSkills
+                    | hud::Action::SpellCollege(_)
             ) {
                 hud.close_spells();
             }
@@ -954,6 +956,8 @@ impl Viewer<'_> {
                     | hud::Action::ToggleCombat
                     | hud::Action::ToggleRun
                     | hud::Action::ResetZoom
+                    | hud::Action::Hotkey(_)
+                    | hud::Action::UseSkill(_)
             ) {
                 world.cancel_ability();
             }
@@ -992,6 +996,9 @@ impl Viewer<'_> {
                 self.update_control_flow(event_loop);
             }
             hud::Action::ToggleSpells
+            | hud::Action::ToggleSkills
+            | hud::Action::UseSkill(_)
+            | hud::Action::Hotkey(_)
             | hud::Action::CastCantrip
             | hud::Action::CastSpell(_)
             | hud::Action::SpellCollege(_) => {
@@ -999,19 +1006,38 @@ impl Viewer<'_> {
                     world,
                     hud: Some(hud),
                     inventory_reader,
+                    shift,
                     ..
                 } = &mut self.content
                 {
                     if action == hud::Action::ToggleSpells {
                         hud.toggle_spells();
+                    } else if action == hud::Action::ToggleSkills {
+                        hud.toggle_skills();
                     } else if let hud::Action::SpellCollege(i) = action {
                         hud.choose_college(i);
                     } else {
-                        world.select_spell(if let hud::Action::CastSpell(id) = action {
-                            id
-                        } else {
-                            1
-                        });
+                        let Some(reader) = inventory_reader.as_mut() else {
+                            return;
+                        };
+                        let result = match action {
+                            hud::Action::Hotkey(n) => reader.activate_hotkey(world, n, *shift),
+                            hud::Action::UseSkill(id) => reader.activate_skill(world, id),
+                            hud::Action::CastSpell(id) => {
+                                world.select_spell(id);
+                                Ok(())
+                            }
+                            _ => {
+                                world.select_spell(1);
+                                Ok(())
+                            }
+                        };
+                        if let Err(e) = result {
+                            world.ability_feedback(e);
+                        }
+                        if world.selecting_skill() || world.selected_spell().is_some() {
+                            hud.close_inventory();
+                        }
                         if world.selecting_spell_item()
                             && let Some(reader) = inventory_reader.as_mut()
                             && let Err(e) = hud.open_inventory(reader, world, None)
@@ -2766,7 +2792,8 @@ impl ApplicationHandler for Viewer<'_> {
                     && self.pause.is_none() =>
                 {
                     if let ViewContent::Stream { world, hud, .. } = &mut self.content
-                        && (world.cancel_ability()
+                        && (hud.as_mut().is_some_and(|h| h.cancel_hotkey_drag())
+                            || world.cancel_ability()
                             || hud.as_mut().is_some_and(|h| h.close_spells()))
                     {
                         self.view.as_ref().unwrap().window.request_redraw();
@@ -2848,6 +2875,23 @@ impl ApplicationHandler for Viewer<'_> {
                 && key.state.is_pressed()
                 && !key.repeat
             {
+                let hotkeys_available = playing
+                    && !hud.dragging_inventory()
+                    && !hud.journal_open()
+                    && !hud.sheet_open()
+                    && !hud.written_open()
+                    && !world.trading()
+                    && world.conversation().is_none();
+                if hotkeys_available && let Some(n) = hotkey_digit(key.physical_key) {
+                    self.hud_action(hud::Action::Hotkey(n), event_loop);
+                    return;
+                }
+                if hotkeys_available
+                    && matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("k"))
+                {
+                    self.hud_action(hud::Action::ToggleSkills, event_loop);
+                    return;
+                }
                 if !hud.inventory_open() && world.conversation().is_none() {
                     let handled = match &key.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("r") => {
@@ -2928,8 +2972,28 @@ impl ApplicationHandler for Viewer<'_> {
                 WindowEvent::Focused(false) | WindowEvent::CursorLeft { .. }
             ) {
                 let cancelled = hud.cancel_inventory_drag();
-                if cancelled | hud.cancel_press() {
+                if cancelled | hud.cancel_press() | hud.cancel_hotkey_drag() {
                     view.window.request_redraw();
+                }
+            }
+            if playing
+                && !world.trading()
+                && !world.selecting_spell_item()
+                && let WindowEvent::MouseInput {
+                    button: MouseButton::Right,
+                    state,
+                    ..
+                } = event
+                && let Some(reader) = inventory_reader.as_mut()
+            {
+                let handled = if state.is_pressed() {
+                    self.cursor.is_some_and(|p| hud.begin_hotkey_drag(p))
+                } else {
+                    hud.finish_hotkey_drag(reader, world, self.cursor)
+                };
+                if handled {
+                    view.window.request_redraw();
+                    return;
                 }
             }
             if let WindowEvent::MouseInput { button, state, .. } = event
@@ -2941,9 +3005,20 @@ impl ApplicationHandler for Viewer<'_> {
                         world.cancel_ability();
                         hud.close_inventory();
                     }
+                    let bank = world.hotkeys();
                     if button == MouseButton::Left
                         && !state.is_pressed()
-                        && let Some(item) = self.cursor.and_then(|p| hud.carried_item_at(p))
+                        && let Some(item) = self.cursor.and_then(|p| match hud.hit(p) {
+                            hud::Hit::Button(hud::Action::Hotkey(n)) => {
+                                match bank.get(n)?.as_ref()? {
+                                    arcanum_rs::content::world::Hotkey::Item { id, .. } => {
+                                        Some(id.as_str())
+                                    }
+                                    _ => None,
+                                }
+                            }
+                            _ => hud.carried_item_at(p),
+                        })
                         && world.select_spell_item(item)
                     {
                         hud.close_inventory();
@@ -2956,7 +3031,18 @@ impl ApplicationHandler for Viewer<'_> {
                     if !state.is_pressed() {
                         match button {
                             MouseButton::Left => {
-                                hud.finish_inventory_drag(reader, world, self.cursor, *shift)
+                                hud.finish_inventory_drag(reader, world, self.cursor, *shift);
+                                if world.selecting_spell_destination() {
+                                    self.open_map(event_loop);
+                                    return;
+                                }
+                                if world.selecting_spell_item()
+                                    && let Err(e) = hud.open_inventory(reader, world, None)
+                                {
+                                    world.cancel_ability();
+                                    world.ability_feedback(e.to_string());
+                                }
+                                self.player_deadline = Some(Instant::now());
                             }
                             MouseButton::Right => {
                                 hud.cancel_inventory_drag();
@@ -3047,6 +3133,8 @@ impl ApplicationHandler for Viewer<'_> {
                             if matches!(
                                 action,
                                 hud::Action::ToggleInventory
+                                    | hud::Action::Hotkey(_)
+                                    | hud::Action::UseSkill(_)
                                     | hud::Action::ToggleJournal
                                     | hud::Action::InventoryScrollUp
                                     | hud::Action::InventoryScrollDown
@@ -3836,6 +3924,15 @@ fn inventory_inset(width: u32, height: u32) -> Arc<LoadedFrame> {
     )
 }
 
+fn hotkey_digit(key: winit::keyboard::PhysicalKey) -> Option<usize> {
+    use winit::keyboard::KeyCode::*;
+    [
+        Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Digit0,
+    ]
+    .iter()
+    .position(|&digit| key == digit)
+}
+
 fn adjust_hud_scale(hud: &mut Hud, preferences: &mut Option<ConfigFile>, key: &Key) -> bool {
     let step = match key {
         Key::Character(ch) if ch == "[" => -25,
@@ -3941,6 +4038,7 @@ impl WindowSurface {
                 hud.refresh_sheet(reader, world);
                 hud.refresh_party(reader, world);
                 hud.refresh_spellbook(reader, world);
+                hud.refresh_hotkeys(reader, world);
                 hud.layout((size.width, size.height));
             }
             hud.hover(cursor);
@@ -3989,10 +4087,13 @@ impl WindowSurface {
             hud.set_npc_gauges(gauges);
             let combat_message = world.combat_status();
             let sheet_message = hud.sheet_open().then(|| hud.sheet_message().to_owned());
+            let hotkey_label = hud.hovered_hotkey_label().map(str::to_owned);
             hud.set_label(
                 hud::Binding::NpcContext,
                 if let Some(message) = sheet_message.as_deref() {
                     message
+                } else if let Some(label) = hotkey_label.as_deref() {
+                    label
                 } else if context.is_some() || world.ability_message().is_empty() {
                     context.as_deref().unwrap_or(&combat_message)
                 } else {

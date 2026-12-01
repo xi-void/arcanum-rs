@@ -292,7 +292,7 @@ impl InventoryReader {
                 Aim::Tile(fuse.tile),
                 elapsed,
                 true,
-                Some(fuse.item),
+                Method::Explosive(fuse.item),
             );
             w.cache.inventory.combat.log(json!({"event":"device_detonated","item":fuse.item.key(),"due":fuse.due,"tile":fuse.tile,"result":result}));
             fired = true;
