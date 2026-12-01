@@ -286,6 +286,15 @@ impl Player {
         self.step.map_or(self.tile, |step| step.to)
     }
 
+    pub(super) fn next_step(&self, now: Duration) -> Option<Tile> {
+        if self.step.is_some_and(|s| now < s.start + s.duration) {
+            return None;
+        }
+        let (x, y) = self.route_origin();
+        let (dx, dy) = crate::content::collision::DIRECTIONS[usize::from(*self.route.front()?)];
+        Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?))
+    }
+
     pub(super) fn follow_route(&mut self, route: VecDeque<u8>, run: bool) {
         self.route = route;
         self.route_runs = run;

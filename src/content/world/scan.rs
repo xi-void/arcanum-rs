@@ -55,7 +55,7 @@ impl Issue {
             | "terrain_variant_unsupported"
             | "template_missing" => "traversal",
             "interaction_unsupported"
-            | "trap_runtime_unsupported"
+            | "trap_resource_unavailable"
             | "transition_metadata_failed" => "interaction",
             _ => "rendering",
         };
@@ -220,15 +220,12 @@ impl Issue {
         }
     }
 
-    pub(super) fn trap(record: usize, prototype: u32) -> Self {
+    pub(super) fn trap(record: usize, prototype: u32, detail: &str) -> Self {
         Self {
             record: Some(record),
             category: Some("trap"),
             prototype: Some(prototype),
-            ..Self::new(
-                "trap_runtime_unsupported",
-                "Parsed trap; detection and disarming are unimplemented",
-            )
+            ..Self::new("trap_resource_unavailable", detail)
         }
     }
 }

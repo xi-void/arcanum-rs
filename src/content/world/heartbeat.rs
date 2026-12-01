@@ -269,6 +269,12 @@ impl InventoryReader {
         let entries = std::mem::take(&mut w.cache.tile_entries);
         let mut changed = self.dispatch_sector_entry(w);
         for (tile, triggerer) in entries {
+            if let Some(trap) = w.cache.floor_trap(tile).cloned() {
+                if let Err(reason) = self.step_on_trap(w, &trap, triggerer) {
+                    w.notice = Some(reason);
+                }
+                changed = true;
+            }
             let Some((script, initial)) = w.cache.tile_script(tile) else {
                 continue;
             };

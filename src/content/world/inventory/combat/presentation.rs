@@ -376,6 +376,12 @@ impl InventoryReader {
         now: Duration,
     ) -> Result<Duration, String> {
         let key = t.key.ok_or("No actor raster")?;
+        if let Some(trap) = w.cache.floor_trap(to).cloned()
+            && w.cache.spot_trap(&trap, Some(t))
+        {
+            w.cache.activate(&w.cache.active.clone());
+            return Err("Actor spotted a trap".into());
+        }
         let gait = if w.cache.inventory.combat.instant_movement(Some(id)) {
             None
         } else {
@@ -444,7 +450,7 @@ impl InventoryReader {
                 )
             })
             .transpose()?;
-        if w.cache.tile_script(to).is_some() {
+        if w.cache.tile_script(to).is_some() || w.cache.floor_trap(to).is_some() {
             let name = w.cache.npc(key).and_then(|(r, _)| r.script_name());
             w.cache
                 .enter_script_tile(to, crate::content::script::Actor::Npc(id, name));

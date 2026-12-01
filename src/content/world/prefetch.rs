@@ -285,7 +285,7 @@ pub struct InteractiveWorld {
     gait_frame: Option<usize>,
     pub(super) sounds: std::collections::VecDeque<SoundEvent>,
     pub(super) transition: Option<(Destination, u8)>,
-    pending_use: Option<WorldOrder>,
+    pub(super) pending_use: Option<WorldOrder>,
     pub(super) ability: abilities::UseState,
     pub(super) rest: Option<super::inventory::rest::Rest>,
     pub(super) last_rest: Option<serde_json::Value>,
@@ -301,8 +301,9 @@ pub struct InteractiveWorld {
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
     pub(super) container_request: Option<crate::sector::objects::OriginalId>,
+    pub(super) open_trapped_container: Option<crate::sector::objects::OriginalId>,
     pickup_request: Option<crate::sector::objects::OriginalId>,
-    route_goal: Option<((u32, u32), bool)>,
+    pub(super) route_goal: Option<((u32, u32), bool)>,
     wait_for_door: Option<Duration>,
     pub(super) notice: Option<String>,
     diagnostic_completion: Option<(u64, bool, Duration)>,
@@ -394,6 +395,7 @@ impl InteractiveWorld {
             dialogue_status: None,
             follower_aim: None,
             container_request: None,
+            open_trapped_container: None,
             pickup_request: None,
             route_goal: None,
             wait_for_door: None,
@@ -1112,6 +1114,10 @@ impl InteractiveWorld {
         self.container_request.take().map(|id| id.key())
     }
 
+    pub fn close_container_access(&mut self) {
+        self.open_trapped_container = None;
+    }
+
     pub fn take_pickup_request(&mut self) -> Option<String> {
         self.pickup_request.take().map(|id| id.key())
     }
@@ -1212,6 +1218,26 @@ impl InteractiveWorld {
             let pose = p.sample(now);
             (pose.anchor, Arc::as_ptr(pose.asset), p.tile(), p.facing())
         });
+        if !self.cache.collision_disabled
+            && let Some(p) = self.cache.player.as_ref()
+        {
+            if p.in_stride()
+                && self.cache.player_spell_flags() & 6 == 0
+                && self.cache.floor_trap(p.route_origin()).is_some()
+            {
+                self.cancel_player_route();
+            } else if let Some(trap) = p
+                .next_step(now)
+                .and_then(|tile| self.cache.floor_trap(tile))
+                .cloned()
+                && self.cache.spot_player_trap(&trap)
+            {
+                self.cancel_player_route();
+                self.ability.message = "You have spotted a trap!".into();
+                self.cache.activate(&self.cache.active.clone());
+                return true;
+            }
+        }
         let Some(anchor) = self.cache.update_player(now) else {
             return false;
         };
@@ -1314,8 +1340,25 @@ impl InteractiveWorld {
                     self.bed_request = true;
                     return true;
                 }
-                Some(interaction::Action::Container(id)) => {
-                    self.container_request = Some(*id);
+                Some(interaction::Action::Container(_)) => {
+                    self.scenery_use = Some(key);
+                    return true;
+                }
+                Some(interaction::Action::Door(d))
+                    if d.on_use
+                        .as_ref()
+                        .and_then(|h| h.as_ref().ok())
+                        .is_some_and(|h| {
+                            h.1.code().trap_flags().is_some()
+                                && self
+                                    .cache
+                                    .scripts
+                                    .traps
+                                    .get(&h.0.owner)
+                                    .is_none_or(|s| s.armed())
+                        }) =>
+                {
+                    self.scenery_use = Some(key);
                     return true;
                 }
                 Some(interaction::Action::Pickup(id)) => {

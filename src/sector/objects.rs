@@ -127,12 +127,15 @@ pub struct IncompleteScenery {
     pub fields: AppearanceFields,
 }
 
-/// A parsed trap that the alpha does not simulate or draw.
+/// A placed trap. Common fields and subtype difficulty inherit from the prototype.
 #[derive(Debug)]
 pub struct TrapRecord {
     pub index: usize,
     pub prototype: SerializedPrototypeId,
     pub stored_tile: Option<(u32, u32)>,
+    pub fields: AppearanceFields,
+    pub art_id: Option<u32>,
+    pub difficulty: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -526,6 +529,9 @@ fn decode_list(input: &[u8], evidence: &mut ListEvidence) -> Result<ObjectList, 
                 index,
                 prototype: SerializedPrototypeId(proto_id),
                 stored_tile: fields.tile,
+                fields: fields.appearance,
+                art_id: fields.art_id,
+                difficulty: fields.trap_difficulty,
             });
             continue;
         }
@@ -666,8 +672,21 @@ fn decode_static_prototype(
     Ok(fields)
 }
 
+pub(crate) fn trap_prototype(
+    input: &[u8],
+    id: SerializedPrototypeId,
+) -> Result<(AppearanceFields, Option<u32>, i32), Error> {
+    let fields = decode_static_prototype(input, id, TRAP, 69)?;
+    Ok((
+        fields.appearance,
+        fields.art_id,
+        fields.trap_difficulty.unwrap_or_default(),
+    ))
+}
+
 #[derive(Default)]
 struct Fields {
+    trap_difficulty: Option<i32>,
     art_id: Option<u32>,
     tile: Option<(u32, u32)>,
     appearance: AppearanceFields,
@@ -799,6 +818,7 @@ impl Fields {
                 self.appearance.lock_key_id = Some(value as i32)
             }
             64 if category == PORTAL => self.appearance.portal_flags = Some(value),
+            65 if category == TRAP => self.trap_difficulty = Some(value as i32),
             _ => {}
         }
     }

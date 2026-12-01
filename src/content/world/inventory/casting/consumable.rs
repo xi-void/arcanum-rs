@@ -633,6 +633,7 @@ impl InventoryReader {
                 }
                 if let Some(period) = p.duration {
                     w.cache.inventory.magick.active.push(Active {
+                        trap_origin: None,
                         caster: None,
                         spell,
                         bindings: vec![b],

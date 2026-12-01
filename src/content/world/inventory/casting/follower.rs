@@ -278,7 +278,7 @@ impl InventoryReader {
                                 c,
                                 aptitude,
                                 resistance,
-                                Some(id),
+                                Some(&Subject::Mobile(id)),
                             ),
                             Operation::Eye { index, play, .. } => {
                                 let (effect, fx) = self.start_attachment(
@@ -309,6 +309,7 @@ impl InventoryReader {
                     }
                     if let Some((due, left)) = callback {
                         w.cache.inventory.magick.active.push(Active {
+                            trap_origin: None,
                             caster: Some(id),
                             spell: *spell,
                             bindings: vec![binding],

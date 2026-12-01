@@ -161,6 +161,9 @@ impl InteractiveWorld {
             result["id"] = json!(format!("{id}:{record}"));
         }
         result["sector"] = json!(id);
+        if let Some(trap) = sector.floor_traps.diagnostic(record, &self.cache.scripts) {
+            result["trap"] = trap;
+        }
         result["sector_source"] = sector.report.source_details.clone().unwrap_or(Value::Null);
         result["issues"] = json!(
             sector
@@ -194,6 +197,11 @@ impl InteractiveWorld {
             }
         }
         result["rendering"] = json!({"state":"no_raster"});
+        let raster = raster.or_else(|| {
+            sector
+                .floor_traps
+                .visible_record(record, &self.cache.scripts)
+        });
         let Some(raster) = raster else { return result };
         let key = raster.key;
         let tile = (key.1.2, key.1.1);

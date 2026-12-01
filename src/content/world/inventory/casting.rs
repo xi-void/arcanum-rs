@@ -131,6 +131,8 @@ struct Spawn {
 struct Active {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     caster: Option<OriginalId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trap_origin: Option<(String, Tile)>,
     spell: usize,
     bindings: Vec<Binding>,
     summons: Vec<Spawn>,
@@ -784,9 +786,20 @@ impl InventoryReader {
         } else {
             None
         };
-        let stats = w.character_statistics();
+        let mut stats = w.character_statistics();
+        let trap = if let Method::Trap(tile) = method {
+            Some(tile)
+        } else {
+            None
+        };
+        let environmental = device.is_some() || trap.is_some();
+        if trap.is_some() {
+            stats.aptitude = 0;
+        }
         let (caster_flags, critter) = w.player_flags();
-        let source = device.map_or(Subject::Player, Subject::Item);
+        let source = trap
+            .map(|tile| Subject::Tile(w.map.clone(), tile))
+            .unwrap_or_else(|| device.map_or(Subject::Player, Subject::Item));
         let device_source = device
             .filter(|id| {
                 w.cache
@@ -801,10 +814,12 @@ impl InventoryReader {
             (Some(Subject::Item(id)), _) => crate::content::script::Actor::Item(
                 w.cache.inventory.state.changes[id].item.stats.name,
             ),
-            (_, Some(_)) => crate::content::script::Actor::None,
+            _ if environmental => crate::content::script::Actor::None,
             _ => crate::content::script::Actor::Player,
         };
-        let name = if device.is_some() {
+        let name = if trap.is_some() {
+            format!("Trap spell ({id})")
+        } else if device.is_some() {
             format!("Explosion ({id})")
         } else {
             let study = &w.progression_rules().spells[id];
@@ -843,6 +858,7 @@ impl InventoryReader {
         }
         let mut run = Active {
             caster: None,
+            trap_origin: trap.map(|tile| (w.map.clone(), tile)),
             spell: id,
             bindings: vec![],
             summons: vec![],
@@ -855,7 +871,9 @@ impl InventoryReader {
                 .maintain
                 .map(|(_, n)| n)
                 .or(program.duration.map(|n| {
-                    if w.cache.inventory.character.mastery == Some((id / 5) as u32) {
+                    if trap.is_none()
+                        && w.cache.inventory.character.mastery == Some((id / 5) as u32)
+                    {
                         n.saturating_mul(2)
                     } else {
                         n
@@ -865,11 +883,13 @@ impl InventoryReader {
             ticks: program.triggers,
         };
         let active = &w.cache.inventory.magick.active;
-        if program.maintain.is_some()
+        if trap.is_none()
+            && program.maintain.is_some()
             && active
                 .iter()
                 .filter(|r| {
                     !r.ending
+                        && r.trap_origin.is_none()
                         && w.cache
                             .inventory
                             .program(r.spell)
@@ -1109,14 +1129,14 @@ impl InventoryReader {
         } else {
             None
         };
-        if device.is_none() {
+        if !environmental {
             w.cache
                 .inventory
                 .combat
                 .check(None, 4, stats.current_fatigue)?;
         }
         let cost = program.cost;
-        let ap_spent = if impact && device.is_none() {
+        let ap_spent = if impact && !environmental {
             if scroll.is_none() {
                 w.cache.inventory.charge_spell(
                     (id / 5) as u32,
@@ -1146,7 +1166,7 @@ impl InventoryReader {
             0
         };
         let xp_before = w.cache.inventory.character.base[18];
-        let (fatigue, mana) = if device.is_some() || scroll.is_some() {
+        let (fatigue, mana) = if environmental || scroll.is_some() {
             (0, 0)
         } else {
             w.cache.inventory.charge_spell(
@@ -1220,7 +1240,14 @@ impl InventoryReader {
         let mut attachments = vec![];
         let mut failed = false;
         for t in &mut targets {
-            if t.subject != Subject::Player && t.spell & 0x2000 != 0 && !program.no_reflect {
+            if (trap.is_some() || t.subject != Subject::Player)
+                && t.spell & 0x2000 != 0
+                && !program.no_reflect
+            {
+                if trap.is_some() {
+                    applied.push(json!({"target":t.subject,"outcome":"reflected"}));
+                    continue;
+                }
                 if caster_flags & 0x2000 != 0 {
                     applied.push(json!({"target":t.subject,"outcome":"reflected_twice"}));
                     continue;
@@ -1231,7 +1258,7 @@ impl InventoryReader {
             let (passed, resistance) = saving_throw(
                 &program,
                 t,
-                t.subject == Subject::Player,
+                trap.is_none() && t.subject == Subject::Player,
                 &mut w.cache.inventory.skill_random,
             );
             if !passed || t.spell & 0x800 != 0 {
@@ -1295,6 +1322,9 @@ impl InventoryReader {
                     if has(&c.apply, "tgt_self")
                         && let Operation::Flag { field, mask, on } = c.operation
                     {
+                        if trap.is_some() {
+                            continue;
+                        }
                         if field == Field::Spell && on && !run.summons.is_empty() {
                             let mut caster = Binding::new(Subject::Player);
                             caster.spell = mask;
@@ -1308,7 +1338,7 @@ impl InventoryReader {
                     }
                 }
                 if (c.targets.iter().any(|s| s == "tgt_self") || has(&c.apply, "tgt_self"))
-                    && t.subject != Subject::Player
+                    && (trap.is_some() || t.subject != Subject::Player)
                 {
                     continue;
                 }
@@ -1462,7 +1492,7 @@ impl InventoryReader {
                                     false,
                                 );
                                 let amount = channel.after_resistance(amount, &t.resistance);
-                                let amount = if device.is_some() {
+                                let amount = if environmental {
                                     amount
                                 } else {
                                     inv.difficulty.adjust(amount)
@@ -1497,13 +1527,13 @@ impl InventoryReader {
                                 false,
                             );
                             let amount = channel.after_resistance(raw, &t.resistance);
-                            let amount = if device.is_some() {
+                            let amount = if environmental {
                                 amount
                             } else {
                                 inv.difficulty.adjust(amount)
                             };
                             self.damage_ground_item(w, t, amount, trigger)?;
-                        } else if device.is_some() {
+                        } else if environmental {
                             apply_vital_from(
                                 &mut w.cache.inventory,
                                 t,
@@ -1513,7 +1543,14 @@ impl InventoryReader {
                                 device_source.as_ref(),
                             );
                         } else {
-                            self.apply_actor_vital(w, t, c, stats.aptitude, resistance, None);
+                            self.apply_actor_vital(
+                                w,
+                                t,
+                                c,
+                                stats.aptitude,
+                                resistance,
+                                Some(&Subject::Player),
+                            );
                         }
                     }
                     Operation::Dispel => {
@@ -1693,7 +1730,7 @@ impl InventoryReader {
         c: &Component,
         apt: i32,
         resistance: i32,
-        source: Option<OriginalId>,
+        source: Option<&Subject>,
     ) {
         if let Operation::Vital {
             heal: true, flags, ..
@@ -1706,20 +1743,13 @@ impl InventoryReader {
             && !self.dispatch_actor_event(
                 w,
                 id,
-                Some(source.map_or(Subject::Player, Subject::Mobile)),
+                source.cloned(),
                 crate::content::script::Event::Resurrect,
             )
         {
             return;
         }
-        apply_vital_from(
-            &mut w.cache.inventory,
-            t,
-            c,
-            apt,
-            resistance,
-            Some(&source.map_or(Subject::Player, Subject::Mobile)),
-        );
+        apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source);
     }
 }
 fn vital_roll(
@@ -1848,6 +1878,7 @@ impl InteractiveWorld {
             .iter()
             .filter(|r| {
                 !r.ending
+                    && r.trap_origin.is_none()
                     && self
                         .cache
                         .inventory

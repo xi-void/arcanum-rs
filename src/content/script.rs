@@ -50,6 +50,9 @@ pub(crate) struct Local {
 }
 
 impl Local {
+    pub(super) fn counter_bytes(self) -> [u8; 4] {
+        self.counters.to_le_bytes()
+    }
     pub(crate) fn new(flags: u32, counters: u32) -> Self {
         Self { flags, counters }
     }
@@ -66,6 +69,22 @@ impl Local {
         (0..4)
             .contains(&index)
             .then(|| ((self.counters >> (8 * index)) & 255) as i32)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TrapState {
+    #[default]
+    Armed,
+    Discovered,
+    Triggered,
+    Disarmed,
+}
+
+impl TrapState {
+    pub(super) fn armed(self) -> bool {
+        matches!(self, Self::Armed | Self::Discovered)
     }
 }
 
@@ -89,6 +108,8 @@ pub struct State {
     pub(super) met_npcs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) replacements: BTreeMap<String, BTreeMap<Event, i32>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) traps: BTreeMap<String, TrapState>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) speeches: Vec<Speech>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -773,6 +794,10 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    pub(super) fn trap_flags(&self) -> Option<u32> {
+        (self.flags & 3 != 0).then_some(self.flags)
+    }
+
     pub(super) fn opens_document(&self) -> bool {
         self.statements.iter().any(|row| {
             [&row.action, &row.otherwise]
@@ -993,6 +1018,7 @@ impl Code {
         let allowed_flags = match input.attachment.event {
             Event::Dialogue => 8 | 16,
             Event::Tile => 0x100,
+            Event::Use if self.trap_flags().is_some() => 0xe7,
             _ => 0,
         };
         if self.flags & !allowed_flags != 0 {
@@ -1629,6 +1655,7 @@ impl Code {
                         .and_then(|i| i.item_use.as_ref()?.extra.as_ref())
                         .ok_or_else(unresolved)?
                         .0;
+                    state.traps.remove(owner);
                     state
                         .replacements
                         .entry(owner.clone())

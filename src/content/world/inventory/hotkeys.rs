@@ -255,7 +255,7 @@ impl InventoryReader {
                 self.open_corpse(w, id)?;
                 Ok(("Loot".into(), json!({"skill":skill,"corpse":id.key()})))
             }
-            (15, _) => Err("Disarming world traps is not implemented".into()),
+            (15, aim) => self.disarm_trap(w, aim),
             (12, abilities::Aim::Item(id)) => Ok((
                 "Repair attempted".into(),
                 w.cache.inventory.repair_item(id)?,

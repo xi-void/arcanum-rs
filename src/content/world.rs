@@ -415,6 +415,7 @@ impl Raster {
 }
 
 struct CachedSector {
+    floor_traps: inventory::traps::FloorTraps,
     mobiles: Vec<mobile::population::Resident>,
     authored_piles:
         BTreeMap<crate::sector::objects::OriginalId, BTreeSet<crate::sector::objects::OriginalId>>,
@@ -471,6 +472,7 @@ impl CachedSector {
 
     fn missing(id: u64, error: String) -> Self {
         Self {
+            floor_traps: Default::default(),
             terrain_word: None,
             townmap: 0,
             aptitude: 0,
@@ -592,12 +594,6 @@ impl CachedSector {
         report
             .structured_issues
             .extend(world.issues.iter().map(scan::Issue::scene));
-        report.structured_issues.extend(
-            world
-                .traps
-                .iter()
-                .map(|record| scan::Issue::trap(record.index, record.prototype.0)),
-        );
 
         report
             .diagnostics
@@ -618,7 +614,7 @@ impl CachedSector {
             }));
         report.diagnostics.extend(world.traps.iter().map(|trap| {
             format!(
-                "record {} Trap, prototype {}, stored tile {:?}: parsed, trap detection and gameplay are unsupported",
+                "record {} Trap, prototype {}, stored tile {:?}",
                 trap.index, trap.prototype.0, trap.stored_tile
             )
         }));
@@ -720,6 +716,7 @@ impl CachedSector {
         let lights = lights.unwrap_or_default();
         report.diagnostics.extend(lights.issues);
         Self {
+            floor_traps: Default::default(),
             terrain_word: None,
             townmap: world.townmap,
             aptitude: world.aptitude,
@@ -1072,6 +1069,8 @@ impl SectorCache {
             let (sector, touched) = self.entries.get_mut(id).expect("activate prepared sector");
             *touched = Some(self.step);
             self.ordered.extend(sector.draws.iter().cloned());
+            self.ordered
+                .extend(sector.floor_traps.visible(&self.scripts));
         }
         self.project_inventory();
         self.project_spells();
@@ -2133,7 +2132,7 @@ impl SectorCache {
     }
 
     fn enter_script_tile(&mut self, tile: Tile, actor: super::script::Actor) {
-        if self.tile_script(tile).is_some() {
+        if self.tile_script(tile).is_some() || self.floor_trap(tile).is_some() {
             self.tile_entries.push((tile, actor));
         }
     }
@@ -2883,12 +2882,19 @@ impl SectorLoader {
                 } else {
                     BTreeMap::new()
                 };
+                let (floor_traps, trap_issues) = if self.playing || self.audit {
+                    inventory::traps::FloorTraps::prepare(self, sector, &room)
+                } else {
+                    Default::default()
+                };
                 self.frames.finish_sector();
                 timing.mobiles = start.elapsed();
                 let start = Instant::now();
                 let mut cached =
                     CachedSector::from_room(id, room, self.reference, lights, self.audit);
                 cached.structures = structures;
+                cached.floor_traps = floor_traps;
+                cached.report.structured_issues.extend(trap_issues);
                 cached.terrain_word = self
                     .terrain
                     .as_ref()

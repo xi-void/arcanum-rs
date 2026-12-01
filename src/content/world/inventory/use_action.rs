@@ -4,6 +4,22 @@ use crate::content::character::PoisonTimer;
 use abilities::{LockId, Method};
 const DARK_SIGHT_BACKGROUND: i32 = 78;
 
+pub(super) fn light_penalty(flags: u32, flags2: u32, background: i32, color: [u8; 3]) -> i32 {
+    let penalty = 30 * (255 - i32::from(crate::shadow::grayscale(color))) / 255;
+    let penalty = match flags & 0x780000 {
+        n if n >= 0x400000 => penalty / 4,
+        n if n >= 0x200000 => penalty / 3,
+        n if n >= 0x100000 => penalty / 2,
+        n if n >= 0x80000 => 2 * penalty / 3,
+        _ => penalty,
+    };
+    if flags2 & 0x800 != 0 || background == DARK_SIGHT_BACKGROUND {
+        30 - penalty
+    } else {
+        penalty
+    }
+}
+
 impl Session {
     fn available_mana(&self, item: &Item) -> i32 {
         item.stats
@@ -388,17 +404,12 @@ fn pick_lock(
             Some(Modulation::Unlit) => [255; 3],
             _ => return Err("Lock light sample is unavailable".into()),
         };
-        light = 30 * (255 - i64::from(crate::shadow::grayscale(color))) / 255;
-        light = match pc.critter_flags & 0x780000 {
-            n if n >= 0x400000 => light / 4,
-            n if n >= 0x200000 => light / 3,
-            n if n >= 0x100000 => light / 2,
-            n if n >= 0x80000 => 2 * light / 3,
-            _ => light,
-        };
-        if pc.critter_flags2 & 0x800 != 0 || pc.background == DARK_SIGHT_BACKGROUND {
-            light = 30 - light;
-        }
+        light = i64::from(light_penalty(
+            pc.critter_flags,
+            pc.critter_flags2,
+            pc.background,
+            color,
+        ));
     }
     penalty += light;
     if pc.critter_flags & 0x80 != 0 {
