@@ -39,6 +39,7 @@ impl State {
         );
         r.facing = self.facing(id);
         r.actor_art = resident.current_art.value();
+        r.shadow = mobile::ShadowStyle::from_appearance(appearance);
         r.object_light = ObjectLight::Point;
         Some(r)
     }
@@ -48,11 +49,14 @@ impl State {
             .form
             .and_then(|n| self.art.get(&ModelKey::Form(n, b.form_palette)))
         {
+            let shadow = r.shadow;
             *r = model.raster(
                 r.key,
                 r.anchor,
                 r.facing.unwrap_or(r.frame.decoded.stored_rotation),
             );
+            // A form replaces the body ART. OBJ_F_SHADOW belongs to the object.
+            r.shadow = shadow;
         }
         if let Some(clip) = b.stun.and_then(|art| self.stun.get(&art)) {
             r.frame = clip.frames[0].clone();
@@ -65,6 +69,14 @@ impl State {
         if b.spell & 1 != 0 {
             r.translucent = true;
             r.hidden |= !see_invisible;
+        }
+        if b.critter & 1 != 0 {
+            r.shadow = None;
+        }
+        if b.spell & 0x0020_0000 != 0
+            && let Some(style) = &mut r.shadow
+        {
+            style.water_walking = true;
         }
     }
 }
@@ -82,6 +94,14 @@ impl Spawn {
         let anchor = project_world_tile(self.tile, reference)?;
         let mut r = model.raster(actor_key(self.tile, self.sequence()), anchor, self.facing);
         r.hidden = self.hidden;
+        if self.critter_flags & 1 != 0 {
+            r.shadow = None;
+        }
+        if self.spell_flags & 0x0020_0000 != 0
+            && let Some(style) = &mut r.shadow
+        {
+            style.water_walking = true;
+        }
         Some(r)
     }
 }
@@ -122,7 +142,7 @@ impl SectorCache {
                     .flatten(),
             )
         };
-        if blocks && (!state.down(id) || self.inventory.combat.falling(id, self.effect_time)) {
+        if blocks && !self.inventory.flat_corpse(id, self.effect_time) {
             if runtime_source || state.moved.get(&id).is_some_and(|(r, _)| r.initially_off) {
                 self.door_states.leave_actor_tile(from);
             }
@@ -159,7 +179,8 @@ impl SectorCache {
         let state = &self.inventory.magick;
         self.sync_spell_fx = true;
         let mut off = BTreeSet::new();
-        let flat = |id| state.down(id) && !self.inventory.combat.falling(id, self.effect_time);
+        let inventory = &self.inventory;
+        let flat = |id| inventory.flat_corpse(id, self.effect_time);
         self.door_states.spell_holds = state
             .active
             .iter()
@@ -277,7 +298,11 @@ impl SectorCache {
                 let Subject::Mobile(id) = b.target else {
                     continue;
                 };
-                if b.stun.is_none() && b.form.is_none() && b.spell & 0x80001 == 0 {
+                if b.stun.is_none()
+                    && b.form.is_none()
+                    && b.spell & 0x0028_0001 == 0
+                    && b.critter & 1 == 0
+                {
                     continue;
                 }
                 for r in &mut self.ordered {
@@ -321,6 +346,9 @@ impl SectorCache {
     }
     pub(in crate::content::world) fn player_spell_flags(&self) -> u32 {
         self.inventory.character.spell_flags | self.inventory.magick.flags(&Subject::Player).0
+    }
+    pub(in crate::content::world) fn player_concealed(&self) -> bool {
+        (self.inventory.character.critter_flags | self.inventory.rules.temporary_critter) & 1 != 0
     }
     pub(in crate::content::world) fn player_scale(&self) -> u32 {
         if self.player_spell_flags() & 0x80000 != 0 {

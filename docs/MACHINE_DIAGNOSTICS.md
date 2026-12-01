@@ -72,6 +72,7 @@ quit` closes the session cleanly.
 
 ## State and capture
 
+- NPC records in `objects` include `actor_shadow` with the current tile, projected pixel anchor, scale, and selected mask directions, frames and grayscale values. A null value means the actor contributes no shadow at the sampled time. The anchor includes the current gait offset and any wading adjustment.
 - For a portal, `objects id SECTOR:RECORD` reports its door or window kind, whether its ART can move, its open and locked state, its current rendering frame and its effective object flags. For scenery, `structure.description_id`, `structure.examine_script` and `structure.marks_townmap` identify the original examination data. The rendering entry includes the winning artwork and its projected anchor.
 - `combat` reports the effective mode and retained turn-based speed, current turn and AP, participants, projectiles, poses and recent decisions. Movement events include source and destination tiles, AP and whether the actor skipped its gait. For a structure, `objects` reports `structure.attackable`, damage and busted state. See the [native combat comparisons](AGENT_WORKFLOW.md#combat).
 - `inventory [OWNER]` reports the grid and items for `player` or a container

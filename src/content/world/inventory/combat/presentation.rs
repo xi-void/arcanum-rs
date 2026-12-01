@@ -171,6 +171,12 @@ impl Combat {
                 .get(&Some(id))
                 .is_some_and(|p| p.dead() && p.animating(now))
     }
+    pub(in crate::content::world) fn player_corpse(&self, now: Duration) -> bool {
+        self.poses
+            .get(&None)
+            .is_some_and(|p| p.dead() && !p.animating(now))
+    }
+
     pub(super) fn pose_report(&self, now: Duration) -> Value {
         json!(self.poses.iter().map(|(id,p)|json!({"actor":subject(*id),"path":p.clip.frames[0].source.virtual_path,
             "frame":p.index(now),"frames":p.clip.frames.len(),"facing":p.dir,"offset":p.offset(now),"down":p.hold(),"dead":p.dead(),

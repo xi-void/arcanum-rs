@@ -34,6 +34,7 @@ mod debug;
 mod scan;
 pub use scan::{ScanOptions, compatibility_scan};
 mod abilities;
+mod actor_shadows;
 mod destruction;
 mod heartbeat;
 mod interaction;
@@ -267,6 +268,7 @@ struct Raster {
     translucent: bool,
     facing: Option<u8>,
     actor_art: Option<u32>,
+    shadow: Option<mobile::ShadowStyle>,
 }
 
 pub(super) const OBJECT_RENDER_DESCRIPTOR_BYTES: usize =
@@ -290,6 +292,7 @@ impl Raster {
             translucent: false,
             facing: None,
             actor_art: None,
+            shadow: None,
             bounds: RasterBounds::scaled(
                 SpriteDraw {
                     frame: &frame.decoded.frame,
@@ -427,8 +430,7 @@ struct CachedSector {
     lights: LightGrid,
     emitters: Vec<StaticLight>,
     outdoor_rows: [u64; 64],
-    casters: Vec<Caster>,
-    mobile_shadows: Option<MobileShadows>,
+    mobile_shadows: Option<Arc<MobileShadows>>,
     walk: Option<(WorldOrder, Arc<Walk>)>,
     collision: Option<Collision>,
     structures: BTreeMap<WorldOrder, destruction::Structure>,
@@ -505,7 +507,6 @@ impl CachedSector {
             lights: LightGrid::default(),
             emitters: Vec::new(),
             outdoor_rows: [0; 64],
-            casters: Vec::new(),
             mobile_shadows: None,
             walk: None,
             collision: None,
@@ -741,7 +742,6 @@ impl CachedSector {
             lights: lights.grid,
             emitters: lights.sources,
             outdoor_rows: room.floor.outdoor_rows,
-            casters: Vec::new(),
             mobile_shadows: None,
             walk: None,
             collision: world.collision,
@@ -761,7 +761,7 @@ impl CachedSector {
         reference: (u32, u32),
         playing: bool,
     ) {
-        self.mobile_shadows = mobiles.shadows;
+        self.mobile_shadows = mobiles.shadows.map(Arc::new);
         self.report.diagnostics.extend(mobiles.issues);
         self.mobiles = mobiles.objects;
         for entry in &mut self.mobiles {
@@ -878,10 +878,8 @@ impl CachedSector {
                     },
                 );
             }
+            raster.shadow = mobile.shadow;
             self.draws.push(raster);
-            if mobile.casts_shadow {
-                self.casters.push(caster);
-            }
         }
     }
 }
@@ -967,7 +965,7 @@ struct SectorCache {
     dynamic_grid: LightGrid,
     hour: u8,
     shadows_disabled: bool,
-    shadows: Vec<PreparedMask>,
+    shadows: BTreeMap<WorldOrder, actor_shadows::ActorShadow>,
     shadow_error: Option<shadow::Error>,
     fidget: FidgetPlayback,
     walk_start: Option<Duration>,
@@ -977,7 +975,7 @@ struct SectorCache {
     tile_entries: Vec<(Tile, super::script::Actor)>,
     player: Option<Player>,
     collision_disabled: bool,
-    player_shadows: Option<MobileShadows>,
+    player_shadows: Option<Arc<MobileShadows>>,
     jumps: super::jumps::Jumps,
     door_states: DoorStates,
     scripts: super::script::State,
@@ -993,7 +991,6 @@ struct SectorCache {
 
 struct MovingDraw {
     raster: Raster,
-    origin: Caster,
     step: usize,
     insertion: usize,
     shade: PreparedShade,
@@ -1119,7 +1116,7 @@ impl SectorCache {
         }
         self.refresh_dynamic_grid();
         self.refresh_shades(None);
-        self.refresh_shadows();
+        self.rebuild_shadows();
         start.elapsed()
     }
 
@@ -1341,8 +1338,10 @@ impl SectorCache {
 
     fn update_walk(&mut self, elapsed: Duration) -> Option<WalkStatus> {
         let Some(((source, walk), start)) = self.walk_subject.as_ref().zip(self.walk_start) else {
-            if self.walking.take().is_some() {
-                self.refresh_shadows();
+            if self.walking.take().is_some()
+                && let Some((source, _)) = self.walk_subject
+            {
+                self.update_actor_shadow(source);
             }
             return None;
         };
@@ -1364,13 +1363,10 @@ impl SectorCache {
             raster.set_fidget(Arc::clone(poses));
         }
         raster.object_light = ObjectLight::Point;
-        let origin = Caster {
-            tile: (original.key.1.2, original.key.1.1),
-            anchor: original.anchor,
-        };
+        raster.shadow = original.shadow;
+        let source = *source;
         self.walking = Some(MovingDraw {
             raster,
-            origin,
             step: index,
             insertion: self.ordered.partition_point(|draw| draw.key < key),
             shade: PreparedShade::Tint(Modulation::Unlit),
@@ -1381,7 +1377,7 @@ impl SectorCache {
                 .then_some(self.walk_facing.unwrap_or(sample.direction)),
         });
         self.refresh_walk_shade();
-        self.refresh_shadows();
+        self.update_actor_shadow(source);
         Some(WalkStatus {
             step: index,
             tile: sample.tile,
@@ -1425,6 +1421,7 @@ impl SectorCache {
             .raster_index(old)
             .expect("walking actor is in the active scene");
         self.animated.remove(&old);
+        self.shadows.remove(&old);
         let id = self
             .active_actors
             .remove(&old)
@@ -1448,6 +1445,7 @@ impl SectorCache {
         }
         self.ordered[from] = raster;
         move_slot(&mut self.ordered, from, to);
+        self.update_actor_shadow(to);
     }
 
     fn light_emitters(&self) -> impl Iterator<Item = &StaticLight> {
@@ -1531,7 +1529,6 @@ impl SectorCache {
             return None;
         }
         self.shadows_disabled = !self.shadows_disabled;
-        self.refresh_shadows();
         Some(!self.shadows_disabled)
     }
 
@@ -1542,7 +1539,11 @@ impl SectorCache {
         Some((eligible, self.refresh_shadows()))
     }
 
-    fn shadow_candidates(&self, player_shadow: bool) -> impl Iterator<Item = shadow::Candidate> {
+    fn shadow_candidates(
+        &self,
+        caster: Option<WorldOrder>,
+    ) -> impl Iterator<Item = shadow::Candidate> {
+        let actor = caster.and_then(|key| self.active_actors.get(&key).copied());
         self.active.iter().rev().flat_map(move |id| {
             let probes = self
                 .dynamic
@@ -1559,10 +1560,15 @@ impl SectorCache {
                     Some(candidate)
                 });
             let overlays = self.effects.iter().filter_map(move |(owner, effect)| {
-                if tile_sector_id(effect.tile) != *id || player_shadow && owner.0.is_none() {
+                if tile_sector_id(effect.tile) != *id {
                     return None;
                 }
-                effect.light_at(self.effect_time)?.shadow_candidate()
+                let mut candidate = effect.light_at(self.effect_time)?.shadow_candidate()?;
+                // A one-shot light can outlive its owner's previous draw key.
+                candidate.owned_by_caster = effect
+                    .actor_owner
+                    .map_or(owner.0 == caster, |id| actor == Some(id));
+                Some(candidate)
             });
             probes.chain(overlays).chain(
                 self.entries[id]
@@ -1575,72 +1581,12 @@ impl SectorCache {
         })
     }
 
-    fn refresh_shadows(&mut self) -> bool {
-        let Some((ambient, _)) = self.ambient else {
-            return false;
-        };
-        let mut prepared = std::mem::take(&mut self.shadows);
-        let mut count = 0;
-        let mut changed = false;
-        let mut error = None;
-        if !self.shadows_disabled {
-            for id in &self.active {
-                let sector = &self.entries[id].0;
-                let Some(resources) = &sector.mobile_shadows else {
-                    continue;
-                };
-                for &original in &sector.casters {
-                    let caster = self
-                        .walking
-                        .as_ref()
-                        .filter(|moving| moving.origin == original)
-                        .map_or(original, |moving| Caster {
-                            anchor: moving.raster.anchor,
-                            tile: (moving.raster.key.1.2, moving.raster.key.1.1),
-                        });
-                    let (masks, invalid) = self.caster_masks(resources, caster, ambient, false);
-                    error = error.or(invalid);
-                    for mask in masks {
-                        let frame = resources.frame(mask);
-                        let draw = PreparedMask {
-                            anchor: caster.anchor,
-                            frame,
-                            mask,
-                        };
-                        if let Some(old) = prepared.get_mut(count) {
-                            changed |= old.anchor != draw.anchor
-                                || old.mask != draw.mask
-                                || !Arc::ptr_eq(&old.frame, &draw.frame);
-                            *old = draw;
-                        } else {
-                            changed = true;
-                            prepared.push(draw);
-                        }
-                        count += 1;
-                    }
-                }
-            }
-        }
-        changed |= prepared.len() != count;
-        prepared.truncate(count);
-        self.shadows = prepared;
-        if error != self.shadow_error {
-            if let Some(error) = error {
-                eprintln!(
-                    "Original directional shadow lookup rejected a sample: {error}; using ambient mask for the affected caster"
-                );
-            }
-            self.shadow_error = error;
-        }
-        changed
-    }
-
     fn caster_masks(
         &self,
         resources: &MobileShadows,
         caster: Caster,
         ambient: Ambient,
-        player_shadow: bool,
+        owner: Option<WorldOrder>,
     ) -> (Vec<shadow::Mask>, Option<shadow::Error>) {
         let base = if self.outdoor(caster.tile) {
             ambient.outdoor
@@ -1654,7 +1600,7 @@ impl SectorCache {
             base,
             0,
             true,
-            self.shadow_candidates(player_shadow),
+            self.shadow_candidates(owner),
         ) {
             Ok(masks) => (masks, None),
             Err(invalid) => (
@@ -1890,7 +1836,7 @@ impl SectorCache {
                     anchor,
                 },
                 ambient,
-                false,
+                Some(original.key),
             );
             masks.into_iter().any(|mask| {
                 viewport.intersects(RasterBounds::new(SpriteDraw {
@@ -1917,7 +1863,13 @@ impl SectorCache {
         size: (u32, u32),
         elapsed: Duration,
     ) -> impl Iterator<Item = WorldDraw<'_>> {
-        self.visible_with_shadows(camera, size, elapsed, &self.shadows)
+        let viewport = Viewport::new(camera.position(), size);
+        let shadows = self.shadows.iter().flat_map(move |(&key, shadow)| {
+            self.actor_shadow_sample(key, shadow, elapsed)
+                .into_iter()
+                .flat_map(move |sample| sample.draws(viewport))
+        });
+        self.visible_scene(camera, size, elapsed, shadows)
     }
 
     fn visible_rasters(
@@ -2192,30 +2144,34 @@ impl SectorCache {
             .zip(bank)
             .zip(self.ambient)
             .filter(|_| !self.shadows_disabled)
-            .map(|((player, bank), (ambient, _))| {
+            .and_then(|((player, bank), (ambient, _))| {
                 let pose = player.sample(elapsed);
+                if self.roof_covered(pose.tile)
+                    || self.inventory.combat.player_corpse(elapsed)
+                    || self.player_concealed()
+                {
+                    return None;
+                }
                 let caster = Caster {
                     tile: pose.tile,
                     anchor: pose.anchor,
                 };
-                let (masks, _) = self.caster_masks(bank, caster, ambient, true);
-                (caster.anchor, masks)
+                let (masks, _) = self.caster_masks(bank, caster, ambient, None);
+                Some(actor_shadows::Sample::new(
+                    self,
+                    bank,
+                    caster,
+                    self.player_scale(),
+                    mobile::ShadowStyle {
+                        water_walking: self.player_spell_flags() & 0x0020_0000 != 0,
+                        ..Default::default()
+                    },
+                    masks.into(),
+                ))
             });
-        player.into_iter().flat_map(move |(anchor, masks)| {
-            masks.into_iter().filter_map(move |mask| {
-                let asset = bank?.asset(mask);
-                let sprite = SpriteDraw {
-                    frame: &asset.decoded.frame,
-                    anchor,
-                };
-                Some(WorldDraw {
-                    asset,
-                    sprite: viewport.place(sprite, RasterBounds::new(sprite))?,
-                    scale: 100,
-                    modulation: mask.modulation(),
-                })
-            })
-        })
+        player
+            .into_iter()
+            .flat_map(move |sample| sample.draws(viewport))
     }
 
     fn visible_with_shadows<'a>(
@@ -2226,12 +2182,32 @@ impl SectorCache {
         shadows: &'a [PreparedMask],
     ) -> impl Iterator<Item = WorldDraw<'a>> {
         let viewport = Viewport::new(camera.position(), size);
-        let split = if shadows.is_empty() && self.walking.is_none() && self.player.is_none() {
-            self.ordered.len()
-        } else {
-            self.ordered
-                .partition_point(|raster| !raster.key.0 || !raster.key.1.0)
-        };
+        let draws = shadows.iter().filter_map(move |draw| {
+            let sprite = SpriteDraw {
+                frame: &draw.frame.decoded.frame,
+                anchor: draw.anchor,
+            };
+            Some(WorldDraw {
+                asset: &draw.frame,
+                sprite: viewport.place(sprite, RasterBounds::new(sprite))?,
+                scale: 100,
+                modulation: draw.mask.modulation(),
+            })
+        });
+        self.visible_scene(camera, size, elapsed, draws)
+    }
+
+    fn visible_scene<'a>(
+        &'a self,
+        camera: &Camera,
+        size: (u32, u32),
+        elapsed: Duration,
+        shadows: impl Iterator<Item = WorldDraw<'a>> + 'a,
+    ) -> impl Iterator<Item = WorldDraw<'a>> {
+        let viewport = Viewport::new(camera.position(), size);
+        let split = self
+            .ordered
+            .partition_point(|raster| !raster.key.0 || !raster.key.1.0);
         let player = self.player_draw(viewport, elapsed);
         let hover = self.hover.and_then(|key| {
             let index = self
@@ -2275,18 +2251,7 @@ impl SectorCache {
                 .filter_map(move |(_, fx)| fx.draw(front, elapsed, viewport, player_anchor))
         };
         self.visible_rasters(0..split, viewport, elapsed)
-            .chain(shadows.iter().filter_map(move |draw| {
-                let sprite = SpriteDraw {
-                    frame: &draw.frame.decoded.frame,
-                    anchor: draw.anchor,
-                };
-                Some(WorldDraw {
-                    asset: &draw.frame,
-                    sprite: viewport.place(sprite, RasterBounds::new(sprite))?,
-                    scale: 100,
-                    modulation: draw.mask.modulation(),
-                })
-            }))
+            .chain(shadows)
             .chain(self.visible_player_shadows(viewport, elapsed))
             .chain(self.visible_rasters(split..insertion, viewport, elapsed))
             .chain(moving)
@@ -2401,19 +2366,23 @@ impl WorldStream {
         if self.loader.lighting.is_some() {
             self.cache.light_schedule =
                 Some(Ambient::schedule(&mut self.loader.vfs, &self.loader.map)?);
-            // CE proto.c uses light ART (6,0,0,1) for its generic biped PC too.
-            let art = shadow::Art::decode(mobile::VERIFIED_SHADOW)?;
-            self.cache.player_shadows = Some(MobileShadows::load(
-                &mut self.loader.vfs,
-                &mut self.loader.frames,
-                art,
-            )?);
+            self.prepare_shadow_bank()?;
         }
         self.loader.frames.finish_sector();
         self.loader.playing = true;
         self.loader.roofs = true;
         self.cache.roof_state = Some(roof::State::default());
         Ok(self)
+    }
+
+    fn prepare_shadow_bank(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        // PC, residents and runtime actors share the original critter mask textures across sectors.
+        self.cache.player_shadows = Some(Arc::new(MobileShadows::load(
+            &mut self.loader.vfs,
+            &mut self.loader.frames,
+            shadow::Art::decode(mobile::VERIFIED_SHADOW)?,
+        )?));
+        Ok(())
     }
 
     /// Reuse immutable discovery when replacing the active view of the same
@@ -2477,6 +2446,9 @@ impl WorldStream {
         self.loader.lighting = Some((ambient, names));
         self.cache.ambient = Some((ambient, self.loader.reference));
         self.cache.hour = hour;
+        if self.loader.playing && self.cache.player_shadows.is_none() {
+            self.prepare_shadow_bank()?;
+        }
         Ok(self)
     }
 
@@ -2871,7 +2843,7 @@ impl SectorLoader {
                                 excluded: &room.object_ids,
                                 sector: id,
                                 reference: self.reference,
-                                lighting: self.lighting.is_some(),
+                                lighting: self.lighting.is_some() && !self.playing,
                                 fidget: diagnostic_walk,
                                 walking: self.walking && diagnostic_walk,
                             },
@@ -4282,7 +4254,7 @@ mod tests {
         assert!(cache.dynamic[0].state.active);
         assert!(
             cache
-                .shadow_candidates(false)
+                .shadow_candidates(None)
                 .any(|candidate| candidate.flags & 0x40 != 0)
         );
         assert_eq!(centers(&cache), moved_shades);

@@ -20,6 +20,22 @@ pub struct DebugCollision {
 }
 
 impl InteractiveWorld {
+    pub(super) fn debug_actor_shadow(
+        &self,
+        id: crate::sector::objects::OriginalId,
+        now: Duration,
+    ) -> Option<Value> {
+        let key = self.actor_order(id)?;
+        let shadow = self.cache.shadows.get(&key)?;
+        let sample = self.cache.actor_shadow_sample(key, shadow, now)?;
+        let (anchor, scale) = (sample.anchor, sample.scale);
+        let masks: Vec<_> = sample
+            .masks()
+            .map(|m| json!({"direction": m.direction, "frame": m.frame, "gray": m.gray}))
+            .collect();
+        Some(json!({"tile": [key.1.2, key.1.1], "anchor": anchor, "scale": scale, "masks": masks}))
+    }
+
     pub fn debug_collision(&self, tile: Tile) -> Option<DebugCollision> {
         let cell = SectorCache::player_cell(&self.cache.entries, &self.cache.door_states, tile)?
             .for_window_traversal(
@@ -353,6 +369,9 @@ impl InteractiveWorld {
                 if let Some(place) = self.cache.inventory.current(&self.map, entry.id) {
                     info["runtime_placement"] = place.report();
                     info["rendering"] = json!({"state":"authored_placement_replaced"});
+                }
+                if entry.category == 16 {
+                    info["actor_shadow"] = json!(self.debug_actor_shadow(entry.id, now));
                 }
                 objects.push(info);
             }

@@ -334,6 +334,7 @@ fn installed_overdue_corpse_only_runs_in_its_active_scene() {
     let victim = actors(&town, Event::Dialogue, 1040)[0];
     let key = town.active_npc(&victim.key()).unwrap();
     let source = town.cache.npc(key).unwrap().1;
+    assert!(town.cache.shadows.contains_key(&key));
     town.relocate_actor(victim, Some(key), source, (source.0 + 1, source.1));
     town.cache.activate(&town.cache.active.clone());
     town.cache.scripts.walk_targets.insert(victim.key(), source);
@@ -342,6 +343,13 @@ fn installed_overdue_corpse_only_runs_in_its_active_scene() {
         .unwrap();
     let (mut church, _) = scene_at("5017", None, None);
     church.inherit_object_state(&mut town);
+    assert!(
+        church
+            .cache
+            .shadows
+            .values()
+            .all(|s| s.actor != Some(victim))
+    );
     church.update_ability_time(86400);
     assert!(church.due_bodies().is_empty());
     reader.tick_combat(&mut church, Duration::from_secs(1));
@@ -366,6 +374,7 @@ fn installed_overdue_corpse_only_runs_in_its_active_scene() {
     assert!(town.actor_order(victim).is_none());
     assert!(!town.script_state().walk_targets.contains_key(&victim.key()));
     assert!(town.cache.inventory.displaced_actor(victim).is_none());
+    assert!(town.cache.shadows.values().all(|s| s.actor != Some(victim)));
 }
 
 #[test]
@@ -382,16 +391,23 @@ fn installed_off_actors_follow_script_state_across_placements() {
     activated.switched_off.insert(id.key());
     tarant.restore_script_state(activated);
     let key = tarant.active_npc(&id.key()).unwrap();
+    assert!(tarant.cache.shadows.contains_key(&key));
     assert!(!tarant.debug_collision(source).unwrap().standable);
     let destination = (90226, 84154);
     tarant.relocate_actor(id, Some(key), source, destination);
     let (mut town, _) = campaign_at((90223, 84177), Some(&tarant));
     assert!(town.active_npc(&id.key()).is_ok());
+    assert!(
+        town.cache
+            .shadows
+            .contains_key(&town.actor_order(id).unwrap())
+    );
     assert!(!town.debug_collision(destination).unwrap().standable);
     let mut off = town.script_state().clone();
     off.switched_off.remove(&id.key());
     town.restore_script_state(off);
     assert!(town.actor_order(id).is_none());
+    assert!(town.cache.shadows.values().all(|s| s.actor != Some(id)));
     assert!(town.attack_actor(&id.key()).is_err());
     assert!(town.debug_collision(destination).unwrap().standable);
 
@@ -418,6 +434,7 @@ fn installed_off_actors_follow_script_state_across_placements() {
     for (id, _) in actors {
         assert!(crash.cache.scripts.switched_off.contains(&id.key()));
         assert!(crash.actor_order(id).is_none());
+        assert!(crash.cache.shadows.values().all(|s| s.actor != Some(id)));
         assert!(crash.attack_actor(&id.key()).is_err());
     }
 }
@@ -455,6 +472,19 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
         reader
             .script_kill(&mut town, victim, Duration::ZERO)
             .unwrap();
+        // The fall is still upright. Its last frame is the CE flat corpse.
+        let key = town.actor_order(victim).unwrap();
+        assert!(town.cache.shadows.contains_key(&key));
+        assert!(!town.cache.inventory.flat_corpse(victim, Duration::ZERO));
+        assert!(
+            town.cache
+                .inventory
+                .flat_corpse(victim, Duration::from_secs(8))
+        );
+        assert!(
+            town.debug_actor_shadow(victim, Duration::from_secs(8))
+                .is_none()
+        );
         town.update_ability_time(86400);
         assert!(town.due_bodies().is_empty());
         let state = save::State {
@@ -514,6 +544,7 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
     assert_eq!(town.due_bodies().len(), 1);
     reader.tick_combat(&mut town, Duration::from_secs(2));
     assert!(town.actor_order(victim).is_none());
+    assert!(town.cache.shadows.values().all(|s| s.actor != Some(victim)));
     assert!(town.due_bodies().is_empty());
     let owner = town.inspect_item_owner(&mut reader.vfs, key).unwrap()["current"].clone();
     assert_eq!(owner["kind"], "container", "{owner}");
@@ -559,6 +590,7 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
     town.update_ability_time(90001);
     reader.tick_combat(&mut town, Duration::from_secs(3));
     assert!(town.active_npc(&victim.key()).is_err());
+    assert!(town.cache.shadows.values().all(|s| s.actor != Some(victim)));
     assert!(town.due_bodies().is_empty());
     assert_eq!(
         town.inspect_inventory(&mut reader.vfs, pile).unwrap()["items"],
@@ -603,6 +635,9 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
 
     let (mut inn, _) = campaign_at((90230, 84211), None);
     inn.inherit_object_state(&mut crash);
+    let follower = inn.actor_order(virgil).unwrap();
+    assert!(inn.cache.shadows.contains_key(&follower));
+    assert_ne!((follower.1.2, follower.1.1), tile);
     reader.tick_tile_scripts(&mut inn);
     let due = inn
         .cache
@@ -644,6 +679,11 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     assert!(inn.cache.scripts.rumors.contains_key(&2146));
     // Reload the waiting call and drive the actual DLG opening effect (gf2301).
     let (mut inn, mut reader) = campaign_at((90230, 84211), Some(&inn));
+    assert!(
+        inn.cache
+            .shadows
+            .contains_key(&inn.actor_order(virgil).unwrap())
+    );
     assert!(inn.is_readable(note));
     assert!(inn.script_state().written.is_none());
     let due = inn.cache.scripts.next_call().unwrap();
