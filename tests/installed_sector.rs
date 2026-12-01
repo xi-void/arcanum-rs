@@ -1952,3 +1952,74 @@ fn catalog_opens_kna_tha_and_bates_at_their_original_in_game_entries() {
         assert!(world.visible_assets(&camera, size).next().is_some());
     }
 }
+
+#[test]
+#[ignore = "requires installed Arcanum data"]
+fn tarant_bridge_and_bates_facades_survive_camera_streaming() {
+    use arcanum_rs::{
+        content::{art::load_frame, maps::Catalog, world::WorldStream},
+        isometric::project_world_tile,
+    };
+
+    let game = std::env::var_os("ARCANUM_GAME_DIR").expect("set ARCANUM_GAME_DIR");
+    let mut vfs = Vfs::from_game(&game, Policy::Ce).unwrap();
+    let catalog = Catalog::load(&mut vfs).unwrap();
+    let map = catalog.find("5000").unwrap();
+    let region = map.files(&mut vfs).unwrap().bounds();
+    let start = (62004, 65664);
+    let size = (1920, 1080);
+    let mut camera = region.camera(start).unwrap();
+    let mut world = WorldStream::new(vfs, map.directory.clone(), region, start)
+        .unwrap()
+        .with_lighting(15)
+        .unwrap()
+        .with_player()
+        .unwrap();
+
+    // Load the city in approach order. A cold load at the gate misses the regression.
+    for center in [(62182, 65662), (62105, 65664), (62043, 65664)] {
+        camera.follow(project_world_tile(center, start).unwrap());
+        world.prepare(&camera, size).unwrap();
+    }
+
+    let mut original = Vfs::from_game(&game, Policy::Ce).unwrap();
+    let bridge = ((62013, 65665), "art/facade/tarantsb_web.art", 23);
+    let mansion = ((61955, 65667), "art/facade/bateshouse-04.art", 118);
+    for (tile, path, frame) in [bridge, mansion, bridge] {
+        camera.follow(project_world_tile(tile, start).unwrap());
+        world.prepare(&camera, size).unwrap();
+        let expected = load_frame(&mut original, path, frame).unwrap();
+        let draw = world.visible_assets(&camera, size).find(|draw| {
+            draw.asset.source.virtual_path == path && draw.sprite.anchor == (960, 559)
+        });
+        assert_eq!(
+            draw.expect("authored facade frame submitted at the tile center")
+                .sprite
+                .frame
+                .pixels,
+            expected.decoded.frame.pixels,
+            "{tile:?}"
+        );
+        for report in world.reports() {
+            assert_eq!(report.surfaces, 4096, "sector {}", report.id);
+            assert!(report.collision_available);
+        }
+    }
+    let stats = world.stats();
+    assert!(stats.art.evictions > 0);
+    assert!(stats.art.frames <= 4096 && stats.art.pixel_bytes <= 96 * 1024 * 1024);
+    world.prepare(&camera, size).unwrap();
+    assert_eq!(world.stats().vfs_reads, stats.vfs_reads);
+    assert_eq!(world.stats().art.decodes, stats.art.decodes);
+
+    // The rendered edge piece and mansion wall both have the facade walkable bit clear.
+    assert!(world.validate_arrival(bridge.0).is_err());
+    assert!(world.validate_arrival(mansion.0).is_err());
+    let mut play = world.into_interactive(|| {}, false).unwrap();
+    play.start_player().unwrap();
+    play.walk_to_tile((62015, 65664), false).unwrap();
+    assert_eq!(
+        play.walk_to_tile(bridge.0, false).unwrap_err(),
+        "cannot reach the destination"
+    );
+}

@@ -169,9 +169,9 @@ sectors. It evicts the least recently used entry outside the required
 set. A viewport whose conservative footprint needs more than 12
 sectors receives an explicit error. A separate decoded ART cache uses
 resource path, frame, direction, palette and mirroring as a key. It shares frames
-across sectors and is capped at 96 MiB of retained RGBA and 4,096
-frames. Only entries that no cached raster references can be evicted
-from the ART cache.
+across sectors and retains up to 96 MiB of RGBA and 4,096 frames for
+reuse. Eviction releases the cache's reference. A sector can keep using
+its frame, and the loader can reuse that allocation while it is live.
 
 `--trace` reports sector loading, ART resource reads and decoding,
 global ordering, software composition, packing and client-side

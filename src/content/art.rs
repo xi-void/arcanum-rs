@@ -61,7 +61,7 @@ impl ArtResource {
 use std::{
     collections::BTreeMap,
     error::Error as StdError,
-    sync::Arc,
+    sync::{Arc, Weak},
     time::{Duration, Instant},
 };
 
@@ -75,6 +75,7 @@ pub struct FrameCacheStats {
     pub reads: u64,
     pub decodes: u64,
     pub evictions: u64,
+    /// Frames and pixel bytes held by the reuse cache. Scenes own their active frames.
     pub frames: usize,
     pub pixel_bytes: usize,
     pub resolution_time: Duration,
@@ -94,7 +95,10 @@ type FrameKey = (String, usize, u8, Reflection, u8);
 /// Scope this cache to one immutable set of VFS mounts.
 #[derive(Default)]
 pub(super) struct FrameCache {
-    frames: BTreeMap<FrameKey, (Arc<LoadedFrame>, u64)>,
+    frames: BTreeMap<FrameKey, (Weak<LoadedFrame>, u64)>,
+    // Strong references in least-recently-used order. An evicted frame can
+    // still be shared with a sector that is displaying it.
+    recent: BTreeMap<u64, Arc<LoadedFrame>>,
     last_input: Option<(String, ArtResource)>,
     rejected: BTreeMap<FrameKey, String>,
     clock: u64,
@@ -155,21 +159,34 @@ impl FrameCache {
         reflection: Reflection,
     ) -> Result<Arc<LoadedFrame>, Box<dyn StdError>> {
         self.clock += 1;
+        if self.frames.len() > self.recent.len()
+            && self.clock.is_multiple_of(FRAME_CACHE_ENTRIES as u64)
+        {
+            self.frames.retain(|_, (frame, _)| frame.strong_count() > 0);
+        }
         let mut key = (path.to_owned(), index, palette, reflection, rotation);
         if rotation != 0 && rotation < 8 {
             key.4 = 0;
             if !self
                 .frames
                 .get(&key)
-                .is_some_and(|(frame, _)| frame.decoded.rotation_count == 1)
+                .and_then(|(frame, _)| frame.upgrade())
+                .is_some_and(|frame| frame.decoded.rotation_count == 1)
             {
                 key.4 = rotation;
             }
         }
-        if let Some((frame, stamp)) = self.frames.get_mut(&key) {
+        if let Some((weak, stamp)) = self.frames.get_mut(&key)
+            && let Some(frame) = weak.upgrade()
+        {
             self.stats.hits += 1;
-            *stamp = self.clock;
-            return Ok(Arc::clone(frame));
+            let previous = std::mem::replace(stamp, self.clock);
+            if let Some(held) = self.recent.remove(&previous) {
+                self.recent.insert(self.clock, held);
+            } else {
+                self.retain_frame(&frame);
+            }
+            return Ok(frame);
         }
         if let Some(error) = self.rejected.get(&key) {
             self.stats.rejected_hits += 1;
@@ -217,27 +234,24 @@ impl FrameCache {
             }
             mirror_rows(frame);
         }
-        let bytes = frame.decoded.frame.pixels.capacity() * size_of::<[u8; 4]>();
-        while self.stats.pixel_bytes + bytes > FRAME_CACHE_BYTES
-            || self.frames.len() >= FRAME_CACHE_ENTRIES
+        key.4 = frame.decoded.stored_rotation;
+        let frame = Arc::new(frame);
+        self.frames
+            .insert(key, (Arc::downgrade(&frame), self.clock));
+        self.retain_frame(&frame);
+        Ok(frame)
+    }
+
+    fn retain_frame(&mut self, frame: &Arc<LoadedFrame>) {
+        self.recent.insert(self.clock, Arc::clone(frame));
+        self.stats.pixel_bytes += frame.decoded.frame.pixels.capacity() * size_of::<[u8; 4]>();
+        while self.stats.pixel_bytes > FRAME_CACHE_BYTES || self.recent.len() > FRAME_CACHE_ENTRIES
         {
-            let key = self
-                .frames
-                .iter()
-                .filter(|(_, (frame, _))| Arc::strong_count(frame) == 1)
-                .min_by_key(|(_, (_, stamp))| *stamp)
-                .map(|(key, _)| key.clone())
-                .ok_or("decoded world ART cache budget exhausted by retained frames")?;
-            let (old, _) = self.frames.remove(&key).expect("selected cached frame");
+            let (_, old) = self.recent.pop_first().expect("nonempty frame cache");
             self.stats.pixel_bytes -= old.decoded.frame.pixels.capacity() * size_of::<[u8; 4]>();
             self.stats.evictions += 1;
         }
-        key.4 = frame.decoded.stored_rotation;
-        let frame = Arc::new(frame);
-        self.frames.insert(key, (Arc::clone(&frame), self.clock));
-        self.stats.frames = self.frames.len();
-        self.stats.pixel_bytes += bytes;
-        Ok(frame)
+        self.stats.frames = self.recent.len();
     }
 
     fn reject(&mut self, key: FrameKey, error: String) -> Box<dyn StdError> {
