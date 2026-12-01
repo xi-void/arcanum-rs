@@ -44,7 +44,7 @@ mod spell_fx;
 pub use debug::{DebugCollision, DebugObject};
 mod prefetch;
 pub use super::jumps::Destination;
-pub use interaction::{DoorStates, SavedDoors};
+pub use interaction::{DoorStates, Examination, SavedDoors};
 pub use inventory::combat::CombatMode;
 pub use inventory::rest::RestMode;
 pub use inventory::{
@@ -440,6 +440,20 @@ struct CachedSector {
 }
 
 impl CachedSector {
+    fn portal_target_counts(&self) -> (usize, usize) {
+        let mut doors = 0;
+        let mut windows = 0;
+        for key in self.doors_at.values().flatten() {
+            if let interaction::Action::Door(portal) = &self.interactions[key].action {
+                match portal.kind {
+                    super::portal::Kind::Door => doors += 1,
+                    super::portal::Kind::Window => windows += 1,
+                }
+            }
+        }
+        (doors, windows)
+    }
+
     fn retint_lights(&mut self, ambient: Ambient) {
         let mut changed = false;
         for light in &mut self.emitters {
@@ -627,6 +641,12 @@ impl CachedSector {
             .iter()
             .filter(|object| object.appearance.flags & 0x800 != 0)
             .map(|object| object.record.index)
+            .chain(
+                room.portals
+                    .iter()
+                    .filter(|p| p.appearance.flags & 0x800 != 0)
+                    .map(|p| p.record.index),
+            )
             .collect();
         if let Some(objects) = room.shared_objects() {
             for (key, draw, frame, light, animation) in objects {
@@ -643,7 +663,7 @@ impl CachedSector {
                     .filter(|raster| within_overhang(raster.bounds, tile))
                 {
                     raster.object_light = light;
-                    raster.click_through = key.6.is_none() && click_through.contains(&key.5);
+                    raster.click_through = click_through.contains(&key.6.unwrap_or(key.5));
                     if let Some(sources) = &audit_sources {
                         let source = &sources[&key.6.unwrap_or(key.5)];
                         let record = source.record;
@@ -2109,6 +2129,7 @@ impl SectorCache {
         // Borrow the cache entries only while considering the next tile.
         let entries = &self.entries;
         let states = &self.door_states;
+        let can_jump = self.player_can_jump_window();
         let player = self.player.as_mut()?;
         let previous = player.tile();
         let cost = if player.route_running() { 1 } else { 2 };
@@ -2128,6 +2149,7 @@ impl SectorCache {
                 } else {
                     collision::step(tile, facing, |tile| {
                         Self::player_cell(entries, states, tile)
+                            .map(|c| c.for_window_traversal(can_jump))
                     })
                 };
                 if let Some(to) = next {

@@ -160,8 +160,6 @@ impl Issue {
             "prototype_missing"
         } else if reason.contains("unsupported wall ART fields") {
             "wall_art_variant_unsupported"
-        } else if issue.opening.is_some() {
-            "portal_opening_unsupported"
         } else if reason.contains("unsupported portal") {
             "portal_variant_unsupported"
         } else if issue.appearance.is_some() {
@@ -171,7 +169,7 @@ impl Issue {
         } else {
             "object_import_rejected"
         };
-        let research = if let Some(appearance) = issue.appearance {
+        let research = issue.appearance.map(|appearance| {
             let (cause, verification) = if appearance.flags & 0x103 != 0 {
                 (
                     "appearance_authored_suppression_flag",
@@ -205,28 +203,14 @@ impl Issue {
                     "unclassified_original_representation",
                 )
             };
-            Some(Research::new(
+            Research::new(
                 cause,
                 "appearance_preparation",
                 verification,
                 &["prototype_inheritance", "art_lookup_not_reached"],
                 json!(appearance),
-            ))
-        } else {
-            issue.opening.map(|opening| {
-                Research::new(
-                    opening.code,
-                    "portal_wall_association",
-                    "runtime_verification_required",
-                    &[
-                        "wall_art",
-                        "portal_art_lookup_not_reached",
-                        "interaction_preparation",
-                    ],
-                    json!(opening),
-                )
-            })
-        };
+            )
+        });
         Self {
             category: Some(category),
             raw_art: Some(issue.art_id),
@@ -301,6 +285,7 @@ struct Coverage {
     mobile_world_residents_without_raster: usize,
     use_transitions_prepared: usize,
     door_targets_prepared: usize,
+    window_targets_prepared: usize,
     structural_objects_prepared: usize,
     structural_break_attachments: usize,
     destroyed_frames_prepared: usize,
@@ -443,25 +428,12 @@ fn add(
                 variants: BTreeMap::new(),
             });
         cause.counts.count(map, sector, resource);
-        let variant = if issue.code == "portal_opening_unsupported" {
-            issue.raw_art.map(|art| {
-                if art >> 28 != 3 {
-                    "unclassified_art"
-                } else if art & 0x400 != 0 {
-                    "door_art"
-                } else {
-                    "window_art"
-                }
-            })
-        } else if issue.code == "mobile_format_rejected" {
-            research.evidence["header"]["category"]
+        if issue.code == "mobile_format_rejected"
+            && let Some(variant) = research.evidence["header"]["category"]
                 .as_u64()
                 .and_then(|category| u32::try_from(category).ok())
                 .and_then(crate::sector::objects::category_name)
-        } else {
-            None
-        };
-        if let Some(variant) = variant {
+        {
             *cause.variants.entry(variant).or_default() += 1;
         }
         if cause.counts.examples.len() < limit.min(2) {
@@ -803,8 +775,9 @@ pub fn compatibility_scan(
                 .values()
                 .filter(|target| target.action.destination().is_some())
                 .count();
-            let doors = sector.doors_at.values().map(Vec::len).sum::<usize>();
+            let (doors, windows) = sector.portal_target_counts();
             coverage.door_targets_prepared += doors;
+            coverage.window_targets_prepared += windows;
             let source = sector
                 .report
                 .source_details
@@ -840,10 +813,10 @@ pub fn compatibility_scan(
                     "object_preparation_bytes":r.object_preparation_bytes,
                     "prepared_objects":{"walls":r.wall_count,"scenery":r.scenery_count,"portals":r.portal_count,"mobiles":sector.mobiles.iter().filter(|mobile| mobile.raster.is_some()).count()},
                     "keyed_doors":sector.interactions.values().filter_map(|target| match &target.action {
-                        interaction::Action::Door(door) if door.key_id != 0 => Some(json!({"record":door.id.1,"tile":target.tile,"key_id":door.key_id,"flags":door.flags,"difficulty":door.difficulty,"notify_npc":door.notify})),
+                        interaction::Action::Door(door) if door.key_id != 0 => Some(json!({"kind":door.kind.name(),"record":door.id.1,"tile":target.tile,"key_id":door.key_id,"flags":door.flags,"difficulty":door.difficulty,"notify_npc":door.notify})),
                         _ => None,
                     }).collect::<Vec<_>>(),
-                    "door_targets":doors,"interaction_targets":sector.interactions.len(),
+                    "door_targets":doors,"window_targets":windows,"interaction_targets":sector.interactions.len(),
                     "timing_us":{"sector_read":stages.sector_read.as_micros(),"object_parse":stages.object_parse.as_micros(),
                         "object_import":stages.object_import.as_micros(),"raster_prepare":stages.rasters.as_micros()}}));
             }

@@ -130,6 +130,12 @@ image = "vfs:art/interface/mm_loc.art"
 binding = "place-marker"
 
 [[hud]]
+id = "town-note"
+size = [11, 14]
+image = "vfs:art/interface/mm_ques.art"
+binding = "town-note-marker"
+
+[[hud]]
 id = "destination-dot"
 size = [9, 9]
 image = "vfs:art/interface/mm_wayp.art"

@@ -468,6 +468,7 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
             objects: town.save_objects(),
             discovered: Default::default(),
             explored: Default::default(),
+            town_notes: Default::default(),
         };
         store
             .quicksave(
@@ -744,7 +745,7 @@ fn installed_written_altar_use_opens_authored_plaque() {
         .ordered
         .iter()
         .find_map(|r| match &world.cache.target(r.key)?.action {
-            Action::Written(handler) if handler.0.script == 2802 => Some(r.key),
+            Action::SceneryUse(handler) if handler.0.script == 2802 => Some(r.key),
             _ => None,
         })
         .expect("missing Ter'el altar Use target");

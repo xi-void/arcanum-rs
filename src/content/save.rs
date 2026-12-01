@@ -42,6 +42,8 @@ pub struct State {
     pub doors: BTreeMap<String, SavedDoors>,
     pub discovered: BTreeSet<i32>,
     pub explored: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default)]
+    pub town_notes: BTreeMap<u32, Vec<super::map_atlas::TownNote>>,
 }
 
 #[derive(Clone)]
@@ -363,6 +365,13 @@ mod tests {
             doors: Default::default(),
             discovered: BTreeSet::from([3, 7]),
             explored: BTreeMap::from([(2, BTreeSet::from([15]))]),
+            town_notes: BTreeMap::from([(
+                2,
+                vec![crate::content::map_atlas::TownNote {
+                    pixel: (40, 20),
+                    text: "Shop sign".into(),
+                }],
+            )]),
         };
         let describe = |name: &str| Metadata {
             name: name.into(),
@@ -378,11 +387,15 @@ mod tests {
         let id = store.recent().unwrap();
         let loaded = store.load(&id).unwrap();
         assert_eq!(loaded.scripts, state.scripts);
+        assert_eq!(loaded.town_notes[&2][0].pixel, (40, 20));
+        assert_eq!(loaded.town_notes[&2][0].text, "Shop sign");
         let mut legacy = serde_json::to_value(&state).unwrap();
+        legacy.as_object_mut().unwrap().remove("town_notes");
         let scripts = legacy["scripts"].as_object_mut().unwrap();
         assert!(scripts.remove("random").is_some());
         scripts.remove("quests");
         let prior: State = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(prior.town_notes.is_empty());
         assert_eq!(prior.scripts.quests, Default::default());
         assert_eq!(
             prior.scripts.read(&attachment, Slot::GlobalFlag(4)),

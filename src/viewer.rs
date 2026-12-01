@@ -1371,6 +1371,7 @@ impl Viewer<'_> {
             doors,
             discovered: Default::default(),
             explored: Default::default(),
+            town_notes: Default::default(),
         };
         let location = map_ui
             .as_ref()
@@ -3727,6 +3728,7 @@ impl Viewer<'_> {
                                 cursor: self.cursor,
                                 hud: hud.as_deref_mut(),
                                 inventory_reader: inventory_reader.as_deref_mut(),
+                                map_ui: map_ui.as_deref_mut(),
                                 developer: self.developer.as_mut(),
                             },
                         )
@@ -3856,6 +3858,7 @@ struct FrameOptions<'a> {
     audio: Option<&'a Audio>,
     menu: Option<&'a classic_menu::Frame>,
     hud: Option<&'a mut Hud>,
+    map_ui: Option<&'a mut MapUi>,
     inventory_reader: Option<&'a mut InventoryReader>,
     developer: Option<&'a mut Developer>,
     cursor: Option<(u32, u32)>,
@@ -3878,6 +3881,7 @@ impl WindowSurface {
             menu,
             hud,
             mut inventory_reader,
+            map_ui,
             mut developer,
             cursor,
         } = options;
@@ -3960,11 +3964,27 @@ impl WindowSurface {
                 elapsed,
             );
         }
+        let examination = inventory_reader
+            .as_deref_mut()
+            .and_then(|r| r.examined_object(world));
+        if let Some(object) = &examination
+            && let Some((town, tile)) = object.townmark
+            && let Some(map) = map_ui
+        {
+            map.mark_scenery(town, tile, &object.name);
+        }
+        let object_text = hud
+            .as_deref_mut()
+            .and_then(|hud| hud.object_context(examination.as_ref()));
         if world.conversation().is_none()
             && let Some(hud) = hud.as_deref_mut()
         {
             let (context, gauges) = inventory_reader.map_or((None, None), |r| {
-                (r.npc_context(world), r.hovered_vitals(world))
+                if object_text.is_some() {
+                    (object_text, None)
+                } else {
+                    (r.npc_context(world), r.hovered_vitals(world))
+                }
             });
             hud.set_npc_gauges(gauges);
             let combat_message = world.combat_status();

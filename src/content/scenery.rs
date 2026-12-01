@@ -172,11 +172,11 @@ impl SceneryAppearance {
         // Physical interaction bits and the respawnable marker leave this base draw intact.
         if scale != 100
             || flags & !(0x0040_4c30 | FLAT | object_mask) != 0
-            || scenery_flags & !(0x221 | scenery_mask) != 0
+            || scenery_flags & !(0x229 | scenery_mask) != 0
             || scenery_flags & 0x200 != 0 && flags & FLAT == 0
             || (!additive && blend != (Some(0), Some(0x00ff_ffff), Some(255)))
         {
-            let disallowed_subtype_flags = scenery_flags & !(0x221 | scenery_mask);
+            let disallowed_subtype_flags = scenery_flags & !(0x229 | scenery_mask);
             return Err(Box::new(super::AppearanceRejection {
                 scale,
                 flags,
@@ -511,7 +511,6 @@ pub struct SceneIssue {
     pub art_failure: bool,
     pub(super) prototype: u32,
     pub(super) appearance: Option<super::AppearanceRejection>,
-    pub(super) opening: Option<OpeningRejection>,
 }
 
 pub const OVERVIEW_SIZE: (u32, u32) = (1280, 720);
@@ -870,15 +869,17 @@ fn load_overview_timed(
     let mut portal_import = (include_portals && !objects.portals.is_empty())
         .then(|| portal::PortalImport::new(vfs))
         .transpose()?;
-    // The supported portal configuration has exactly one same-tile wall opening.
+    // CE inserts a portal after its wall. The authored leaf is also a world
+    // object in its own right, including when there is no corresponding wall.
     let mut openings = BTreeMap::new();
     if portal_import.is_some() {
         for wall in &objects.walls {
             let tile = wall.world_tile(coordinates).ok_or("invalid wall tile")?;
-            openings
-                .entry(tile)
-                .and_modify(|(count, _, _)| *count += 1)
-                .or_insert((1usize, wall.index, wall.art_id));
+            if let Ok(fields) = WallArtId(wall.art_id).fields()
+                && let Some(kind) = portal::Kind::opening(fields.piece)
+            {
+                openings.insert((tile, fields.rotation, kind), wall.index);
+            }
         }
     }
     let mut wall_import = wall::WallImport::new(vfs, &source, objects.start, counts)?;
@@ -921,7 +922,6 @@ fn load_overview_timed(
                     art_failure: error.is::<super::ObjectArtFailure>(),
                     prototype,
                     appearance: error.downcast_ref::<super::AppearanceRejection>().copied(),
-                    opening: error.downcast_ref::<OpeningRejection>().copied(),
                 });
             }
         };
@@ -966,9 +966,12 @@ fn load_overview_timed(
                     }
                 }),
             StaticCategory::Portal => match &mut portal_import {
-                Some(importer) => matched_opening(openings.get(&tile).copied(), art_id)
-                    .and_then(|wall| importer.resolve(vfs, frames, coordinates, record, wall))
-                    .map(|leaf| {
+                Some(importer) => importer
+                    .resolve(vfs, frames, coordinates, record, None)
+                    .map(|mut leaf| {
+                        leaf.paired_wall_index = openings
+                            .get(&(tile, leaf.art.rotation, leaf.art.kind))
+                            .copied();
                         if !initial_view_only
                             || leaf
                                 .draw(center)
@@ -1066,74 +1069,6 @@ fn intersects_viewport(draw: SpriteDraw<'_>, viewport: (u32, u32)) -> bool {
         && y < i64::from(viewport.1) - height
         && x + i64::from(draw.frame.width) > -width
         && y + i64::from(draw.frame.height) > -height
-}
-
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-pub(super) struct OpeningRejection {
-    pub code: &'static str,
-    wall_count: usize,
-    wall_record: Option<usize>,
-    wall_art: Option<u32>,
-    wall_piece: Option<u8>,
-    wall_rotation: Option<u8>,
-    portal_rotation: Option<u8>,
-}
-
-impl std::fmt::Display for OpeningRejection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(if self.wall_count == 1 {
-            "portal does not match the wall opening's piece and rotation"
-        } else {
-            "expected one same-tile wall opening for portal"
-        })
-    }
-}
-
-impl Error for OpeningRejection {}
-
-fn matched_opening(
-    wall: Option<(usize, usize, u32)>,
-    raw_portal: u32,
-) -> Result<Option<usize>, Box<dyn Error>> {
-    let (count, index, raw_wall) = wall.unwrap_or_default();
-    let portal_art = portal::PortalArt::decode(raw_portal)?;
-    // CE registers doors as objects in their own right. A paired wall is
-    // useful for ordering built-in doors, but free-standing doors have none.
-    if count == 0 && portal_art.kind == portal::Kind::Door {
-        return Ok(None);
-    }
-    let mut evidence = OpeningRejection {
-        code: if count == 0 {
-            "portal_without_same_tile_wall"
-        } else {
-            "portal_with_multiple_same_tile_walls"
-        },
-        wall_count: count,
-        wall_record: (count == 1).then_some(index),
-        wall_art: (count == 1).then_some(raw_wall),
-        wall_piece: None,
-        wall_rotation: None,
-        portal_rotation: None,
-    };
-    if count != 1 {
-        return Err(Box::new(evidence));
-    }
-    let wall_art = WallArtId(raw_wall).fields()?;
-    let piece_matches = (21..=33).contains(&wall_art.piece);
-    let rotation_matches = wall_art.rotation == portal_art.rotation;
-    if !piece_matches || !rotation_matches {
-        evidence.code = match (piece_matches, rotation_matches) {
-            (false, false) => "portal_wall_piece_and_rotation_mismatch",
-            (false, true) => "portal_wall_piece_outside_range",
-            (true, false) => "portal_wall_rotation_mismatch",
-            (true, true) => unreachable!(),
-        };
-        evidence.wall_piece = Some(wall_art.piece);
-        evidence.wall_rotation = Some(wall_art.rotation);
-        evidence.portal_rotation = Some(portal_art.rotation);
-        return Err(Box::new(evidence));
-    }
-    Ok(Some(index))
 }
 
 pub(super) type DrawOrder = (bool, u32, u32, i64, i64, usize, Option<usize>);
@@ -1318,24 +1253,6 @@ mod tests {
         assert!(object_preparation_bytes(&list(25_000), false) > OBJECT_PREPARATION_BUDGET);
     }
 
-    #[test]
-    fn standalone_doors_skip_wall_association_but_windows_still_require_it() {
-        assert_eq!(matched_opening(None, 0x32a8_2c00).unwrap(), None);
-        let error = matched_opening(None, 928524288).unwrap_err();
-        let evidence = error.downcast_ref::<OpeningRejection>().unwrap();
-        assert_eq!(evidence.code, "portal_without_same_tile_wall");
-    }
-
-    #[test]
-    fn portal_opening_rejection_preserves_window_piece_evidence() {
-        // Serialized window and its same-tile piece 17 wall, both rotation 5.
-        let error = matched_opening(Some((1, 128, 300181760)), 928524288).unwrap_err();
-        let evidence = error.downcast_ref::<OpeningRejection>().unwrap();
-        assert_eq!(evidence.code, "portal_wall_piece_outside_range");
-        assert_eq!(evidence.wall_piece, Some(17));
-        assert_eq!(evidence.wall_rotation, evidence.portal_rotation);
-        assert_eq!(evidence.wall_record, Some(128));
-    }
     use crate::mes::parse_source;
 
     #[test]

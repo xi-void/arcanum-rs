@@ -283,17 +283,6 @@ impl InventoryReader {
             interaction::Action::Door(d) => {
                 (d.flags, d.difficulty, d.within_reach(player), d.notify)
             }
-            interaction::Action::Window {
-                flags,
-                difficulty,
-                notify,
-                ..
-            } => (
-                *flags,
-                *difficulty,
-                tile.0.abs_diff(player.0) + tile.1.abs_diff(player.1) <= 1,
-                *notify,
-            ),
             interaction::Action::Container(id) => {
                 let c = world.records(&mut self.vfs).container(*id)?;
                 if c.flags & (UNAVAILABLE | CLICK_THROUGH | 0x1000) != 0

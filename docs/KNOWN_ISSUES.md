@@ -160,7 +160,9 @@ M86-R verification used installed resources, Rust tests and semantic RPC. Native
 
 #### Shrouded Hills — World interactions
 
-- **WORLD-003 — Open windows block traversal · P2 · Open.** Open a window at Jongle Dunne’s house and try to move through it. The open window blocks passage. The tester verified that the same traversal works in vanilla. Check generic window-portal collision and traversal rules against the open state. [WORLD-001](#world-001--incomplete-window-rendering) tracks window appearance.
+- **WORLD-003 — Open windows block traversal · Resolved in M92.** Collision treated the wall behind an open window as solid. Eligible actors can now cross straight through the opening from either side. The installed Jongle Dunne regression approaches the south window from outside, checks its night lock, opens it during the day, crosses the sill and restores the open state on reload. Fixed bars still block passage. The M92 manual playtest confirmed that traversal works.
+  - Release RPC confirmed the player walked from (90272, 84179) to (90272, 84178) with collision enabled and the south window on frame 1. The nearby barred window reported one fixed, closed pose.
+- **Window traversal animation · P2 · Open.** During the M92 manual playtest, the player used the ordinary walking animation when passing through an eligible window. In vanilla and CE, the character grabs the ledge and climbs through. Defer the animation change to a future milestone and preserve the working traversal mechanic.
 - **WORLD-004 — Destructible object HP not displayed on ordinary hover · P2 · Open.** During manual playtesting, the Shrouded Hills steam-engine control box became inspectable and showed its HP only while Ctrl was held. Ordinary hover also failed to show structural HP for chests and other containers.
   - **Expected.** Ordinary hover over the steam-engine control box, chests, other containers, and portals displays the object’s name and appropriate contextual information in the Classic HUD without Ctrl. Include current structural HP only where the original CE rules give the object applicable durability. Portals retain their original destructibility, including any door-specific exceptions. Preserve CE’s inspection and durability exceptions for other objects as well.
   - **Investigate.** In a future interaction-compatibility pass, trace object picking through to the HUD display. Assess hover inspection independently of ordinary click interaction and attack eligibility. Ctrl modifies forced-attack targeting only.
@@ -225,7 +227,7 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 ### MAP-003 — Installed town-map resources rejected
 
-- On the Shrouded Hills merchant route the winning `townmap/shrouded hills/shrouded hills.tmi` from module `Arcanum.PATCH9` reports an invalid version, ID or length. World interaction remains available.
+- **Shrouded Hills and Tarant · Corrected in M92.** CE selects the town by its sector and MES entry. The Shrouded Hills version-2 TMI has a zero embedded ID. Tarant's 140 × 140 tile sheet exceeded the old 16,384-cell limit. Both maps now accept sign notes using their authored coordinates.
 
 - **Priority:** P2 | **Status:** Needs reproduction
 - M69-R native fixture discovery reported an invalid version, ID or length
@@ -267,12 +269,8 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **Target:** M64-R if the shared hover mechanism is already being modified; otherwise UI compatibility sweep.
 
 ### WORLD-001 — Incomplete window rendering
-- **Priority:** P2 | **Status:** Needs reproduction
-- The player reports empty wall openings where original windows should be visible. Earlier investigation identified unsupported window portal appearance handling.
-- **Reproduce:** Inspect original buildings with windows in Tarant and compare against CE.
-- **Expected:** Original window ART and applicable wall-piece rendering rules are interpreted generically.
-- **Investigation:** Portal appearance resolution and wall-piece rules. Confirm current coverage using world-scan; do not introduce location-specific fixes.
-- Address appearance, inspection and open-window traversal together in a future world-interaction milestone. The traversal report is under WORLD-003.
+
+- **Restored in M92.** The portal importer required a door wall piece and dropped window leaves before scene preparation. It now orders a window after its matching wall and reads its ART, rotation, frame and offset from the original record. The Shrouded Hills fixtures cover the two-frame village window and one-frame barred window. Native appearance and hover presentation await manual acceptance.
 
 ### UI-004 — World map HUD toggle
 - Priority: P2
@@ -309,9 +307,9 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - Implement original hotbar assignment, removal and item activation behavior once the necessary gameplay systems exist.
 
 ### WORLD — Missing merchant signs
-- Priority: P2
-- Original merchant signs attached to building exteriors are missing or lack their original hover interaction.
-- Investigate object classification, ART resolution and contextual descriptions using CE and installed resources.
+
+- **Restored in M92.** The importer rejected scenery with the original town-map marking flag. Ordinary hover reads the placed description and adds a local map note unless a marker already covers that point. Fixtures cover Jongle's Enchantments in Shrouded Hills and both Castleton's General Store and the Wellington Gentlemen's Club in Tarant. All three have original artwork, distinct offsets and descriptions, and no Use script. Native visibility, picking and HUD presentation await manual acceptance.
+  - Release RPC reported all three signs eligible for scene submission. Installed Rust checks picked exposed sign pixels through the ordinary depth and alpha tests and read the authored shop names.
 
 ### UI — Local map toggle
 - Priority: P2

@@ -11,7 +11,7 @@ use arcanum_rs::{
         Source,
         art::{LoadedFrame, load_frame},
         character::EquipmentSlot,
-        world::InteractiveWorld,
+        world::{Examination, InteractiveWorld},
     },
     gpu::OverlayDraw,
     vfs::{MountId, Policy, Storage, Vfs},
@@ -148,6 +148,7 @@ pub(super) enum Binding {
     MapStatus,
     PlaceLabel,
     PlaceMarker,
+    TownNoteMarker,
     SelectedMarker,
     ContinentPlaceMarker,
     ContinentPlayerMarker,
@@ -176,6 +177,10 @@ pub(super) enum Binding {
     JournalRightFooter,
     InventoryHover,
     NpcContext,
+    ObjectPortrait,
+    ObjectContext,
+    ObjectLock,
+    ObjectHp,
     NpcHealth,
     NpcFatigue,
     NpcPoison,
@@ -224,6 +229,9 @@ impl Binding {
                 | Self::NpcHpText
                 | Self::NpcFtText
                 | Self::NpcContext
+                | Self::ObjectContext
+                | Self::ObjectLock
+                | Self::ObjectHp
                 | Self::DialogueText
                 | Self::DialogueResponse
                 | Self::JournalLeft
@@ -255,6 +263,7 @@ impl Binding {
             self,
             Self::PlaceLabel
                 | Self::PlaceMarker
+                | Self::TownNoteMarker
                 | Self::SelectedMarker
                 | Self::PlayerMarker
                 | Self::WaypointMarker
@@ -1599,7 +1608,7 @@ impl Hud {
                     || (component.config.journal_panel && !self.journal.open)
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
-                    || (component.config.binding == Some(Binding::NpcContext)
+                    || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
                         && (panel.is_some() || self.spells_open))
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
@@ -1838,6 +1847,29 @@ impl Hud {
         {
             place.live_asset = Some(frame);
         }
+    }
+
+    pub(super) fn object_context(&mut self, object: Option<&Examination>) -> Option<String> {
+        self.set_label(Binding::ObjectContext, object.map_or("", |o| &o.name));
+        self.set_label(Binding::ObjectLock, object.map_or("", |o| &o.lock));
+        self.set_label(Binding::ObjectHp, object.map_or("", |o| &o.hp));
+        if let Some(i) = self.placed_bound(Binding::ObjectPortrait)
+            && let Some(place) = &mut self.placed[i]
+        {
+            place.live_asset = object.and_then(|o| o.icon.clone());
+        }
+        let object = object?;
+        if self.bound(Binding::ObjectContext).is_some() {
+            return Some(String::new());
+        }
+        Some(
+            [&object.name, &object.lock, &object.hp]
+                .into_iter()
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
     }
 
     pub(super) fn has_canvas(&self) -> bool {
@@ -2304,6 +2336,11 @@ impl Hud {
                     .or(highlighted)
                     .or(p.live_asset.as_ref())
                     .unwrap_or(&component.art);
+                if component.config.binding == Some(Binding::ObjectPortrait)
+                    && p.live_asset.is_none()
+                {
+                    return None;
+                }
                 if matches!(
                     component.config.sheet_image,
                     Some(sheet::Image::Component(_))

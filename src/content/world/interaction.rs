@@ -3,6 +3,7 @@
 use super::super::script::{Actor, Attachment, Event, Invocation, Outcome, Script, State};
 use super::*;
 use crate::compositor::scaled_sprite_rect;
+use crate::content::portal::Kind;
 
 type Tile = (u32, u32);
 type Id = (u64, usize);
@@ -70,61 +71,127 @@ fn invocation(attachment: &Attachment, hour: u8, tile: Tile, from: Option<Tile>)
 }
 
 impl InventoryReader {
+    pub fn examined_object(&mut self, world: &mut InteractiveWorld) -> Option<Examination> {
+        if world.force_attack && world.combat_ready() || world.ability.selected.is_some() {
+            return None;
+        }
+        let key = world.cache.hover?;
+        if let Some((script, initial)) = world
+            .cache
+            .structure(key)?
+            .fields
+            .examine
+            .filter(|(id, _)| *id > 0)
+        {
+            if world.examined.is_none_or(|(last, _)| last != key) {
+                let structure = world.cache.structure(key)?;
+                let owner = format!("{}/{}", world.map, structure.id.label());
+                let tile = structure.tile;
+                let run = Script::load(&mut self.vfs, script).and_then(|program| {
+                    let attachment = Attachment {
+                        owner,
+                        event: Event::Examine,
+                        script,
+                        initial,
+                    };
+                    self.execute_object_script(world, tile, &attachment, &program)
+                });
+                let allowed = run.unwrap_or_else(|reason| {
+                    world.ability.message = reason;
+                    false
+                });
+                world.examined = Some((key, allowed));
+            }
+            if matches!(world.examined, Some((_, false))) {
+                return None;
+            }
+        }
+        let structure = world.cache.structure(key)?;
+        let id = structure.fields.description?;
+        let table = if id < 30000 {
+            "mes/description.mes"
+        } else {
+            "mes/gamedesc.mes"
+        };
+        let name = self
+            .descriptions
+            .iter()
+            .find(|t| t.source.virtual_path == table)?
+            .mes
+            .get(id as i32)?
+            .trim();
+        if name.is_empty() {
+            return None;
+        }
+        let hp = structure
+            .maximum()
+            .saturating_sub(structure.state(&world.cache.door_states).damage)
+            .max(0);
+        let (portrait, lock, show_hp, townmark) = if structure.category == 3 {
+            let sector = &world.cache.entries.get(&tile_sector_id(structure.tile))?.0;
+            (
+                437,
+                String::new(),
+                structure.flags & 0x0040_0000 == 0,
+                structure
+                    .marks_townmap()
+                    .then_some((sector.townmap, structure.tile)),
+            )
+        } else if let Action::Door(door) = &world.cache.target(key)?.action {
+            let states = &world.cache.door_states;
+            let flags = states.flags(abilities::LockId::Door(door.id), door.flags);
+            let label = if flags & 2 != 0 {
+                2
+            } else if flags & 4 != 0 {
+                3
+            } else {
+                usize::from(
+                    states.developer_unlocked.contains(&door.id)
+                        || !locked(flags, world.cache.hour),
+                )
+            };
+            (
+                if door.kind == Kind::Window { 786 } else { 436 },
+                world.progression_rules().lock_labels[label].clone(),
+                true,
+                None,
+            )
+        } else {
+            return None;
+        };
+        let icon = world
+            .progression_rules()
+            .interface
+            .get(&portrait)
+            .and_then(|path| self.frames.load(&mut self.vfs, path, 0, 0, false).ok());
+        Some(Examination {
+            name: name.to_owned(),
+            lock,
+            hp: if show_hp {
+                format!("{hp}/{}", structure.maximum())
+            } else {
+                String::new()
+            },
+            icon,
+            townmark,
+        })
+    }
+
     pub fn read_scenery(&mut self, world: &mut InteractiveWorld) -> bool {
-        let Some(key) = world.written_scenery.take() else {
+        let Some(key) = world.scenery_use.take() else {
             return false;
         };
         let result = (|| -> Result<(), String> {
-            let target = world
-                .cache
-                .target(key)
-                .ok_or("Written scenery unavailable")?;
-            let Action::Written(handler) = &target.action else {
-                return Err("Expected written scenery".into());
+            let target = world.cache.target(key).ok_or("Scenery unavailable")?;
+            let Action::SceneryUse(handler) = &target.action else {
+                return Err("Scenery has no Use script".into());
             };
             let from = world.cache.player.as_ref().ok_or("Missing reader")?.tile();
             if from.0.abs_diff(target.tile.0) + from.1.abs_diff(target.tile.1) > 1 {
-                return Err("Cannot reach the inscription".into());
+                return Err("Cannot reach the scenery".into());
             }
-            let (attachment, program) = handler.as_ref();
-            let mut staged = world.cache.scripts.clone();
-            staged.written = None;
-            staged.print_lines = Some(Vec::new());
-            let result = program
-                .execute_in(
-                    &mut self.vfs,
-                    &invocation(attachment, world.cache.hour, target.tile, Some(from)),
-                    &mut staged,
-                )
-                .map_err(|e| format!("{}: {e}", program.source))?;
-            if !matches!(result.outcome, Outcome::Return { .. }) {
-                return Err("Unexpected scenery Use outcome".into());
-            }
-            let feedback = if let Some(line) = staged.print_lines.take().unwrap().last() {
-                let path = program
-                    .source
-                    .virtual_path
-                    .replace("scr/", "dlg/")
-                    .replace(".scr", ".dlg");
-                let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
-                Some(
-                    table
-                        .printed_line(*line, world.character_statistics().gender == 0)
-                        .ok_or_else(|| format!("{path} lacks printed line {line}"))?
-                        .to_owned(),
-                )
-            } else {
-                None
-            };
-            if let Some(request) = staged.written {
-                self.written_document(request)?;
-            }
-            world
-                .cache
-                .inventory
-                .apply_quest_rewards(&staged.quests, &world.cache.scripts.quests)?;
-            world.cache.scripts = staged;
-            world.ability.message = feedback.unwrap_or_default();
+            let handler = Arc::clone(handler);
+            self.execute_object_script(world, target.tile, &handler.0, &handler.1)?;
             Ok(())
         })();
         if let Err(reason) = result {
@@ -132,6 +199,65 @@ impl InventoryReader {
         }
         true
     }
+
+    fn execute_object_script(
+        &mut self,
+        world: &mut InteractiveWorld,
+        tile: Tile,
+        attachment: &Attachment,
+        program: &Script,
+    ) -> Result<bool, String> {
+        let from = world.cache.player.as_ref().map(Player::tile);
+        let mut staged = world.cache.scripts.clone();
+        staged.written = None;
+        staged.print_lines = Some(Vec::new());
+        let result = program
+            .execute_in(
+                &mut self.vfs,
+                &invocation(attachment, world.cache.hour, tile, from),
+                &mut staged,
+            )
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        let Outcome::Return { run_default } = result.outcome else {
+            return Err(format!("Unexpected {:?} outcome", attachment.event));
+        };
+        let feedback = if let Some(line) = staged.print_lines.take().unwrap().last() {
+            let path = program
+                .source
+                .virtual_path
+                .replace("scr/", "dlg/")
+                .replace(".scr", ".dlg");
+            let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
+            Some(
+                table
+                    .printed_line(*line, world.character_statistics().gender == 0)
+                    .ok_or_else(|| format!("{path} lacks printed line {line}"))?
+                    .to_owned(),
+            )
+        } else {
+            None
+        };
+        if let Some(request) = staged.written {
+            self.written_document(request)?;
+        }
+        world
+            .cache
+            .inventory
+            .apply_quest_rewards(&staged.quests, &world.cache.scripts.quests)?;
+        world.cache.scripts = staged;
+        if attachment.event == Event::Use || feedback.is_some() {
+            world.ability.message = feedback.unwrap_or_default();
+        }
+        Ok(run_default)
+    }
+}
+
+pub struct Examination {
+    pub name: String,
+    pub lock: String,
+    pub hp: String,
+    pub icon: Option<Arc<LoadedFrame>>,
+    pub townmark: Option<(u32, Tile)>,
 }
 
 pub(super) fn bed_access(
@@ -173,20 +299,10 @@ pub(super) fn bed_access(
 }
 
 pub(super) enum Action {
-    Written(Arc<(Attachment, Script)>),
-    Bed {
-        handler: Handler,
-        occupied: bool,
-    },
+    SceneryUse(Arc<(Attachment, Script)>),
+    Bed { handler: Handler, occupied: bool },
     Travel(Destination),
     Door(Box<Door>),
-    Window {
-        placement: ((i32, i32), u8),
-        id: Id,
-        flags: u32,
-        difficulty: i32,
-        notify: i32,
-    },
     Container(crate::sector::objects::OriginalId),
     Pickup(crate::sector::objects::OriginalId),
     Summon(crate::sector::objects::OriginalId),
@@ -198,7 +314,6 @@ impl Action {
     pub(super) fn portal_placement(&self) -> Option<((i32, i32), u8)> {
         match self {
             Self::Door(door) => Some((door.offset, door.rotation)),
-            Self::Window { placement, .. } => Some(*placement),
             _ => None,
         }
     }
@@ -219,6 +334,7 @@ pub(super) struct Target {
 
 pub(super) struct Door {
     pub id: Id,
+    pub kind: Kind,
     tile: Tile,
     pub originally_open: bool,
     pub direction: u8,
@@ -234,7 +350,7 @@ pub(super) struct Door {
     use_script: i32,
     on_use: Handler,
     destination: Option<Destination>,
-    frames: [(Arc<LoadedFrame>, (i32, i32), usize); 4],
+    frames: Vec<(Arc<LoadedFrame>, (i32, i32), usize)>,
     period: Duration,
 }
 
@@ -449,7 +565,7 @@ impl DoorStates {
         let open = self.is_open(door);
         let id = abilities::LockId::Door(door.id);
         let flags = self.flags(id, door.flags);
-        serde_json::json!({"difficulty":door.difficulty, "effective_flags":flags,"lock_change":self.locks.get(&id), "kind":"door","open":open,"flags":door.flags,
+        serde_json::json!({"difficulty":door.difficulty, "effective_flags":flags,"lock_change":self.locks.get(&id), "kind":door.kind.name(),"open":open,"flags":door.flags,"movable":door.frames.len()>1,"notify_npc":door.notify,
             "locked":!self.developer_unlocked.contains(&door.id)&&locked(flags,cache.hour),
             "developer_unlock":self.developer_unlocked.contains(&door.id),"unlock_script":door.unlock_script,
             "key_id":door.key_id,"matching_key":cache.inventory.matching_key(door.key_id).map(|id| id.key()),
@@ -570,11 +686,14 @@ impl DoorStates {
             inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
             *scripts = staged;
         }
+        if door.frames.len() == 1 {
+            return Err(format!("{} cannot be moved", door.kind.name()));
+        }
         self.poses.insert(
             door.id,
             Change {
                 open,
-                started: Some(tick),
+                started: (door.kind == Kind::Door).then_some(tick),
             },
         );
         Ok(open)
@@ -610,6 +729,23 @@ pub(super) fn locked(flags: u32, hour: u8) -> bool {
 }
 
 impl Door {
+    pub(super) fn object_flags(&self, states: &DoorStates, original: u32) -> u32 {
+        let Some(change) = states.poses.get(&self.id) else {
+            return original;
+        };
+        // CE portal_open/close preserves OF_SEE_THROUGH on windows.
+        let mask = if self.kind == Kind::Window {
+            0x420
+        } else {
+            0x430
+        };
+        if change.open {
+            original | mask
+        } else {
+            original & !mask
+        }
+    }
+
     pub(super) fn direct_transition(&self) -> bool {
         self.destination.is_some() && self.unlock_script == 0 && self.flags & 7 == 0
     }
@@ -632,7 +768,7 @@ impl Door {
     ) -> Result<(), String> {
         check_handler(&self.unlock, hour, scripts, self.tile, Some(from))?;
         check_lock(
-            "door",
+            self.kind.name(),
             states.flags(abilities::LockId::Door(self.id), self.flags),
             hour,
             unlocked,
@@ -645,7 +781,11 @@ impl Door {
 
     fn index(&self, change: Change, tick: Duration) -> usize {
         let Some(started) = change.started else {
-            return if change.open { 3 } else { 0 };
+            return if change.open {
+                self.frames.len() - 1
+            } else {
+                0
+            };
         };
         let step =
             (tick.saturating_sub(started).as_millis() / self.period.as_millis()).min(2) as usize;
@@ -659,12 +799,10 @@ impl Door {
     }
 
     fn pose(&self, states: &DoorStates, tick: Duration) -> usize {
-        states
-            .poses
-            .get(&self.id)
-            .map_or(usize::from(self.originally_open) * 3, |change| {
-                self.index(*change, tick)
-            })
+        states.poses.get(&self.id).map_or(
+            usize::from(self.originally_open) * (self.frames.len() - 1),
+            |change| self.index(*change, tick),
+        )
     }
 
     pub(super) fn art_frame(&self, states: &DoorStates, tick: Duration) -> usize {
@@ -698,22 +836,6 @@ pub(super) fn prepare(
     let mut targets = BTreeMap::new();
     for portal in &room.portals {
         let tile = portal.placement.tile;
-        if portal.art.kind == super::super::portal::Kind::Window {
-            targets.insert(
-                (true, portal.order()),
-                Target {
-                    tile,
-                    action: Action::Window {
-                        placement: (portal.placement.pixel_offset, portal.art.rotation),
-                        id: (sector, portal.record.index),
-                        flags: portal.appearance.portal_flags,
-                        difficulty: portal.difficulty,
-                        notify: portal.notify,
-                    },
-                },
-            );
-            continue;
-        }
         let owner = format!("{map}/{sector}:{}", portal.record.index);
         let use_handler = handler(vfs, &owner, Event::Use, portal.use_script, portal.use_local);
         let destination = use_handler
@@ -728,12 +850,17 @@ pub(super) fn prepare(
                 let art = portal.art;
                 let first = usize::from(art.first_opening_frame());
                 let mut sequence = Vec::with_capacity(4);
-                let indices = if direct_transition {
-                    [usize::from(art.frame); 4]
+                let indices: &[usize] = if direct_transition
+                    || art.damaged
+                    || portal.artwork.decoded.frame_count == 1
+                {
+                    &[usize::from(art.frame)]
+                } else if art.kind == Kind::Window {
+                    &[0, 1]
                 } else {
-                    [0, first, first + 1, first + 2]
+                    &[0, first, first + 1, first + 2]
                 };
-                for index in indices {
+                for &index in indices {
                     let asset = frames.load(
                         vfs,
                         &portal.artwork.source.virtual_path,
@@ -756,9 +883,10 @@ pub(super) fn prepare(
                 let period = Duration::from_millis((1000 / fps.max(1)).clamp(16, 800) as u64);
                 Ok(Door {
                     id: (sector, portal.record.index),
+                    kind: art.kind,
                     tile,
                     direction: art.rotation | 1,
-                    originally_open: art.frame != 0,
+                    originally_open: portal.state == crate::content::portal::PortalState::Open,
                     flags: portal.appearance.portal_flags,
                     sound_effect: portal.sound_effect,
                     unlock_script: portal.unlock_script,
@@ -781,7 +909,7 @@ pub(super) fn prepare(
                         None
                     },
                     destination,
-                    frames: sequence.try_into().expect("four door poses"),
+                    frames: sequence,
                     period,
                 })
             };
@@ -804,13 +932,10 @@ pub(super) fn prepare(
             let handler = handler(vfs, &owner, Event::Use, object.use_script, object.use_local)
                 .expect("positive Use script");
             match handler {
-                Ok(pair) if pair.1.code().opens_document() => Action::Written(pair),
+                Ok(pair) if pair.1.code().opens_document() => Action::SceneryUse(pair),
                 Ok(pair) => match crate::content::jumps::decode_use(pair.1.code()) {
                     Ok(destination) => Action::Travel(destination),
-                    Err(error) => Action::Unsupported(format!(
-                        "Use {} from {}: {error}",
-                        pair.1.source.virtual_path, pair.1.source
-                    )),
+                    Err(_) => Action::SceneryUse(pair),
                 },
                 Err(error) => Action::Unsupported(error),
             }
@@ -829,14 +954,26 @@ pub(super) fn prepare(
 }
 
 impl SectorCache {
+    pub(super) fn player_can_jump_window(&self) -> bool {
+        let art = self
+            .player_form()
+            .map(|form| form.art)
+            .or_else(|| self.player.as_ref().map(|player| player.appearance.art));
+        art.is_some_and(|art| collision::can_jump_window(art, self.player_spell_flags()))
+    }
+
     /// The planning edge may open a single portal. Movement still uses
     /// the real collision grid and never executes that edge while it is closed.
     fn planned_edge(
         &self,
         tile: Tile,
         direction: u8,
+        can_jump: bool,
     ) -> Option<(Tile, Option<(WorldOrder, &Door)>)> {
-        let cell = |tile| Self::player_cell(&self.entries, &self.door_states, tile);
+        let cell = |tile| {
+            Self::player_cell(&self.entries, &self.door_states, tile)
+                .map(|c| c.for_window_traversal(can_jump))
+        };
         if let Some(next) = collision::step(tile, direction, cell) {
             return Some((next, None));
         }
@@ -851,6 +988,7 @@ impl SectorCache {
                     continue;
                 };
                 if door.direction == edge
+                    && door.frames.len() > 1
                     && !self.door_states.is_open(door)
                     && collision::step(tile, direction, |at| {
                         let current = cell(at)?;
@@ -877,6 +1015,7 @@ impl SectorCache {
         goal: Tile,
         now: Duration,
         following: bool,
+        can_jump: bool,
     ) -> Option<(u8, Tile)> {
         let player = self.player.as_ref()?.tile();
         Self::player_cell(&self.entries, &self.door_states, goal)?;
@@ -885,6 +1024,7 @@ impl SectorCache {
             if next == goal
                 && collision::can_reach_container(tile, next, |at| {
                     Self::player_cell(&self.entries, &self.door_states, at)
+                        .map(|c| c.for_window_traversal(can_jump))
                 })
             {
                 return Some((next, 0));
@@ -892,7 +1032,7 @@ impl SectorCache {
             if next == player {
                 return None;
             }
-            let (next, door) = self.planned_edge(tile, dir)?;
+            let (next, door) = self.planned_edge(tile, dir, can_jump)?;
             if let Some((_, door)) = door {
                 if door.on_use.is_some()
                     || door.destination.is_some()
@@ -907,7 +1047,7 @@ impl SectorCache {
             Some((next, if door.is_some() { 20 } else { 0 }))
         })?;
         let dir = *route.front()?;
-        let (next, door) = self.planned_edge(from, dir)?;
+        let (next, door) = self.planned_edge(from, dir, can_jump)?;
         if next == player {
             return None;
         }
@@ -974,9 +1114,10 @@ impl SectorCache {
                 .follow_route(route, run);
             return Ok((count, None));
         }
+        let can_jump = self.player_can_jump_window();
         let find = |allow_locked: bool| {
             super::super::player::path::find_with(origin, goal, |tile, direction| {
-                let (next, door) = self.planned_edge(tile, direction)?;
+                let (next, door) = self.planned_edge(tile, direction, can_jump)?;
                 if !allow_locked && let Some((_, door)) = door {
                     door.may_open(
                         &self.door_states,
@@ -996,7 +1137,9 @@ impl SectorCache {
             let mut tile = origin;
             let mut pending = None;
             for (index, &direction) in route.iter().enumerate() {
-                let (next, door) = self.planned_edge(tile, direction).expect("planned edge");
+                let (next, door) = self
+                    .planned_edge(tile, direction, can_jump)
+                    .expect("planned edge");
                 if let Some((key, _)) = door {
                     pending = Some(key);
                     route.truncate(index);
@@ -1012,7 +1155,9 @@ impl SectorCache {
         }
         let mut tile = origin;
         for direction in find(true).into_iter().flatten() {
-            let (next, door) = self.planned_edge(tile, direction).expect("planned edge");
+            let (next, door) = self
+                .planned_edge(tile, direction, can_jump)
+                .expect("planned edge");
             if let Some((_, door)) = door {
                 door.may_open(
                     &self.door_states,
@@ -1103,8 +1248,7 @@ impl SectorCache {
     }
 
     pub(super) fn interactable(&self, key: WorldOrder) -> bool {
-        self.target(key)
-            .is_some_and(|t| !matches!(t.action, Action::Window { .. }))
+        self.target(key).is_some()
     }
 
     #[cfg(test)]
@@ -1176,7 +1320,10 @@ impl SectorCache {
         };
         let entries = &self.entries;
         let states = &self.door_states;
-        let cell = |tile| Self::player_cell(entries, states, tile);
+        let can_jump = self.player_can_jump_window();
+        let cell = |tile| {
+            Self::player_cell(entries, states, tile).map(|c| c.for_window_traversal(can_jump))
+        };
         let reachable = |from| match &target.action {
             Action::Container(_) | Action::Npc(_) | Action::Summon(_) => {
                 collision::can_reach_container(from, tile, cell)
@@ -1288,9 +1435,8 @@ impl SectorCache {
                 Some(Ok(Some(*dst)))
             }
             Action::Unsupported(reason) => Some(Err(reason.clone())),
-            Action::Written(_)
+            Action::SceneryUse(_)
             | Action::Bed { .. }
-            | Action::Window { .. }
             | Action::Container(_)
             | Action::Pickup(_)
             | Action::Summon(_)
@@ -1377,6 +1523,172 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed Shrouded Hills sectors, portal ART and prototypes"]
+    fn installed_jongle_window_lock_traversal_and_restored_pose() {
+        let tile = (90272, 84178);
+        let outside = (tile.0, tile.1 + 1);
+        let (mut world, mut reader) = npc::tests::campaign_at(outside, None);
+        let key = world.cache.entries[&tile_sector_id(tile)].0.doors_at[&tile][0];
+        assert_eq!((key.1.5, key.1.6), (240, Some(241)));
+        let edge = |w: &InteractiveWorld| w.debug_collision(tile).unwrap().edges[1];
+        let frame = |w: &InteractiveWorld| {
+            let Action::Door(d) = &w.cache.target(key).unwrap().action else {
+                panic!("missing window")
+            };
+            assert_eq!(d.kind, Kind::Window);
+            assert_eq!(d.frames[0].0.source.virtual_path, "art/portal/vilf3au1.art");
+            d.art_frame(w.door_states(), Duration::ZERO)
+        };
+        // This headless fixture uses fixed lighting. Set the simulation hour
+        // directly, as the authored window is locked only at night.
+        world.cache.hour = 23;
+        world.cache.hover = Some(key);
+        let exam = reader.examined_object(&mut world).unwrap();
+        assert_eq!(exam.name, "Window");
+        assert_eq!(exam.lock, "Locked");
+        assert_eq!(
+            exam.icon.unwrap().source.virtual_path,
+            "art/interface/iconwindow.art"
+        );
+        assert!(edge(&world));
+        assert_eq!(
+            world
+                .cache
+                .use_target(key, Duration::ZERO, &mut None)
+                .unwrap()
+                .unwrap_err(),
+            "window is locked"
+        );
+        assert_eq!(frame(&world), 0);
+        world.cache.hour = 12;
+        assert_eq!(reader.examined_object(&mut world).unwrap().lock, "Unlocked");
+        world
+            .cache
+            .use_target(key, Duration::ZERO, &mut None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame(&world), 1);
+        assert!(!edge(&world));
+        world.walk_to_tile(tile, false).unwrap();
+        for ms in [0, 250, 500, 1000, 2000] {
+            world.advance_player(Duration::from_millis(ms), None);
+        }
+        assert_eq!(world.player_map_position().unwrap().0, tile);
+        let (mut loaded, _) = npc::tests::campaign_at(tile, Some(&world));
+        assert_eq!(frame(&loaded), 1);
+        assert!(!edge(&loaded));
+        loaded
+            .cache
+            .use_target(key, Duration::ZERO, &mut None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(frame(&loaded), 0);
+        assert!(edge(&loaded));
+
+        let bars = (90254, 84169);
+        let cache = &mut loaded.cache;
+        let sector = &cache.entries[&tile_sector_id(bars)].0;
+        let barred_key = sector.doors_at[&bars][0];
+        let Action::Door(barred) = &sector.interactions[&barred_key].action else {
+            panic!("missing barred window")
+        };
+        assert_eq!(sector.structures[&barred_key].proto, 2038);
+        assert_eq!(
+            barred.frames[0].0.source.virtual_path,
+            "art/portal/br2f3au1.art"
+        );
+        assert_eq!(barred.frames[0].0.decoded.frame_count, 1);
+        let result = cache.door_states.change(
+            barred,
+            Duration::ZERO,
+            12,
+            true,
+            bars,
+            (&mut cache.scripts, &mut cache.inventory),
+        );
+        assert!(result.is_err());
+        assert!(!cache.door_states.is_open(barred));
+        assert!(loaded.debug_collision(bars).unwrap().edges[2]);
+    }
+
+    #[test]
+    #[ignore = "requires installed Shrouded Hills and Tarant scenery, descriptions and town maps"]
+    fn installed_merchant_sign_art_names_placement_and_town_notes() {
+        for (center, tile, rec, name, path, offset) in [
+            (
+                (90272, 84179),
+                (90279, 84180),
+                268,
+                "Jongle's Enchantments",
+                "art/scenery/magic_sign03.art",
+                (-6, 14),
+            ),
+            (
+                (62125, 65608),
+                (62125, 65607),
+                123,
+                "The Wellington Gentlemen's Club",
+                "art/scenery/bar_sign02.art",
+                (-15, 8),
+            ),
+            (
+                (62136, 65665),
+                (62154, 65659),
+                423,
+                "Castleton's General Store",
+                "art/scenery/general_sign.art",
+                (9, -15),
+            ),
+        ] {
+            let (mut world, mut reader) = npc::tests::campaign_at(center, None);
+            let key = (
+                true,
+                super::super::super::scenery::order(tile, offset, false, rec),
+            );
+            let raster = &world.cache.ordered[world.cache.raster_index(key).expect(name)];
+            assert_eq!(raster.frame.source.virtual_path, path);
+            assert!(!raster.hidden && !raster.click_through);
+            let (x, y) = project_world_tile(tile, world.reference).unwrap();
+            assert_eq!(raster.anchor, (x + offset.0, y + offset.1));
+            assert!(!world.cache.interactable(key)); // Authored examination only.
+            // Pick an exposed texel through the same depth and alpha tests
+            // used for ordinary world hover, including the surrounding shop.
+            let sprite = raster.frame_draw(&raster.frame);
+            let bounds = RasterBounds::new(sprite);
+            let exposed = (bounds.min.1..bounds.max.1).step_by(2).any(|y| {
+                (bounds.min.0..bounds.max.0).step_by(2).any(|x| {
+                    hits(sprite, (x, y))
+                        && world
+                            .cache
+                            .pick_raster((x, y), world.reference, Duration::ZERO, false)
+                            == Some(key)
+                })
+            });
+            assert!(exposed, "{name} has no exposed selectable ART");
+            world.cache.hover = Some(key);
+            let exam = reader.examined_object(&mut world).unwrap();
+            assert_eq!(exam.name, name);
+            assert!(exam.lock.is_empty() && exam.hp.is_empty());
+            let (id, object_tile) = exam.townmark.unwrap();
+            let mut atlas = crate::content::map_atlas::Atlas::load(&mut reader.vfs).unwrap();
+            let town = atlas.local(&mut reader.vfs, id).unwrap().unwrap();
+            let radius = crate::content::map_atlas::TownNote::hit_radius(&mut reader.vfs).unwrap();
+            assert_eq!(radius, (9, 9));
+            assert!(!atlas.mark_scenery(&town, 0, id, object_tile, name, radius));
+            assert!(atlas.mark_scenery(
+                &town,
+                world.player_map_position().unwrap().1,
+                id,
+                object_tile,
+                name,
+                radius
+            ));
+            assert!(!atlas.mark_scenery(&town, id, id, object_tile, name, radius));
+            assert_eq!(atlas.town_notes[&id][0].pixel, town.pixel(tile).unwrap());
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed original data"]
     fn original_bates_door_collision_and_map_transitions() {
         let game = std::env::var_os("ARCANUM_GAME_DIR").expect("set ARCANUM_GAME_DIR");
@@ -1454,6 +1766,7 @@ mod tests {
 
         // Unlock changes permission, while the original door stays solid until opened.
         let mut ordinary = Door {
+            kind: Kind::Door,
             sound_effect: None,
             id: door.id,
             tile: door.tile,
