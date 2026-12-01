@@ -998,6 +998,132 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Dread Armour variants and reversible wield scripts"]
+    fn installed_dread_armour_fit_and_reaction_survive_reload() {
+        use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+        for (race, fits, rejects) in [(0, 8068, 8084), (1, 8084, 8068)] {
+            let scene = |save: Option<&InteractiveWorld>| {
+                super::super::super::npc::tests::scene_at("5011", Some((80, 102)), save)
+            };
+            let (mut w, mut reader) = scene(None);
+            w.cache.inventory.character.base[27] = race;
+            let mut grant = |proto| {
+                w.player_command(
+                    &mut reader.vfs,
+                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                )
+                .unwrap()["items"][0]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            let armor = grant(fits);
+            let wrong = grant(rejects);
+            let before = w.character_statistics().reaction_adjustment;
+            assert!(
+                reader
+                    .change_equipment(&mut w, EquipmentSlot::Armor, Some(&wrong), None)
+                    .unwrap_err()
+                    .contains("fit")
+            );
+            reader
+                .change_equipment(&mut w, EquipmentSlot::Armor, Some(&armor), None)
+                .unwrap();
+            assert_eq!(w.character_statistics().reaction_adjustment, before - 10);
+            let (mut restored, mut reader) = scene(Some(&w));
+            assert_eq!(
+                restored
+                    .cache
+                    .inventory
+                    .equipped(EquipmentSlot::Armor)
+                    .unwrap()
+                    .item
+                    .id
+                    .key(),
+                armor
+            );
+            assert_eq!(
+                restored.character_statistics().reaction_adjustment,
+                before - 10
+            );
+            reader
+                .change_equipment(&mut restored, EquipmentSlot::Armor, None, None)
+                .unwrap();
+            assert_eq!(restored.character_statistics().reaction_adjustment, before);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed sword, bow, firearm and throwing weapon"]
+    fn installed_weapon_msr_is_visible_and_wielding_is_permitted() {
+        use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+        let (mut w, mut reader) =
+            super::super::super::npc::tests::scene_at("5011", Some((80, 102)), None);
+        w.player_command(&mut reader.vfs, PlayerCommand::SetStat("ST".into(), 1))
+            .unwrap();
+        for (proto, unshielded, shielded) in
+            [(6054, 14, 18), (6118, 12, 12), (6053, 5, 7), (6184, 6, 8)]
+        {
+            let grant = w
+                .player_command(
+                    &mut reader.vfs,
+                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                )
+                .unwrap();
+            let id = grant["items"][0].as_str().unwrap();
+            let report = w.inspect_item_owner(&mut reader.vfs, id).unwrap();
+            let required = report["player_msr"].as_i64().unwrap();
+            assert_eq!(required, unshielded);
+            let item = &w.cache.inventory.state.changes[&parse_id(id).unwrap()].item;
+            assert_eq!(item.weapon_min_strength(0, true), Some(shielded));
+            if proto == 6054 {
+                let mut enchanted = item.clone();
+                enchanted.stats.complexity = Some(60);
+                enchanted.stats.magic_strength = -4;
+                assert_eq!(enchanted.weapon_min_strength(-60, false), Some(14));
+                assert_eq!(enchanted.weapon_min_strength(0, false), Some(12));
+                assert_eq!(enchanted.weapon_min_strength(60, true), Some(14));
+            }
+            let warning = format!("MSR: {required}");
+            let carried = reader.contents(&w, None).unwrap();
+            assert!(
+                carried
+                    .entries
+                    .iter()
+                    .find(|i| i.id == id)
+                    .unwrap()
+                    .detail
+                    .contains(&warning)
+            );
+            reader
+                .change_equipment(&mut w, EquipmentSlot::Weapon, Some(id), None)
+                .unwrap();
+            let worn = reader.contents(&w, None).unwrap();
+            assert_eq!(
+                worn.equipment
+                    .iter()
+                    .find(|i| i.id == id)
+                    .unwrap()
+                    .msr_warning
+                    .as_ref(),
+                Some(&warning)
+            );
+        }
+        w.player_command(&mut reader.vfs, PlayerCommand::SetStat("ST".into(), 6))
+            .unwrap();
+        let contents = reader.contents(&w, None).unwrap();
+        assert!(
+            contents
+                .equipment
+                .iter()
+                .find(|i| i.prototype == 6184)
+                .unwrap()
+                .msr_warning
+                .is_none()
+        );
+    }
+
+    #[test]
     #[ignore = "requires installed original data"]
     fn original_loadout_replacement_and_encumbrance_are_atomic() {
         let game = std::env::var_os("ARCANUM_GAME_DIR").expect("set ARCANUM_GAME_DIR");

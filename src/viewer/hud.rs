@@ -10,6 +10,7 @@ use arcanum_rs::{
     content::{
         Source,
         art::{LoadedFrame, load_frame},
+        character::EquipmentSlot,
         world::InteractiveWorld,
     },
     gpu::OverlayDraw,
@@ -200,6 +201,7 @@ pub(super) enum Binding {
     InventoryWeight,
     InventoryBurden,
     InventorySpeed,
+    InventoryWeaponMsr,
     InventoryDefense,
     InventoryDrop,
     InventoryUse,
@@ -243,6 +245,7 @@ impl Binding {
                 | Self::InventoryWeight
                 | Self::InventoryBurden
                 | Self::InventorySpeed
+                | Self::InventoryWeaponMsr
                 | Self::InventoryDefense
         )
     }
@@ -325,7 +328,8 @@ struct Element {
     #[serde(default)]
     inventory_views: Vec<InventoryView>,
     cell: Option<u32>,
-    equipment_slot: Option<arcanum_rs::content::character::EquipmentSlot>,
+    equipment_slot: Option<EquipmentSlot>,
+    msr_tint: Option<Color>,
     hover_message: Option<String>,
     thumb_height: Option<u32>,
     thumb_middle: Option<String>,
@@ -396,6 +400,7 @@ struct Component {
     clock: Option<ClockArt>,
     art: Arc<LoadedFrame>,
     state_art: [Option<Arc<LoadedFrame>>; 3],
+    msr_tint: Option<Arc<LoadedFrame>>,
 }
 
 impl Component {
@@ -995,6 +1000,9 @@ impl Hud {
                 }
             }
             let mut component = Component {
+                msr_tint: config
+                    .msr_tint
+                    .map(|color| generated_frame("weapon-msr-tint", sprite([1, 1], color))),
                 quantity_layer: config.binding == Some(Binding::QuantityPanel)
                     || parent.is_some_and(|i| components[i].quantity_layer),
                 config,
@@ -2205,6 +2213,14 @@ impl Hud {
                 let p = placement.as_ref()?;
                 let component = &self.components[index];
                 if quantity_layer != component.quantity_layer {
+                    return None;
+                }
+                // Slot captions are drawn with the equipment, above its paper-doll ART.
+                if component.config.binding == Some(Binding::InventoryWeaponMsr)
+                    && component.parent.is_some_and(|parent| {
+                        self.components[parent].config.equipment_slot == Some(EquipmentSlot::Weapon)
+                    })
+                {
                     return None;
                 }
                 if component.config.binding == Some(Binding::QuantityItem) {

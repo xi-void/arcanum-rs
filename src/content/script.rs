@@ -95,8 +95,6 @@ pub struct State {
     pub(super) walk_targets: BTreeMap<String, (u32, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_sector: Option<(String, u64)>,
-    #[serde(skip)]
-    pub(super) area: Option<i32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) jilted: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -828,6 +826,7 @@ impl Script {
             &self.source,
             &mut Calls {
                 vfs: Some(vfs),
+                areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
                 depth: 0,
             },
@@ -906,6 +905,7 @@ fn read(
 
 struct Calls<'a> {
     vfs: Option<&'a mut Vfs>,
+    areas: BTreeMap<(u32, u32), i32>,
     remaining: usize,
     depth: usize,
 }
@@ -922,6 +922,7 @@ impl Code {
             source,
             &mut Calls {
                 vfs: None,
+                areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
                 depth: 0,
             },
@@ -1987,8 +1988,24 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                84 if actor(action.focus(0)) == Some(0) => {
-                    let area = view.state().area.ok_or_else(unresolved)?;
+                84 => {
+                    let tile = input.location(action.focus(0)).ok_or_else(unresolved)?;
+                    let map = &view.state().sector_map.as_ref().ok_or_else(unresolved)?.0;
+                    let area = match calls.areas.entry(tile) {
+                        std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::btree_map::Entry::Vacant(entry) => {
+                            let vfs = calls.vfs.as_deref_mut().ok_or_else(unresolved)?;
+                            *entry.insert(
+                                super::map_atlas::Atlas::load(vfs)
+                                    .and_then(|atlas| atlas.area_at(vfs, map, tile))
+                                    .map_err(|e| {
+                                        fault(format!(
+                                            "Cannot resolve area at {tile:?} on {map}: {e}"
+                                        ))
+                                    })?,
+                            )
+                        }
+                    };
                     view.assign(
                         attachment,
                         action.operand(1).ok_or_else(unresolved)?,
@@ -2148,8 +2165,13 @@ impl Code {
 pub(super) struct WieldEffect {
     pub id: i32,
     strength: i32,
-    power_ratio: bool,
+    scaling: WieldScaling,
     pub sources: [Source; 2],
+}
+enum WieldScaling {
+    Fixed,
+    PowerRatio,
+    MagicTech,
 }
 /// Original paired insert/remove SCRs store the effective stat in local
 /// counter zero on insert. Removal divides that stored value again.
@@ -2301,6 +2323,78 @@ impl WieldEffect {
         let decode = || {
             wear.code.check_flags().ok()?;
             unwear.code.check_flags().ok()?;
+            let [call, ret] = unwear.code.statements.as_slice() else {
+                return None;
+            };
+            let op = |s: &Statement, condition: u32, action: u32| {
+                s.condition.opcode == condition && s.action.opcode == action
+            };
+            let var = |op: &Operation, idx: usize, kind: u8, n: i32| {
+                op.types[idx] == kind && op.values[idx] == n
+            };
+            let val = |op: &Operation, idx| match op.operand(idx)? {
+                Operand::Literal(v) => Some(v),
+                Operand::State(Slot::Counter(i)) => initial.counter(i),
+                _ => None,
+            };
+            let copy =
+                |s: &Statement| op(s, 0, 10) && var(&s.action, 0, 2, 0) && var(&s.action, 1, 0, 0);
+            let dec = |s: &Statement| {
+                op(s, 0, 12)
+                    && var(&s.action, 0, 2, 0)
+                    && var(&s.action, 1, 2, 0)
+                    && s.action.literal(2) == Some(1)
+            };
+            let paired_effect = |add: &Statement, remove: &Statement| {
+                let id = val(&add.action, 1)?;
+                (op(add, 0, 77)
+                    && add.action.focus(0) == 0
+                    && add.action.literal(2) == Some(5)
+                    && op(remove, 0, 78)
+                    && remove.action.focus(0) == 0
+                    && val(&remove.action, 1) == Some(id))
+                .then_some(id)
+            };
+            if !op(call, 0, 81)
+                || call.action.focus(0) != 1
+                || call.action.literal(1) != Some(24)
+                || !op(ret, 0, 2)
+                || unwear
+                    .code
+                    .statements
+                    .iter()
+                    .any(|s| s.otherwise.opcode != 0)
+            {
+                return None;
+            }
+            if let [save, add, decrement, stop, restore, remove, reduce, end] =
+                wear.code.statements.as_slice()
+            {
+                // Copy the attachment counter, apply once, then repeat while temp[0] > 0.
+                // WieldOff calls the matching remove loop in the WieldOn script.
+                let until_zero = |s: &Statement, again| {
+                    op(s, 5, 2)
+                        && var(&s.condition, 0, 2, 0)
+                        && s.condition.literal(1) == Some(0)
+                        && s.otherwise.opcode == 3
+                        && s.otherwise.literal(0) == Some(again)
+                };
+                let id = paired_effect(add, remove)?;
+                if call.action.literal(2) == Some(4)
+                    && [save, add, decrement, restore, remove, reduce]
+                        .iter()
+                        .all(|s| s.otherwise.opcode == 0)
+                    && copy(save)
+                    && copy(restore)
+                    && dec(decrement)
+                    && dec(reduce)
+                    && until_zero(stop, 1)
+                    && until_zero(end, 5)
+                {
+                    return Some((id, initial.counter(0)?.max(1), WieldScaling::Fixed));
+                }
+                return None;
+            }
             let [
                 scale,
                 save,
@@ -2317,29 +2411,9 @@ impl WieldEffect {
             else {
                 return None;
             };
-            let [call, ret] = unwear.code.statements.as_slice() else {
-                return None;
-            };
-            if wear
-                .code
-                .statements
-                .iter()
-                .chain(&unwear.code.statements)
-                .any(|s| s.otherwise.opcode != 0)
-            {
+            if wear.code.statements.iter().any(|s| s.otherwise.opcode != 0) {
                 return None;
             }
-            let op = |s: &Statement, condition: u32, action: u32| {
-                s.condition.opcode == condition && s.action.opcode == action
-            };
-            let var = |op: &Operation, idx: usize, kind: u8, n: i32| {
-                op.types[idx] == kind && op.values[idx] == n
-            };
-            let val = |op: &Operation, idx| match op.operand(idx)? {
-                Operand::Literal(v) => Some(v),
-                Operand::State(Slot::Counter(i)) => initial.counter(i),
-                _ => None,
-            };
             let power_ratio = scale.action.opcode == 91;
             if !op(scale, 0, if power_ratio { 91 } else { 80 })
                 || scale.action.focus(1) != 1
@@ -2350,17 +2424,9 @@ impl WieldEffect {
                 return None;
             }
             let strength = val(&scale.action, 0)?;
-            let id = val(&add.action, 1)?;
-            let copy =
-                |s: &Statement| op(s, 0, 10) && var(&s.action, 0, 2, 0) && var(&s.action, 1, 0, 0);
+            let id = paired_effect(add, remove)?;
             let stop = |s: &Statement| {
                 op(s, 4, 2) && var(&s.condition, 0, 2, 0) && s.condition.literal(1) == Some(0)
-            };
-            let dec = |s: &Statement| {
-                op(s, 0, 12)
-                    && var(&s.action, 0, 2, 0)
-                    && var(&s.action, 1, 2, 0)
-                    && s.action.literal(2) == Some(1)
             };
             let branch = |s: &Statement, to| op(s, 0, 3) && s.action.literal(0) == Some(to);
             if !(0..=255).contains(&strength)
@@ -2372,34 +2438,37 @@ impl WieldEffect {
                 || !dec(reduce)
                 || !branch(jump, 2)
                 || !branch(again, 7)
-                || !op(add, 0, 77)
-                || add.action.focus(0) != 0
-                || add.action.literal(2) != Some(5)
-                || !op(remove, 0, 78)
-                || remove.action.focus(0) != 0
-                || val(&remove.action, 1) != Some(id)
-                || !op(call, 0, 81)
-                || call.action.focus(0) != 1
-                || call.action.literal(1) != Some(24)
                 || call.action.literal(2) != Some(6)
-                || !op(ret, 0, 2)
             {
                 return None;
             }
-            Some((id, strength, power_ratio))
+            Some((
+                id,
+                strength,
+                if power_ratio {
+                    WieldScaling::PowerRatio
+                } else {
+                    WieldScaling::MagicTech
+                },
+            ))
         };
-        let (id, strength, power_ratio) = decode().ok_or_else(unsupported)?;
+        let (id, strength, scaling) = decode().ok_or_else(unsupported)?;
         Ok(Self {
             id,
             strength,
-            power_ratio,
+            scaling,
             sources: [wear.source, unwear.source],
         })
     }
     pub fn count(&self, complexity: i32, aptitude: i32) -> usize {
         let c = i64::from(complexity);
         let a = i64::from(aptitude);
-        let ratio = if self.power_ratio {
+        let power_ratio = match self.scaling {
+            WieldScaling::Fixed => return self.strength as usize,
+            WieldScaling::PowerRatio => true,
+            WieldScaling::MagicTech => false,
+        };
+        let ratio = if power_ratio {
             if c == 0 {
                 100
             } else {
@@ -2412,7 +2481,7 @@ impl WieldEffect {
                 0
             }
         };
-        ((i64::from(self.strength) * ratio + if self.power_ratio { 50 } else { 0 }) / 100) as usize
+        ((i64::from(self.strength) * ratio + if power_ratio { 50 } else { 0 }) / 100) as usize
     }
 }
 

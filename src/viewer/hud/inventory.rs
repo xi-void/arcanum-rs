@@ -1,5 +1,4 @@
 use super::*;
-use arcanum_rs::content::character::EquipmentSlot;
 use arcanum_rs::content::world::{
     InteractiveWorld, InventoryContents, InventoryEntry, InventoryReader,
 };
@@ -361,6 +360,10 @@ impl Hud {
                 .map_or_else(String::new, |speed| format!("Speed: {speed}")),
         );
         self.set_label(Binding::InventoryDefense, &stats.defense.to_string());
+        let msr = self
+            .equipped(EquipmentSlot::Weapon)
+            .and_then(|i| i.msr_warning.clone());
+        self.set_label(Binding::InventoryWeaponMsr, msr.as_deref().unwrap_or(""));
     }
 
     fn equipment_at(&self, point: (u32, u32)) -> Option<(EquipmentSlot, &Placement)> {
@@ -996,10 +999,31 @@ impl Hud {
                 {
                     return None;
                 }
-                let asset = item.icon.as_ref().ok()?;
-                let rect = equipment_icon(p, asset);
-                Some(overlay(asset, rect, rect.intersect(p.rect)?))
-            });
+                let asset = item.icon.as_ref().ok();
+                let rect = asset.map_or(p.full, |art| equipment_icon(p, art));
+                let icon = asset.and_then(|art| Some(overlay(art, rect, rect.intersect(p.rect)?)));
+                let mut tint = None;
+                let mut caption = None;
+                if slot == EquipmentSlot::Weapon && item.msr_warning.is_some() {
+                    // CE redraw_inven adds red to the slot before blitting the weapon.
+                    tint = self.components[index]
+                        .msr_tint
+                        .as_ref()
+                        .map(|asset| OverlayDraw {
+                            additive: true,
+                            ..overlay(asset, p.full, p.rect)
+                        });
+                    if icon.is_some()
+                        && let Some(label) = self.bound(Binding::InventoryWeaponMsr)
+                        && self.components[label].parent == Some(index)
+                        && let Some(text) = &self.placed[label]
+                    {
+                        caption = Some(overlay(&self.components[label].art, text.full, text.rect));
+                    }
+                }
+                Some(tint.into_iter().chain(icon).chain(caption))
+            })
+            .flatten();
         let highlight = (0..GRIDS.len()).find_map(|index| {
             if self.inventory.drag.is_some() {
                 return None;
@@ -1186,6 +1210,110 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed weapon, paper-doll ART and Classic HUD resources"]
+    fn installed_classic_weapon_msr_draws_slot_tint_icon_then_caption() {
+        use arcanum_rs::{
+            content::{maps::Catalog, world::WorldStream},
+            developer::PlayerCommand,
+            prototype::SerializedPrototypeId,
+        };
+
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut data = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let catalog = Catalog::load(&mut data).unwrap();
+        let map = catalog.find("5011").unwrap();
+        let region = map.files(&mut data).unwrap().bounds();
+        let tile = (80, 102);
+        let mut stream = WorldStream::new(data, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream
+            .prepare(&region.camera(tile).unwrap(), (800, 600))
+            .unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = InventoryReader::new(Vfs::from_game(game, Policy::Ce).unwrap());
+        let grant = world
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(6054), 1),
+            )
+            .unwrap();
+        let id = grant["items"][0].as_str().unwrap();
+        let weapon = EquipmentSlot::Weapon;
+        reader
+            .change_equipment(&mut world, weapon, Some(id), None)
+            .unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(125)).unwrap();
+        hud.open_inventory(&mut reader, &world, None).unwrap();
+        let slot = hud
+            .components
+            .iter()
+            .position(|c| c.config.equipment_slot == Some(weapon))
+            .unwrap();
+        let label = hud.bound(Binding::InventoryWeaponMsr).unwrap();
+        for strength in [13, 14] {
+            world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::SetStat("ST".into(), strength),
+                )
+                .unwrap();
+            hud.refresh_inventory(&mut reader, &world);
+            for size in [(800, 600), (1280, 800)] {
+                hud.layout(size);
+                let placement = hud.placed[slot].as_ref().unwrap();
+                let item = hud.equipped(weapon).unwrap();
+                let asset = item.icon.as_ref().unwrap();
+                let draws: Vec<_> = hud.draws(false).collect();
+                let icon = draws
+                    .iter()
+                    .position(|d| Arc::ptr_eq(d.asset, asset))
+                    .unwrap();
+                let tint_art = hud.components[slot].msr_tint.as_ref().unwrap();
+                let tint = draws.iter().position(|d| Arc::ptr_eq(d.asset, tint_art));
+                let caption = draws
+                    .iter()
+                    .position(|d| Arc::ptr_eq(d.asset, &hud.components[label].art));
+                if strength == 13 {
+                    let tint = tint.unwrap();
+                    assert_eq!(tint + 1, icon);
+                    assert_eq!(caption, Some(icon + 1));
+                    let tint = &draws[tint];
+                    assert!(tint.additive);
+                    assert_eq!(tint.asset.decoded.frame.pixels[0], [64, 0, 0, 255]);
+                    assert_eq!(
+                        tint.rect,
+                        overlay(asset, placement.full, placement.rect).rect
+                    );
+                    let caption = &draws[icon + 1];
+                    let [x, y, w, h] = caption.rect;
+                    assert_eq!((x, w), (tint.rect[0], tint.rect[2]));
+                    assert_eq!(y + h, tint.rect[1] + tint.rect[3]);
+                    let frame = &caption.asset.decoded.frame;
+                    let width = frame.width as usize;
+                    let mut ink = (0..width)
+                        .filter(|&x| frame.pixels.chunks_exact(width).any(|row| row[x][3] != 0));
+                    let left_margin = ink.next().expect("visible MSR text");
+                    let right_margin = width - 1 - ink.next_back().unwrap();
+                    assert!(
+                        left_margin.abs_diff(right_margin) <= 2,
+                        "MSR text margins: {left_margin} and {right_margin}"
+                    );
+                    assert_eq!(
+                        hud.components[label].label.as_ref().unwrap().value,
+                        "MSR: 14"
+                    );
+                    assert!(item.detail.contains("MSR: 14"));
+                } else {
+                    assert_eq!((tint, caption), (None, None));
+                }
+            }
+        }
+    }
 
     #[test]
     fn barter_quantity_editing_clamps_to_stock_and_quotes_exact_units() {

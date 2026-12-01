@@ -218,6 +218,12 @@ Bind an equipment component with `equipment_slot` set to `helmet`,
 `ring1`, `ring2`, `medallion`, `weapon`, `shield`, `armor`,
 `gauntlet` or `boots`. The component's image supplies the empty-slot
 artwork and its rectangle supplies the icon placement and hit area.
+Set `msr_tint = [64, 0, 0, 255]` on the weapon slot for Classic's
+additive red tint when the equipped weapon exceeds the wearer's Strength.
+A child label with `binding = "inventory-weapon-msr"` uses the weapon slot
+as its layout parent and draws after the icon. Classic uses `anchor = "bottom"`
+and `align = "center"` to center the text along the bottom of the slot.
+The same binding elsewhere displays the warning as a regular label.
 Text bindings for the existing inventory counters are `inventory-gold`,
 `inventory-arrows`, `inventory-bullets`, `inventory-charges` and
 `inventory-fuel`. Paper-doll summary labels support `inventory-weight`,

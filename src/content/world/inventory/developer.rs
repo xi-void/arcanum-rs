@@ -40,6 +40,16 @@ impl InteractiveWorld {
         let inv = &mut self.cache.inventory;
         let rules = &inv.rules.progression;
         let pc = &mut inv.character;
+        let skill_index = |name: &str| {
+            named_index(
+                "skill",
+                name,
+                SKILL_KEYS
+                    .into_iter()
+                    .enumerate()
+                    .chain(rules.skills.iter().map(String::as_str).enumerate()),
+            )
+        };
         let result = match command {
             PlayerCommand::AddItem(prototype, quantity) => {
                 return self.grant_items(vfs, prototype, quantity);
@@ -84,14 +94,7 @@ impl InteractiveWorld {
                 json!({"stat":id,"base":value})
             }
             PlayerCommand::SetSkill(name, rank) => {
-                let id = named_index(
-                    "skill",
-                    &name,
-                    SKILL_KEYS
-                        .into_iter()
-                        .enumerate()
-                        .chain(rules.skills.iter().map(String::as_str).enumerate()),
-                )?;
+                let id = skill_index(&name)?;
                 let previous = pc
                     .basic_skills
                     .iter()
@@ -103,6 +106,13 @@ impl InteractiveWorld {
                     inv.purchases.retain(|p| *p != Investment::Skill(id));
                 }
                 json!({"skill":id,"investment":rank})
+            }
+            PlayerCommand::BuySkill(name) => {
+                let id = skill_index(&name)?;
+                self.invest(Investment::Skill(id), false)?;
+                return Ok(
+                    json!({"skill":id, "investment":self.character_statistics().skills[id].points}),
+                );
             }
             PlayerCommand::LearnSpell(name) => {
                 let id = named_index(

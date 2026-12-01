@@ -742,16 +742,19 @@ impl Viewer<'_> {
                     .map_err(|e| Failure::new("dialogue_rejected", e))?;
                 world.dialogue_diagnostic()
             }
-            Request::Reply(id) => {
-                let index = world
-                    .conversation()
-                    .and_then(|c| {
-                        c.turn
-                            .responses
-                            .iter()
-                            .position(|r| r.id == Some(id) && r.available)
-                    })
-                    .ok_or("Response is unavailable")?;
+            selection @ (Request::Reply(_) | Request::ReplyOption(_)) => {
+                let turn = &world.conversation().ok_or("No active conversation")?.turn;
+                let index = match selection {
+                    Request::Reply(id) => turn
+                        .responses
+                        .iter()
+                        .position(|r| r.id == Some(id) && r.available),
+                    Request::ReplyOption(i) => {
+                        turn.responses.get(i).filter(|r| r.available).map(|_| i)
+                    }
+                    _ => unreachable!(),
+                }
+                .ok_or("Response is unavailable")?;
                 if !inventory_reader
                     .as_mut()
                     .ok_or("Gameplay reader unavailable")?
@@ -768,8 +771,8 @@ impl Viewer<'_> {
                 world.walk_to_tile(tile, self.settings.run)?;
                 json!({"destination":tile})
             }
-            Request::Attack(id) => {
-                world.attack_actor(&id)?;
+            Request::Attack(id, forced) => {
+                world.order_actor_attack(&id, forced)?;
                 json!({"requested_target":id})
             }
             Request::UseItem(id) => {

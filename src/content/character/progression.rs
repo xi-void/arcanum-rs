@@ -69,6 +69,7 @@ pub struct ProgressionRules {
     pub(crate) spell_effects: BTreeMap<i32, std::sync::Arc<super::Adjustments>>,
     pub stat_names: Vec<String>,
     pub sheet_labels: Vec<String>,
+    skill_requirement_labels: Vec<String>,
     pub interface: BTreeMap<i32, String>,
     pub colleges: Vec<String>,
     pub disciplines: Vec<String>,
@@ -239,6 +240,8 @@ impl ProgressionRules {
         rules.stat_names = (0..41).map(|i| name(&stat, i)).collect();
         let labels = load("mes/charedit.mes")?;
         rules.sheet_labels = (0..45).map(|i| name(&labels, i)).collect();
+        let messages = load("mes/intgame.mes")?;
+        rules.skill_requirement_labels = (28..36).map(|i| name(&messages, i)).collect();
         rules.interface = load("art/interface/interface.mes")?
             .entries()
             .map(|(i, s)| (i, format!("art/interface/{}", s.trim())))
@@ -384,7 +387,8 @@ impl Character {
                 if undo {
                     let lower = stats.attributes[i] - 1;
                     if KEY_STATS.iter().enumerate().any(|(s, &key)| {
-                        key == i && (self.skill(s) & 63) * 4 > SkillValue::level(5, 0, lower) as u32
+                        key == i
+                            && (self.skill(s) & 63) * 4 > SkillValue::attribute_cap(lower) as u32
                     }) || i == 4
                         && (self.degrees.iter().any(|&d| DEGREE_INT[d as usize] > lower)
                             || lower < 5 && self.colleges.iter().any(|&c| c > 0))
@@ -416,13 +420,45 @@ impl Character {
             }
             Investment::Skill(i) if i < 16 => {
                 let points = (self.skill(i) & 63) as i32 + delta;
-                if !(0..=5).contains(&points)
-                    || (!undo
-                        && 4 * points > SkillValue::level(5, 0, stats.attributes[KEY_STATS[i]]))
-                {
-                    return Err(format!(
-                        "Skill rank requires a higher governing attribute (rank {points})"
-                    ));
+                if !(0..=5).contains(&points) {
+                    let msg = if undo { 24 } else { 21 };
+                    return Err(rules
+                        .sheet_labels
+                        .get(msg)
+                        .cloned()
+                        .unwrap_or_else(|| "Skill investment out of range".into()));
+                }
+                let stat = KEY_STATS[i];
+                if !undo && 4 * points > SkillValue::attribute_cap(stats.attributes[stat]) {
+                    let required = (1..=20)
+                        .find(|&v| SkillValue::attribute_cap(v) >= 4 * points)
+                        .expect("validated skill rank");
+                    // charedit_error_not_enough_stat and the UI_MSG_TYPE_SKILL hint.
+                    let error = [32, 33, 34, 35, 26, 37, 36, 38][stat];
+                    let message = rules
+                        .sheet_labels
+                        .get(error)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let label = rules
+                        .skill_requirement_labels
+                        .get(stat)
+                        .map(String::as_str)
+                        .unwrap_or(
+                            [
+                                "Strength",
+                                "Dexterity",
+                                "Constitution",
+                                "Beauty",
+                                "Intelligence",
+                                "Perception",
+                                "Willpower",
+                                "Charisma",
+                            ][stat],
+                        );
+                    return Err(format!("{message} {label}: {required}")
+                        .trim_start()
+                        .to_owned());
                 }
                 self.set_skill_investment(i, points as u32)?;
             }
@@ -584,6 +620,33 @@ impl Alignment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn skill_purchase_reports_governing_stat_at_each_rank_boundary() {
+        let rules = Rules::default();
+        for (skill, key, label) in [
+            (2, 1, "Dexterity"),
+            (13, 5, "Perception"),
+            (12, 4, "Intelligence"),
+            (9, 6, "Willpower"),
+            (11, 7, "Charisma"),
+        ] {
+            let mut pc = Character::default();
+            for (rank, required) in [6, 9, 12, 15, 18].into_iter().enumerate() {
+                pc.base[21] = 1;
+                let mut stats = pc.statistics(&rules, None, 0, [0; 5], false);
+                stats.attributes[key] = required - 1;
+                assert_eq!(
+                    pc.invest(Investment::Skill(skill), &rules.progression, &stats, false),
+                    Err(format!("{label}: {required}"))
+                );
+                assert_eq!((pc.skill(skill) & 63, pc.base[21]), (rank as u32, 1));
+                stats.attributes[key] = required;
+                pc.invest(Investment::Skill(skill), &rules.progression, &stats, false)
+                    .unwrap();
+                assert_eq!(pc.base[21], 0);
+            }
+        }
+    }
     #[test]
     fn level_thresholds_bonus_points_and_terminal_ceiling() {
         let mut rules = Rules::default();
