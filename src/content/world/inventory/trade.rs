@@ -182,12 +182,24 @@ impl Records<'_> {
 
 impl InteractiveWorld {
     pub(in crate::content::world) fn reaction_delta(&self, npc: &str) -> i32 {
-        self.cache
+        self.account(npc).map_or(0, |a| a.reaction_delta)
+    }
+
+    fn adjust_npc_reaction(&mut self, npc: &str, delta: i32) -> Result<(), String> {
+        let origin = self.actor_origin(parse_id(npc)?).to_owned();
+        let account = self
+            .cache
             .inventory
             .accounts
-            .get(parse_id(npc).map_or(self.map.as_str(), |id| self.actor_origin(id)))
-            .and_then(|a| a.get(npc))
-            .map_or(0, |a| a.reaction_delta)
+            .get_mut(&origin)
+            .and_then(|records| records.get_mut(npc))
+            .ok_or("Unresolved NPC reaction")?;
+        let after = account.reaction_delta.saturating_add(delta);
+        if after != account.reaction_delta {
+            account.reaction_delta = after;
+            self.cache.inventory.combat.rescan();
+        }
+        Ok(())
     }
 
     pub fn merchant_portrait(&self) -> Option<&Arc<LoadedFrame>> {
@@ -634,14 +646,7 @@ impl InteractiveWorld {
                     200..1000 => (profit - 200) / 100 + 5,
                     _ => 15,
                 };
-                let account = world
-                    .cache
-                    .inventory
-                    .accounts
-                    .get_mut(&world.map)
-                    .and_then(|records| records.get_mut(&npc))
-                    .ok_or("Missing merchant purse")?;
-                account.reaction_delta = account.reaction_delta.saturating_add(gain as i32);
+                world.adjust_npc_reaction(&npc, gain as i32)?;
             }
             result["unit_price"] = json!(price);
             result["total"] = json!(total);
@@ -912,15 +917,7 @@ impl InteractiveWorld {
                     }
                     Transfer::Reaction(n) => {
                         world.adjust_npc_gold(vfs, npc, 0)?;
-                        let origin = world.actor_origin(parse_id(npc)?).to_owned();
-                        let account = world
-                            .cache
-                            .inventory
-                            .accounts
-                            .get_mut(&origin)
-                            .and_then(|row| row.get_mut(npc))
-                            .ok_or("Unresolved NPC reaction")?;
-                        account.reaction_delta = account.reaction_delta.saturating_add(n);
+                        world.adjust_npc_reaction(npc, n)?;
                     }
                     Transfer::Training(skill, tier) => {
                         let stats = world.character_statistics();

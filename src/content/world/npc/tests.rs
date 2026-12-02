@@ -342,6 +342,43 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
 }
 
 #[test]
+#[ignore = "requires installed Shrouded Hills guard and AI packet"]
+fn installed_stationary_guard_rescans_after_personal_reaction_changes() {
+    use crate::content::script::{Interaction, Transfer};
+
+    let (mut w, mut reader) = campaign_at((90219, 84158), None);
+    let guard = actors(&w, Event::Dialogue, 1934)[0];
+    let tile = w.cache.npc(w.active_npc(&guard.key()).unwrap()).unwrap().1;
+    w.cache.player.as_mut().unwrap().relocate(tile);
+    reader.tick_combat(&mut w, Duration::from_secs(1));
+    assert!(
+        w.combat_report()["participants"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    // Commit the same personal-reaction operation used by SCR and DLG.
+    // Neither the player's tile nor their reputation changes between scans.
+    let mut staged = w.cache.scripts.clone();
+    staged.interaction = Some(Interaction {
+        operations: vec![Transfer::Reaction(-100)],
+        ..Interaction::default()
+    });
+    w.commit_script_inventory(&mut reader.vfs, &guard.key(), &mut staged)
+        .unwrap();
+    w.cache.scripts = staged;
+    reader.tick_combat(&mut w, Duration::from_secs(2));
+    assert!(
+        w.combat_report()["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["actor"] == json!(guard) && p["ally"] == false)
+    );
+}
+
+#[test]
 #[ignore = "requires installed bank teller, revolver and town NPCs"]
 fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction() {
     use crate::{
