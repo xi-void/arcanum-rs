@@ -54,6 +54,7 @@ Enable developer mode and press **F10**. With local RPC enabled, the same comman
 | `player addgold AMOUNT` | Credit actual backpack gold. Merchant sales and dialogue refunds use the same credit operation. Purchases and dialogue payments debit those stacks. The maximum balance is 2,147,483,647. |
 | `player addxp AMOUNT` | Award experience through the installed XP table, including character modifiers, level rewards and the experience ceiling. |
 | `player addpoints AMOUNT` | Add unspent character points. The grant must leave at most 56 points. |
+| `player addfatepoints AMOUNT` | Add a positive number of Fate Points. The grant must leave at most 100 points. |
 | `player setstat STAT VALUE` | Set a base attribute by installed name, index 0–7 or abbreviation ST, DX, CN, BE, IN, PE, WP, CH. Primary attributes range from 1 to the racial maximum. Alignment (19), fate points (20) and age (25) also accept their original ranges. Equipment, background and temporary effects apply to the base value. |
 | `player setskill SKILL RANK` | Set investment from 0 to 5 by name or index 0–15. Training is preserved. Governing attributes and modifiers determine the effective level. |
 | `player buyskill SKILL` | Purchase one skill rank by name or index through the character-sheet transaction. A successful purchase spends a character point. An insufficient attribute returns the same requirement shown on the sheet. |

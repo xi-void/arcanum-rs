@@ -37,16 +37,14 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - **Expected.** The walk or run cycle continues across tile boundaries while the follower is moving. It settles to idle when the follower stops within formation range.
 - **Investigate.** Compare movement orders and path replanning with actor velocity and animation frame progression at each visible pause.
 
-### PARTY-003 — Classic follower inventory lacks the equipment paperdoll toggle
+### PARTY-003 — Classic follower equipment paperdoll
 
-- **P2 · Open.** Right-click Virgil’s party portrait and choose **Inventory** while he has his staff equipped. Look for the vanilla/CE control that switches the follower’s inventory to the equipment paperdoll. The toggle is missing.
-- **Expected.** The toggle shows the selected follower’s worn equipment, including Virgil’s staff in the weapon slot, and allows switching back to his carried items.
-- **Fresh native campaign.** The follower inventory/barter window still offered no control to inspect equipped gear.
-- **Investigate.** Compare the Classic follower inventory controls with the vanilla/CE layout and input handling. The authoritative equipment slots already exist and can be inspected with `rpc inventory GUID` using the follower’s identity.
+- **M100.1 · Implemented, native acceptance pending.** The follower Inventory order opens the carried-items grid. The two Classic tabs switch between the grid and nine worn slots. Installed-data checks open the follower panel through that order and verify the same weapon identity at two viewport sizes.
+- **Player check.** Right-click Virgil’s party portrait, choose **Inventory**, switch to his equipment, inspect his staff, then switch back. Check the portrait, slot artwork, hover text and alignment at the usual HUD scale.
 
 ### PARTY-004 — Virgil leaves transferred Dread Armour unequipped
 
-- **P2 · Open.** In the fresh native campaign, the player gave Virgil Dread Armour through follower inventory and saw no change in his equipment. Confirm that ownership transferred and inspect his worn slot independently of the missing paperdoll (PARTY-003). Compare the armour variant, Virgil's fit, his current gear and CE's follower auto-equipment rules to determine whether he should select it. M91-R verified the armour's size checks and player equip effects. Follower selection remains unverified.
+- **P2 · Open.** In the fresh native campaign, the player gave Virgil Dread Armour through follower inventory and saw no change in his equipment. Inspect the transferred item and his worn slot using the follower paperdoll. Compare the armour variant, Virgil's fit, his current gear and CE's follower auto-equipment rules to determine whether he should select it. M91-R verified the armour's size checks and player equip effects. Follower selection remains unverified.
 
 ### FAMILIAR-001 — Fluorescent green Familiar
 
@@ -411,7 +409,8 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **M94 · Partial native acceptance · Open.** The player successfully activated assigned spells with keys `1`–`0`. The ten Classic slots hold learned spells, active skills or owned item instances. Installed regressions exercise the mage loadout, matching potion replacement, scroll casting without learning the spell, targeted shovel and lockpick selection, and grenade, Molotov and dynamite use. Drag feedback, quantity placement and scaling still await native acceptance.
 - **Item targeting cursors · P2 · Open.** Selecting a potion from the hotbar showed the generic skill cursor. The expected cursor for magical potions and other applicable consumables is the magick targeting cursor. Technological consumables should use the technology targeting cursor. Grenades, Molotov cocktails and other thrown explosives should show the combat/throwing cursor with the selected explosive's sprite attached. Verify the exact ART and target-selection rules against CE for each item class. The reported discrepancy concerns cursor feedback.
 - **Mechanical companions · Open.** The Automaton's hit/miss SCR 30008 transforms the thrown item into an actor (action 40) and adds it as a follower. SCR 30009 handles the reverse transformation. The simulation lacks that persistent item-to-critter transformation. Automaton and Mechanized Arachnid deployment and retrieval remain pending.
-- **Pick Pocket · Partial.** Living theft and planting use contested transfers, including the Fate override. Detection can provoke combat. Separate NPC purse presentation and authored Caught Thief script responses remain open.
+- **Pick Pocket · M100.1 · Native acceptance pending.** Ordinary access shows the living target’s carried items and purse. A critical transfer unlocks the NPC paperdoll for that interaction. Arming Pick Pocket Fate also exposes worn slots so the guaranteed roll can be spent directly on equipment. CE’s `inven_ui.c` exposes the tab on opening and `skill.c` rolls when an item moves. The critical-access rule follows the milestone.
+- Installed NPC regressions cover animal targeting restrictions, approaching from dialogue range, cancellation before the roll, ordinary and critical rolls, training-dependent detection, restricted items, capped coin transfers, stolen staff and armor identity, changed defense and body ART, and save/load. Detection dispatches the thief and victim script events before the default hostility response. Native skill targeting, worn-item drag/drop, scrolling, appearance and HUD scaling await player testing.
 
 ### WORLD — Missing merchant signs
 

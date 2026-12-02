@@ -67,6 +67,8 @@ pub(super) enum Action {
     InventoryScrollDown,
     InventoryTakeAll,
     InventoryArrange,
+    NpcInventory,
+    NpcEquipment,
     Quantity(inventory::QuantityAction),
     MapLocal,
     MapWorld,
@@ -196,6 +198,7 @@ pub(super) enum Binding {
     InventoryHover,
     NpcContext,
     ObjectPortrait,
+    InventoryPortrait,
     ObjectContext,
     ObjectLock,
     ObjectHp,
@@ -226,6 +229,8 @@ pub(super) enum Binding {
     InventorySpeed,
     InventoryWeaponMsr,
     InventoryDefense,
+    NpcInventoryAttack,
+    NpcInventoryDefense,
     InventoryDrop,
     InventoryUse,
     InventoryGamble,
@@ -276,6 +281,8 @@ impl Binding {
                 | Self::InventorySpeed
                 | Self::InventoryWeaponMsr
                 | Self::InventoryDefense
+                | Self::NpcInventoryAttack
+                | Self::NpcInventoryDefense
         )
     }
 
@@ -362,6 +369,8 @@ struct Element {
     disabled_text_color: Option<Color>,
     #[serde(default)]
     inventory_views: Vec<InventoryView>,
+    #[serde(default)]
+    npc_paperdoll: bool,
     cell: Option<u32>,
     equipment_slot: Option<EquipmentSlot>,
     msr_tint: Option<Color>,
@@ -1680,6 +1689,7 @@ impl Hud {
                     || component.config.spell_slot.is_some_and(|r|r>=self.college_levels[self.spell_college] as usize)
                     || component.config.maintained_slot.is_some_and(|i|i>=self.maintained.len())
                     || component.config.hidden
+                    || !self.inventory_component_visible(&component.config)
                     || (component.config.dialogue_only && !self.dialogue_open)
                     || (component.config.journal_panel && !self.journal.open)
                     || (component.config.written_panel && self.written.is_none())
@@ -2352,6 +2362,12 @@ impl Hud {
                 if quantity_layer != component.quantity_layer {
                     return None;
                 }
+                if component.config.binding == Some(Binding::InventoryPortrait)
+                    && let Some(asset) = self.inventory.target_portrait()
+                {
+                    let rect = inventory::equipment_icon(p, asset);
+                    return Some(overlay(asset, rect, rect.intersect(p.rect)?));
+                }
                 // Slot captions are drawn with the equipment, above its paper-doll ART.
                 if component.config.binding == Some(Binding::InventoryWeaponMsr)
                     && component.parent.is_some_and(|parent| {
@@ -2416,6 +2432,7 @@ impl Hud {
                 };
                 let selected = (action.is_some()
                     && (self.sheet.selected(action)
+                        || self.inventory.selected_tab(action)
                         || matches!(action, Some(Action::Fate(f)) if f.active(self.fate_flags))
                         || action == Some(Action::ToggleFate) && self.fate_open
                         || action == Some(Action::SpellCollege(self.spell_college))

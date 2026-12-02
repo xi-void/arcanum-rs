@@ -91,7 +91,9 @@ impl InventoryReader {
                 HotkeyAbility::Spell(id) if world.college_levels()[id / 5] as usize <= id % 5 => {
                     return Err("Spell has not been learned".into());
                 }
-                HotkeyAbility::Skill(id) if world.character_statistics().skills[id].level <= 0 => {
+                HotkeyAbility::Skill(id)
+                    if id != 5 && world.character_statistics().skills[id].level <= 0 =>
+                {
                     return Err("Skill has not been learned".into());
                 }
                 _ => (),
@@ -207,7 +209,8 @@ impl InventoryReader {
         if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
             return Err("An action is still in progress".into());
         }
-        if !ACTIVE_SKILLS.contains(&id) || w.character_statistics().skills[id].level <= 0 {
+        if !ACTIVE_SKILLS.contains(&id) || id != 5 && w.character_statistics().skills[id].level <= 0
+        {
             return Err("Skill has not been learned".into());
         }
         if let Some(reason) = w.incapacity() {
@@ -247,17 +250,15 @@ impl InventoryReader {
         match (skill, aim) {
             (5, abilities::Aim::Object(key)) => {
                 let id = w.cache.npc(key).ok_or("Select a character")?.0.id;
+                w.check_theft_target(id, true)?;
                 if w.corpse_tile(id).is_none() {
-                    w.check_theft_target(id)?;
-                    self.prepare_gear(w, id)?;
-                    w.theft_target = Some(id);
-                    w.container_request = Some(id);
+                    self.open_pick_pocket(w, id)?;
                     return Ok((
                         "Pick Pocket".into(),
                         json!({"skill":skill,"target":id.key()}),
                     ));
                 }
-                w.theft_target = None;
+                w.close_theft_inventory();
                 self.open_corpse(w, id)?;
                 Ok(("Loot".into(), json!({"skill":skill,"corpse":id.key()})))
             }
@@ -666,6 +667,225 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed Shrouded Hills guards, armor, and body ART"]
+    fn installed_pickpocket_worn_armor_changes_defense_and_body_on_reload() {
+        let (mut w, mut r) = npc::tests::campaign_at((90219, 84158), None);
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1934)[0];
+        let key = w.actor_order(id).unwrap();
+        let (_, at) = w.cache.npc(key).unwrap();
+        let pc = (at.0 + 1, at.1);
+        w.cache.player.as_mut().unwrap().relocate(pc);
+        r.resolve_skill(&mut w, 5, abilities::Aim::Object(key))
+            .unwrap();
+        w.player_command(&mut r.vfs, PlayerCommand::AddFatePoints(1))
+            .unwrap();
+        w.set_fate(Fate::PickPocket, true).unwrap();
+        let npc = id.key();
+        let doll = r.contents(&w, Some(&npc)).unwrap();
+        let armor = &doll
+            .equipment
+            .iter()
+            .find(|i| i.equipment == Some(EquipmentSlot::Armor))
+            .expect("guard's armor")
+            .id;
+        let defense = w.npc_sheet(id).unwrap().1.defense;
+        let result = r.transfer(&mut w, armor, &npc, "player", None).unwrap();
+        assert_eq!(result["critical"], true);
+        assert!(w.npc_sheet(id).unwrap().1.defense < defense);
+        let body = |w: &InteractiveWorld| {
+            w.cache
+                .ordered
+                .iter()
+                .find(|row| Some(row.key) == w.actor_order(id))
+                .unwrap()
+                .frame
+                .source
+                .virtual_path
+                .clone()
+        };
+        assert!(body(&w).contains("uw"), "{}", body(&w));
+        let (restored, mut reader) = npc::tests::campaign_at(pc, Some(&w));
+        assert_eq!(body(&restored), body(&w));
+        assert_eq!(
+            restored.npc_sheet(id).unwrap().1.defense,
+            w.npc_sheet(id).unwrap().1.defense
+        );
+        assert_eq!(
+            restored.inspect_item_owner(&mut reader.vfs, armor).unwrap()["current"]["kind"],
+            "player"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed Crash Site NPCs and Classic equipment ART"]
+    fn installed_pickpocket_equipment_and_purse_survive_restart() {
+        use crate::developer::PlayerCommand;
+        let tile = (92960, 82595);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, None);
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1324)[0];
+        let key = w.actor_order(id).unwrap();
+        let (_, at) = w.cache.npc(key).unwrap();
+        let adjacent = (at.0 + 1, at.1);
+        w.cache.player.as_mut().unwrap().relocate(adjacent);
+        w.player_command(&mut r.vfs, PlayerCommand::AddFatePoints(3))
+            .unwrap();
+        let balance = w.character_statistics().base[20];
+        let npc = id.key();
+        r.activate_skill(&mut w, 5).unwrap();
+        r.resolve_skill(&mut w, 5, abilities::Aim::Object(key))
+            .unwrap();
+        let carried = r.contents(&w, Some(&npc)).unwrap();
+        assert!(carried.portrait.is_some());
+        assert!(!carried.paperdoll_available && carried.equipment.is_empty());
+        let staff = w
+            .cache
+            .inventory
+            .equipment_change(Some(id), EquipmentSlot::Weapon)
+            .unwrap()
+            .item
+            .id
+            .key();
+        assert!(!carried.entries.iter().any(|i| i.id == staff));
+        assert!(r.transfer(&mut w, &staff, &npc, "player", None).is_err());
+        assert!(r.take_all(&mut w, &npc).is_err());
+        let starting_gold = w.npc_gold(&mut r.vfs, &npc).unwrap();
+        let gold = grant(&mut r, &mut w, 9076, 151).remove(0);
+        let before = w.inventory_counters()[0];
+        w.cache.inventory.character.basic_skills[5] = 5 | (1 << 6);
+        w.cache.inventory.skill_random = serde_json::from_str("593").unwrap();
+        let planted = r.transfer(&mut w, &gold, "player", &npc, None).unwrap();
+        assert_eq!(
+            (planted["success"].as_bool(), planted["critical"].as_bool()),
+            (Some(true), Some(false))
+        );
+        assert_eq!(w.npc_gold(&mut r.vfs, &npc).unwrap(), starting_gold + 100);
+        assert_eq!(w.inventory_counters()[0], before - 100);
+        assert!(!r.contents(&w, Some(&npc)).unwrap().paperdoll_available);
+        w.set_fate(Fate::PickPocket, true).unwrap();
+        let doll = r.contents(&w, Some(&npc)).unwrap();
+        let weapon = doll
+            .equipment
+            .iter()
+            .find(|i| i.equipment == Some(EquipmentSlot::Weapon))
+            .unwrap();
+        assert_eq!(weapon.id, staff);
+        assert!(weapon.icon.is_ok());
+        let staff_id = parse_id(&staff).unwrap();
+        w.cache
+            .inventory
+            .state
+            .changes
+            .get_mut(&staff_id)
+            .unwrap()
+            .item
+            .flags |= ITEM_NO_DROP;
+        assert!(r.transfer(&mut w, &staff, &npc, "player", None).is_err());
+        assert!(Fate::PickPocket.active(w.fate_flags()));
+        w.cache
+            .inventory
+            .state
+            .changes
+            .get_mut(&staff_id)
+            .unwrap()
+            .item
+            .flags &= !ITEM_NO_DROP;
+        assert!(
+            r.transfer(&mut w, &staff, &npc, "player", Some(usize::MAX))
+                .is_err()
+        );
+        assert!(Fate::PickPocket.active(w.fate_flags()));
+        assert_eq!(
+            r.transfer(&mut w, &staff, &npc, "player", None).unwrap()["critical"],
+            true
+        );
+        assert!(
+            w.cache
+                .inventory
+                .equipment_change(Some(id), EquipmentSlot::Weapon)
+                .is_none()
+        );
+        assert!(r.contents(&w, Some(&npc)).unwrap().paperdoll_available);
+        let purse = doll
+            .entries
+            .iter()
+            .find(|i| i.category == 8 && i.quantity == Some(starting_gold + 100))
+            .unwrap()
+            .id
+            .clone();
+        w.set_fate(Fate::PickPocket, true).unwrap();
+        assert_eq!(
+            r.transfer_quantity(&mut w, &purse, (&npc, "player"), None, 27)
+                .unwrap()["critical"],
+            true
+        );
+        let (mut w, mut r) = npc::tests::campaign_at(adjacent, Some(&w));
+        assert!(!w.pick_pocket_open());
+        assert_eq!(w.character_statistics().base[20], balance - 2);
+        assert_eq!(w.fate_flags(), 0);
+        assert_eq!(w.inventory_counters()[0], before - 73);
+        assert_eq!(w.npc_gold(&mut r.vfs, &npc).unwrap(), starting_gold + 73);
+        assert_eq!(
+            w.inspect_item_owner(&mut r.vfs, &staff).unwrap()["current"]["kind"],
+            "player"
+        );
+        let key = w.actor_order(id).unwrap();
+        r.resolve_skill(&mut w, 5, abilities::Aim::Object(key))
+            .unwrap();
+        assert!(!r.contents(&w, Some(&npc)).unwrap().paperdoll_available);
+        let planted_item = grant(&mut r, &mut w, 15199, 1).remove(0);
+        w.cache.inventory.character.basic_skills[5] = 3 << 6;
+        w.cache.inventory.skill_random = serde_json::from_str("1630").unwrap();
+        let failed = r
+            .transfer(&mut w, &planted_item, "player", &npc, None)
+            .unwrap();
+        assert_eq!(
+            (
+                failed["success"].as_bool(),
+                failed["critical"].as_bool(),
+                failed["detected"].as_bool()
+            ),
+            (Some(false), Some(true), Some(false))
+        );
+        w.cache.inventory.character.basic_skills[5] = 5 | (1 << 6);
+        w.cache.inventory.skill_random = serde_json::from_str("8703").unwrap();
+        assert_eq!(
+            r.transfer(&mut w, &planted_item, "player", &npc, None)
+                .unwrap()["critical"],
+            true
+        );
+        assert!(r.contents(&w, Some(&npc)).unwrap().paperdoll_available);
+        w.cache.inventory.character.basic_skills[5] = 1 << 6;
+        w.cache.inventory.skill_random = serde_json::from_str("700").unwrap();
+        let failed = r
+            .transfer(&mut w, &planted_item, &npc, "player", None)
+            .unwrap();
+        assert_eq!(
+            (
+                failed["success"].as_bool(),
+                failed["critical"].as_bool(),
+                failed["detected"].as_bool()
+            ),
+            (Some(false), Some(false), Some(false))
+        );
+        w.cache.inventory.skill_random = serde_json::from_str("1630").unwrap();
+        let failed = r
+            .transfer(&mut w, &planted_item, &npc, "player", None)
+            .unwrap();
+        assert_eq!(
+            (failed["success"].as_bool(), failed["detected"].as_bool()),
+            (Some(false), Some(true))
+        );
+        assert!(!w.pick_pocket_open());
+        assert_eq!(w.cache.inventory.combat.provoked, Some(id));
+        let (w, mut r) = npc::tests::campaign_at(adjacent, Some(&w));
+        assert_eq!(
+            w.cache.inventory.state.changes[&parse_id(&planted_item).unwrap()].place,
+            Place::Owned(w.actor_owner(id))
+        );
+        assert_eq!(w.npc_gold(&mut r.vfs, &npc).unwrap(), starting_gold + 73);
+    }
+
+    #[test]
     #[ignore = "requires installed bandages and the Shrouded Hills bridge"]
     fn installed_fate_healing_and_pickpocket_commit_through_item_actions() {
         let tile = (90106, 84189);
@@ -695,13 +915,23 @@ mod tests {
             charges - 1
         );
 
-        let (id, from) = w
+        let animal = w
             .cache
             .ordered
             .iter()
-            .find_map(|r| w.cache.npc(r.key).map(|(n, t)| (n.id, t)))
-            .unwrap();
+            .find_map(|r| {
+                let (n, _) = w.cache.npc(r.key)?;
+                (w.npc_sheet(n.id).ok()?.0.critter_flags & 8 != 0).then_some(r.key)
+            })
+            .expect("bridge animal");
+        assert_eq!(
+            r.resolve_skill(&mut w, 5, abilities::Aim::Object(animal))
+                .unwrap_err(),
+            "You cannot pickpocket this creature"
+        );
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1041)[0];
         let actor = w.actor_order(id).unwrap();
+        let (_, from) = w.cache.npc(actor).unwrap();
         w.relocate_actor(id, Some(actor), from, (tile.0 + 1, tile.1));
         w.cache.activate(&w.cache.active.clone());
         let actor = w.actor_order(id).unwrap();
@@ -709,6 +939,21 @@ mod tests {
         r.activate_skill(&mut w, 5).unwrap();
         r.resolve_skill(&mut w, 5, abilities::Aim::Object(actor))
             .unwrap();
+        // This PC is within dialogue range, one step short of item transfer range.
+        let target_tile = (tile.0 + 1, tile.1);
+        let farther = (0..8)
+            .find_map(|dir| {
+                let pc = collision::step(tile, dir, |t| {
+                    SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t)
+                })?;
+                (pc.0
+                    .abs_diff(target_tile.0)
+                    .max(pc.1.abs_diff(target_tile.1))
+                    == 2)
+                    .then_some(pc)
+            })
+            .expect("walkable bridge approach");
+        w.cache.player.as_mut().unwrap().relocate(farther);
         for (from, to) in [
             ("player".to_string(), id.key()),
             (id.key(), "player".to_string()),
@@ -716,7 +961,24 @@ mod tests {
             w.set_fate(Fate::PickPocket, true).unwrap();
             assert!(r.transfer(&mut w, &key, &to, &from, None).is_err());
             assert!(Fate::PickPocket.active(w.fate_flags()));
-            let result = r.transfer(&mut w, &key, &from, &to, None).unwrap();
+            let mut result = r.transfer(&mut w, &key, &from, &to, None).unwrap();
+            if from == "player" {
+                assert_eq!(result["approaching"], true);
+                assert!(Fate::PickPocket.active(w.fate_flags()));
+                w.cancel_player_route();
+                assert!(!r.resolve_targeted_action(&mut w, Duration::ZERO));
+                assert_eq!(
+                    r.transfer(&mut w, &key, &from, &to, None).unwrap()["approaching"],
+                    true
+                );
+                for sec in 0..10 {
+                    w.advance_player(Duration::from_secs(sec), None);
+                    if r.resolve_targeted_action(&mut w, Duration::from_secs(sec)) {
+                        break;
+                    }
+                }
+                result = w.ability.last.clone().expect("adjacent transfer completed");
+            }
             assert_eq!(result["critical"], true);
             assert_eq!(w.fate_flags(), 0);
         }

@@ -179,6 +179,9 @@ impl Combat {
     ) -> Option<&Arc<LoadedFrame>> {
         Some(self.sprite(actor, now)?.0)
     }
+    pub(in crate::content::world::inventory) fn prone(&self, id: OriginalId) -> bool {
+        self.poses.get(&Some(id)).is_some_and(|pose| pose.hold())
+    }
     pub(in crate::content::world::inventory) fn falling(
         &self,
         id: OriginalId,

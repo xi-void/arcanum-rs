@@ -483,6 +483,8 @@ pub(crate) struct Character {
     pub(crate) portrait: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sound_effect: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) caught_thief_script: Option<(i32, crate::content::script::Local)>,
     pub(crate) original_palette: u32,
     pub(crate) base_ac: i32,
     pub(crate) base_resistance: [i32; 5],
@@ -525,6 +527,7 @@ impl Default for Character {
             spell_flags: 0,
             background: 0,
             sound_effect: None,
+            caught_thief_script: None,
             original_palette: 0,
             portrait: 0,
             base_ac: 0,

@@ -1046,6 +1046,127 @@ inventory_views = ["container"]
 offset = [183, 33]
 size = [64, 64]
 image = "vfs:art/interface/containericon.art"
+binding = "inventory-portrait"
+
+[[hud]]
+id = "npc-equipment-tab"
+parent = "loot-background"
+offset = [23, 108]
+size = [28, 27]
+image = "vfs:art/interface/pd_lil_butt.art"
+selected_frame = 1
+pressed_frame = 1
+action = "npc-equipment"
+hover_message = "Equipment"
+
+[[hud]]
+id = "npc-inventory-tab"
+parent = "loot-background"
+offset = [74, 108]
+size = [28, 27]
+image = "vfs:art/interface/inven_lil_butt.art"
+selected_frame = 1
+pressed_frame = 1
+action = "npc-inventory"
+hover_message = "Inventory"
+
+[[hud]]
+id = "npc-paperdoll"
+parent = "loot-background"
+npc_paperdoll = true
+offset = [0, 134]
+size = [358, 266]
+image = "vfs:art/interface/loot_pd.art"
+
+[[hud]]
+id = "npc-inventory-attack"
+parent = "npc-paperdoll"
+offset = [105, 220]
+size = [22, 16]
+binding = "npc-inventory-attack"
+font = "counters"
+align = "right"
+
+[[hud]]
+id = "npc-inventory-defense"
+parent = "npc-paperdoll"
+offset = [227, 220]
+size = [22, 16]
+binding = "npc-inventory-defense"
+font = "counters"
+
+[[hud]]
+id = "npc-helmet"
+parent = "npc-paperdoll"
+equipment_slot = "helmet"
+offset = [157, 48]
+size = [42, 42]
+image = "vfs:art/interface/cvr_helmet.art"
+
+[[hud]]
+id = "npc-ring1"
+parent = "npc-paperdoll"
+equipment_slot = "ring1"
+offset = [220, 48]
+size = [21, 21]
+image = "vfs:art/interface/cvr_ring1.art"
+
+[[hud]]
+id = "npc-ring2"
+parent = "npc-paperdoll"
+equipment_slot = "ring2"
+offset = [241, 48]
+size = [21, 21]
+image = "vfs:art/interface/cvr_ring2.art"
+
+[[hud]]
+id = "npc-medallion"
+parent = "npc-paperdoll"
+equipment_slot = "medallion"
+offset = [220, 69]
+size = [42, 21]
+image = "vfs:art/interface/cvr_medalion.art"
+
+[[hud]]
+id = "npc-weapon"
+parent = "npc-paperdoll"
+equipment_slot = "weapon"
+offset = [73, 89]
+size = [63, 85]
+msr_tint = [64, 0, 0, 255]
+image = "vfs:art/interface/cvr_weapon.art"
+
+[[hud]]
+id = "npc-shield"
+parent = "npc-paperdoll"
+equipment_slot = "shield"
+offset = [220, 90]
+size = [63, 85]
+image = "vfs:art/interface/cvr_shield.art"
+
+[[hud]]
+id = "npc-armor"
+parent = "npc-paperdoll"
+equipment_slot = "armor"
+offset = [136, 90]
+size = [84, 106]
+image = "vfs:art/interface/cvr_armor.art"
+
+[[hud]]
+id = "npc-gauntlet"
+parent = "npc-paperdoll"
+equipment_slot = "gauntlet"
+offset = [94, 48]
+size = [42, 42]
+image = "vfs:art/interface/cvr_gauntlet.art"
+
+[[hud]]
+id = "npc-boots"
+parent = "npc-paperdoll"
+equipment_slot = "boots"
+offset = [156, 196]
+size = [42, 42]
+image = "vfs:art/interface/cvr_boot.art"
 
 [[hud]]
 id = "equipment-helmet"

@@ -65,6 +65,7 @@ pub enum PlayerCommand {
     AddGold(i32),
     AddXp(i32),
     AddPoints(i32),
+    AddFatePoints(i32),
     SetStat(String, i32),
     SetSkill(String, u32),
     BuySkill(String),
@@ -367,6 +368,15 @@ const COMMANDS: &[Command] = &[
         |a| {
             let [n] = a else { return None };
             Some(Request::Player(PlayerCommand::AddPoints(positive(n)?)))
+        }
+    ),
+    command!(
+        "player addfatepoints",
+        "player addfatepoints AMOUNT",
+        "Grant Fate Points up to the original balance limit of 100.",
+        |a| {
+            let [n] = a else { return None };
+            Some(Request::Player(PlayerCommand::AddFatePoints(positive(n)?)))
         }
     ),
     command!(
@@ -906,6 +916,7 @@ impl Command {
             "player addgold" => &["gold", "added"],
             "player addxp" => &["xp", "level", "points"],
             "player addpoints" => &["points"],
+            "player addfatepoints" => &["fate_points"],
             "player setstat" => &["stat", "base"],
             "player setskill" | "player buyskill" => &["skill", "investment"],
             "player learnspell" | "player learnspells" => &["learned_spells"],
@@ -1073,7 +1084,9 @@ mod tests {
     #[test]
     fn player_subcommands_share_help_completion_and_id_conversion() {
         let mut rt = Recording::default();
-        assert_eq!(complete("player add").count(), 4);
+        assert_eq!(complete("player add").count(), 5);
+        dispatch("player addfatepoints 3", &mut rt).unwrap();
+        assert_eq!(rt.0, Some(Request::Player(PlayerCommand::AddFatePoints(3))));
         let Output::Data(data) = dispatch("help player additem", &mut rt).unwrap() else {
             panic!()
         };
@@ -1098,6 +1111,10 @@ mod tests {
             "player additem invalid:8152",
             "player additem 8152 0",
             "player addgold -1",
+            "player addfatepoints 0",
+            "player addfatepoints -1",
+            "player addfatepoints 1 2",
+            "player addfatepoints 2147483648",
             "player addxp 2147483648",
             "player learnspells 1",
         ] {

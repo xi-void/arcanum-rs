@@ -1462,6 +1462,26 @@ impl SectorCache {
 
     pub(super) fn approach(&mut self, key: WorldOrder, run: bool) -> Option<usize> {
         let target = self.target(key)?;
+        let from = self.player.as_ref()?.route_origin();
+        if matches!(target.action, Action::Npc(_))
+            && npc::in_range(from, target.tile)
+            && self.npc(key).is_some_and(|(r, _)| {
+                r.prototype.as_ref().is_some_and(|p| {
+                    self.inventory
+                        .npc_vitals(r.id, &p.defaults, &r.instance())
+                        .1
+                        .current_health
+                        > 0
+                })
+            })
+        {
+            return Some(0);
+        }
+        self.approach_adjacent(key, run)
+    }
+
+    pub(super) fn approach_adjacent(&mut self, key: WorldOrder, run: bool) -> Option<usize> {
+        let target = self.target(key)?;
         let tile = target.tile;
         let directions: &[u8] = match &target.action {
             Action::Door(door) if !door.direct_transition() => {
@@ -1483,21 +1503,6 @@ impl SectorCache {
             Action::Pickup(_) => Self::can_reach_item(from, tile, cell),
             _ => true,
         };
-        let from = self.player.as_ref()?.route_origin();
-        if matches!(target.action, Action::Npc(_))
-            && self.npc(key).is_some_and(|(r, _)| {
-                r.prototype.as_ref().is_some_and(|p| {
-                    self.inventory
-                        .npc_vitals(r.id, &p.defaults, &r.instance())
-                        .1
-                        .current_health
-                        > 0
-                })
-            })
-            && npc::in_range(from, tile)
-        {
-            return Some(0);
-        }
         let candidates: Vec<_> = std::iter::once(tile)
             .chain(
                 directions

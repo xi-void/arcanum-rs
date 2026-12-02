@@ -703,6 +703,9 @@ impl InteractiveWorld {
         &self,
         id: OriginalId,
     ) -> Result<(), String> {
+        if self.stealing_from(id) {
+            return Err("Use Pick Pocket to transfer an item from this character".into());
+        }
         if self.follower_orders(id).is_some() && !self.cache.inventory.magick.down(id) {
             let Some(Aim::Object(key)) = InventoryReader::subject_aim(self, &Subject::Mobile(id))
             else {

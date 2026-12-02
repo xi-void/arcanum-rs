@@ -172,6 +172,7 @@ impl SectorCache {
         }
         let see_invisible = self.player_spell_flags() & 0x200 != 0;
         let raster = raster.map(|mut raster| {
+            self.inventory.project_clothing(id, &mut raster);
             for binding in state.bindings(&Subject::Mobile(id)) {
                 state.apply_visual(binding, &mut raster, see_invisible);
             }
@@ -314,6 +315,20 @@ impl SectorCache {
                 },
             );
             self.ordered.push(r)
+        }
+        if state.actors.values().any(|a| a.clothing_base.is_some()) {
+            for r in &mut self.ordered {
+                let target = self.dropped_targets.get(&r.key).or_else(|| {
+                    self.entries
+                        .get(&tile_sector_id((r.key.1.2, r.key.1.1)))?
+                        .0
+                        .interactions
+                        .get(&r.key)
+                });
+                if let Some(interaction::Action::Npc(id)) = target.map(|t| &t.action) {
+                    self.inventory.project_clothing(*id, r);
+                }
+            }
         }
         for run in &state.active {
             for b in &run.bindings {

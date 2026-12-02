@@ -467,22 +467,8 @@ impl InventoryReader {
                 Some(PartyPortrait {
                     id: id.key(),
                     portrait,
-                    interface_icon: (portrait == 0).then(|| {
-                        // intgame_examine_portrait uses the critter flags before the race.
-                        if target.critter & 4 != 0 {
-                            384
-                        } else if target.critter & 0x8000 != 0 {
-                            383
-                        } else if target.critter & 8 != 0 {
-                            385
-                        } else if target.critter & 0x20000000 != 0 {
-                            434
-                        } else {
-                            *[375, 378, 376, 377, 379, 380, 381, 382, 376, 382, 381]
-                                .get(stats.race as usize)
-                                .unwrap_or(&432)
-                        }
-                    }),
+                    interface_icon: (portrait == 0)
+                        .then(|| npc_portrait_icon(target.critter, stats.race)),
                     percent: [
                         pct(stats.current_health, stats.max_health),
                         pct(stats.current_fatigue, stats.max_fatigue),
@@ -554,6 +540,7 @@ impl InventoryReader {
                 w.cache.scripts.order(key, Order::Wait, false)?;
             }
             6 => {
+                w.close_theft_inventory();
                 w.check_actor_inventory(id)?;
                 self.prepare_gear(w, id)?;
                 w.container_request = Some(id);

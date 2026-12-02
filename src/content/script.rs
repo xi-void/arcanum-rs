@@ -35,6 +35,8 @@ pub(crate) enum Event {
     Examine,
     Use,
     BuyObject,
+    CaughtThief,
+    CatchingThiefPc,
     Dying,
     Resurrect,
     LeaderKilling,
@@ -1065,6 +1067,8 @@ impl Code {
             let actor = |focus| {
                 if focus == 1 && attachee == "player" {
                     Some(0)
+                } else if focus == 0 && attachment.event == Event::CaughtThief {
+                    Some(1)
                 } else if focus == 0 && !matches!(input.triggerer, Actor::Player) {
                     None
                 } else {

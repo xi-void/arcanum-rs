@@ -76,6 +76,13 @@ impl InteractiveWorld {
                     .ok_or("Grant must be positive and leave at most 56 unspent points")?;
                 json!({"points":pc.base[21]})
             }
+            PlayerCommand::AddFatePoints(amount) => {
+                pc.base[20] = pc.base[20]
+                    .checked_add(amount)
+                    .filter(|&n| amount > 0 && n <= 100)
+                    .ok_or("Grant must be positive and leave at most 100 Fate Points")?;
+                json!({"fate_points":pc.base[20]})
+            }
             PlayerCommand::SetStat(name, value) => {
                 let aliases = ["ST", "DX", "CN", "BE", "IN", "PE", "WP", "CH"];
                 let id = named_index(
@@ -190,7 +197,8 @@ impl InteractiveWorld {
                 if stack {
                     item.stats.quantity = Some(quantity);
                 }
-                let placed = world.place_item(vfs, item, Move::Grant, world.cache.hour, None)?;
+                let placed =
+                    world.place_item(vfs, item, Move::Grant(None), world.cache.hour, None)?;
                 items.push(placed.get("merged_into").unwrap_or(&placed["id"]).clone());
             }
             Ok(json!({"prototype":prototype.0,"quantity":quantity,"items":items}))

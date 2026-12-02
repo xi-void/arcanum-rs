@@ -30,7 +30,7 @@ pub(in crate::content::world) struct Merchant {
 
 pub(super) struct NpcInventory {
     predicate: (i32, Local),
-    portrait: Option<i32>,
+    pub(super) portrait: Option<i32>,
     gold: u32,
     retail: i32,
     flags: u32,
