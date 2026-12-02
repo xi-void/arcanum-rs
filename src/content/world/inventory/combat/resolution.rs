@@ -95,27 +95,8 @@ impl Session {
         let item = weapon.map_or(&empty, |i| &i.stats);
         let flags = item.equipment_flags.unwrap_or(0);
         let magic = |v| item.adjust_magic(Some(v), s.aptitude) as i32;
-        let skill = if flags & 0x40 != 0 {
-            3
-        } else if item.ammo_type == Some(0) {
-            0
-        } else if item.complexity.unwrap_or(0) < 0
-            && item.range >= 3
-            && matches!(item.ammo_type, Some(1..=3))
-        {
-            13
-        } else {
-            2
-        };
-        let speed = item
-            .weapon_speed
-            .unwrap_or(10)
-            .saturating_add(magic(item.magic_speed))
-            .saturating_add(if weapon.is_some() && s.skills[skill].training > 0 {
-                5
-            } else {
-                0
-            });
+        let skill = item.weapon_skill();
+        let speed = item.wield_speed(s.aptitude, weapon.is_some() && s.skills[skill].training > 0);
         let cost = attack_cost(speed);
         let gloves = self
             .worn(actor, EquipmentSlot::Gauntlet)
@@ -207,10 +188,10 @@ impl Session {
 
     pub(in crate::content::world::inventory) fn inventory_attack(
         &self,
-        id: OriginalId,
+        id: Actor,
         actor: &Target,
     ) -> i32 {
-        let weapon = self.weapon(Some(id), actor);
+        let weapon = self.weapon(id, actor);
         let damage = weapon
             .bounds
             .iter()

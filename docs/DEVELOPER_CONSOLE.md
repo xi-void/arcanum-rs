@@ -32,6 +32,7 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `talk ACTOR_ID`, `reply LINE_ID`, `reply option:N` | Start a conversation within talk range. Select an available authored response by DLG line ID or a current response by its one-based position. Training choices and price confirmations use positions. |
 | `attack ACTOR_ID [force]`, `walk X Y` | Submit a combat attack or a ground movement request. Attacking an ally requires `force`, equivalent to holding Ctrl when selecting the target in combat stance. Inspect `combat` or `pos` for the outcome. |
 | `useitem ITEM_ID` | Use a backpack item on the player. Readable items run their original Use attachment and open the appropriate Classic document panel. A new found schematic is learned and consumed. A duplicate stays in the backpack. |
+| `identify ITEM_ID` | Pay the current identification provider 100 coins for an unidentified carried or equipped item. Select the authored identification response first. |
 | `tcl` | Toggles collision for mouse routes and developer arrivals. **F6** invokes the same runtime action. |
 | `inspect [X Y]` | Reports the selected object, or available raster and rejection evidence at a loaded tile. A tile with one supported door also selects that door. |
 | `unlock` | Overrides an ordinary lock for this session. Use the door to open it and update passability. Scripted, jammed, and magically restricted doors retain their restrictions. |

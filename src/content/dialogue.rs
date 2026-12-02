@@ -140,6 +140,14 @@ pub struct Response {
     pub barter: bool,
 }
 
+impl Response {
+    pub(crate) fn opens_identification(&self) -> bool {
+        self.effect
+            .split(',')
+            .any(|op| op.trim().eq_ignore_ascii_case("ii"))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Dependency {
     pub line: i32,
@@ -525,6 +533,7 @@ impl Conversation {
         let source = &self.dialogue.source;
         for &effect in writes {
             let (slot, value) = match effect {
+                Effect::Identify => continue, // The selected response opens the service inventory.
                 Effect::Write(slot, value) => (slot, value),
                 Effect::Story(n) => {
                     scripts.story_state = scripts.story_state.max(n);
@@ -1091,6 +1100,7 @@ fn state_operands(code: &str, raw: &str) -> Option<(Slot, i32)> {
 
 #[derive(Clone, Copy)]
 enum Effect {
+    Identify,
     Fate,
     Story(i32),
     Float(i32),
@@ -1115,6 +1125,7 @@ fn effects(raw: &str) -> Option<Vec<Effect>> {
         .map(|effect| {
             let effect = effect.trim();
             match effect.get(..2)?.to_ascii_lowercase().as_str() {
+                "ii" if effect.len() == 2 => Some(Effect::Identify),
                 "ss" => Some(Effect::Story(effect[2..].trim().parse().ok()?)),
                 "fl" => Some(Effect::Float(effect[2..].trim().parse().ok()?)),
                 "rp" => Some(Effect::Reputation(effect[2..].trim().parse().ok()?)),

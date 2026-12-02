@@ -12,6 +12,7 @@ pub(super) enum InventoryView {
     Inventory,
     Container,
     Trade,
+    Identify,
 }
 
 #[derive(Default)]
@@ -23,6 +24,7 @@ pub(super) struct InventoryPanel {
     container: Option<InventoryContents>,
     scroll: [usize; 2],
     hovered: Option<String>,
+    identification_press: Option<String>,
     error: Option<String>,
     vertical: bool,
     npc_paperdoll: bool,
@@ -252,6 +254,8 @@ impl Hud {
         if was_open {
             self.inventory = InventoryPanel::default();
             self.set_label(Binding::InventoryHover, "");
+            self.set_label(Binding::IdentificationOffer, "");
+            self.item_examination(None);
             self.clear_layout();
         }
         was_open
@@ -284,7 +288,9 @@ impl Hud {
         })?;
         self.close_inventory();
         self.inventory = InventoryPanel {
-            view: Some(if world.trading() {
+            view: Some(if world.identifying() {
+                InventoryView::Identify
+            } else if world.trading() {
                 InventoryView::Trade
             } else if target.is_some() {
                 InventoryView::Container
@@ -309,6 +315,12 @@ impl Hud {
         world: &mut InteractiveWorld,
     ) {
         let revision = world.inventory_revision();
+        if world.identifying() && self.inventory.view != Some(InventoryView::Identify) {
+            if let Err(error) = self.open_inventory(reader, world, None) {
+                world.close_dialogue(&error);
+            }
+            return;
+        }
         if self.inventory.theft && !world.pick_pocket_open() {
             self.close_inventory();
             return;
@@ -322,10 +334,12 @@ impl Hud {
         let error = self.inventory.error.take();
         let quantity = self.inventory.quantity.take();
         let target = self.inventory.target.clone();
+        let pointer = self.inventory.pointer;
         match self.open_inventory(reader, world, target) {
             Ok(()) => {
                 self.inventory.scroll = scroll;
                 self.inventory.vertical = vertical;
+                self.inventory.pointer = pointer;
                 self.inventory.npc_paperdoll = paperdoll && self.npc_equipment_available();
                 self.inventory.error = error;
                 self.inventory.quantity = quantity.filter(|q| {
@@ -386,6 +400,14 @@ impl Hud {
                 .map_or_else(String::new, |speed| format!("Speed: {speed}")),
         );
         self.set_label(Binding::InventoryDefense, &stats.defense.to_string());
+        if let Some(attack) = self
+            .inventory
+            .backpack
+            .as_ref()
+            .and_then(|b| b.player_attack)
+        {
+            self.set_label(Binding::InventoryAttack, &attack.to_string());
+        }
         if let Some([attack, defense]) =
             self.inventory.container.as_ref().and_then(|c| c.npc_totals)
         {
@@ -536,6 +558,35 @@ impl Hud {
                     .and_then(|(slot, _)| self.equipped(slot))
             })?;
         Some(&item.id)
+    }
+
+    pub(in crate::viewer) fn identification_click(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+        point: Option<(u32, u32)>,
+        button: MouseButton,
+        pressed: bool,
+    ) -> bool {
+        if self.inventory.view != Some(InventoryView::Identify) {
+            return false;
+        }
+        let item = point
+            .and_then(|p| self.carried_item_at(p))
+            .map(str::to_owned);
+        if button == MouseButton::Left && pressed {
+            self.inventory.identification_press = item.clone();
+        } else if button == MouseButton::Left {
+            let down = self.inventory.identification_press.take();
+            if let Some(key) = &item
+                && down.as_ref() == Some(key)
+            {
+                self.inventory.error = reader.identify_item(world, key).err();
+                self.refresh_inventory(reader, world);
+                self.inventory_hover(point);
+            }
+        }
+        item.is_some() || button == MouseButton::Right
     }
 
     pub(in crate::viewer) fn begin_inventory_drag(&mut self, point: (u32, u32)) -> Option<i32> {
@@ -1024,15 +1075,29 @@ impl Hud {
             })
         };
         let id = item.map(|item| item.id.clone());
+        let detailed = self.bound(Binding::ItemName).is_some();
+        let examination = item
+            .filter(|_| {
+                self.inventory.quantity.is_none()
+                    && (self.inventory.error.is_none()
+                        || self.inventory.view == Some(InventoryView::Identify))
+            })
+            .map(|i| i.examination.clone());
         let message = if let Some(quantity) = &self.inventory.quantity {
             format!(
                 "Quantity (1–{}): {}   Enter to move, Esc to cancel",
                 quantity.max, quantity.input
             )
-        } else if let Some(error) = &self.inventory.error {
+        } else if let Some(error) = &self.inventory.error
+            && self.inventory.view != Some(InventoryView::Identify)
+        {
             error.clone()
         } else if let Some(item) = item {
-            format!("{}\n{}", item.name, item.detail)
+            if detailed {
+                String::new()
+            } else {
+                format!("{}\n{}", item.name, item.detail)
+            }
         } else {
             point
                 .and_then(|point| {
@@ -1051,7 +1116,20 @@ impl Hud {
                 })
                 .unwrap_or_default()
         };
-        if self.inventory.view == Some(InventoryView::Trade) {
+        if self.inventory.view == Some(InventoryView::Identify) {
+            let offer = self
+                .inventory
+                .error
+                .as_ref()
+                .filter(|_| self.inventory.hovered == id)
+                .or_else(|| item.and_then(|i| i.identification_offer.as_ref()))
+                .cloned()
+                .unwrap_or_default();
+            if self.inventory.hovered != id {
+                self.inventory.error = None;
+            }
+            self.set_label(Binding::IdentificationOffer, &offer);
+        } else if self.inventory.view == Some(InventoryView::Trade) {
             let quote = self.inventory.quantity.as_ref().and_then(|q| {
                 Some(format!(
                     "{} of {} at {} gold = {}",
@@ -1077,6 +1155,7 @@ impl Hud {
         }
         let item_changed = self.inventory.hovered != id;
         self.inventory.hovered = id;
+        self.item_examination(examination.as_ref());
         let changed = self
             .bound(Binding::InventoryHover)
             .and_then(|index| self.components[index].label.as_ref())

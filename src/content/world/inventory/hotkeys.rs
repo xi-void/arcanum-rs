@@ -283,11 +283,7 @@ impl InventoryReader {
             .changes
             .get(&parse_id(id).ok()?)?
             .item;
-        let name = item
-            .description
-            .and_then(|n| self.descriptions.iter().find_map(|t| t.mes.get(n as i32)))
-            .unwrap_or("Item")
-            .to_owned();
+        let name = self.item_name(item).to_owned();
         let inventory = crate::content::inventory::inventory_frame(
             &mut self.vfs,
             &mut self.frames,
@@ -373,7 +369,7 @@ impl Session {
 }
 
 // intgame_item_icon_get supplies compact interface ART for oversized inventory sprites.
-fn item_icon(item: &Item) -> Option<i32> {
+pub(super) fn item_icon(item: &Item) -> Option<i32> {
     let complexity = item.stats.complexity.unwrap_or_default();
     let variant = match complexity.signum() {
         1 => 1,
@@ -386,7 +382,7 @@ fn item_icon(item: &Item) -> Option<i32> {
         .filter(|n| n >> 28 == 6)
         .map_or(0, |n| (n >> 6) & 15);
     let coverage = item.inventory_art.map_or(0, |n| (n >> 14) & 7);
-    if item.flags & 0x40 != 0 && (complexity <= 0 || item.flags & 1 != 0) {
+    if item.flags & 0x40 != 0 && item.identified() {
         return Some(match (item.category, subtype, coverage) {
             (5, 8, _) => 792,
             (5, 2..=5 | 7 | 13, _) => 791,
@@ -406,6 +402,8 @@ fn item_icon(item: &Item) -> Option<i32> {
                 _ => 391,
             }) + variant
         }
+        6 => 398 + i32::try_from(item.stats.ammo_type.filter(|n| *n < 4)?).ok()?,
+        8 => 417,
         7 => {
             (match coverage {
                 0 if matches!(subtype, 0 | 1 | 8) => 402,

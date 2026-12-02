@@ -5,6 +5,92 @@ use serde::{Deserialize, Serialize};
 
 pub(in crate::content::world) type Accounts = BTreeMap<String, BTreeMap<String, Account>>;
 
+// CE spell_money(SPELL_DIVINE_MAGICK). Haggle and reaction do not affect spell services.
+const IDENTIFICATION_COST: u32 = 100;
+
+pub(in crate::content::world) struct Identification {
+    pub(in crate::content::world) npc: String,
+    pub(in crate::content::world) response: usize,
+    pub(in crate::content::world) destination: i32,
+    messages: [String; 3],
+    pub(in crate::content::world) portrait: Option<Arc<LoadedFrame>>,
+}
+
+impl Identification {
+    pub(super) fn offer(&self, item: &Item) -> &str {
+        &self.messages[usize::from(item.identified())]
+    }
+}
+
+impl InventoryReader {
+    pub(in crate::content::world) fn identification_service(
+        &mut self,
+        world: &InteractiveWorld,
+        session: &crate::content::dialogue::Conversation,
+        response: usize,
+        destination: i32,
+    ) -> Result<Identification, String> {
+        let mut messages =
+            session.identification_messages(&mut self.vfs, &world.character_statistics())?;
+        messages[0] = messages[0].replace("%d", &IDENTIFICATION_COST.to_string());
+        let provider = parse_id(&session.target)?;
+        let portrait = world
+            .actor_records(&mut self.vfs, provider)
+            .npc_inventory(provider)?
+            .portrait
+            .and_then(|n| {
+                self.sheet_art(world.progression_rules().interface.get(&n)?, 0)
+                    .ok()
+            });
+        Ok(Identification {
+            npc: session.target.clone(),
+            response,
+            destination,
+            messages,
+            portrait,
+        })
+    }
+
+    pub fn identify_item(&mut self, world: &mut InteractiveWorld, key: &str) -> Result<(), String> {
+        let service = world
+            .identification
+            .as_ref()
+            .ok_or("Identification service is closed")?;
+        let id = parse_id(key)?;
+        let change = world
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .filter(|c| {
+                matches!(c.place, Place::Owned(Owner::Player) | Place::Equipped(_))
+                    && item_visible(&c.item)
+            })
+            .ok_or("Select a carried item")?;
+        if change.item.identified() {
+            return Err(service.offer(&change.item).to_owned());
+        }
+        if world.inventory_counters()[0] < u64::from(IDENTIFICATION_COST) {
+            return Err(service.messages[2].clone());
+        }
+        let npc = service.npc.clone();
+        world.exchange(|w| {
+            w.adjust_player_gold(&mut self.vfs, -i64::from(IDENTIFICATION_COST))?;
+            w.adjust_npc_gold(&mut self.vfs, &npc, i64::from(IDENTIFICATION_COST))?;
+            w.cache
+                .inventory
+                .state
+                .changes
+                .get_mut(&id)
+                .ok_or("Selected item unavailable")?
+                .item
+                .identify();
+            Ok(())
+        })
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(in crate::content::world) struct Account {
     pub(super) gold: u32,
@@ -247,12 +333,13 @@ impl InteractiveWorld {
         let id = parse_id(npc)?;
         let mut records = self.actor_records(vfs, id);
         let terms = records.npc_inventory(id)?;
+        let actor = self.actor_owner(id);
         let mut sources = vec![terms.source];
         let stock = if let Some(chest) = terms.substitute {
             sources.extend(records.container(chest)?.inventory_source);
             Owner::Container(self.map.clone(), chest)
         } else {
-            Owner::OriginalObject(self.map.clone(), id)
+            actor.clone()
         };
         sources.retain(|&id| id != 0);
         let stock_source = if let Owner::Container(_, id) = stock {
@@ -261,6 +348,37 @@ impl InteractiveWorld {
             terms.source
         };
         let layout = records.owner_layout(&self.cache.inventory.state, &stock)?;
+        let mut unidentified = BTreeSet::new();
+        if self.follower_orders(id).is_none() {
+            let state = &self.cache.inventory.state;
+            unidentified.extend(
+                layout
+                    .items
+                    .values()
+                    .filter(|i| !i.identified())
+                    .map(|i| i.id),
+            );
+            if stock != actor {
+                let personal = records.owner_layout(state, &actor)?;
+                unidentified.extend(
+                    personal
+                        .items
+                        .values()
+                        .filter(|i| !i.identified())
+                        .map(|i| i.id),
+                );
+            }
+            unidentified.extend(
+                state
+                    .changes
+                    .values()
+                    .filter(|c| {
+                        matches!(c.place, Place::WornBy(_, wearer, _) if wearer == id)
+                            && !c.item.identified()
+                    })
+                    .map(|c| c.item.id),
+            );
+        }
         let portrait = terms.portrait.and_then(|id| {
             let table = load_mes(vfs, "art/interface/interface.mes").ok()?;
             let path = format!("art/interface/{}", table.mes.get(id)?.trim());
@@ -323,8 +441,8 @@ impl InteractiveWorld {
         }
         let mut gold = self.account(npc).map_or(terms.gold, |a| a.gold);
         let mut changes = Vec::new();
-        for (id, (slot, _)) in layout.grid.items {
-            let mut item = layout.items[&id].clone();
+        for id in layout.grid.items.keys() {
+            let mut item = layout.items[id].clone();
             if item.category == 8 {
                 gold = gold
                     .checked_add(item.stats.quantity.ok_or("Invalid original gold stack")?)
@@ -332,12 +450,22 @@ impl InteractiveWorld {
                     .ok_or("Merchant gold overflow")?;
                 item.stats.quantity = Some(0);
                 changes.push((item, Place::Spent, None));
-            } else if item.flags & 1 == 0 && item.stats.complexity.unwrap_or_default() > 0 {
-                item.flags |= 1;
-                changes.push((item, Place::Owned(stock.clone()), Some(slot)));
             }
         }
+        let origin = self.actor_origin(id).to_owned();
         let session = &mut self.cache.inventory;
+        for item in unidentified {
+            if let Some(change) = session.state.changes.get_mut(&item) {
+                change.item.identify();
+            } else {
+                session
+                    .state
+                    .identified_originals
+                    .entry(origin.clone())
+                    .or_default()
+                    .insert(item);
+            }
+        }
         for (item, place, slot) in changes {
             session.state.put(item, place, slot);
         }
@@ -603,17 +731,21 @@ impl InteractiveWorld {
             let mut result = world.move_item(
                 vfs,
                 key,
-                Move::Transfer(source, dest, slot, Access::Trade),
+                Move::Transfer(
+                    source,
+                    dest,
+                    slot,
+                    if buying {
+                        Access::Purchase
+                    } else {
+                        Access::Trade
+                    },
+                ),
                 world.cache.hour,
                 quantity,
             )?;
             if payment < 0 {
                 world.adjust_player_gold(vfs, -payment)?;
-            }
-            if let Some(id) = result["merged_into"].as_str().or(result["id"].as_str())
-                && let Some(change) = world.cache.inventory.state.changes.get_mut(&parse_id(id)?)
-            {
-                change.item.flags |= 1;
             }
             let profit = if buying {
                 total - i64::from(worth) * i64::from(units)
@@ -1143,5 +1275,63 @@ mod tests {
             .open_trade(reader.resources(), npc, "Lloyd Gurloes".into(), 50, (0, 0))
             .unwrap();
         assert!(loaded.next_stock_minute().is_some_and(|next| next > due));
+        // A sale uses the unknown item's value. Rebuying it or reopening a
+        // non-party merchant's stock reveals it.
+        let granted = loaded
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(6162), 1),
+            )
+            .unwrap();
+        let sword = granted["items"][0].as_str().unwrap();
+        let name = |reader: &mut InventoryReader, w: &InteractiveWorld, owner| {
+            reader
+                .contents(w, owner)
+                .unwrap()
+                .entries
+                .into_iter()
+                .find(|i| i.id == sword)
+                .unwrap()
+                .name
+        };
+        loaded
+            .adjust_npc_gold(reader.resources(), npc, 5000)
+            .unwrap();
+        loaded.adjust_player_gold(reader.resources(), 5000).unwrap();
+        reader
+            .transfer(&mut loaded, sword, "player", npc, None)
+            .unwrap();
+        assert_eq!(name(&mut reader, &loaded, Some(npc)), "Unidentified Sword");
+        reader
+            .transfer(&mut loaded, sword, npc, "player", None)
+            .unwrap();
+        assert_eq!(name(&mut reader, &loaded, None), "Charmed Great Sword");
+        reader
+            .transfer(&mut loaded, sword, "player", npc, None)
+            .unwrap();
+        assert_eq!(name(&mut reader, &loaded, Some(npc)), "Charmed Great Sword");
+        let granted = loaded
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(6162), 1),
+            )
+            .unwrap();
+        let other = granted["items"][0].as_str().unwrap();
+        reader
+            .transfer(&mut loaded, other, "player", npc, None)
+            .unwrap();
+        loaded
+            .open_trade(reader.resources(), npc, "Lloyd Gurloes".into(), 50, (0, 0))
+            .unwrap();
+        let contents = reader.contents(&loaded, Some(npc)).unwrap();
+        assert_eq!(
+            contents
+                .entries
+                .iter()
+                .find(|i| i.id == other)
+                .unwrap()
+                .name,
+            "Charmed Great Sword"
+        );
     }
 }

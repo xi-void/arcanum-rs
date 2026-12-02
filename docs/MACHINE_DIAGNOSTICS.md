@@ -84,6 +84,7 @@ quit` closes the session cleanly.
 - `pos.result.player.navigation.ability` reports targeting, pending work and the last resolution. `spell_effects` alongside it reports active caster and target ART layers, frames and placement.
 - `hotkey 6 use self` activates slot six with the same self-use request as Shift in the HUD. Use `help hotkey` for assignment, swapping and removal.
 - `useitem ITEM_ID` returns the selected document kind and starting resource entry in `result.written`. Once the panel opens, `pos.result.ui.hud.written` reports the winning resource and paper artwork, the zero-based current spread, total spreads, and laid-out text on the visible spread.
+- `identify ITEM_ID` uses the active dialogue service and returns the paid item's owner report. The `identified` field uses the same complexity and instance flag rules as examination.
 - `itemowner ITEM_ID` reports current placement, quantity, equipment fields
   and original resource provenance. Item IDs can be original GUIDs or
   generated session IDs. Weapon reports include `player_msr`, the minimum Strength

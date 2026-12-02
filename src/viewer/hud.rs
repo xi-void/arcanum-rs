@@ -197,6 +197,18 @@ pub(super) enum Binding {
     JournalLeftFooter,
     JournalRightFooter,
     InventoryHover,
+    IdentificationPortrait,
+    IdentificationOffer,
+    ItemPortrait,
+    ItemName,
+    ItemMagicName,
+    ItemHexedName,
+    ItemSpeed,
+    ItemProperties,
+    ItemPower,
+    ItemUses,
+    ItemWeight,
+    ItemCondition,
     NpcContext,
     NpcName,
     NpcDetail,
@@ -234,6 +246,7 @@ pub(super) enum Binding {
     InventoryBurden,
     InventorySpeed,
     InventoryWeaponMsr,
+    InventoryAttack,
     InventoryDefense,
     NpcInventoryAttack,
     NpcInventoryDefense,
@@ -278,6 +291,16 @@ impl Binding {
                 | Self::JournalLeftFooter
                 | Self::JournalRightFooter
                 | Self::InventoryHover
+                | Self::IdentificationOffer
+                | Self::ItemName
+                | Self::ItemMagicName
+                | Self::ItemHexedName
+                | Self::ItemSpeed
+                | Self::ItemProperties
+                | Self::ItemPower
+                | Self::ItemUses
+                | Self::ItemWeight
+                | Self::ItemCondition
                 | Self::MerchantName
                 | Self::MerchantOffer
                 | Self::QuantityAmount
@@ -291,6 +314,7 @@ impl Binding {
                 | Self::InventoryBurden
                 | Self::InventorySpeed
                 | Self::InventoryWeaponMsr
+                | Self::InventoryAttack
                 | Self::InventoryDefense
                 | Self::NpcInventoryAttack
                 | Self::NpcInventoryDefense
@@ -2032,6 +2056,55 @@ impl Hud {
         )
     }
 
+    pub(super) fn item_examination(
+        &mut self,
+        item: Option<&arcanum_rs::content::world::ItemExamination>,
+    ) {
+        use Binding::*;
+        let name = item.map(|i| {
+            if i.hexed {
+                ItemHexedName
+            } else if i.magickal {
+                ItemMagicName
+            } else {
+                ItemName
+            }
+        });
+        for binding in [ItemName, ItemMagicName, ItemHexedName] {
+            self.set_label(
+                binding,
+                item.filter(|_| Some(binding) == name)
+                    .map_or("", |i| &i.name),
+            );
+        }
+        for (binding, text) in [
+            (ItemSpeed, item.map(|i| &i.speed)),
+            (ItemProperties, item.map(|i| &i.properties)),
+            (ItemPower, item.map(|i| &i.power)),
+            (ItemUses, item.map(|i| &i.uses)),
+            (ItemWeight, item.map(|i| &i.weight)),
+            (ItemCondition, item.map(|i| &i.condition)),
+        ] {
+            self.set_label(binding, text.map_or("", String::as_str));
+        }
+        if let Some(index) = self.placed_bound(ItemPortrait)
+            && let Some(place) = &mut self.placed[index]
+        {
+            place.live_asset = item.and_then(|i| i.icon.clone());
+        }
+    }
+
+    pub(super) fn item_context_text(
+        &self,
+        item: &arcanum_rs::content::world::ItemExamination,
+    ) -> String {
+        if self.bound(Binding::ItemName).is_some() {
+            String::new()
+        } else {
+            format!("{}\n{}", item.name, item.detail())
+        }
+    }
+
     pub(super) fn has_canvas(&self) -> bool {
         self.bound(Binding::MapCanvas)
             .is_some_and(|index| !self.components[index].config.hidden)
@@ -2368,7 +2441,11 @@ impl Hud {
                         .is_some_and(|r| r < self.college_levels[self.spell_college] as usize))
                 && Some(*action) != self.unavailable_action
                 && (!matches!(action, Action::Hotkey(_))
-                    || !self.dialogue_open && self.inventory.view() != Some(InventoryView::Trade))
+                    || !self.dialogue_open
+                        && !matches!(
+                            self.inventory.view(),
+                            Some(InventoryView::Trade | InventoryView::Identify)
+                        ))
                 && (!matches!(
                     action,
                     Action::ToggleSpells

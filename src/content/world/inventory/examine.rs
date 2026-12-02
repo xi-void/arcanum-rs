@@ -1,5 +1,291 @@
-//! Project the examined NPC into the Classic message window (CE intgame_examine_critter).
+//! Project item and actor examination into the Classic message window.
 use super::*;
+
+#[derive(Clone, Default)]
+pub struct ItemExamination {
+    pub name: String,
+    pub magickal: bool,
+    pub hexed: bool,
+    pub speed: String,
+    pub properties: String,
+    pub power: String,
+    pub uses: String,
+    pub weight: String,
+    pub condition: String,
+    pub icon: Option<Arc<LoadedFrame>>,
+}
+
+impl ItemExamination {
+    pub fn detail(&self) -> String {
+        [
+            &self.speed,
+            &self.properties,
+            &self.power,
+            &self.uses,
+            &self.weight,
+            &self.condition,
+        ]
+        .into_iter()
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("  ")
+    }
+}
+
+impl InventoryReader {
+    pub(super) fn item_name(&self, item: &Item) -> &str {
+        let text = if item.category == 11 {
+            item.stats
+                .key_ids
+                .first()
+                .and_then(|id| self.key_descriptions.as_ref()?.mes.get(*id))
+        } else {
+            let id = if item.identified() {
+                item.description
+            } else {
+                item.stats.unknown_description
+            };
+            id.and_then(|id| {
+                let path = if id < 30000 {
+                    "mes/description.mes"
+                } else {
+                    "mes/gamedesc.mes"
+                };
+                self.descriptions
+                    .iter()
+                    .find(|t| t.source.virtual_path == path)?
+                    .mes
+                    .get(id as i32)
+            })
+        };
+        text.filter(|n| !n.is_empty())
+            .or_else(|| objects::category_name(item.category))
+            .unwrap_or("Item")
+    }
+
+    pub(super) fn examine_item(
+        &mut self,
+        world: &InteractiveWorld,
+        item: &Item,
+        wearer: &CharacterStatistics,
+    ) -> ItemExamination {
+        let s = &item.stats;
+        let rules = world.progression_rules();
+        let label = |id| {
+            rules
+                .examine_messages
+                .as_ref()
+                .and_then(|m| m.get(id))
+                .unwrap_or("")
+        };
+        let complexity = s.complexity.unwrap_or_default();
+        let identified = item.identified();
+        let flags = s.equipment_flags.unwrap_or_default();
+        let effect = s
+            .effect_description
+            .filter(|_| identified)
+            .and_then(|id| {
+                self.item_effects[usize::from(id >= 30000)]
+                    .as_ref()?
+                    .mes
+                    .get(id)
+            })
+            .unwrap_or("");
+        let properties = match item.category {
+            6 | 8 => format!("{}: {}", label(6), s.quantity.unwrap_or_default()),
+            11 => String::new(),
+            12 => format!("{}: {}", label(7), s.key_ids.len()),
+            14 if flags & 0x0a != 0 => format!(
+                "{}: {:+}%",
+                label(if flags & 2 != 0 { 71 } else { 72 }),
+                s.usage_bonus
+            ),
+            5 | 7 if effect.is_empty() => equipment_properties(item, label),
+            _ => effect.to_owned(),
+        };
+        let power = if identified && matches!(item.category, 5 | 7 | 10) {
+            match complexity.signum() {
+                1 => format!("{}: {}%", label(2), s.power_ratio(wearer.aptitude)),
+                -1 => format!(
+                    "{}: {:+}%",
+                    label(3),
+                    -i64::from(complexity) * i64::from(wearer.aptitude.max(0)) / 100
+                ),
+                _ => String::new(),
+            }
+        } else {
+            String::new()
+        };
+        let uses = if complexity > 0 && s.spell_mana_store != 0 {
+            let count = if !identified {
+                "??".into()
+            } else if s.spell_mana_store > 0 {
+                "+".into()
+            } else {
+                s.spell_mana_store.to_string()
+            };
+            format!("{}: {count}", label(19))
+        } else if item.category == 14 && flags & 8 != 0 {
+            format!("{}: {}", label(19), s.usage_bonus)
+        } else if item.category == 5
+            && s.consumption > 0
+            && let Some(ammo) = s
+                .ammo_type
+                .and_then(|a| self.ammo_names.as_ref()?.mes.get(a as i32))
+        {
+            format!("{ammo}: {}", s.consumption)
+        } else {
+            String::new()
+        };
+        let condition = if !item.broken()
+            && (matches!(item.category, 5 | 7) || item.category == 14 && flags & 0x20 != 0)
+        {
+            let max = s.hp[0].saturating_add(s.hp[1]);
+            format!("{}/{}", max.saturating_sub(s.hp[2]).max(0), max)
+        } else {
+            String::new()
+        };
+        ItemExamination {
+            name: self.item_name(item).to_owned(),
+            magickal: complexity > 0,
+            hexed: identified && item.flags & 0x40 != 0,
+            speed: if item.category == 5 {
+                format!(
+                    "{}: {}",
+                    label(8),
+                    s.wield_speed(
+                        wearer.aptitude,
+                        wearer.skills[s.weapon_skill()].training > 0
+                    )
+                )
+            } else {
+                String::new()
+            },
+            properties,
+            power,
+            uses,
+            condition,
+            weight: format!(
+                "{}: {} {}",
+                label(4),
+                item.weight(wearer.aptitude),
+                label(5)
+            ),
+            icon: hotkeys::item_icon(item)
+                .and_then(|n| self.sheet_art(rules.interface.get(&n)?, 0).ok()),
+        }
+    }
+
+    pub fn examined_ground_item(&mut self, world: &InteractiveWorld) -> Option<ItemExamination> {
+        if world.ability.selected.is_some() || world.force_attack && world.combat_ready() {
+            return None;
+        }
+        let interaction::Action::Pickup(id) = world.cache.target(world.cache.hover?)?.action else {
+            return None;
+        };
+        let rev = world.inventory_revision();
+        if let Some((map, last, revision, view)) = &self.ground_examination
+            && map == &world.map
+            && *last == id
+            && *revision == rev
+        {
+            return Some(view.clone());
+        }
+        let item = world
+            .records(&mut self.vfs)
+            .item(id, &world.cache.inventory.state)
+            .ok()?;
+        let view = self.examine_item(world, &item, &world.character_statistics());
+        self.ground_examination = Some((world.map.clone(), id, rev, view.clone()));
+        Some(view)
+    }
+}
+
+// CE format_weapon_stats / format_armor_stats show stored bonuses before aptitude scaling.
+fn equipment_properties<'a>(item: &Item, label: impl Fn(i32) -> &'a str) -> String {
+    use std::fmt::Write;
+    let s = &item.stats;
+    let magic = item.identified() && s.complexity.unwrap_or_default() > 0;
+    let mut fields = Vec::new();
+    let mut append = |key, min, max, adj, signed| {
+        let adj = if magic { adj } else { 0 };
+        if (min, max, adj) == (0, 0, 0) {
+            return;
+        }
+        let mut field = format!("{}:", label(key));
+        if max != 0 {
+            let _ = write!(field, "{min}-{max}");
+        } else if min != 0 {
+            if signed {
+                let _ = write!(field, "{min:+}");
+            } else {
+                let _ = write!(field, "{min}");
+            }
+        }
+        if adj != 0 {
+            let _ = write!(field, "({adj:+})");
+        }
+        fields.push(field);
+    };
+    if item.category == 5 {
+        for (key, channel) in [
+            (43, 0),
+            (44, 4),
+            (45, 0),
+            (46, 0),
+            (47, 1),
+            (48, 3),
+            (49, 2),
+        ] {
+            match key {
+                45 => append(
+                    key,
+                    s.weapon_hit_bonus.unwrap_or_default(),
+                    0,
+                    s.magic_hit,
+                    true,
+                ),
+                46 => append(
+                    key,
+                    if s.range == 1 { 0 } else { s.range },
+                    0,
+                    s.magic_range,
+                    false,
+                ),
+                _ => append(
+                    key,
+                    s.damage[0][channel],
+                    s.damage[1][channel],
+                    s.damage[2][channel],
+                    false,
+                ),
+            }
+        }
+    } else {
+        append(
+            50,
+            s.armor_class.unwrap_or_default(),
+            0,
+            s.magic_armor_class.unwrap_or_default(),
+            false,
+        );
+        for (key, channel) in [(51, 0), (52, 3), (53, 1), (54, 2), (55, 4)] {
+            append(
+                key,
+                s.resistance.unwrap_or_default()[channel].unwrap_or_default(),
+                0,
+                s.magic_resistance.unwrap_or_default()[channel].unwrap_or_default(),
+                true,
+            );
+        }
+        append(56, s.silent_move[0], 0, s.silent_move[1], true);
+        if item.inventory_art.is_some_and(|a| (a >> 14) & 7 == 3) {
+            append(43, s.unarmed_bonus, 0, 0, true);
+        }
+    }
+    fields.join("  ")
+}
 
 pub struct NpcExamination {
     pub name: String,
@@ -119,5 +405,153 @@ impl InventoryReader {
             combat_hint,
             vitals,
         })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+
+    fn grant(reader: &mut InventoryReader, world: &mut InteractiveWorld, proto: u32) -> String {
+        world
+            .player_command(
+                &mut reader.vfs,
+                PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+            )
+            .unwrap()["items"][0]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn entry(reader: &mut InventoryReader, world: &InteractiveWorld, key: &str) -> InventoryEntry {
+        let contents = reader.contents(world, None).unwrap();
+        contents
+            .entries
+            .into_iter()
+            .chain(contents.equipment)
+            .find(|i| i.id == key)
+            .unwrap()
+    }
+
+    #[test]
+    fn hexed_classification_reveals_the_curse_on_identification() {
+        let id = OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut ring = crate::content::inventory::tests::fixture_item(id, 1, 7);
+        ring.inventory_art = Some(5 << 14);
+        ring.stats.complexity = Some(25);
+        ring.flags = 0x40;
+        assert_eq!(hotkeys::item_icon(&ring), Some(412));
+        ring.identify();
+        assert_eq!(hotkeys::item_icon(&ring), Some(796));
+        ring.flags = 0;
+        ring.stats.complexity = Some(-25);
+        assert_eq!(hotkeys::item_icon(&ring), Some(413));
+    }
+
+    #[test]
+    #[ignore = "requires installed Wise Woman dialogue, items, spell and Classic resources"]
+    fn installed_item_identification_service_and_divine_magick() {
+        let at = (90156, 84179);
+        let (mut w, mut r) = npc::tests::campaign_at(at, None);
+        // Qualify for the fifth Divination spell before measuring equipment effects.
+        w.cache.inventory.character.base[6] = 18;
+        w.cache.inventory.character.colleges[1] = 5;
+        let npc = "2:837d39d717782a41bba337a11146b014";
+        let sword = grant(&mut r, &mut w, 6162);
+        let ring = grant(&mut r, &mut w, 8184);
+        let mundane = grant(&mut r, &mut w, 8152);
+        let before = entry(&mut r, &w, &sword).examination;
+        assert_eq!(before.name, "Unidentified Sword");
+        assert_eq!(before.properties, "D:4-16  FT:3-11");
+        assert_eq!(before.condition, "120/120");
+        assert_eq!(before.weight, "Weight: 120 stone");
+        assert!(before.magickal && !before.hexed);
+        assert!(before.power.is_empty() && before.icon.is_some());
+        assert_eq!(r.hotkey_item_art(&w, &sword).unwrap().0, before.name);
+        let bare = w.character_statistics();
+        r.change_equipment(&mut w, EquipmentSlot::Ring1, Some(&ring), None)
+            .unwrap();
+        let worn = w.character_statistics();
+        assert!(worn.armor_class > bare.armor_class && worn.resistance[0] > bare.resistance[0]);
+        let gold = w.inventory_counters()[0];
+        w.adjust_player_gold(&mut r.vfs, 99 - gold as i64).unwrap();
+        r.talk_to_actor(&mut w, npc).unwrap();
+        let choice = w
+            .conversation()
+            .unwrap()
+            .turn
+            .responses
+            .iter()
+            .position(|r| r.opens_identification() && r.available)
+            .unwrap();
+        assert!(
+            r.choose_dialogue_response(&mut w, choice),
+            "{:?}",
+            w.dialogue_diagnostic()
+        );
+        let purse = w.npc_gold(&mut r.vfs, npc).unwrap();
+        assert!(
+            entry(&mut r, &w, &sword)
+                .identification_offer
+                .unwrap()
+                .contains("100")
+        );
+        assert!(r.identify_item(&mut w, &sword).is_err());
+        assert_eq!(w.inventory_counters()[0], 99);
+        assert_eq!(entry(&mut r, &w, &sword).name, before.name);
+        w.adjust_player_gold(&mut r.vfs, 1).unwrap();
+        assert!(r.identify_item(&mut w, &mundane).is_err());
+        r.identify_item(&mut w, &sword).unwrap();
+        let after = entry(&mut r, &w, &sword).examination;
+        assert_eq!(after.name, "Charmed Great Sword");
+        assert!(
+            after.properties.contains("(+4)") && after.properties.contains("Mana:8"),
+            "{}",
+            after.properties
+        );
+        assert!(!after.power.is_empty());
+        assert_eq!(
+            (&after.weight, &after.speed, &after.condition),
+            (&before.weight, &before.speed, &before.condition)
+        );
+        w.adjust_player_gold(&mut r.vfs, 100).unwrap();
+        assert!(r.identify_item(&mut w, &sword).is_err());
+        assert_eq!(w.npc_gold(&mut r.vfs, npc).unwrap(), purse + 100);
+        assert_eq!(w.inventory_counters()[0], 100);
+        assert!(r.finish_trade(&mut w));
+        assert!(r.identify_item(&mut w, &ring).is_err());
+
+        // Divine Magick sets the same instance flag through SpellList's ObjFlag component.
+        w.select_spell(9);
+        assert!(w.select_spell_item(&ring));
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        if w.ability.casting.is_some() {
+            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        }
+        assert_eq!(
+            w.ability.last.as_ref().unwrap()["outcome"],
+            "success",
+            "{:?}",
+            w.ability.last
+        );
+        assert_eq!(entry(&mut r, &w, &ring).name, "Ring of Protection");
+        let revealed = w.character_statistics();
+        assert_eq!(
+            (revealed.armor_class, revealed.resistance),
+            (worn.armor_class, worn.resistance)
+        );
+        assert!(revealed.defense > worn.defense);
+        assert_eq!(w.inventory_counters()[0], 100);
+        let (mut w, mut r) = npc::tests::campaign_at(at, Some(&w));
+        assert_eq!(entry(&mut r, &w, &ring).name, "Ring of Protection");
+        assert_eq!(r.hotkey_item_art(&w, &sword).unwrap().0, after.name);
+        assert_eq!(w.npc_gold(&mut r.vfs, npc).unwrap(), purse + 100);
+        r.change_equipment(&mut w, EquipmentSlot::Ring1, None, None)
+            .unwrap();
+        assert_eq!(entry(&mut r, &w, &ring).name, "Ring of Protection");
     }
 }

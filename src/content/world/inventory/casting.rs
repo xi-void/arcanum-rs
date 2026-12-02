@@ -1018,7 +1018,7 @@ impl InventoryReader {
                             return Err(format!("Missing effect {id}"));
                         }
                     }
-                    Operation::Identify => {
+                    Operation::Identify if !matches!(t.subject, Subject::Item(_)) => {
                         information = Some(match t.subject {
                             Subject::Lock(_, LockId::Container(n)) => {
                                 let v = w.inspect_inventory(&mut self.vfs, &n.key())?;
@@ -1041,7 +1041,6 @@ impl InventoryReader {
                                 t.alignment,
                                 t.aptitude
                             ),
-                            Subject::Item(_) => "Item identified".into(),
                             _ => return Err("Select a container, item or NPC".into()),
                         })
                     }
@@ -1471,6 +1470,14 @@ impl InventoryReader {
                             && let Some(change) = w.cache.inventory.state.changes.get_mut(&item)
                         {
                             change.item.flags |= mask
+                        }
+                    }
+                    Operation::Identify => {
+                        if let Subject::Item(id) = t.subject
+                            && let Some(change) = w.cache.inventory.state.changes.get(&id)
+                        {
+                            let view = self.examine_item(w, &change.item, &stats);
+                            information = Some(format!("{}\n{}", view.name, view.detail()));
                         }
                     }
                     Operation::Flag { field, mask, on } => {

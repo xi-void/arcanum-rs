@@ -17,6 +17,8 @@ pub struct Objects {
     encounter: casting::encounters::Schedule,
     #[serde(default)]
     accounts: trade::Accounts,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    identified_originals: BTreeMap<String, BTreeSet<OriginalId>>,
     #[serde(default)]
     restocks: stock::Events,
     #[serde(default)]
@@ -80,6 +82,7 @@ impl InteractiveWorld {
             item.order = order;
         }
         objects.accounts.clear();
+        objects.identified_originals.clear();
         objects.restocks.clear();
         objects.spent_sources = Some(BTreeMap::new());
         objects.container_art.clear();
@@ -108,6 +111,7 @@ impl InteractiveWorld {
             combat: session.combat.snapshot(self.cache.effect_time),
             encounter: session.encounter.clone(),
             accounts: session.accounts.clone(),
+            identified_originals: session.state.identified_originals.clone(),
             restocks: session.restocks.clone(),
             spent_sources: Some(session.state.spent_sources.clone()),
             loot_random: session.loot_random,
@@ -292,7 +296,7 @@ impl Objects {
             item.id = saved.id;
             item.generated = generated;
             if saved.identified {
-                item.flags |= 1;
+                item.identify();
             }
             if let Some(hidden) = saved.no_display {
                 item.flags =
@@ -459,7 +463,7 @@ impl Objects {
                     .changes
                     .get(&id)
                     .ok_or("Missing merged stack target")?;
-                if remaining == 0 || !next.item.same_stack(&target.item) {
+                if remaining == 0 || !next.item.same_stack_type(&target.item) {
                     return Err("Invalid merged stack chain".into());
                 }
                 remaining -= 1;
@@ -492,6 +496,16 @@ impl Objects {
                 }
             }
         }
+        for (map, ids) in &self.identified_originals {
+            let index = map_index(vfs, catalog, &mut indices, map)?;
+            if ids.iter().any(|id| {
+                !matches!(index.category(*id), Some(5..=14))
+                    || session.state.changes.contains_key(id)
+            }) {
+                return Err("Invalid saved original item identification".into());
+            }
+        }
+        session.state.identified_originals = self.identified_originals.clone();
         for (map, accounts) in &self.accounts {
             let index = map_index(vfs, catalog, &mut indices, map)?;
             for (key, account) in accounts {

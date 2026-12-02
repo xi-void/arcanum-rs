@@ -303,6 +303,7 @@ pub(crate) struct ItemStats {
     pub usage_bonus: i32,
     pub uses_remaining: i32,
     pub mana_store: i32,
+    pub spell_mana_store: i32,
     pub worth: i32,
     pub name: u32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -313,6 +314,8 @@ pub(crate) struct ItemStats {
     pub complexity: Option<i32>,
     pub discipline: i32,
     pub unknown_description: Option<u32>,
+    pub effect_description: Option<i32>,
+    pub silent_move: [i32; 2],
     pub use_art: Option<u32>,
     pub equipment_flags: Option<u32>,
     pub paper_doll_art: Option<u32>,
@@ -344,6 +347,28 @@ pub(crate) struct ItemStats {
 }
 
 impl ItemStats {
+    pub(crate) fn weapon_skill(&self) -> usize {
+        if self.equipment_flags.unwrap_or_default() & 0x40 != 0 {
+            3
+        } else if self.ammo_type == Some(0) {
+            0
+        } else if self.complexity.unwrap_or_default() < 0
+            && self.range >= 3
+            && matches!(self.ammo_type, Some(1..=3))
+        {
+            13
+        } else {
+            2
+        }
+    }
+
+    pub(crate) fn wield_speed(&self, aptitude: i32, trained: bool) -> i32 {
+        self.weapon_speed
+            .unwrap_or(10)
+            .saturating_add(self.adjust_magic(Some(self.magic_speed), aptitude) as i32)
+            .saturating_add(if trained { 5 } else { 0 })
+    }
+
     pub(crate) fn power_ratio(&self, aptitude: i32) -> i32 {
         let complexity = i64::from(self.complexity.unwrap_or_default());
         if complexity == 0 {
@@ -402,7 +427,9 @@ impl ItemStats {
             (_, 73) => self.complexity = signed,
             (_, 74) => self.discipline = signed.unwrap_or_default(),
             (_, 75) => self.unknown_description = scalar,
+            (_, 76) => self.effect_description = signed,
             (_, 77..=81) => self.spells[field - 77] = scalar,
+            (_, 82) => self.spell_mana_store = signed.unwrap_or_default(),
             (11, 96) => self.key_ids = signed.into_iter().collect(),
             (12, 97) => {
                 self.key_ids = match value {
@@ -441,6 +468,7 @@ impl ItemStats {
             (7, 99) => self.magic_armor_class = signed,
             (7, 100) => self.resistance = Some(int_array(value)),
             (7, 101) => self.magic_resistance = Some(int_array(value)),
+            (7, 102..=103) => self.silent_move[field - 102] = signed.unwrap_or_default(),
             _ => {}
         }
     }
