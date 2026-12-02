@@ -36,7 +36,7 @@ pub(super) struct NpcInventory {
     flags: u32,
     pub(super) substitute: Option<OriginalId>,
     pub(super) source: u32,
-    social: (Option<i32>, Option<i32>, u32),
+    social: super::super::npc::NpcReaction,
 }
 
 impl InventoryReader {
@@ -57,15 +57,10 @@ impl InventoryReader {
         let id = npc.id;
         let key = id.key();
         let terms = world.records(&mut self.vfs).npc_inventory(id)?;
-        let (base, race, flags) = terms.social;
-        let reaction = super::super::npc::initial_reaction(
-            base,
-            Some(terms.flags),
-            race,
-            flags,
-            &world.character_statistics(),
-        )
-        .unwrap_or(50);
+        let reaction = terms
+            .social
+            .score(world, &world.character_statistics(), &key)
+            .unwrap_or(50);
         let table = load_mes(&mut self.vfs, "rules/invensource.mes").map_err(|e| e.to_string())?;
         world.exchange(|world| {
             let mut random = crate::random::Random::fresh();
@@ -140,8 +135,10 @@ impl Records<'_> {
                     .copied()
             });
         let mut result = NpcInventory {
-            social: (
-                field(143).map(|n| n as i32).or(defaults.reaction_base),
+            social: super::super::npc::NpcReaction::new(
+                &obj,
+                defaults,
+                field(128).or(defaults.npc_flags),
                 race,
                 flags,
             ),
@@ -722,6 +719,7 @@ impl InteractiveWorld {
             .collect();
         let mut facts = Interaction {
             containers,
+            weapon_types: [Some(1); 2], // TIG_ART_WEAPON_TYPE_UNARMED.
             attachee_dead: actor_tile.map(|_| self.corpse_tile(id).is_some()),
             bad_associates: self.cache.inventory.magick.bad_associates(),
             candidate: self.cache.ordered.iter().find_map(|r| {
@@ -764,6 +762,10 @@ impl InteractiveWorld {
             stats: values,
             skills: stats.skills,
             reaction,
+            reputation_context: Some((
+                self.progression_rules().reputations.clone(),
+                terms.social.audience,
+            )),
             aptitude: self.character_statistics().aptitude,
             gold: [
                 self.inventory_counters()[0] as i64,
@@ -807,21 +809,18 @@ impl InteractiveWorld {
                     .and_then(FieldValue::scalar)
                     .or_else(|| proto.defaults.item.as_ref().map(|stats| stats.name))
                     .ok_or("Missing inventory item name")?;
-                if object
-                    .field(71)
-                    .and_then(FieldValue::scalar)
-                    .is_some_and(|v| (1000..1009).contains(&v))
-                {
+                let slot = object.field(71).and_then(FieldValue::scalar);
+                if slot.is_some_and(|v| (1000..1009).contains(&v)) {
                     facts.worn.insert((side as u8, name));
+                    if side < 2 && slot == Some(1000 + EquipmentSlot::Weapon as u32) {
+                        facts.weapon_types[side] = object
+                            .field(72)
+                            .and_then(FieldValue::scalar)
+                            .or_else(|| proto.defaults.item.as_ref()?.use_art)
+                            .map(|art| ((art >> 6) & 15) as i32);
+                    }
                 }
-                entries.push((
-                    object
-                        .field(71)
-                        .and_then(FieldValue::scalar)
-                        .unwrap_or(u32::MAX) as usize,
-                    id,
-                    name,
-                ));
+                entries.push((slot.unwrap_or(u32::MAX) as usize, id, name));
             }
             for change in state.changes.values() {
                 if matches!(&change.place,Place::Owned(current) if current==&owner)
@@ -830,6 +829,19 @@ impl InteractiveWorld {
                 {
                     if matches!(change.place, Place::Equipped(_) | Place::WornBy(..)) {
                         facts.worn.insert((side as u8, change.item.stats.name));
+                        if side < 2
+                            && matches!(
+                                change.place,
+                                Place::Equipped(EquipmentSlot::Weapon)
+                                    | Place::WornBy(_, _, EquipmentSlot::Weapon)
+                            )
+                        {
+                            facts.weapon_types[side] = change
+                                .item
+                                .stats
+                                .use_art
+                                .map(|art| ((art >> 6) & 15) as i32);
+                        }
                     }
                     entries.push((
                         change.slot.unwrap_or(usize::MAX),

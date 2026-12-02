@@ -56,6 +56,7 @@ pub enum Investment {
 
 #[derive(Default)]
 pub struct ProgressionRules {
+    pub(in crate::content) reputations: std::sync::Arc<crate::content::reputation::Registry>,
     thresholds: Vec<i32>,
     schemes: BTreeMap<i32, String>,
     pub(crate) ai_packets: BTreeMap<u32, [i32; 17]>,
@@ -270,6 +271,8 @@ impl ProgressionRules {
                 );
             }
         }
+        rules.reputations =
+            crate::content::reputation::Registry::load(vfs, &mut rules.sources)?.into();
         Ok(rules)
     }
     pub(super) fn next_threshold(&self, level: i32) -> Option<i32> {

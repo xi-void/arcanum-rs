@@ -133,7 +133,7 @@ pub(in crate::content::world) struct Combat {
     #[serde(skip)]
     indicator: Option<Result<Arc<presentation::Indicator>, String>>,
     #[serde(skip)]
-    scan_context: Option<(Tile, usize, usize)>,
+    scan_context: Option<(Tile, usize, usize, u64)>,
 }
 
 fn distance(a: Tile, b: Tile) -> u32 {
@@ -823,7 +823,12 @@ impl InventoryReader {
     }
     fn scan_combat(&mut self, w: &mut InteractiveWorld, now: Duration, at: Tile) {
         let c = &mut w.cache.inventory.combat;
-        let context = (at, w.cache.ordered.len(), c.party.len());
+        let context = (
+            at,
+            w.cache.ordered.len(),
+            c.party.len(),
+            w.cache.scripts.reputation_revision,
+        );
         if now < c.next_scan && !(c.timed() && c.scan_context != Some(context)) {
             return;
         }
@@ -832,11 +837,12 @@ impl InventoryReader {
             return;
         }
         c.scan_context = Some(context);
-        if w.character_statistics().current_health <= 0 {
+        let pc = w.character_statistics();
+        if pc.current_health <= 0 {
             return;
         }
         let invisible = w.player_flags().0 & 1 != 0;
-        let perception_range = (w.character_statistics().attributes[5] / 2 + 5).max(10) as u32;
+        let perception_range = (pc.attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
         for &key in w.cache.active_actors.keys() {
             let Some((r, tile)) = w.cache.npc(key) else {
@@ -876,7 +882,10 @@ impl InventoryReader {
                 .field(140)
                 .and_then(FieldValue::scalar)
                 .map_or(d.faction, |n| n as i32);
+            let social =
+                npc::NpcReaction::new(&o, d, Some(flags), Some(s.race), character.critter_flags);
             let protects = faction != 0
+                && !social.same_faction(w)
                 && w.cache
                     .inventory
                     .combat
@@ -884,7 +893,8 @@ impl InventoryReader {
                     .iter()
                     .any(|p| !p.ally && p.faction == faction);
             if !ally
-                && ((!protects && flags & 0x900 != 0x100)
+                && ((!protects
+                    && !social.hostile(w, &w.cache.scripts, &pc, social.score(w, &pc, &id.key())))
                     || spell & 0x00800000 != 0
                     || invisible && spell & 0x200 == 0
                     || distance(at, tile) > s.attributes[5].max(1) as u32

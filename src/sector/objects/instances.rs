@@ -476,6 +476,7 @@ pub(crate) struct PrototypeDefaults {
     pub hp: [i32; 2],
     pub fatigue: [i32; 2],
     pub faction: i32,
+    pub origin: i32,
     pub npc_flags: Option<u32>,
     pub ai_packet: u32,
     pub level_scheme: i32,
@@ -602,6 +603,7 @@ pub(crate) fn prototype_defaults(
     let mut background = None;
     let (mut merchant_gold, mut retail, mut substitute, mut inventory_source) = (0, 0, None, None);
     let mut faction = 0;
+    let mut origin = 0;
     let mut ai_packet = 0;
     let mut level_scheme = 0;
     let (mut npc_flags, mut reaction_base, mut npc_leader, mut social_class) =
@@ -671,6 +673,7 @@ pub(crate) fn prototype_defaults(
                     142 => substitute = value.reference(),
                     86 => npc_unknown_description = value.scalar(),
                     140 => faction = value.scalar().unwrap_or(0) as i32,
+                    139 => origin = value.scalar().unwrap_or(0) as i32,
                     128 => npc_flags = value.scalar(),
                     129 => npc_leader = value.reference(),
                     91 => level_scheme = value.scalar().unwrap_or_default() as i32,
@@ -737,6 +740,7 @@ pub(crate) fn prototype_defaults(
         hp,
         fatigue,
         faction,
+        origin,
         npc_flags,
         ai_packet,
         level_scheme,

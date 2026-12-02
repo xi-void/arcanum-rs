@@ -42,6 +42,14 @@ CE references are `game/quest.c`, `game/dialog.c`, `game/script.c`,
 loads the original logbook ART, fonts, and tab and page geometry through
 the [theme system](UI_THEMES.md).
 
+## Reputations
+
+The Classic logbook's Reputations tab shows the PC's awards in acquisition order. Each entry uses the game time and the module description from `mes/gamereplog.mes`. Older saves containing only IDs show the description without a date. Adding or removing an award lights the logbook button until the book opens. Repeated awards retain their original time.
+
+DLG uses positive and negative `rp` operands to test presence or absence and to award or remove an ID. SCR condition 33 and actions 72 and 73 use the focused object. Only the PC holds reputations. Each definition in `rules/gamerep.mes` lists three recognized factions, followed by signed reaction adjustments filtered by NPC origin and faction. A zero filter matches any value. Multiple matching adjustments add together. The `progression` developer command exposes the saved IDs, acquisition minutes, resolved descriptions and rule sources.
+
+In Shrouded Hills, killing the three robbers enables Doc Roberts's reward conversation. Line 186 of dialogue 1280 completes quest 1060 and awards reputation 1049. The bank teller's armed hold-up branch explicitly replaces 1049 with 1050. Other campaigns and quests express such replacements through their own content.
+
 ## Installed-data fixture
 
 Use `rpc coc 5000 70111 92211` near the waterfront **Halfling Wizard** at
@@ -86,6 +94,6 @@ the first riddler's wrong answers in `dlg/01034riddler1.dlg` combine a Botched
 write with `fl 33`, an unsupported floating line. Those choices stay disabled.
 The third riddler's correct answer commits Completed, then opens speaker line
 16 in `dlg/01036riddler3.dlg`. Its mixed reward effect
-`in -5700, gf2730 1, rp 1071` awaits reputation support. Its inventory and flag changes stay atomic.
+`in -5700, gf2730 1, rp 1071` uses the shared inventory, flag and reputation operations. The prize branch awaits a separate gameplay recheck.
 Completing an eligible quest awards XP through the installed quest reward class and changes base alignment by the second column of the original quest rules.
 Reopening a resolved riddler's conversation may also require floating dialogue.

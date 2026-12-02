@@ -334,6 +334,10 @@ mod tests {
             initial: Default::default(),
         };
         let mut scripts = crate::content::script::State::default();
+        scripts.reputations.push(crate::content::reputation::Award {
+            id: 1010,
+            minute: Some(1683),
+        });
         scripts.initialize_random();
         scripts.write(&attachment, Slot::LocalFlag(7), 1).unwrap();
         scripts.write(&attachment, Slot::GlobalFlag(4), 1).unwrap();

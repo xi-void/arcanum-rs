@@ -104,8 +104,12 @@ pub struct State {
     pub(super) item_hidden: Option<bool>,
     #[serde(default)]
     pub(super) story_state: i32,
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(super) reputations: BTreeSet<i32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reputations: Vec<super::reputation::Award>,
+    #[serde(skip)]
+    pub(super) reputation_revision: u64,
+    #[serde(skip)]
+    pub reputation_notice: bool,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) met_npcs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -241,9 +245,14 @@ pub(super) struct Interaction {
     pub attachee_dead: Option<bool>,
     pub candidate: Option<party::Candidate>,
     pub worn: BTreeSet<(u8, u32)>,
+    pub weapon_types: [Option<i32>; 2],
     pub bad_associates: bool,
     pub item_use: Option<ItemUse>,
     pub reaction: Option<i32>,
+    pub reputation_context: Option<(
+        Arc<super::reputation::Registry>,
+        super::reputation::Audience,
+    )>,
     pub aptitude: i32,
     pub alignment_base: i32,
     pub alignment_modifier: crate::content::character::ModifierSum,
@@ -424,6 +433,49 @@ impl Slot {
 }
 
 impl State {
+    pub(super) fn has_reputation(&self, id: i32) -> bool {
+        self.reputations.iter().any(|award| award.id == id)
+    }
+
+    pub(super) fn set_reputation(&mut self, id: i32, add: bool) {
+        match (self.reputations.iter().position(|a| a.id == id), add) {
+            (None, true) => self.reputations.push(super::reputation::Award {
+                id,
+                minute: Some(self.game_minute),
+            }),
+            (Some(index), false) => {
+                self.reputations.remove(index);
+            }
+            _ => return,
+        }
+        self.reputation_revision = self.reputation_revision.wrapping_add(1);
+        self.reputation_notice = true;
+        if let Some(facts) = &mut self.interaction
+            && let Some((rules, npc)) = &facts.reputation_context
+            && let Some(value) = &mut facts.reaction
+        {
+            let adj = rules.adjustment(id, *npc);
+            *value = if add {
+                value.saturating_add(adj)
+            } else {
+                value.saturating_sub(adj)
+            };
+        }
+    }
+
+    pub(super) fn greeting_reputation(&mut self, reaction: i32) -> Option<i32> {
+        let (rules, npc) = self.interaction.as_ref()?.reputation_context.as_ref()?;
+        if self.reputations.is_empty() {
+            return None;
+        }
+        let random = self.random.get_or_insert_with(Random::fresh);
+        if random.below(100) >= 20 {
+            return None;
+        }
+        let ids = rules.greeting_ids(&self.reputations, *npc, reaction);
+        (!ids.is_empty()).then(|| ids[random.below(ids.len() as u64) as usize])
+    }
+
     pub(super) fn actor_off(&self, id: &str, initially_off: bool) -> bool {
         initially_off ^ self.switched_off.contains(id)
     }
@@ -618,6 +670,10 @@ impl State {
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {
+        let mut ids = BTreeSet::new();
+        if self.reputations.iter().any(|award| !ids.insert(award.id)) {
+            return Err("Duplicate saved reputation".into());
+        }
         if self.calls.values().any(|batch| {
             batch.is_empty()
                 || batch.iter().any(|c| {
@@ -1084,6 +1140,47 @@ impl Code {
                         .is_some_and(|i| i.item_use.is_some())
             };
             let cond = &row.condition;
+            // NPCs and items can be valid focus objects but cannot hold a reputation.
+            let reputation_pc = |focus, condition: bool| match focus {
+                21 => Some(true),
+                0 | 4 | 5 => Some(matches!(input.triggerer, Actor::Player)),
+                1 => Some(attachee == "player"),
+                2 | 3 | 15..=20 | 22 | 23 => Some(false),
+                6 | 7 | 13 | 14 => Some(
+                    matches!(input.triggerer, Actor::Player)
+                        && (!condition
+                            || matches!(focus, 7 | 14)
+                            || !view
+                                .state()
+                                .followers
+                                .values()
+                                .any(|f| !f.waiting && !f.dead)),
+                ),
+                8 | 9 => view.state().heartbeat.as_ref().map(|h| {
+                    h.vicinity.contains(&Actor::Player)
+                        && (!condition || focus == 9 || h.vicinity.len() == 1)
+                }),
+                12 if extra_target(focus) => Some(
+                    view.state()
+                        .interaction
+                        .as_ref()?
+                        .item_use
+                        .as_ref()?
+                        .extra
+                        .as_ref()
+                        .is_some_and(|(key, _)| key == "player"),
+                ),
+                10 => loop_state.and_then(|(start, index)| {
+                    match self.statements[start - 1].action.focus(0) {
+                        8 => Some(
+                            *view.state().heartbeat.as_ref()?.vicinity.get(index)? == Actor::Player,
+                        ),
+                        15 | 17 => Some(false),
+                        _ => None,
+                    }
+                }),
+                _ => None,
+            };
             let test = match cond.opcode {
                 0 => Some(true), // SCT_TRUE
                 1 => Some((6..18).contains(&input.hour)),
@@ -1160,9 +1257,9 @@ impl Code {
                     .interaction
                     .as_ref()
                     .and_then(|f| f.attachee_dead),
-                33 if actor(cond.focus(0)) == Some(0) => {
-                    value(cond, 1).map(|id| view.state().reputations.contains(&id))
-                }
+                33 => reputation_pc(cond.focus(0), true)
+                    .zip(value(cond, 1))
+                    .map(|(pc, id)| pc && view.state().has_reputation(id)),
                 27 if cond.focus(0) == 1 => view
                     .state()
                     .heartbeat
@@ -1291,6 +1388,33 @@ impl Code {
             };
             let outcome = match action.opcode {
                 0 => None,
+                70 => {
+                    let side = usize::from(actor(action.focus(0)).ok_or_else(unresolved)?);
+                    let weapon = view
+                        .state()
+                        .interaction
+                        .as_ref()
+                        .and_then(|i| i.weapon_types[side])
+                        .ok_or_else(unresolved)?;
+                    view.assign(
+                        attachment,
+                        action.operand(1).ok_or_else(unresolved)?,
+                        weapon,
+                        &mut temporaries,
+                    )
+                    .ok_or_else(unresolved)?;
+                    None
+                }
+                72 | 73 => {
+                    if reputation_pc(action.focus(0), false).ok_or_else(unresolved)? {
+                        let id = value(action, 1).ok_or_else(unresolved)?;
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        state.set_reputation(id, action.opcode == 72);
+                    }
+                    None
+                }
                 64 | 65 | 114 => {
                     use super::written::{Kind, Request};
                     let start = value(action, 0).ok_or_else(unresolved)?;
@@ -2884,6 +3008,73 @@ mod tests {
         );
         input.locations[1] = None;
         assert_eq!(run(&input).unwrap_err().statement, Some(0));
+    }
+
+    #[test]
+    fn reputation_actions_check_the_focused_actor_and_preserve_acquisition_time() {
+        let owner = attachment("npc", Event::Dialogue);
+        let mut input = invocation(&owner);
+        let operation = |op, focus: u32| {
+            Code::decode(&original_rows(
+                2,
+                &[(108, op), (112, 0x300 | focus), (124, 1017), (240, 2)],
+            ))
+            .unwrap()
+        };
+        let check = Code::decode(&original_rows(
+            1,
+            &[(64, 33), (68, 0x300), (80, 1017), (108, 2), (152, 1)],
+        ))
+        .unwrap();
+        let mut state = State {
+            game_minute: 132,
+            ..State::default()
+        };
+        let award = operation(72, 0);
+        let has = |input: &Invocation<'_>, state: &State| {
+            check
+                .run(input, View::ReadOnly(state), &source())
+                .unwrap()
+                .outcome
+                == Outcome::Return { run_default: true }
+        };
+        input.triggerer = Actor::Mobile;
+        award
+            .run(&input, View::Writable(&mut state), &source())
+            .unwrap();
+        assert!(state.reputations.is_empty());
+        operation(72, 21)
+            .run(&input, View::Writable(&mut state), &source())
+            .unwrap();
+        assert!(!has(&input, &state));
+        input.triggerer = Actor::Player;
+        assert!(has(&input, &state));
+        state.game_minute += 10;
+        state.reputation_notice = false;
+        award
+            .run(&input, View::Writable(&mut state), &source())
+            .unwrap();
+        assert!(!state.reputation_notice);
+        assert_eq!(state.reputations.len(), 1);
+        assert_eq!(state.reputations[0].minute, Some(132));
+        let mut loaded: State =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(loaded.reputations, state.reputations);
+        operation(73, 1)
+            .run(&input, View::Writable(&mut loaded), &source())
+            .unwrap();
+        assert!(has(&input, &loaded));
+        operation(73, 0)
+            .run(&input, View::Writable(&mut loaded), &source())
+            .unwrap();
+        assert!(!has(&input, &loaded));
+        assert!(loaded.reputation_notice);
+        let mut legacy = serde_json::to_value(state).unwrap();
+        legacy["reputations"] = serde_json::json!([1017, 1049]);
+        let migrated: State = serde_json::from_value(legacy).unwrap();
+        assert!(migrated.has_reputation(1049));
+        assert_eq!(migrated.reputations[0].minute, None);
+        migrated.validate().unwrap();
     }
 
     #[test]

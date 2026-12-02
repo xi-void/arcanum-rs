@@ -967,6 +967,7 @@ impl InteractiveWorld {
         }).collect::<Vec<_>>();
         json!({
             "statistics": stats, "skills": rules.skills, "colleges": rules.colleges,
+            "reputations": self.reputation_entries().map(|(id, minute, description)| json!({ "id": id, "minute": minute, "description": description })).collect::<Vec<_>>(),
             "found_schematics": self.cache.inventory.character.found_schematics,
             "spells": spells, "degrees": degrees, "wield_effects": wield_effects, "sources": rules.sources
         })

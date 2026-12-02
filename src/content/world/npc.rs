@@ -145,6 +145,19 @@ impl InteractiveWorld {
         &self.cache.scripts
     }
 
+    pub fn acknowledge_logbook(&mut self) {
+        self.cache.scripts.reputation_notice = false;
+    }
+
+    pub fn reputation_entries(&self) -> impl Iterator<Item = (i32, Option<u64>, Option<&str>)> {
+        let rules = &self.progression_rules().reputations;
+        self.cache
+            .scripts
+            .reputations
+            .iter()
+            .map(|award| (award.id, award.minute, rules.description(award.id)))
+    }
+
     pub fn set_quest_time(&mut self, hours: u64, minute: u64) {
         self.cache.scripts.game_minute = hours.saturating_mul(60).saturating_add(minute);
     }
@@ -365,9 +378,10 @@ impl super::inventory::InventoryReader {
         });
         let (hp, fatigue) = (Some(vitals.max_health), Some(vitals.max_fatigue));
         let (damage, fatigue_damage) = (actor.health_damage, actor.fatigue_damage);
+        let social = NpcReaction::new(&object, defaults, npc_flags, attribute(27), critter);
         if critter & 0x3070 != 0
             || spell & 0x10000 != 0
-            || npc_flags.is_some_and(|flags| flags & 0x80001 != 0 || flags & 0x900 == 0x100)
+            || npc_flags.is_some_and(|flags| flags & 0x80001 != 0)
             || !spirit && (damage >= 32_000 || hp.is_some_and(|max| i64::from(damage) >= max))
             || critter & 4 == 0 && fatigue.is_some_and(|max| i64::from(fatigue_damage) >= max)
         {
@@ -376,14 +390,8 @@ impl super::inventory::InventoryReader {
             ));
         }
         let stats = world.character_statistics();
-        let reaction = initial_reaction(
-            scalar(143).map(|n| n as i32).or(defaults.reaction_base),
-            npc_flags,
-            attribute(27),
-            critter,
-            &stats,
-        );
         let target = resident.id.key();
+        let reaction = social.score(world, &stats, &target);
         let met = world.cache.scripts.met_npcs.contains(&target);
         let magick_reaction = if controlled {
             -50
@@ -392,10 +400,7 @@ impl super::inventory::InventoryReader {
         } else {
             0
         };
-        let reaction = reaction.map(|r| {
-            r.saturating_add(world.reaction_delta(&target))
-                .saturating_add(magick_reaction)
-        });
+        let reaction = reaction.map(|r| r.saturating_add(magick_reaction));
         let mut context = Context {
             target,
             speaker: self.npc_name(resident, true),
@@ -483,14 +488,25 @@ impl super::inventory::InventoryReader {
             facts.reaction = Some(100);
             context.reaction = Some(100);
         }
-        let conversation = Conversation::open(
-            &mut self.vfs,
-            &context,
-            script,
-            execution.statement,
-            line,
-            &mut staged,
-        )?;
+        // Entry scripts can change the very reputation or personal reaction
+        // that determines whether this NPC will offer their normal dialogue.
+        let staged_score = staged.interaction.as_ref().and_then(|i| i.reaction);
+        let hostile = !controlled
+            && spell & 0x00800000 == 0
+            && !staged.following(&context.target)
+            && social.hostile(world, &staged, &context.stats, staged_score);
+        let conversation = (!hostile)
+            .then(|| {
+                Conversation::open(
+                    &mut self.vfs,
+                    &context,
+                    script,
+                    execution.statement,
+                    line,
+                    &mut staged,
+                )
+            })
+            .transpose()?;
         let index = world
             .cache
             .ordered
@@ -514,6 +530,10 @@ impl super::inventory::InventoryReader {
                 .resolve_fate(crate::content::fate::Fate::GoodReaction);
             world.cache.inventory.revision += 1;
         }
+        world.cache.scripts = staged;
+        let Some(conversation) = conversation else {
+            return Err("NPC is hostile toward the player".into());
+        };
         world
             .cache
             .player
@@ -521,7 +541,6 @@ impl super::inventory::InventoryReader {
             .unwrap()
             .set_facing(player_facing);
         world.cache.speaking_pose = Some((key, asset));
-        world.cache.scripts = staged;
         world.dialogue = Some(conversation);
         world.dialogue_status = None;
         Ok(())
@@ -580,10 +599,14 @@ impl super::inventory::InventoryReader {
                         world.container_request = Some(id);
                         return Ok(false);
                     }
-                    let reaction = session.reaction().ok_or_else(|| {
-                        ResponseRejection::Effect("Merchant reaction unavailable".into())
-                    })?;
                     let destination = session.select(index, &stats, &mut staged)?;
+                    let reaction = staged
+                        .interaction
+                        .as_ref()
+                        .and_then(|facts| facts.reaction)
+                        .ok_or_else(|| {
+                            ResponseRejection::Effect("Merchant reaction unavailable".into())
+                        })?;
                     world
                         .exchange(|world| {
                             world.commit_script_inventory(&mut self.vfs, &npc, &mut staged)?;
@@ -629,36 +652,112 @@ impl super::inventory::InventoryReader {
     }
 }
 
-pub(super) fn initial_reaction(
+pub(super) struct NpcReaction {
     base: Option<i32>,
     flags: Option<u32>,
     race: Option<i32>,
     critter: u32,
-    player: &super::super::character::CharacterStatistics,
-) -> Option<i32> {
-    // CE sub_4C1500, before reaction history, reputation and temporary effects.
-    const RACIAL: [[i32; 8]; 11] = [
-        [0, 0, 5, 5, 0, 10, -5, -5],
-        [-5, 10, -10, -5, 0, 5, -10, -15],
-        [-10, -20, 0, 0, -10, 10, -15, -10],
-        [0, 0, 0, 0, 0, 5, -5, -5],
-        [0, 0, 0, 0, 5, 5, -10, 5],
-        [0, 0, 20, 15, 0, 10, -10, -10],
-        [0, -20, -15, -10, -10, 0, 10, 0],
-        [0, -20, -15, -5, 20, 10, 0, 5],
-        [-30, -30, 5, -20, -30, -5, -30, -30],
-        [-10, -30, -20, -15, -20, -20, 0, -10],
-        [-20, -30, -40, -30, -20, -20, 10, 0],
-    ];
-    let base = base?;
-    if flags? & 0x20000 != 0 || critter & 0x2000_800c != 0 {
-        return Some(base);
+    packet: u32,
+    pub audience: crate::content::reputation::Audience,
+}
+
+impl NpcReaction {
+    pub fn new(
+        obj: &crate::sector::objects::Instance<'_>,
+        defaults: &crate::sector::objects::PrototypeDefaults,
+        flags: Option<u32>,
+        race: Option<i32>,
+        critter: u32,
+    ) -> Self {
+        Self {
+            base: obj
+                .field(143)
+                .and_then(FieldValue::scalar)
+                .map(|v| v as i32)
+                .or(defaults.reaction_base),
+            flags,
+            race,
+            critter,
+            packet: obj
+                .field(130)
+                .and_then(FieldValue::scalar)
+                .unwrap_or(defaults.ai_packet),
+            audience: crate::content::reputation::Audience::npc(obj, defaults),
+        }
     }
-    let race = RACIAL.get(usize::try_from(race?).ok()?)?;
-    let adjustment = race.get(usize::try_from(player.race).ok()?)?;
-    Some(
-        base.saturating_add(*adjustment)
-            .saturating_add(player.reaction_modifier)
-            .clamp(0, 100),
-    )
+
+    pub fn same_faction(&self, world: &InteractiveWorld) -> bool {
+        world
+            .progression_rules()
+            .reputations
+            .same_faction(&world.cache.scripts.reputations, self.audience)
+    }
+
+    pub fn hostile(
+        &self,
+        world: &InteractiveWorld,
+        state: &State,
+        pc: &super::super::character::CharacterStatistics,
+        reaction: Option<i32>,
+    ) -> bool {
+        let rules = world.progression_rules();
+        (self.flags.is_some_and(|flags| flags & 0x900 == 0x100)
+            && !rules
+                .reputations
+                .same_faction(&state.reputations, self.audience))
+            || rules.ai_packets.get(&self.packet).is_some_and(|ai| {
+                reaction
+                    .zip(self.personal_modifier(pc))
+                    .is_some_and(|(score, personal)| {
+                        // CE ai_check_kos floors only the racial/beauty modifier at -49.
+                        score.saturating_add((-49i32).saturating_sub(personal).max(0)) <= ai[10]
+                    })
+            })
+    }
+
+    fn personal_modifier(
+        &self,
+        player: &super::super::character::CharacterStatistics,
+    ) -> Option<i32> {
+        const RACIAL: [[i32; 8]; 11] = [
+            [0, 0, 5, 5, 0, 10, -5, -5],
+            [-5, 10, -10, -5, 0, 5, -10, -15],
+            [-10, -20, 0, 0, -10, 10, -15, -10],
+            [0, 0, 0, 0, 0, 5, -5, -5],
+            [0, 0, 0, 0, 5, 5, -10, 5],
+            [0, 0, 20, 15, 0, 10, -10, -10],
+            [0, -20, -15, -10, -10, 0, 10, 0],
+            [0, -20, -15, -5, 20, 10, 0, 5],
+            [-30, -30, 5, -20, -30, -5, -30, -30],
+            [-10, -30, -20, -15, -20, -20, 0, -10],
+            [-20, -30, -40, -30, -20, -20, 10, 0],
+        ];
+        if self.flags? & 0x20000 != 0 || self.critter & 0x2000_800c != 0 {
+            return Some(0);
+        }
+        let race = RACIAL.get(usize::try_from(self.race?).ok()?)?;
+        Some(
+            race.get(usize::try_from(player.race).ok()?)?
+                .saturating_add(player.reaction_modifier),
+        )
+    }
+
+    pub fn score(
+        &self,
+        world: &InteractiveWorld,
+        player: &super::super::character::CharacterStatistics,
+        npc: &str,
+    ) -> Option<i32> {
+        Some(
+            self.base?
+                .saturating_add(world.reaction_delta(npc))
+                .saturating_add(self.personal_modifier(player)?)
+                .saturating_add(
+                    world
+                        .progression_rules()
+                        .reputations
+                        .total(&world.cache.scripts.reputations, self.audience),
+                ),
+        )
+    }
 }

@@ -18,6 +18,7 @@ mod mobile;
 mod player;
 pub mod portal;
 pub mod quest;
+mod reputation;
 mod roof;
 pub mod save;
 pub mod scenery;

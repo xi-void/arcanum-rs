@@ -104,9 +104,8 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   handlers, and alternate dialogue overrides still need their original
   gameplay dependencies. The Bates house guards use equipment and combat
   checks and floating lines.
-- Direct quest state conditions are implemented. Generated quest responses,
-  reputation and encounter checks require broader gameplay support. Party presence, waiting and membership checks use the saved leader relationships. Skill, training and alignment conditions read the acting character.
-  Initial reaction uses the original base and available character modifiers.
+- Direct quest state and signed reputation conditions are implemented. Generated quest responses and encounter checks require broader gameplay support. Party presence, waiting and membership checks use the saved leader relationships. Skill, training and alignment conditions read the acting character.
+  Initial reaction includes the player's matching reputation effects for the NPC's origin and faction.
   Authored reaction changes and previous meetings persist in the NPC account and script state. Live AI reaction changes remain pending.
 - Some greetings and response directives need class-, race-, quest- or
   service-specific dialogue. Companion recruitment uses the installed join and refusal branches. Service-specific
@@ -127,8 +126,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 ### QUEST-001 — Quest rewards and broader logbook coverage
 
 - **Priority:** P2 | **Status:** Deferred
-- The Classic book exposes Quests, Rumors & Notes, and Background. Other sections depend on their gameplay
-  systems. The original logbook notification highlight is pending.
+- The Classic book exposes Quests, Rumors & Notes, Reputations, and Background. Reputation changes light the logbook button until it opens. The quest and rumor notifications remain pending.
 - Completion awards original quest XP and alignment. Quest-specific NPC reaction changes, the completion sound and unbotching are pending.
 - **Fresh native campaign, P2.** Accepting a quest produced no acceptance jingle. Recording a new quest or a new rumor also left the upper-HUD logbook button in its normal state. Compare CE's quest-acceptance sound dispatch and the quest and rumor update events that select the red button artwork. Check when opening or reading the logbook acknowledges each notification.
 - The waterfront riddler uses floating lines and reputation changes. M86-R added those dialogue effects for Shrouded Hills. The riddler's wrong-answer and prize branches still need a separate recheck.
@@ -138,7 +136,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - **Priority:** P2 | **Status:** Deferred
 - Plain `G:` greetings and several original generic response directives
   use installed tables. Variant selection currently uses the first matching
-  entry. Reputation, complex greeting branches and alternate dialogue
+  entry. Ordinary greetings can draw a gender-specific reputation line for a matching NPC. Complex greeting branches and alternate dialogue
   overrides require the corresponding systems.
 - Talk eligibility uses available object, stat and flag data. Temporary
   effects, hostility scripts, and scripted or autonomous NPC behavior need
@@ -222,7 +220,7 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
 - **SH-003 — Ristezze · Resolved in M86-R.** RPC verified his living greeting, repeat responses and camera bargain. Response 37 moved the original Crash Site camera into the shop chest. Line 370 completed quest 1037, recorded the information about P. Schuyler & Sons and marked Tarant. The installed regression also loots his key after death, opens his locked chest, uses the map to mark Tarant and reads the receipt to advance the story. Image-type documents currently show their item name. Their original full-size artwork remains pending.
 - **QUEST-002 — Doc Roberts · Resolved in M86-R.** SCR action 7 calls the walk script at statement 30. Doc's own movement triggers his new bank standpoint. The installed encounter regression accepts his offer, recruits him as a forced follower, activates the three robbers, checks his combat allegiance and dispatches their deaths. His heartbeat disbands him and opens reward line 186. The reward weapon's InsertItem script reveals it in the backpack.
   - Combat targeting now reads the same scripted `OF_OFF` state as scene projection, interaction and collision. Previously a visible robber could reject an ordinary attack. RPC completed quest 1060 through combat with Doc in the party. The installed regressions also cover all three robbers before activation, a Tarant actor moved beyond its original sector and the Crash Site passengers' scripted deactivation.
-  - **PROG-003 — Reputation awards and recognition · P2 · Open.** The fresh native campaign completed the bank quest by killing the robbers, but the player saw no expected Shrouded Hills recognition. The installed encounter regression checks that reputation 1049 is present in script state. Confirm the original award ID, conditions and whether this outcome grants *Hero of Shrouded Hills*. Trace the award through save/load, character-sheet presentation and reputation-dependent dialogue to establish where recognition is lost. The M86-R quest completion and weapon reward remain verified.
+  - **PROG-003 — Reputation awards and recognition · P2 · Implemented, native acceptance pending.** Doc Roberts's reward dialogue (1280, line 186) completes quest 1060 and awards *Hero of Shrouded Hills* (1049). The old engine recorded the ID but never displayed it or applied its +15 adjustment to NPCs of origin 1. Classic now shows the acquisition time and original description in Logbook → Reputations. The bank teller's hold-up dialogue (1279, line 10) explicitly removes 1049 and awards *Outlaw of Shrouded Hills* (1050), worth −500 with the same residents. Verify both outcomes, the logbook highlight and recognition after a full restart in the playable release.
 - **PERF-001 — Persistent outdoor slowdown after Doc Roberts’s bank robbery · P1 · Resolved in the simulation.** The completed save held 36 overdue corpses. On each eligible combat tick, decay searched every projected scene row once per absent body. In 31 ticks that produced 992 unsuccessful searches outdoors in Shrouded Hills, 899 in the church and 1,116 in Tarant. All three counts fell to zero. The active actor list now limits decay dispatch to present actors. Doc had already left the party, with no outstanding callback or movement order in that save.
   - CE schedules one decay event per dead critter after one game day (`critter.c`, `critter_decay_timeevent_process`). The installed regressions cover active expiry, expiry while away, return from Tarant and native-save restoration in a fresh process. Eligible items retain their IDs when transferred to the ground or a junk pile. CE's two-day item timer applies to eligible drops. The recovered shop key stays with the player.
   - On an i5-6300U, a single headless release executable alternated both implementations on identical per-location checkpoints. Each had five warm-up ticks and 31 measured ticks at 100 ms simulation intervals, repeated five times after a discarded warm-up run. The machine was 88–91% idle before measurement. Median/p95 combat and AI tick latency in milliseconds went from 35.51/42.80 to 0.18/0.32 in Shrouded Hills, 29.34/35.61 to 0.013/0.018 in the church and 43.27/90.53 to 0.52/44.09 in Tarant. The Shrouded Hills checkpoint used normal party travel so Virgil arrived with the player. A continuous church visit, outdoor return, Tarant arrival and reload also produced zero off-sector decay searches. Native frame pacing awaits manual acceptance.

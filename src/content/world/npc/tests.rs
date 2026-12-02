@@ -301,6 +301,8 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
             .unwrap();
     }
     assert!(w.cache.scripts.global_flag(2108));
+    assert!(!w.cache.scripts.has_reputation(1049));
+    w.set_quest_time(35, 18);
     for second in 104..=120 {
         reader.tick_combat(&mut w, Duration::from_secs(second));
         reader.tick_heartbeats(&mut w, Duration::from_secs(second), (1280, 720));
@@ -314,14 +316,19 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         w.heartbeat_report()
     );
     assert_eq!(w.conversation().unwrap().turn.line, 186);
+    assert!(w.cache.scripts.reputation_notice);
     reply(&mut reader, &mut w, 189);
     reply(&mut reader, &mut w, 192);
     assert_eq!(
         w.cache.scripts.quests.status(1060, false),
         Some(Status::Completed)
     );
-    assert!(w.cache.scripts.reputations.contains(&1049));
+    assert!(w.cache.scripts.has_reputation(1049));
     let (w, mut reader) = campaign_at((90240, 84184), Some(&w));
+    let entries: Vec<_> = w.reputation_entries().collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!((entries[0].0, entries[0].1), (1049, Some(35 * 60 + 18)));
+    assert!(entries[0].2.unwrap().starts_with("Hero of Shrouded Hills."));
     let reward = "2:0641df77fe12d4118f1d00e02920220c";
     let inv = w.inspect_inventory(&mut reader.vfs, "player").unwrap();
     assert!(
@@ -332,6 +339,103 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
             .any(|item| item["id"] == reward)
     );
     assert!(w.cache.scripts.detached[reward].contains(&Event::InsertItem));
+}
+
+#[test]
+#[ignore = "requires installed bank teller, revolver and town NPCs"]
+fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction() {
+    use crate::{
+        content::character::EquipmentSlot, developer::PlayerCommand,
+        prototype::SerializedPrototypeId,
+    };
+    let (mut w, mut reader) = campaign_at((90232, 84178), None);
+    let teller = actors(&w, Event::Dialogue, 1279)[0];
+    let key = w.active_npc(&teller.key()).unwrap();
+    let at = w.cache.npc(key).unwrap().1;
+    let guard = actors(&w, Event::Dialogue, 1934)[0];
+    let guard_at = w.cache.npc(w.active_npc(&guard.key()).unwrap()).unwrap().1;
+    w.cache.player.as_mut().unwrap().relocate(guard_at);
+    reader.talk_to_actor(&mut w, &guard.key()).unwrap();
+    let guard_base = w.conversation().unwrap().reaction().unwrap();
+    w.close_dialogue("cancelled");
+    w.cache.player.as_mut().unwrap().relocate(at);
+    // Mentioned quest enables the teller's hold-up response. An existing
+    // Hero award exposes the explicit removal on her successful branch.
+    w.cache
+        .scripts
+        .set_player_quest(1060, Status::Mentioned, || crate::content::quest::Origin {
+            resource: "fixture".into(),
+            mount: "fixture".into(),
+            line: 0,
+            object: "player".into(),
+        })
+        .unwrap();
+    reader.talk_to_actor(&mut w, &teller.key()).unwrap();
+    let base = w.conversation().unwrap().reaction().unwrap();
+    reply(&mut reader, &mut w, 5);
+    assert_eq!(w.conversation().unwrap().turn.line, 13);
+    assert!(!w.cache.scripts.has_reputation(1050));
+    reply(&mut reader, &mut w, 14);
+    w.cache.scripts.set_reputation(1049, true);
+    w.cache.player.as_mut().unwrap().relocate(guard_at);
+    reader.talk_to_actor(&mut w, &guard.key()).unwrap();
+    assert_eq!(w.conversation().unwrap().reaction(), Some(guard_base + 15));
+    w.close_dialogue("cancelled");
+    w.cache.player.as_mut().unwrap().relocate(at);
+    let grant = w
+        .player_command(
+            &mut reader.vfs,
+            PlayerCommand::AddItem(SerializedPrototypeId(6053), 1),
+        )
+        .unwrap();
+    reader
+        .change_equipment(
+            &mut w,
+            EquipmentSlot::Weapon,
+            grant["items"][0].as_str(),
+            None,
+        )
+        .unwrap();
+    reader.talk_to_actor(&mut w, &teller.key()).unwrap();
+    // The teller's authored origin is 46. Being in the bank does not
+    // make her eligible for an origin-1 reputation modifier.
+    assert_eq!(w.conversation().unwrap().reaction(), Some(base));
+    reply(&mut reader, &mut w, 5);
+    assert_eq!(w.conversation().unwrap().turn.line, 10);
+    assert_eq!(w.conversation().unwrap().reaction(), Some(base));
+    assert!(!w.cache.scripts.has_reputation(1049));
+    assert!(
+        w.reputation_entries()
+            .any(|(id, _, text)| id == 1050
+                && text.unwrap().starts_with("Outlaw of Shrouded Hills."))
+    );
+    w.close_dialogue("cancelled");
+    w.cache.player.as_mut().unwrap().relocate(guard_at);
+    assert!(
+        reader
+            .talk_to_actor(&mut w, &guard.key())
+            .unwrap_err()
+            .contains("hostile")
+    );
+    reader.tick_combat(&mut w, Duration::from_secs(5));
+    assert!(
+        w.combat_report()["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["actor"] == json!(guard) && p["ally"] == false),
+        "{}",
+        w.combat_report()
+    );
+    let (mut other, _) = scene_at("5017", None, None);
+    other.inherit_object_state(&mut w);
+    assert_eq!(
+        other
+            .reputation_entries()
+            .map(|(id, _, _)| id)
+            .collect::<Vec<_>>(),
+        [1050]
+    );
 }
 
 #[test]
