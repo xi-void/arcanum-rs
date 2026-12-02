@@ -3,10 +3,12 @@ use super::super::character::{Character, CharacterStatistics, Encumbrance, Equip
 use super::super::inventory::{COLUMNS, Footprint, Grid, Item, Owner, Place, State, Tile};
 use super::super::player::Appearance;
 use super::super::read_bounded;
+use crate::content::fate::Fate;
 use crate::sector::objects::ItemStats;
 
 pub(super) mod casting;
 pub(super) mod combat;
+mod fate_skills;
 pub use casting::follower::PartyPortrait;
 mod crafting;
 pub use crafting::SchematicComponent;
@@ -63,7 +65,7 @@ pub(super) struct Session {
     state: State,
     container_art: BTreeMap<OriginalId, mobile::PropArt>,
     pub(super) scenery_art: BTreeMap<String, SceneryArtChanges>,
-    revision: u64,
+    pub(super) revision: u64,
     pub(super) character: Character,
     rules: Rules,
     accounts: trade::Accounts,
@@ -872,6 +874,10 @@ impl InventoryReader {
             t.stock.clone()
         } else {
             match target {
+                Some(id) if world.theft_target == Some(id) => {
+                    world.check_theft_target(id)?;
+                    world.actor_owner(id)
+                }
                 Some(id)
                     if world.corpse_tile(id).is_some()
                         || world.cache.scripts.following(&id.key()) =>
@@ -897,7 +903,7 @@ impl InventoryReader {
         let mut layout =
             records.layout(&world.cache.inventory.state, &owner, container.as_ref())?;
         if let Owner::OriginalObject(_, actor) = &owner
-            && world.cache.scripts.following(&actor.key())
+            && (world.cache.scripts.following(&actor.key()) || world.theft_target == Some(*actor))
         {
             for c in world
                 .cache
@@ -1213,6 +1219,9 @@ impl InteractiveWorld {
         if self.merchant_owns(from) || self.merchant_owns(to) {
             return self.trade_item(vfs, key, from, to, slot, None);
         }
+        if self.theft_participants(from, to) {
+            return self.pick_pocket(vfs, key, from, to, slot, None);
+        }
         let from = self.inventory_owner(from)?;
         let to = self.inventory_owner(to)?;
         self.move_item(
@@ -1235,6 +1244,9 @@ impl InteractiveWorld {
     ) -> Result<Value, String> {
         if self.merchant_owns(from) || self.merchant_owns(to) {
             return self.trade_item(vfs, key, from, to, slot, Some(quantity));
+        }
+        if self.theft_participants(from, to) {
+            return self.pick_pocket(vfs, key, from, to, slot, Some(quantity));
         }
         let from = self.inventory_owner(from)?;
         let movement = if to == "ground" {
@@ -1297,7 +1309,7 @@ impl InteractiveWorld {
         let pickup = matches!(action, Move::Pickup(_));
         let authorized = matches!(
             action,
-            Move::Transfer(_, _, _, Access::Trade | Access::Script)
+            Move::Transfer(_, _, _, Access::Trade | Access::Theft | Access::Script)
         );
         let (destination, requested) = match action {
             Move::Grant => (Place::Owned(Owner::Player), None),
@@ -1329,7 +1341,7 @@ impl InteractiveWorld {
                 (Place::Ground(self.map.clone(), tile), None)
             }
             Move::Drop => return Err("Only player-owned items can be dropped".into()),
-            Move::Transfer(from, to, slot, _) => {
+            Move::Transfer(from, to, slot, access) => {
                 if !authorized {
                     for owner in [&from, &to] {
                         if let Owner::OriginalObject(_, npc) = owner {
@@ -1337,7 +1349,7 @@ impl InteractiveWorld {
                         }
                     }
                 }
-                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && self.cache.scripts.following(&id.key()));
+                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && (matches!(access,Access::Theft) || self.cache.scripts.following(&id.key())));
                 if worn {
                     check_removal(&item)?;
                 }
@@ -1949,6 +1961,7 @@ enum Move {
 }
 
 enum Access {
+    Theft,
     Player,
     Trade,
     Script,

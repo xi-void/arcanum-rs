@@ -147,11 +147,12 @@ impl InventoryReader {
     fn apply_phase(
         &mut self,
         w: &mut InteractiveWorld,
-        r: &Active,
+        index: usize,
         p: &Program,
         phase: Phase,
         now: Duration,
     ) {
+        let r = w.cache.inventory.magick.active[index].clone();
         let mut targets = Vec::new();
         let source = r
             .trap_origin
@@ -189,6 +190,15 @@ impl InventoryReader {
                 }
             }
         }
+        let maximized = source == Subject::Player
+            && p.components.iter().any(|c| c.phase == phase)
+            && w.cache.inventory.character.resolve_fate(Fate::MaximumSpell);
+        let aptitude = if maximized {
+            w.cache.inventory.magick.active[index].aptitude = 100;
+            100
+        } else {
+            r.aptitude
+        };
         for mut t in targets {
             let resisted = r
                 .bindings
@@ -208,7 +218,7 @@ impl InventoryReader {
                         w,
                         &mut t,
                         c,
-                        r.aptitude,
+                        aptitude,
                         resisted,
                         r.trap_origin.is_none().then_some(&source),
                     ),
@@ -241,7 +251,7 @@ impl InventoryReader {
         if let Ok(program) = w.cache.inventory.program(run.spell)
             && !run.ending
         {
-            self.apply_phase(w, &run, &program, Phase::End, now);
+            self.apply_phase(w, index, &program, Phase::End, now);
             let r = &mut w.cache.inventory.magick.active[index];
             r.ending = true;
             r.due = None;
@@ -457,7 +467,7 @@ impl InventoryReader {
                         }
                     }
                 }
-                self.apply_phase(w, &run, &p, Phase::Callback, elapsed);
+                self.apply_phase(w, index, &p, Phase::Callback, elapsed);
                 for binding in &run.bindings {
                     if binding.destroy
                         && let Subject::Mobile(id) = binding.target
@@ -524,7 +534,7 @@ impl InventoryReader {
                         keep &= *n > 0
                     }
                     if p.components.iter().any(|c| c.phase == Phase::Maintain) {
-                        self.apply_phase(w, &run, &p, Phase::Maintain, elapsed)
+                        self.apply_phase(w, index, &p, Phase::Maintain, elapsed)
                     }
                 }
             }

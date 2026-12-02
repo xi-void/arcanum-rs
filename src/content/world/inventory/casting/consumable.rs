@@ -296,6 +296,23 @@ impl InventoryReader {
         if self.select_explosive(w, id)? {
             return Ok(());
         }
+        if w.cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .is_some_and(|c| c.place == Place::Owned(Owner::Player) && c.item.healing_kit())
+        {
+            w.cancel_ability();
+            w.cancel_player_route();
+            let method = Method::HealingKit(id);
+            w.ability.selected = Some(method);
+            w.ability.message = "Heal — select a character".into();
+            if self_target {
+                w.ability.request = Some((Aim::Player, method));
+            }
+            return Ok(());
+        }
         if !w.is_food(key) {
             if let Some(c) = w.cache.inventory.state.changes.get(&id)
                 && c.place == Place::Owned(Owner::Player)

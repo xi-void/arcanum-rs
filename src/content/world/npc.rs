@@ -396,7 +396,7 @@ impl super::inventory::InventoryReader {
             r.saturating_add(world.reaction_delta(&target))
                 .saturating_add(magick_reaction)
         });
-        let context = Context {
+        let mut context = Context {
             target,
             speaker: self.npc_name(resident, true),
             tile,
@@ -467,6 +467,22 @@ impl super::inventory::InventoryReader {
             }));
             return Ok(());
         };
+        // CE dialog_begin updates reaction after the entry SCR has requested dialogue.
+        let force_reaction = crate::content::fate::Fate::GoodReaction.active(world.fate_flags())
+            && staged
+                .interaction
+                .as_ref()
+                .and_then(|i| i.reaction)
+                .is_some_and(|r| r < 100);
+        if force_reaction && let Some(facts) = &mut staged.interaction {
+            facts
+                .operations
+                .push(crate::content::script::Transfer::Reaction(
+                    100i32.saturating_sub(facts.reaction.unwrap()),
+                ));
+            facts.reaction = Some(100);
+            context.reaction = Some(100);
+        }
         let conversation = Conversation::open(
             &mut self.vfs,
             &context,
@@ -490,6 +506,14 @@ impl super::inventory::InventoryReader {
                 .map_err(|e| format!("Cannot face NPC: {e}"))?
         };
         world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;
+        if force_reaction {
+            world
+                .cache
+                .inventory
+                .character
+                .resolve_fate(crate::content::fate::Fate::GoodReaction);
+            world.cache.inventory.revision += 1;
+        }
         world
             .cache
             .player

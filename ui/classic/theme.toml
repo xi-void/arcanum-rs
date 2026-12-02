@@ -4,6 +4,26 @@ scale = 125
 rest_messages = "mes/sleepui.mes"
 party_messages = "mes/follower_ui.mes"
 
+[fate]
+messages = "mes/fate_ui.mes"
+row_height = 18
+
+[fate.label]
+id = "fate-label-"
+parent = "fate-options"
+offset = [11, 3]
+size = [210, 18]
+font = "body"
+
+[fate.button]
+id = "fate-button-"
+parent = "fate-options"
+offset = [223, 4]
+size = [18, 13]
+image = "vfs:art/interface/fatebut.art"
+pressed_frame = 1
+selected_frame = 1
+
 # Coordinates are relative to the written window. Each label names a MES entry,
 # interface font, rectangle (zero width for anchored text), and alignment.
 [written.book]
@@ -184,7 +204,26 @@ parent = "top"
 offset = [157, 9]
 size = [23, 23]
 image = "vfs:art/interface/lilgrnbut.art"
-disabled = true
+pressed_frame = 1
+action = "toggle-fate"
+
+[[hud]]
+id = "fate-value"
+parent = "top"
+offset = [190, 15]
+size = [24, 16]
+font = "counters"
+align = "center"
+binding = "fate-value"
+
+[[hud]]
+id = "fate-options"
+anchor = "top"
+offset = [-275, 0]
+size = [250, 224]
+image = "vfs:art/interface/fate_base.art"
+capture = true
+fate_panel = true
 
 [[hud]]
 id = "rest"
@@ -1184,6 +1223,16 @@ size = [80, 43]
 image = "vfs:art/interface/drop_off.art"
 binding = "inventory-drop"
 hover_message = "Drop"
+
+[[hud]]
+id = "gamble-item"
+parent = "inventory-panel"
+inventory_views = ["trade"]
+offset = [703, 236]
+size = [80, 43]
+image = "vfs:art/interface/gamble_box_off.art"
+binding = "inventory-gamble"
+hover_message = "Gamble"
 
 [[hud]]
 id = "backpack-grid"

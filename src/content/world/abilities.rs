@@ -55,6 +55,7 @@ impl LockChange {
 #[serde(rename_all = "snake_case")]
 pub(super) enum Method {
     PickLocks(OriginalId),
+    HealingKit(OriginalId),
     Consumable(OriginalId),
     Explosive(OriginalId),
     Trap(Tile),
@@ -68,6 +69,7 @@ impl Method {
         matches!(
             self,
             Self::PickLocks(_)
+                | Self::HealingKit(_)
                 | Self::Consumable(_)
                 | Self::Explosive(_)
                 | Self::ScriptItem(_)
@@ -130,6 +132,26 @@ impl UseState {
 }
 
 impl InteractiveWorld {
+    pub fn fate_flags(&self) -> u16 {
+        self.cache.inventory.character.fate_flags
+    }
+
+    pub fn set_fate(
+        &mut self,
+        fate: crate::content::fate::Fate,
+        enabled: bool,
+    ) -> Result<(), &'static str> {
+        if self.cache.player.is_none() {
+            return Err("Player is unavailable");
+        }
+        if self.character_statistics().current_health <= 0 {
+            return Err("You have died");
+        }
+        self.cache.inventory.character.set_fate(fate, enabled)?;
+        self.cache.inventory.revision += 1;
+        Ok(())
+    }
+
     pub(super) fn lock_id(&self, key: WorldOrder) -> Option<LockId> {
         match &self.cache.target(key)?.action {
             interaction::Action::Door(door) => Some(LockId::Door(door.id)),

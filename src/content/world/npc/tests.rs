@@ -822,7 +822,13 @@ fn installed_written_altar_use_opens_authored_plaque() {
 fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
     let (mut bridge, mut reader) = campaign_at((90106, 84189), None);
     let lukan = actors(&bridge, Event::Dialogue, 1041)[0];
+    bridge.cache.inventory.character.base[20] = 1;
+    bridge
+        .set_fate(crate::content::fate::Fate::GoodReaction, true)
+        .unwrap();
     reader.talk_to_actor(&mut bridge, &lukan.key()).unwrap();
+    assert_eq!(bridge.conversation().unwrap().reaction(), Some(100));
+    assert_eq!(bridge.fate_flags(), 0);
     for id in [2, 20] {
         reply(&mut reader, &mut bridge, id);
     }
@@ -843,7 +849,7 @@ fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
     let crew = actors(&bridge, Event::Dying, 1043);
     assert_eq!(crew.len(), 3);
     let fate = bridge.character_statistics().base[20];
-    for (i, id) in crew.into_iter().enumerate() {
+    for (i, &id) in crew.iter().enumerate() {
         reader
             .script_kill(&mut bridge, id, Duration::from_secs(1))
             .unwrap();
@@ -853,6 +859,11 @@ fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
             fate + i32::from(i == 2)
         );
     }
+    let (mut bridge, mut reader) = campaign_at((90106, 84189), Some(&bridge));
+    reader
+        .script_kill(&mut bridge, crew[2], Duration::from_secs(2))
+        .unwrap();
+    assert_eq!(bridge.character_statistics().base[20], fate + 1);
     owens.inherit_object_state(&mut bridge);
     let gold = owens.inventory_counters()[0];
     let xp = owens.character_statistics().base[18];

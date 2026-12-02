@@ -248,10 +248,16 @@ impl InventoryReader {
             (5, abilities::Aim::Object(key)) => {
                 let id = w.cache.npc(key).ok_or("Select a character")?.0.id;
                 if w.corpse_tile(id).is_none() {
-                    return Err(
-                        "Stealing from a living character requires the theft inventory".into(),
-                    );
+                    w.check_theft_target(id)?;
+                    self.prepare_gear(w, id)?;
+                    w.theft_target = Some(id);
+                    w.container_request = Some(id);
+                    return Ok((
+                        "Pick Pocket".into(),
+                        json!({"skill":skill,"target":id.key()}),
+                    ));
                 }
+                w.theft_target = None;
                 self.open_corpse(w, id)?;
                 Ok(("Loot".into(), json!({"skill":skill,"corpse":id.key()})))
             }
@@ -332,7 +338,9 @@ impl Session {
         let roll = self.skill_random.below(100) as i32 + 1;
         let crit_roll = self.skill_random.below(100) as i64 + 1;
         let miss = self.rules.pick_modifiers()[2];
-        let critical_miss = roll > effectiveness
+        let fated = self.character.resolve_fate(Fate::Repair);
+        let critical_miss = !fated
+            && roll > effectiveness
             && crit_roll <= ((100 - i64::from(effectiveness)) / 2 + miss).max(2);
         let percent = match rank.training {
             0 => 10,
@@ -344,7 +352,11 @@ impl Session {
             }
             _ => i64::from(critical_miss),
         };
-        let repair = (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0));
+        let repair = if fated {
+            maximum
+        } else {
+            (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0))
+        };
         let hp = [
             base,
             adj.saturating_sub((maximum * percent / 100) as i32),
@@ -630,9 +642,14 @@ mod tests {
         r.assign_hotkey(&mut w, 0, None, Some(&ids[0])).unwrap();
         r.activate_hotkey(&mut w, 0, true).unwrap();
         let before = w.cache.inventory.character.fatigue_damage;
+        w.cache.inventory.character.base[20] = 1;
+        w.set_fate(Fate::MaximumSpell, true).unwrap();
         assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
         assert!(w.ability.casting.is_some(), "{:?}", w.ability.last);
+        assert!(Fate::MaximumSpell.active(w.fate_flags()));
         assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        assert_eq!(w.fate_flags(), 0);
+        assert_eq!(w.ability.last.as_ref().unwrap()["aptitude"], 100);
         assert_eq!(w.ability.last.as_ref().unwrap()["fatigue_cost"], 0);
         assert_eq!(before, w.cache.inventory.character.fatigue_damage);
         assert_eq!(
@@ -646,6 +663,63 @@ mod tests {
                 quantity: 1
             })
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed bandages and the Shrouded Hills bridge"]
+    fn installed_fate_healing_and_pickpocket_commit_through_item_actions() {
+        let tile = (90106, 84189);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, None);
+        let key = grant(&mut r, &mut w, 15199, 1).remove(0);
+        let item = parse_id(&key).unwrap();
+        let charges = w.cache.inventory.state.changes[&item]
+            .item
+            .stats
+            .uses_remaining;
+        w.cache.inventory.character.base[20] = 3;
+        w.cache.inventory.character.health_damage = 5;
+        w.cache.inventory.character.critter_flags |= 0x80;
+        w.set_fate(Fate::Heal, true).unwrap();
+        r.use_backpack_item(&mut w, &key, true).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert_eq!(w.ability.last.as_ref().unwrap()["critical"], true);
+        assert_eq!(w.cache.inventory.character.health_damage, 4);
+        assert_eq!(w.cache.inventory.character.critter_flags & 0x80, 0);
+        assert_eq!(w.fate_flags(), 0);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, Some(&w));
+        assert_eq!(
+            w.cache.inventory.state.changes[&item]
+                .item
+                .stats
+                .uses_remaining,
+            charges - 1
+        );
+
+        let (id, from) = w
+            .cache
+            .ordered
+            .iter()
+            .find_map(|r| w.cache.npc(r.key).map(|(n, t)| (n.id, t)))
+            .unwrap();
+        let actor = w.actor_order(id).unwrap();
+        w.relocate_actor(id, Some(actor), from, (tile.0 + 1, tile.1));
+        w.cache.activate(&w.cache.active.clone());
+        let actor = w.actor_order(id).unwrap();
+        w.cache.inventory.character.basic_skills[5] = 1;
+        r.activate_skill(&mut w, 5).unwrap();
+        r.resolve_skill(&mut w, 5, abilities::Aim::Object(actor))
+            .unwrap();
+        for (from, to) in [
+            ("player".to_string(), id.key()),
+            (id.key(), "player".to_string()),
+        ] {
+            w.set_fate(Fate::PickPocket, true).unwrap();
+            assert!(r.transfer(&mut w, &key, &to, &from, None).is_err());
+            assert!(Fate::PickPocket.active(w.fate_flags()));
+            let result = r.transfer(&mut w, &key, &from, &to, None).unwrap();
+            assert_eq!(result["critical"], true);
+            assert_eq!(w.fate_flags(), 0);
+        }
     }
 
     #[test]

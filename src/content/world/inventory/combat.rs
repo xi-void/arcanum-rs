@@ -148,7 +148,7 @@ fn actor_at(cache: &SectorCache, key: WorldOrder) -> Actor {
         _ => None,
     }
 }
-fn reachable(w: &InteractiveWorld, from: Tile, to: Tile, range: u32) -> bool {
+pub(super) fn reachable(w: &InteractiveWorld, from: Tile, to: Tile, range: u32) -> bool {
     let cell = |tile| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile);
     distance(from, to) <= range
         && if range <= 1 {
@@ -1467,6 +1467,7 @@ impl InventoryReader {
         let inv = &mut w.cache.inventory;
         inv.pay_combat_ap(source, cost);
         let ammo_used = inv.consume_ammo(ammo);
+        inv.commit_attack_fate(&mut weapon, &attacker.subject, &target.subject);
         if weapon.missile.is_some() && weapon.range > 1 {
             self.release(w, &attacker, &target, weapon, ammo_used, now);
         } else {
@@ -2196,6 +2197,8 @@ mod tests {
     #[test]
     fn repair_rejected_by_turn_or_ap_preserves_item_and_rng() {
         let (mut inv, id) = damaged_weapon();
+        inv.character.base[20] = 1;
+        inv.character.set_fate(Fate::Repair, true).unwrap();
         inv.combat.mode.turn_based = true;
         inv.combat
             .join(opponent(), 7, false, 0, 8, Some(opponent()));
@@ -2209,6 +2212,7 @@ mod tests {
                     s.combat.ap,
                     s.character.fatigue_damage,
                     s.revision,
+                    s.character.fate_flags,
                 )
             };
             let before = snapshot(inv);
@@ -2223,6 +2227,19 @@ mod tests {
         inv.combat.spend(2);
         inv.character.fatigue_damage = 0;
         assert_rejected(&mut inv, "Requires 4 AP (0 available)");
+    }
+
+    #[test]
+    fn fate_repair_restores_full_damage_and_pays_normal_ap() {
+        let (mut inv, id) = damaged_weapon();
+        inv.character.base[20] = 1;
+        inv.character.set_fate(Fate::Repair, true).unwrap();
+        inv.combat.mode.turn_based = true;
+        inv.combat.join(opponent(), 7, false, 0, 8, None);
+        let report = inv.repair_item(id).unwrap();
+        assert_eq!(report["hp"], json!([100, -10, 0]));
+        assert_eq!(report["ap_spent"], 4);
+        assert_eq!(inv.character.fate_flags, 0);
     }
 
     #[test]

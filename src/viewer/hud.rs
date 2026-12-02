@@ -26,6 +26,8 @@ type Color = [u8; 4];
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Action {
+    ToggleFate,
+    Fate(arcanum_rs::content::fate::Fate),
     PartyHide,
     PartyShow,
     PartyPrevious,
@@ -101,6 +103,7 @@ enum Align {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Theme {
+    fate: Option<FatePanel>,
     name: String,
     author: Option<String>,
     spell_cursor: Option<String>,
@@ -121,6 +124,15 @@ struct Theme {
     fonts: BTreeMap<String, Font>,
     #[serde(default)]
     hud: Vec<Element>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FatePanel {
+    messages: String,
+    row_height: i32,
+    button: Element,
+    label: Element,
 }
 
 fn default_scale() -> u16 {
@@ -144,6 +156,7 @@ struct Font {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Binding {
+    FateValue,
     MapCanvas,
     PlayerLens,
     MapTitle,
@@ -215,6 +228,7 @@ pub(super) enum Binding {
     InventoryDefense,
     InventoryDrop,
     InventoryUse,
+    InventoryGamble,
     FatigueFill,
     FatigueValue,
 }
@@ -224,6 +238,7 @@ impl Binding {
         matches!(
             self,
             Self::SheetValue
+                | Self::FateValue
                 | Self::HealthValue
                 | Self::ActionPointsValue
                 | Self::FatigueValue
@@ -288,9 +303,12 @@ pub(super) enum MapView {
     Continent,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Element {
+    #[serde(default)]
+    fate_panel: bool,
+    fate_label: Option<usize>,
     id: String,
     parent: Option<String>,
     #[serde(default)]
@@ -795,6 +813,8 @@ pub(crate) struct Hud {
     fatigue_percent: u32,
     fatigue_revision: Option<u64>,
     rest_mode: Option<arcanum_rs::content::world::RestMode>,
+    pub(super) fate_open: bool,
+    fate_flags: u16,
     rest_messages: Option<arcanum_rs::mes::Mes>,
     spells_open: bool,
     skills_open: bool,
@@ -840,7 +860,21 @@ impl Hud {
         let mut components: Vec<Component> = Vec::new();
         let mut indices = BTreeMap::new();
         let mut glyphs = BTreeMap::new();
-        for config in theme.hud {
+        let fate_messages = theme
+            .fate
+            .as_ref()
+            .map(|panel| arcanum_rs::content::load_mes(game, &panel.messages))
+            .transpose()?;
+        for mut config in theme.hud {
+            if let Some(i) = config.fate_label {
+                config.text = Some(
+                    fate_messages
+                        .as_ref()
+                        .and_then(|t| t.mes.get(i as i32))
+                        .ok_or("Missing Fate Point label")?
+                        .to_owned(),
+                );
+            }
             let index = components.len();
             let parent = config
                 .parent
@@ -1174,6 +1208,8 @@ impl Hud {
             fatigue_percent: 100,
             fatigue_revision: None,
             rest_mode: None,
+            fate_open: false,
+            fate_flags: 0,
             rest_messages: theme
                 .rest_messages
                 .map(|path| arcanum_rs::content::load_mes(game, &path).map(|t| t.mes))
@@ -1197,6 +1233,7 @@ impl Hud {
     }
 
     pub fn reset_character(&mut self) {
+        self.fate_open = false;
         self.hotkeys = Default::default();
         self.close_sheet();
         self.fatigue_revision = None;
@@ -1213,6 +1250,11 @@ impl Hud {
         }
         self.fatigue_revision = Some(world.inventory_revision());
         let stats = world.character_statistics();
+        self.fate_flags = world.fate_flags();
+        if stats.current_health <= 0 {
+            self.show_fate(false);
+        }
+        self.set_label(Binding::FateValue, &format!("{:02}", stats.base[20]));
         self.player_speed = stats.speed;
         let (current, maximum) = (stats.current_fatigue, stats.max_fatigue);
         self.health_percent = (stats.current_health.saturating_mul(100) / stats.max_health.max(1))
@@ -1503,6 +1545,12 @@ impl Hud {
             {
                 continue;
             }
+            if e.fate_panel {
+                if self.fate_open {
+                    middle = middle.max(e.size[1]);
+                }
+                continue;
+            }
             if e.rest_panel {
                 if self.rest_mode.is_some() {
                     middle = middle.max(e.size[1]);
@@ -1579,7 +1627,8 @@ impl Hud {
         for component in &self.components {
             let parent = component.parent.map_or_else(
                 || {
-                    let area = if component.config.rest_panel
+                    let area = if component.config.fate_panel
+                        || component.config.rest_panel
                         || component.config.sheet_panel
                         || component.config.inventory_panel
                         || component.config.dialogue_only
@@ -1607,6 +1656,7 @@ impl Hud {
                             _=>self.party_hidden,
                         }
                         || component.config.party_slot.is_some_and(|i|i+self.party_top>=self.party.len()) || component.config.party_menu && self.party_selection.is_none())
+                    || (component.config.fate_panel && (!self.fate_open || self.dialogue_open || panel.is_some() || self.sheet.open || self.journal.open || self.written.is_some() || external_panel.is_some()))
                     || (component.config.rest_panel && self.rest_mode.is_none())
                     || (self.rest_mode.is_some_and(|m|m.waiting()) && (component.config.rest_label==Some(7) || component.config.action==Some(Action::Rest(7))))
                     || component.config.turn_panel && !show_turn
@@ -1959,6 +2009,15 @@ impl Hud {
     pub(super) fn has_rest(&self) -> bool {
         self.components.iter().any(|c| c.config.rest_panel)
     }
+    pub(super) fn show_fate(&mut self, open: bool) {
+        let open = open && self.components.iter().any(|c| c.config.fate_panel);
+        if self.fate_open != open {
+            self.fate_open = open;
+            self.clear_layout();
+            self.cancel_press();
+            self.focus = None;
+        }
+    }
     pub(super) fn rest_mode(&self) -> Option<arcanum_rs::content::world::RestMode> {
         self.rest_mode
     }
@@ -2238,6 +2297,8 @@ impl Hud {
                 && (!matches!(
                     action,
                     Action::ToggleSpells
+                        | Action::ToggleFate
+                        | Action::Fate(_)
                         | Action::CastCantrip
                         | Action::CastSpell(_)
                         | Action::ToggleSkills
@@ -2355,6 +2416,8 @@ impl Hud {
                 };
                 let selected = (action.is_some()
                     && (self.sheet.selected(action)
+                        || matches!(action, Some(Action::Fate(f)) if f.active(self.fate_flags))
+                        || action == Some(Action::ToggleFate) && self.fate_open
                         || action == Some(Action::SpellCollege(self.spell_college))
                         || action == self.selected_action
                         || action == self.active_action
@@ -2512,7 +2575,23 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
     if source.len() > 128 * 1024 {
         return Err("theme exceeds 128 KiB".into());
     }
-    let theme: Theme = toml::from_str(source)?;
+    let mut theme: Theme = toml::from_str(source)?;
+    if let Some(panel) = &theme.fate {
+        if !(1..=256).contains(&panel.row_height) {
+            return Err("Invalid Fate Point row height".into());
+        }
+        for (row, fate) in arcanum_rs::content::fate::Fate::ALL.into_iter().enumerate() {
+            let mut label = panel.label.clone();
+            let mut button = panel.button.clone();
+            label.fate_label = Some(row);
+            button.action = Some(Action::Fate(fate));
+            for mut element in [label, button] {
+                element.id.push_str(&row.to_string());
+                element.offset[1] = element.offset[1].saturating_add(row as i32 * panel.row_height);
+                theme.hud.push(element);
+            }
+        }
+    }
     if theme.name.trim().is_empty()
         || theme.hud.len() > 512
         || theme.fonts.len() > 16
@@ -2570,6 +2649,7 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
             || e.fill.is_some()
             || e.binding.is_some_and(Binding::is_label)
             || e.rest_label.is_some()
+            || e.fate_label.is_some()
             || e.party_label.is_some()
             || hover_fill
         {
@@ -3358,6 +3438,57 @@ mod tests {
             assert_eq!(hud.hit((page.x as u32, page.y as u32)), Hit::Panel);
             assert!(hud.draws(false).count() > idle_draw_count);
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Fate Point artwork and labels"]
+    fn installed_fate_hud_bindings_art_and_toggle_frames() {
+        use arcanum_rs::content::fate::Fate;
+        let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut game = Vfs::from_game(root, Policy::Ce).unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/classic/theme.toml");
+        let mut hud = Hud::load(&ThemeSource::external(path), &mut game, Some(100)).unwrap();
+        let size = (800, 600);
+        hud.layout(size);
+        hud.set_label(Binding::FateValue, "03");
+        assert!(
+            hud.draws(false)
+                .any(|draw| draw.asset.source.virtual_path == "ui/fate-value")
+        );
+        assert_eq!(hud.hit((165, 15)), Hit::Button(Action::ToggleFate));
+        hud.show_fate(true);
+        hud.layout(size);
+        let panel = hud
+            .components
+            .iter()
+            .position(|c| c.config.fate_panel)
+            .unwrap();
+        let rect = hud.placed[panel].as_ref().unwrap().rect;
+        assert_eq!((rect.x, rect.y, rect.w, rect.h), (0, 41, 250, 224));
+        let labels = arcanum_rs::content::load_mes(&mut game, "mes/fate_ui.mes").unwrap();
+        for (i, fate) in Fate::ALL.into_iter().enumerate() {
+            let point = (230, 50 + i as u32 * 18);
+            assert!(hud.press(point));
+            assert_eq!(hud.release(point), Some(Action::Fate(fate)));
+            let button = hud
+                .components
+                .iter()
+                .find(|c| c.config.action == Some(Action::Fate(fate)))
+                .unwrap();
+            assert_ne!(
+                button.base.pixels,
+                button.state_art[2].as_ref().unwrap().decoded.frame.pixels
+            );
+            let label = hud
+                .components
+                .iter()
+                .find(|c| c.config.fate_label == Some(i))
+                .unwrap();
+            assert_eq!(label.config.text.as_deref(), labels.mes.get(i as i32));
+        }
+        hud.show_fate(false);
+        hud.layout(size);
+        assert!(hud.placed[panel].is_none());
     }
 
     #[test]

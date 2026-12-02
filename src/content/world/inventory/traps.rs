@@ -73,17 +73,16 @@ impl Trap {
     }
 }
 
-fn skill_roll(
+pub(super) fn skill_roll(
     rng: &mut crate::random::Random,
     effectiveness: i32,
     penalty: i32,
     training: u32,
     modifiers: [i64; 3],
+    reserved_roll: Option<u8>,
 ) -> (bool, bool) {
-    let succeeds = |rng: &mut crate::random::Random| {
-        i64::from(penalty) + 1 + rng.below(100) as i64 <= i64::from(effectiveness)
-    };
-    let success = succeeds(rng);
+    let succeeds = |roll: u8| i64::from(penalty) + i64::from(roll) <= i64::from(effectiveness);
+    let success = succeeds(reserved_roll.unwrap_or_else(|| 1 + rng.below(100) as u8));
     let chance = if success {
         i64::from(effectiveness / 2) + modifiers[1]
     } else {
@@ -91,7 +90,7 @@ fn skill_roll(
     };
     let critical = (rng.below(100) as i64) < chance;
     (
-        success || (!critical && training >= 3 && succeeds(rng)),
+        success || (!critical && training >= 3 && succeeds(1 + rng.below(100) as u8)),
         critical,
     )
 }
@@ -183,7 +182,12 @@ impl SectorCache {
             penalty,
             rank.training,
             modifiers,
+            None,
         );
+        if disarm && observer.is_none() && self.inventory.character.resolve_fate(Fate::DisarmTraps)
+        {
+            return (true, true);
+        }
         (
             success && (disarm || trap.flags & 2 == 0 || rank.training >= 2),
             critical,
@@ -792,7 +796,7 @@ mod tests {
             assert!(critical > 2);
             let mut stream = rng;
             assert_eq!(
-                skill_roll(&mut stream, effect, 0, training, [0, 0, miss_adj]),
+                skill_roll(&mut stream, effect, 0, training, [0, 0, miss_adj], None),
                 expected
             );
         }
@@ -807,6 +811,49 @@ mod tests {
             }
         }
         panic!("Chest use did not arrive: {}", w.debug_navigation());
+    }
+
+    #[test]
+    #[ignore = "requires installed Schuyler chest, trap script and lockpick prototype"]
+    fn installed_fate_lock_and_trap_resolve_independently() {
+        let tile = (115, 87);
+        let (mut w, camera, mut r) = npc::tests::prepared_scene("5003", Some(tile), None);
+        w.start_placed_player().unwrap();
+        w.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+        let id = parse_id("2:2af5249476bf154a94c4f82c47ab57fb").unwrap();
+        let lock = abilities::LockId::Container(id);
+        let key = w
+            .cache
+            .ordered
+            .iter()
+            .find(|r| w.lock_id(r.key) == Some(lock))
+            .unwrap()
+            .key;
+        w.cache.inventory.character.base[20] = 2;
+        w.set_fate(Fate::PickLocks, true).unwrap();
+        w.set_fate(Fate::DisarmTraps, true).unwrap();
+        assert!(r.disarm_trap(&mut w, Aim::Player).is_err());
+        let tool = w
+            .grant_items(
+                &mut r.vfs,
+                crate::prototype::SerializedPrototypeId(15104),
+                1,
+            )
+            .unwrap();
+        w.select_tool(tool["items"][0].as_str().unwrap()).unwrap();
+        w.ability.request = Some((Aim::Object(key), w.ability.selected.unwrap()));
+        r.resolve_targeted_action(&mut w, Duration::ZERO);
+        let attempt = w.ability.last.as_ref().unwrap();
+        assert_eq!(attempt["critical"], true, "{attempt}");
+        assert_eq!(attempt["outcome"], "success");
+        assert!(Fate::DisarmTraps.active(w.fate_flags()));
+        let trap = r.object_trap(&w, key).unwrap().unwrap();
+        trap.mark(&mut w, TrapState::Discovered);
+        let (_, outcome) = r.disarm_trap(&mut w, Aim::Object(key)).unwrap();
+        assert_eq!(outcome["critical"], true);
+        assert_eq!(outcome["success"], true);
+        assert_eq!(trap.state(&w.cache.scripts), TrapState::Disarmed);
+        assert_eq!(w.fate_flags(), 0);
     }
 
     #[test]

@@ -301,6 +301,12 @@ pub(super) enum Transfer {
 }
 
 impl Interaction {
+    pub(crate) fn grant_fate(&mut self) {
+        self.operations.push(Transfer::Fate);
+        if let Some(balance) = &mut self.stats[20] {
+            *balance = balance.saturating_add(1).min(100);
+        }
+    }
     pub fn align(&mut self, change: crate::content::character::progression::Alignment) {
         self.alignment_base = change.apply(self.alignment_base);
         self.stats[19] = Some(
@@ -2329,14 +2335,23 @@ impl Code {
                         .push(Transfer::Sound(sound));
                     None
                 }
-                117 if actor(action.focus(0)) == Some(0) => {
+                117 => {
+                    let focus = action.focus(0);
+                    let player = match focus {
+                        0 => matches!(input.triggerer, Actor::Player),
+                        1 => attachee == "player",
+                        21 => true,
+                        _ => return Err(unresolved()),
+                    };
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
-                    facts.operations.push(Transfer::Fate);
-                    if let Some(n) = &mut facts.stats[20] {
-                        *n = (*n + 1).min(100);
+                    if player {
+                        state
+                            .interaction
+                            .as_mut()
+                            .ok_or_else(unresolved)?
+                            .grant_fate();
                     }
                     None
                 }

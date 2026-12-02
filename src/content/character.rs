@@ -446,6 +446,10 @@ pub(crate) struct Character {
     pub(crate) background_text: i32,
     pub(crate) base: [i32; 28],
     #[serde(default)]
+    pub(crate) fate_flags: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) gambling_roll: Option<u8>,
+    #[serde(default)]
     #[serde(skip_serializing, rename = "haggle")]
     pub(crate) legacy_haggle: Option<u32>,
     #[serde(default)]
@@ -501,6 +505,8 @@ impl Default for Character {
         base[26] = 1;
         Self {
             base,
+            fate_flags: 0,
+            gambling_roll: None,
             name: String::new(),
             background_text: 0,
             legacy_haggle: None,
@@ -654,6 +660,11 @@ impl SkillValue {
 impl Character {
     pub(crate) fn validate_progression(&self) -> Result<(), String> {
         if self.health_damage < 0
+            || self.fate_flags & !0x7ff != 0
+            || self
+                .gambling_roll
+                .is_some_and(|roll| !(1..=100).contains(&roll))
+            || !(0..=100).contains(&self.base[20])
             || self.degrees.iter().any(|&d| d > 7)
             || self
                 .basic_skills
