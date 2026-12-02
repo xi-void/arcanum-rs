@@ -392,6 +392,7 @@ pub(crate) struct Resident {
     pub tile: Option<(u32, u32)>,
     pub blocks: bool,
     pub initially_off: bool,
+    pub concealment: Option<Arc<FrameLoop>>,
     pub render_issue: Option<String>,
     pub raster: Option<usize>,
 }
@@ -432,6 +433,7 @@ impl Resident {
             tile: Some(tile),
             blocks: effective.blocks(16),
             initially_off: false,
+            concealment: None,
             render_issue: None,
             raster: None,
         })

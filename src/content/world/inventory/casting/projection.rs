@@ -9,6 +9,24 @@ fn actor_key(tile: Tile, sequence: u64) -> WorldOrder {
 }
 
 impl State {
+    pub(in crate::content::world) fn project_concealment(
+        &self,
+        resident: &mobile::population::Resident,
+        raster: &mut Raster,
+    ) {
+        if let Some(clip) = &resident.concealment
+            && !self
+                .actors
+                .get(&resident.id.key())
+                .is_some_and(|delta| delta.dead || delta.critter_off & mobile::CONCEALED != 0)
+        {
+            raster.frame = clip.frames[0].clone();
+            raster.bounds = raster.frame_bounds(&raster.frame);
+            raster.animation = None;
+            raster.shadow = None;
+        }
+    }
+
     pub(in crate::content::world) fn placed_key(&self, id: OriginalId) -> Option<WorldOrder> {
         if id.kind == u16::MAX
             && let Some(spawn) = self.spawn(id)
@@ -28,7 +46,7 @@ impl State {
     ) -> Option<Raster> {
         let (resident, frame) = self.moved.get(&id)?;
         let anchor = project_world_tile(placement.tile, reference)?;
-        let appearance =
+        let mut appearance =
             mobile::population::Effective::new(&resident.instance(), resident.prototype.as_deref())
                 .appearance;
         let mut r = Raster::scaled(
@@ -39,7 +57,11 @@ impl State {
         );
         r.facing = self.facing(id);
         r.actor_art = resident.current_art.value();
+        if resident.concealment.is_some() {
+            appearance.critter_flags = appearance.critter_flags.map(|f| f & !mobile::CONCEALED);
+        }
         r.shadow = mobile::ShadowStyle::from_appearance(appearance);
+        self.project_concealment(resident, &mut r);
         r.object_light = ObjectLight::Point;
         Some(r)
     }

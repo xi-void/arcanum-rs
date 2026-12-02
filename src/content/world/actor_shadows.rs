@@ -183,9 +183,10 @@ impl SectorCache {
         let mut caster = shadow.caster;
         if self.shadows_disabled
             || self.roof_covered(caster.tile)
-            || shadow
-                .actor
-                .is_some_and(|id| self.inventory.flat_corpse(id, elapsed))
+            || shadow.actor.is_some_and(|id| {
+                self.inventory.flat_corpse(id, elapsed)
+                    || self.inventory.combat.unconcealing(Some(id), elapsed)
+            })
         {
             return None;
         }

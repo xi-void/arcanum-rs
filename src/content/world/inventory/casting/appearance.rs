@@ -9,7 +9,7 @@ pub(super) fn standing_pose(vfs: &mut Vfs, art: u32) -> Result<mobile::Pose, Str
     .map(|path| load_mes(vfs, path))
     .transpose()
     .map_err(|e| e.to_string())?;
-    mobile::Pose::decode(art, names.as_ref().map(|t| &t.mes))?
+    mobile::Pose::decode(mobile::standing_aid(art), names.as_ref().map(|t| &t.mes))?
         .resolve_stand(vfs)
         .map_err(|e| e.to_string())
 }
