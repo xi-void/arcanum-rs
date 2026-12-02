@@ -68,14 +68,14 @@ impl InventoryReader {
         .unwrap_or(50);
         let table = load_mes(&mut self.vfs, "rules/invensource.mes").map_err(|e| e.to_string())?;
         world.exchange(|world| {
-            let mut event = stock::Restock::new(&key);
+            let mut random = crate::random::Random::fresh();
             if terms.source > 0 {
-                world.restock_owner(
+                world.generate_inventory(
                     &mut self.vfs,
                     &table,
                     Owner::OriginalObject(world.map.clone(), id),
                     terms.source,
-                    &mut event,
+                    &mut random,
                 )?;
             }
             if let Some(chest) = terms.substitute {
@@ -85,12 +85,12 @@ impl InventoryReader {
                     .inventory_source
                     .unwrap_or_default();
                 if source > 0 {
-                    world.restock_owner(
+                    world.generate_inventory(
                         &mut self.vfs,
                         &table,
                         Owner::Container(world.map.clone(), chest),
                         source,
-                        &mut event,
+                        &mut random,
                     )?;
                 }
             }
@@ -456,6 +456,7 @@ impl InteractiveWorld {
             map: &self.map,
             index: self.mobile_index.get(),
             piles: None,
+            spent_sources: None,
             foreign: None,
             frames: FrameCache::default(),
             prototypes: Prototypes::default(),
@@ -1121,7 +1122,7 @@ mod tests {
             assert_eq!(world.inventory_counters()[kind + 1], counts[kind + 1] - 2);
         }
         let before = snapshot(&world);
-        let (loaded, mut reader) = campaign_at(tile, Some(&world));
+        let (mut loaded, mut reader) = campaign_at(tile, Some(&world));
         assert_eq!(loaded.inventory_counters(), world.inventory_counters());
         assert_eq!(snapshot(&loaded)["items"], before["items"]);
         assert_eq!(snapshot(&loaded)["accounts"], before["accounts"]);
@@ -1131,5 +1132,14 @@ mod tests {
                 .unwrap()["items"],
             world.inspect_inventory(reader.resources(), &stock).unwrap()["items"]
         );
+        // The substitute shop chest still replaces stock offscreen when its timer expires.
+        let due = loaded.next_stock_minute().unwrap();
+        loaded.cache.scripts.game_minute = due;
+        assert!(reader.update_merchant_stock(&mut loaded, (i32::MAX / 2, 0), (1, 1)));
+        assert!(loaded.next_stock_minute().is_none());
+        loaded
+            .open_trade(reader.resources(), npc, "Lloyd Gurloes".into(), 50, (0, 0))
+            .unwrap();
+        assert!(loaded.next_stock_minute().is_some_and(|next| next > due));
     }
 }

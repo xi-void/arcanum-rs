@@ -36,6 +36,7 @@ use serde_json::{Value, json};
 const ITEM_NO_DISPLAY: u32 = 0x10;
 const ITEM_NO_DROP: u32 = 0x20;
 const ITEM_NO_DECAY: u32 = 0x20000;
+const OCOF_INVEN_SPAWN_ONCE: u32 = 0x200;
 // Destroyed, off, hidden or extinct.
 const UNAVAILABLE: u32 = 0x0080_0303;
 const CLICK_THROUGH: u32 = 0x800;
@@ -55,6 +56,7 @@ pub(super) struct Session {
     purchases: Vec<crate::content::character::progression::Investment>,
     game_second: u64,
     skill_random: crate::random::Random,
+    loot_random: crate::random::Random,
     pub(super) magick: casting::State,
     encounter: casting::encounters::Schedule,
     recharges: BTreeMap<String, use_action::Recharge>,
@@ -262,6 +264,7 @@ struct Records<'a> {
     map: &'a str,
     index: Option<&'a Index>,
     piles: Option<&'a BTreeMap<OriginalId, debris::Pile>>,
+    spent_sources: Option<&'a BTreeSet<OriginalId>>,
     foreign: Option<&'a BTreeMap<String, Arc<std::sync::OnceLock<Index>>>>,
     frames: FrameCache,
     prototypes: Prototypes,
@@ -387,7 +390,12 @@ impl Records<'_> {
             .tile()
             .filter(|&tile| tile != (0, 0))
             .ok_or("Unresolved container tile")?;
-        self.container_fields(object, source, tile, members)
+        let mut container = self.container_fields(object, source, tile, members)?;
+        if self.spent_sources.is_some_and(|ids| ids.contains(&id)) {
+            container.subtype_flags &= !OCOF_INVEN_SPAWN_ONCE;
+            container.inventory_source = Some(0);
+        }
+        Ok(container)
     }
 
     fn container_fields(
@@ -766,6 +774,25 @@ impl InventoryReader {
                 world.open_trapped_container = Some(id);
             }
         }
+        if container.subtype_flags & OCOF_INVEN_SPAWN_ONCE != 0
+            && let Some(source) = container.inventory_source.filter(|&s| s != 0)
+        {
+            container.check_access(world, id, world.cache.hour)?;
+            let table =
+                load_mes(&mut self.vfs, "rules/invensource.mes").map_err(|e| e.to_string())?;
+            let mut random = world.cache.inventory.loot_random;
+            world.exchange(|w| {
+                w.generate_inventory(
+                    &mut self.vfs,
+                    &table,
+                    Owner::Container(w.map.clone(), id),
+                    source,
+                    &mut random,
+                )
+            })?;
+            world.cache.inventory.loot_random = random;
+            world.cache.inventory.revision += 1;
+        }
         world.container_request = Some(id);
         Ok(())
     }
@@ -1023,6 +1050,7 @@ impl InteractiveWorld {
             map: &self.map,
             index: self.mobile_index.get(),
             piles: Some(&self.cache.inventory.piles),
+            spent_sources: self.cache.inventory.state.spent_sources.get(&self.map),
             foreign: Some(&self.cache.inventory.origin_indices),
             frames: FrameCache::default(),
             prototypes: Prototypes::default(),
@@ -1971,6 +1999,13 @@ mod tests {
         world.start_player().unwrap();
         let chest = "2:98fd05e54e0ed4118f1d00e02920220c";
         let contents = world.inspect_inventory(&mut data, chest).unwrap();
+        let rng = world.cache.inventory.loot_random;
+        InventoryReader::new(open())
+            .use_container(&mut world, parse_id(chest).unwrap())
+            .unwrap();
+        assert_eq!(world.take_container_request().as_deref(), Some(chest));
+        assert_eq!(world.inspect_inventory(&mut data, chest).unwrap(), contents);
+        assert_eq!(world.cache.inventory.loot_random, rng);
         assert_eq!(
             (contents["columns"].as_u64(), contents["rows"].as_u64()),
             (Some(10), Some(96))
