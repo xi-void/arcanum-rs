@@ -416,7 +416,7 @@ impl InteractiveWorld {
         ) {
             let actor = self.actor_order(id).ok_or("Character has left the map")?;
             self.cache
-                .approach(actor, false)
+                .approach_adjacent(actor, false)
                 .filter(|n| *n > 0)
                 .ok_or("Cannot reach the target")?;
             self.theft.as_mut().expect("active theft").pending = Some(Attempt {

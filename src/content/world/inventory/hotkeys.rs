@@ -939,6 +939,21 @@ mod tests {
         r.activate_skill(&mut w, 5).unwrap();
         r.resolve_skill(&mut w, 5, abilities::Aim::Object(actor))
             .unwrap();
+        // This PC is within dialogue range, one step short of item transfer range.
+        let target_tile = (tile.0 + 1, tile.1);
+        let farther = (0..8)
+            .find_map(|dir| {
+                let pc = collision::step(tile, dir, |t| {
+                    SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t)
+                })?;
+                (pc.0
+                    .abs_diff(target_tile.0)
+                    .max(pc.1.abs_diff(target_tile.1))
+                    == 2)
+                    .then_some(pc)
+            })
+            .expect("walkable bridge approach");
+        w.cache.player.as_mut().unwrap().relocate(farther);
         for (from, to) in [
             ("player".to_string(), id.key()),
             (id.key(), "player".to_string()),
@@ -946,7 +961,24 @@ mod tests {
             w.set_fate(Fate::PickPocket, true).unwrap();
             assert!(r.transfer(&mut w, &key, &to, &from, None).is_err());
             assert!(Fate::PickPocket.active(w.fate_flags()));
-            let result = r.transfer(&mut w, &key, &from, &to, None).unwrap();
+            let mut result = r.transfer(&mut w, &key, &from, &to, None).unwrap();
+            if from == "player" {
+                assert_eq!(result["approaching"], true);
+                assert!(Fate::PickPocket.active(w.fate_flags()));
+                w.cancel_player_route();
+                assert!(!r.resolve_targeted_action(&mut w, Duration::ZERO));
+                assert_eq!(
+                    r.transfer(&mut w, &key, &from, &to, None).unwrap()["approaching"],
+                    true
+                );
+                for sec in 0..10 {
+                    w.advance_player(Duration::from_secs(sec), None);
+                    if r.resolve_targeted_action(&mut w, Duration::from_secs(sec)) {
+                        break;
+                    }
+                }
+                result = w.ability.last.clone().expect("adjacent transfer completed");
+            }
             assert_eq!(result["critical"], true);
             assert_eq!(w.fate_flags(), 0);
         }
