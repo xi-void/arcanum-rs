@@ -20,6 +20,8 @@ pub(in crate::content::world) enum Subject {
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 struct VitalChanges {
     #[serde(default)]
+    item_stolen: bool,
+    #[serde(default)]
     cast_again: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     advancement: Option<crate::content::character::progression::NpcAdvancement>,
@@ -721,28 +723,39 @@ fn saving_throw(
     p: &Program,
     t: &Target,
     self_cast: bool,
-    rng: &mut crate::random::Random,
+    maximized: bool,
+    inv: &mut Session,
 ) -> (bool, i32) {
     if p.technological || self_cast || t.kind != Kind::Actor {
         return (true, 0);
     }
     let mut resistance = t.resistance[4];
-    if t.aptitude < 0 {
+    if !maximized && t.aptitude < 0 {
         resistance = 100 - (100 - resistance) * (100 + t.aptitude) / 100
     }
-    let roll = 1 + rng.below(100) as i32;
-    let mut resisted = (resistance - roll).max(0);
+    let fated = t.subject == Subject::Player && inv.character.resolve_fate(Fate::SaveAgainstMagick);
+    // magictech.c sub_4537B0 sets the run's component resistance to ten,
+    // then still performs the spell's normal attribute save if present.
+    let mut resisted = if fated {
+        10
+    } else {
+        let roll = 1 + inv.skill_random.below(100) as i32;
+        (resistance - roll).max(0)
+    };
     let damage = p
         .components
         .iter()
         .any(|c| matches!(c.operation, Operation::Vital { heal: false, .. }));
     let Some((stat, modifier)) = p.save else {
-        return (damage || p.maintain.is_some() || resisted == 0, resisted);
+        return (
+            fated || damage || p.maintain.is_some() || resisted == 0,
+            resisted,
+        );
     };
     if stat == 6 && t.attributes[6] >= 20 {
         return (false, 100);
     }
-    let adjustment = if damage || p.maintain.is_some() {
+    let adjustment = if fated || damage || p.maintain.is_some() {
         0
     } else {
         resisted / 10
@@ -751,7 +764,7 @@ fn saving_throw(
         .saturating_add(modifier)
         .saturating_sub(adjustment);
     if difficulty > 0 {
-        let roll = 1 + rng.below(20) as i32;
+        let roll = 1 + inv.skill_random.below(20) as i32;
         if roll <= difficulty {
             resisted = resisted.saturating_add(difficulty - roll);
             if damage {
@@ -762,6 +775,28 @@ fn saving_throw(
         }
     }
     (true, resisted.clamp(0, 100))
+}
+
+#[cfg(test)]
+#[test]
+fn fate_magick_save_eligibility_and_maximum_aptitude() {
+    let mut inv = Session::default();
+    inv.character.base[20] = 1;
+    inv.character
+        .set_fate(Fate::SaveAgainstMagick, true)
+        .unwrap();
+    let mut t = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+    t.aptitude = -100;
+    let mut p = Program {
+        technological: true,
+        ..Default::default()
+    };
+    assert_eq!(saving_throw(&p, &t, false, false, &mut inv), (true, 0));
+    p.technological = false;
+    assert_eq!(saving_throw(&p, &t, true, false, &mut inv), (true, 0));
+    assert_eq!(saving_throw(&p, &t, false, false, &mut inv), (true, 10));
+    assert_eq!(inv.character.fate_flags, 0);
+    assert_eq!(saving_throw(&p, &t, false, true, &mut inv), (true, 0));
 }
 
 impl InventoryReader {
@@ -855,6 +890,12 @@ impl InventoryReader {
         }
         if prepared_actor {
             targets = self.program_targets(w, &program, aim, &source)?;
+        }
+        let maximized = !environmental
+            && program.components.iter().any(|c| c.phase == Phase::Begin)
+            && Fate::MaximumSpell.active(w.fate_flags());
+        if maximized {
+            stats.aptitude = 100;
         }
         let mut run = Active {
             caster: None,
@@ -1234,6 +1275,9 @@ impl InventoryReader {
             return Ok(("Not enough energy — exhausted".into(), result));
         }
         w.cache.inventory.skill_random = source_random;
+        if maximized {
+            w.cache.inventory.character.resolve_fate(Fate::MaximumSpell);
+        }
         w.cache.inventory.magick.art.extend(preparations);
         let mut applied = vec![];
         let mut effects = vec![];
@@ -1259,7 +1303,8 @@ impl InventoryReader {
                 &program,
                 t,
                 trap.is_none() && t.subject == Subject::Player,
-                &mut w.cache.inventory.skill_random,
+                maximized,
+                &mut w.cache.inventory,
             );
             if !passed || t.spell & 0x800 != 0 {
                 applied
@@ -1399,7 +1444,7 @@ impl InventoryReader {
                                     result["guard_notice"] =
                                         json!({"loudness":"loud","failed":false})
                                 }
-                                if t.difficulty < 0 || stats.aptitude >= t.difficulty {
+                                if maximized || t.difficulty < 0 || stats.aptitude >= t.difficulty {
                                     w.cache.door_states.locks.entry(lock).or_default().locked =
                                         Some(*on)
                                 } else {

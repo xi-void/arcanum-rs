@@ -104,7 +104,7 @@ impl InteractiveWorld {
     pub fn ability_character(&self) -> Value {
         let pc = &self.cache.inventory.character;
         let stats = self.character_statistics();
-        json!({"pick_locks_points":stats.pick_locks.points,"pick_locks_training":stats.pick_locks.training,"pick_locks":stats.pick_locks,
+        json!({"fate_points":pc.base[20],"fate_flags":pc.fate_flags,"pick_locks_points":stats.pick_locks.points,"pick_locks_training":stats.pick_locks.training,"pick_locks":stats.pick_locks,
             "magick":self.cache.inventory.magick.report(), "colleges":pc.colleges,"mastery":pc.mastery,"aptitude":stats.aptitude,"fatigue":stats.current_fatigue,
             "fatigue_damage":pc.fatigue_damage,"max_fatigue":stats.max_fatigue,"recovery_due":pc.recover_at,"poison":pc.base[24],"poison_timer":pc.poison_timer})
     }
@@ -255,6 +255,10 @@ impl InventoryReader {
             return false;
         };
         let result = match (method, key) {
+            (Method::HealingKit(id), aim) => {
+                world.ability.selected = None;
+                self.use_healing_kit(world, id, aim)
+            }
             (Method::Skill(skill), aim) => {
                 world.ability.selected = None;
                 self.resolve_skill(world, skill, aim)
@@ -343,7 +347,13 @@ impl InventoryReader {
         let Method::PickLocks(tool) = method else {
             return Err("Expected lockpicks".into());
         };
+        world
+            .cache
+            .inventory
+            .combat
+            .check(None, 4, stats.current_fatigue)?;
         let message = pick_lock(world, &target, &stats, tool, &mut result)?;
+        result["ap_spent"] = json!(world.cache.inventory.pay_combat_ap(None, 4));
         result["flags_after"] = json!(world.cache.door_states.flags(id, original));
         world.cache.inventory.revision += u64::from(result["outcome"] != "casting");
         Ok((message.into(), result))
@@ -434,13 +444,19 @@ fn pick_lock(
     let rng = &mut world.cache.inventory.skill_random;
     let roll = 1 + rng.below(100) as i64;
     let critical_roll = 1 + rng.below(100) as i64;
-    let success = roll + penalty <= effectiveness;
-    let critical = critical_roll
-        <= if success {
-            effectiveness / 2 + hit
-        } else {
-            ((100 - effectiveness) / 2 + condition + miss).max(2)
-        };
+    let fated = world
+        .cache
+        .inventory
+        .character
+        .resolve_fate(Fate::PickLocks);
+    let success = fated || roll + penalty <= effectiveness;
+    let critical = fated
+        || critical_roll
+            <= if success {
+                effectiveness / 2 + hit
+            } else {
+                ((100 - effectiveness) / 2 + condition + miss).max(2)
+            };
     result["skill"]["roll"] = json!(roll);
     result["skill"]["critical_roll"] = json!(critical_roll);
     result["critical"] = json!(critical);

@@ -824,6 +824,7 @@ impl Viewer<'_> {
         }
         if let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content {
             hud.cancel_inventory_drag();
+            hud.show_fate(false);
         }
         self.navigation = Navigation::default();
         self.player_deadline = None;
@@ -908,6 +909,7 @@ impl Viewer<'_> {
         if !hud.close_inventory() {
             return false;
         }
+        world.close_theft_inventory();
         if world.trading() {
             reader.finish_trade(world);
             if let Some(audio) = &self.audio {
@@ -949,6 +951,18 @@ impl Viewer<'_> {
         {
             if !matches!(
                 action,
+                hud::Action::ToggleFate
+                    | hud::Action::Fate(_)
+                    | hud::Action::EndTurn
+                    | hud::Action::ToggleCombat
+                    | hud::Action::UseSkill(_)
+                    | hud::Action::Hotkey(_)
+                    | hud::Action::CastSpell(_)
+            ) {
+                hud.show_fate(false);
+            }
+            if !matches!(
+                action,
                 hud::Action::ToggleSpells
                     | hud::Action::ToggleSkills
                     | hud::Action::SpellCollege(_)
@@ -958,6 +972,8 @@ impl Viewer<'_> {
             if !matches!(
                 action,
                 hud::Action::EndTurn
+                    | hud::Action::ToggleFate
+                    | hud::Action::Fate(_)
                     | hud::Action::Rest(_)
                     | hud::Action::ToggleRest
                     | hud::Action::ToggleCombat
@@ -970,6 +986,33 @@ impl Viewer<'_> {
             }
         }
         match action {
+            hud::Action::ToggleFate | hud::Action::Fate(_) => {
+                if let ViewContent::Stream {
+                    world,
+                    hud: Some(hud),
+                    ..
+                } = &mut self.content
+                    && !hud.sheet_open()
+                    && !hud.inventory_open()
+                    && !hud.journal_open()
+                    && !hud.written_open()
+                    && !hud.rest_open()
+                    && world.conversation().is_none()
+                {
+                    match action {
+                        hud::Action::ToggleFate => hud.show_fate(
+                            !hud.fate_open && world.character_statistics().current_health > 0,
+                        ),
+                        hud::Action::Fate(f) if hud.fate_open => {
+                            if let Err(message) = world.set_fate(f, !f.active(world.fate_flags())) {
+                                world.ability_feedback(message.into());
+                            }
+                            hud.refresh_player_hud(world);
+                        }
+                        _ => (),
+                    }
+                }
+            }
             hud::Action::ToggleRest | hud::Action::Rest(_) => {
                 let elapsed = self.play_elapsed(Instant::now());
                 if let ViewContent::Stream {
@@ -2904,6 +2947,13 @@ impl ApplicationHandler for Viewer<'_> {
                     return;
                 }
                 if !hud.inventory_open() && world.conversation().is_none() {
+                    if playing
+                        && (matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("f"))
+                            || hud.fate_open && key.logical_key == Key::Named(NamedKey::Space))
+                    {
+                        self.hud_action(hud::Action::ToggleFate, event_loop);
+                        return;
+                    }
                     let handled = match &key.logical_key {
                         Key::Character(c) if c.eq_ignore_ascii_case("r") => {
                             world.toggle_combat();

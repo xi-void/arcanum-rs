@@ -3,6 +3,9 @@ use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Weapon {
+    // Snapshot when the attack commits, including for missiles still in flight.
+    #[serde(default)]
+    pub(super) fate: Option<CriticalOutcome>,
     pub(super) range: u32,
     pub(super) cost: i32,
     pub(super) art: u8,
@@ -17,6 +20,11 @@ pub(super) struct Weapon {
     pub(super) ignore_resistance: bool,
     #[serde(default)]
     pub(super) aptitude_failure: i32,
+}
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(super) enum CriticalOutcome {
+    Hit,
+    Miss,
 }
 
 fn attack_cost(speed: i32) -> i32 {
@@ -140,6 +148,7 @@ impl Session {
             .and_then(|w| w.weapon_min_strength(s.aptitude, shield))
             .unwrap_or(1);
         Weapon {
+            fate: None,
             id: weapon.map(|i| i.id),
             skill,
             art: item.use_art.map_or(1, |n| ((n >> 6) & 15) as u8),
@@ -220,6 +229,25 @@ impl Session {
         (effectiveness, chance)
     }
 
+    pub(super) fn commit_attack_fate(
+        &mut self,
+        weapon: &mut Weapon,
+        source: &Subject,
+        target: &Subject,
+    ) {
+        weapon.fate = if *source == Subject::Player {
+            self.character
+                .resolve_fate(Fate::CriticalHit)
+                .then_some(CriticalOutcome::Hit)
+        } else if *target == Subject::Player {
+            self.character
+                .resolve_fate(Fate::CriticalMiss)
+                .then_some(CriticalOutcome::Miss)
+        } else {
+            None
+        };
+    }
+
     pub(super) fn strike(
         &mut self,
         a: &mut Target,
@@ -264,6 +292,10 @@ impl Session {
             let trained = [0, 10, 50, 100][d.skills[1].training as usize];
             critical = self.skill_random.below(100) < (dodge_chance / 20) as u64
                 && self.skill_random.below(100) < trained;
+        }
+        if let Some(fate) = w.fate {
+            hit = fate == CriticalOutcome::Hit;
+            critical = true;
         }
         let before = t.hp;
         let source_before = a.hp;
@@ -406,31 +438,38 @@ impl Session {
             self.combat.leader_kills.push(id);
             xp = xp.saturating_add(pool[0] / 5);
             *pool = [0; 2];
-            let alignment = t.alignment;
-            let killer = self.character.base[19];
-            let signed = if alignment >= 0 || self.statistics().alignment > alignment {
-                -alignment
-            } else {
-                alignment
-            };
-            let adj = signed / 20;
-            // CE sub_45DC90 only applies negative adjustments.
-            if adj < 0 {
-                let limit = if alignment >= 0 {
-                    -100 + alignment
-                } else {
-                    alignment - 100
-                };
-                self.character.base[19] = if limit < 0 {
-                    (killer + adj).max(limit.min(killer))
-                } else {
-                    (killer + adj).min(limit.max(killer))
-                }
-                .clamp(-1000, 1000);
-            }
+            self.adjust_alignment(t.alignment, true);
         }
         self.character.gain_experience(xp, &self.rules);
         xp
+    }
+
+    pub(in crate::content::world::inventory) fn adjust_alignment(
+        &mut self,
+        alignment: i32,
+        kill: bool,
+    ) {
+        let killer = self.character.base[19];
+        let signed = if alignment >= 0 || self.statistics().alignment > alignment {
+            -alignment
+        } else {
+            alignment
+        };
+        let adj = signed / 20 / if kill { 1 } else { 2 };
+        // CE sub_45DC90 only applies negative adjustments.
+        if adj < 0 {
+            let limit = if alignment >= 0 {
+                -100 + alignment
+            } else {
+                alignment - 100
+            };
+            self.character.base[19] = if limit < 0 {
+                (killer + adj).max(limit.min(killer))
+            } else {
+                (killer + adj).min(limit.max(killer))
+            }
+            .clamp(-1000, 1000);
+        }
     }
 }
 
@@ -572,6 +611,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fate_overrides_the_final_attack_and_preserves_the_other_direction() {
+        let mut inv = Session::default();
+        let mut pc = Target::new(Subject::Player, (10, 10), None, Kind::Actor);
+        let id = OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut foe = Target::new(Subject::Mobile(id), (11, 10), None, Kind::Actor);
+        pc.stats = Some(inv.statistics());
+        foe.stats = pc.stats.clone();
+        let mut weapon = inv.weapon(None, &pc);
+        pc.maximum = 200;
+        foe.maximum = 200;
+        inv.character.base[20] = 2;
+        inv.character.set_fate(Fate::CriticalHit, true).unwrap();
+        inv.character.set_fate(Fate::CriticalMiss, true).unwrap();
+        weapon.hit = -1000;
+        inv.commit_attack_fate(&mut weapon, &pc.subject, &foe.subject);
+        assert_eq!(
+            inv.strike(&mut pc, &mut foe, &weapon, 0)["outcome"],
+            "Critical hit"
+        );
+        assert!(Fate::CriticalMiss.active(inv.character.fate_flags));
+        weapon.hit = 1000;
+        inv.commit_attack_fate(&mut weapon, &foe.subject, &pc.subject);
+        assert_eq!(
+            inv.strike(&mut foe, &mut pc, &weapon, 0)["outcome"],
+            "Critical failure"
+        );
+        assert_eq!(inv.character.fate_flags, 0);
+    }
+
+    #[test]
     fn body_of_fire_unarmed_hit_applies_resisted_fire_to_actor_health() {
         let mut inv = Session::default();
         let mut attacker = Target::new(Subject::Player, (10, 10), None, Kind::Actor);
@@ -624,6 +696,7 @@ mod tests {
         let mut defender = attacker.clone();
         defender.armor_class = 31;
         let mut bow = Weapon {
+            fate: None,
             skill: 0,
             strength: 10,
             hit: 3,

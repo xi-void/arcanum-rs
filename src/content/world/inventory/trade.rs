@@ -547,6 +547,7 @@ impl InteractiveWorld {
         let state = self.cache.inventory.state.clone();
         let scripts = self.cache.scripts.clone();
         let character = self.cache.inventory.character.clone();
+        let skill_random = self.cache.inventory.skill_random;
         let accounts = self.cache.inventory.accounts.clone();
         let revision = self.cache.inventory.revision;
         let sounds = self.sounds.len();
@@ -555,6 +556,7 @@ impl InteractiveWorld {
             self.cache.inventory.state = state;
             self.cache.scripts = scripts;
             self.cache.inventory.character = character;
+            self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
             self.cache.inventory.revision = revision;
             self.sounds.truncate(sounds);

@@ -216,8 +216,10 @@ impl InventoryReader {
             return Err("Object is invulnerable or destroyed".into());
         }
         let inv = &mut w.cache.inventory;
+        let critical = weapon.fate == Some(super::resolution::CriticalOutcome::Hit);
         let failed = weapon.aptitude_failure > 0
-            && inv.skill_random.below(100) < weapon.aptitude_failure as u64;
+            && inv.skill_random.below(100) < weapon.aptitude_failure as u64
+            && !critical;
         let mut damage = [0; 5];
         let before = t.hp;
         let attacker_before = a.hp;
@@ -269,7 +271,7 @@ impl InventoryReader {
         }
         Ok(
             json!({"event":"attack","attacker":a.subject,"target":t.subject,"weapon":weapon.id.map(OriginalId::key),
-            "outcome":if failed {"Malfunction"}else{"Hit"},"damage":damage,"health_damage":t.hp-before,"target_hp":(t.maximum-t.hp).max(0),
+            "outcome":if failed {"Malfunction"}else if critical {"Critical hit"}else{"Hit"},"damage":damage,"health_damage":t.hp-before,"target_hp":(t.maximum-t.hp).max(0),
             "attacker_health_damage":a.hp-attacker_before,"wear":wear_amount,"ammo":ammo,"cost":weapon.cost,"skill":weapon.skill}),
         )
     }

@@ -79,7 +79,7 @@ quit` closes the session cleanly.
   GUID. Player results include `equipment`, `character`, `abilities`, `counters` and `hotkeys`.
   For a trapped container, `container.trap` reports the winning Use SCR, flags, four attachment counters, tile, difficulty and state. States are `armed`, `discovered`, `disarmed` and `triggered`. Inspection preserves the state. Placed floor traps expose the same fields under `trap` in `objects id SECTOR:RECORD`.
   The ten hotkeys follow keyboard order from `1` through `0`. A physical slot reports the current item ID and available quantity. Its inventory location is 2000 through 2009.
-  `abilities` reports effective Pick Locks, signed aptitude, college levels, mastery, current fatigue and recovery. Equipped mana stores report current charge and recharge time.
+  `abilities` reports effective Pick Locks, signed aptitude, college levels, mastery, current fatigue and recovery. It also reports `fate_points` and the saved `fate_flags` mask. Bits 0 through 10 correspond to the eleven deferred options in Classic menu order, starting with good reaction. Equipped mana stores report current charge and recharge time.
   Counters follow gold, arrows, bullets, charges and fuel.
 - `pos.result.player.navigation.ability` reports targeting, pending work and the last resolution. `spell_effects` alongside it reports active caster and target ART layers, frames and placement.
 - `hotkey 6 use self` activates slot six with the same self-use request as Shift in the HUD. Use `help hotkey` for assignment, swapping and removal.

@@ -252,11 +252,23 @@ impl Session {
             pc.fatigue_damage = d.fatigue.unwrap_or(pc.fatigue_damage);
             pc.base[24] = d.poison.unwrap_or(pc.base[24]);
             pc.critter_flags = (pc.critter_flags | d.critter_on) & !d.critter_off;
+            if d.item_stolen {
+                pc.critter_flags2 |= 1;
+            }
             pc.spell_flags |= d.spell_on;
         }
         let (s, c) = self.magick.flags(&Subject::Mobile(id));
         pc.spell_flags |= s;
         pc.critter_flags |= c;
+    }
+
+    pub(in crate::content::world::inventory) fn record_theft(
+        &mut self,
+        id: OriginalId,
+        alignment: i32,
+    ) {
+        self.magick.actors.entry(id.key()).or_default().item_stolen = true;
+        self.adjust_alignment(alignment, false);
     }
     pub(in crate::content::world) fn npc_vitals(
         &self,
@@ -721,6 +733,62 @@ impl InteractiveWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed merchant, original inventory and pricing rules"]
+    fn installed_fate_gambling_wins_one_wager_without_charging_the_stake() {
+        let (mut w, mut reader) = npc::tests::campaign_at((90243, 84157), None);
+        let npc = "2:b134117462fad3118f1d00e02920220c";
+        let id = parse_id(npc).unwrap();
+        w.open_trade(&mut reader.vfs, npc, "Lloyd".into(), 50, (0, 0))
+            .unwrap();
+        // Give the fixture merchant a gambling rank through the same saved profile as a follower.
+        let actor = w.cache.npc(w.actor_order(id).unwrap()).unwrap().0;
+        let (mut pc, _) = w.cache.inventory.npc_vitals(
+            id,
+            &actor.prototype.as_ref().unwrap().defaults,
+            &actor.instance(),
+        );
+        pc.basic_skills[8] = 2;
+        let inv = &mut w.cache.inventory;
+        let level = pc.base[17];
+        inv.magick.actors.entry(npc.into()).or_default().advancement = Some(
+            pc.advance_as_follower(0, level, level + 1, &inv.rules)
+                .unwrap(),
+        );
+        inv.character.basic_skills[8] = 5;
+        inv.character.base[20] = 1;
+        w.set_fate(Fate::Gambling, true).unwrap();
+        let items = reader.contents(&w, Some(npc)).unwrap();
+        let item = items
+            .entries
+            .iter()
+            .find(|i| {
+                i.movable && i.quantity.is_none() && i.price.is_some_and(|p| p > 0 && p < 300)
+            })
+            .unwrap();
+        let gold = w.inventory_counters()[0];
+        w.player_command(
+            &mut reader.vfs,
+            crate::developer::PlayerCommand::AddGold(500),
+        )
+        .unwrap();
+        assert!(reader.gamble(&mut w, "invalid").is_err());
+        assert!(Fate::Gambling.active(w.fate_flags()));
+        let result = reader.gamble(&mut w, &item.id).unwrap();
+        assert_eq!(result["critical"], true);
+        assert_eq!(result["success"], true);
+        assert_eq!(w.fate_flags(), 0);
+        assert_eq!(w.inventory_counters()[0], gold + 500);
+        assert!(
+            reader
+                .contents(&w, None)
+                .unwrap()
+                .entries
+                .iter()
+                .any(|i| i.id == item.id)
+        );
+    }
 
     #[test]
     fn harm_difficulty_after_resistance_and_once_only_kill_rewards() {

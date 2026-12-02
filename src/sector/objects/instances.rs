@@ -301,6 +301,7 @@ fn int_array<const N: usize>(value: FieldValue<'_>) -> [Option<i32>; N] {
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub(crate) struct ItemStats {
     pub usage_bonus: i32,
+    pub uses_remaining: i32,
     pub mana_store: i32,
     pub worth: i32,
     pub name: u32,
@@ -390,6 +391,7 @@ impl ItemStats {
             (_, 21) => self.name = scalar.unwrap_or_default(),
             (_, 26..=28) => self.hp[field - 26] = signed.unwrap_or_default(),
             (14, 97) => self.usage_bonus = signed.unwrap_or_default(),
+            (14, 98) => self.uses_remaining = signed.unwrap_or_default(),
             (13, 97) => self.written_type = signed.unwrap_or_default(),
             (13, 98) => self.written_start = signed.unwrap_or_default(),
             (_, 69) => self.mana_store = signed.unwrap_or_default(),
@@ -693,7 +695,7 @@ pub(crate) fn prototype_defaults(
                 8 => 97,
                 11 => 96,
                 13 => 98,
-                14 => 97,
+                14 => 98,
                 12 => 97,
                 _ => 95,
             };

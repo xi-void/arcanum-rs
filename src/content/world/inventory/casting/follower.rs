@@ -254,12 +254,8 @@ impl InventoryReader {
                 let before = target.hp;
                 inv.change_vitals(&mut caster, Channel::Fatigue, p.cost);
                 inv.pay_combat_ap(Some(id), 4);
-                let (passes, resistance) = saving_throw(
-                    p,
-                    &target,
-                    target.subject == caster.subject,
-                    &mut inv.skill_random,
-                );
+                let (passes, resistance) =
+                    saving_throw(p, &target, target.subject == caster.subject, false, inv);
                 let passes = passes && target.spell & 0x800 == 0;
                 inv.magick.actors.entry(id.key()).or_default().cast_again =
                     w.game_second.saturating_add(8);

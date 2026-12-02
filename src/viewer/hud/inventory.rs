@@ -711,6 +711,18 @@ impl Hud {
             }
             return;
         }
+        if let Some((rect, _)) = self.bounds(Binding::InventoryGamble)
+            && point.is_some_and(|p| rect.contains(p))
+        {
+            if drag.source == 1 && self.inventory.view == Some(InventoryView::Trade) {
+                self.inventory.error = Some(match reader.gamble(world, &drag.id) {
+                    Ok(r) if r["success"] == true => "You won the item".into(),
+                    Ok(r) => format!("You lost {} gold", r["stake"]),
+                    Err(e) => e,
+                });
+            }
+            return;
+        }
         if let Some((rect, _)) = self.bounds(Binding::InventoryUse)
             && point.is_some_and(|p| rect.contains(p))
         {

@@ -6,6 +6,7 @@ mod collision;
 pub mod diagnostics;
 pub mod dialogue;
 pub mod effects;
+pub mod fate;
 mod inventory;
 pub mod items;
 mod jumps;

@@ -615,6 +615,14 @@ impl Conversation {
                         .push(super::script::Transfer::QuestExperience(level));
                     continue;
                 }
+                Effect::Fate => {
+                    scripts
+                        .interaction
+                        .as_mut()
+                        .ok_or("Missing Fate Point recipient")?
+                        .grant_fate();
+                    continue;
+                }
                 Effect::Item(n) => {
                     let facts = scripts
                         .interaction
@@ -1062,6 +1070,7 @@ fn state_operands(code: &str, raw: &str) -> Option<(Slot, i32)> {
 
 #[derive(Clone, Copy)]
 enum Effect {
+    Fate,
     Story(i32),
     Float(i32),
     Reputation(i32),
@@ -1126,6 +1135,7 @@ fn effects(raw: &str) -> Option<Vec<Effect>> {
                 "al" => super::character::progression::Alignment::parse(&effect[2..])
                     .map(Effect::Alignment),
                 "xp" => Some(Effect::Experience(effect[2..].trim().parse().ok()?)),
+                "fp" => Some(Effect::Fate),
                 "$$" => Some(Effect::Gold(effect[2..].trim().parse().ok()?)),
                 "in" => Some(Effect::Item(effect[2..].trim().parse().ok()?)),
                 _ => {
@@ -1399,9 +1409,9 @@ mod tests {
             concat!(
                 "{10}{Hello}{Hello}{}{}{}{lf2 1, qu1010 1}
 ",
-                "{11}{Invalid continuation}{}{1}{lf2 1}{-2}{gv3 90, qu1010 2}
+                "{11}{Invalid continuation}{}{1}{lf2 1}{-2}{gv3 90, qu1010 2, fp}
 ",
-                "{12}{Continue}{}{1}{qu1010 1}{-1}{gf7 1, qu1010 2}
+                "{12}{Continue}{}{1}{qu1010 1}{-1}{gf7 1, qu1010 2, fp}
 ",
                 "{20}{Continue again}{Continue again}{}{}{}{gv3 10}
 ",
@@ -1413,6 +1423,7 @@ mod tests {
         let mut vfs = Vfs::new(Policy::Ordered);
         vfs.mount_directory(&root).unwrap();
         let mut scripts = State::default();
+        scripts.interaction = Some(super::super::script::Interaction::default());
         let context = Context {
             target: "fixture".into(),
             speaker: "NPC".into(),
@@ -1476,7 +1487,7 @@ mod tests {
         assert_eq!(diagnostic["stage"], "script_continuation");
         assert_eq!(diagnostic["response"], 11);
         assert_eq!(diagnostic["destination"], -2);
-        assert_eq!(diagnostic["effect"], "gv3 90, qu1010 2");
+        assert_eq!(diagnostic["effect"], "gv3 90, qu1010 2, fp");
         assert_eq!(diagnostic["script_fault"]["statement"], 3);
         assert_eq!(diagnostic["script_fault"]["opcode"], 23);
         assert_eq!(scripts, before); // Includes the RNG stream and staged global 8.
@@ -1504,6 +1515,17 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(conversation.turn.line, 20);
+        assert_eq!(
+            scripts
+                .interaction
+                .as_ref()
+                .unwrap()
+                .operations
+                .iter()
+                .filter(|op| **op == super::super::script::Transfer::Fate)
+                .count(),
+            1
+        );
         assert!(conversation.response_feedback.is_none());
         assert_eq!(scripts.read(local, Slot::Quest(1010)), Some(2));
         assert_eq!(conversation.turn.responses[0].id, Some(21));
