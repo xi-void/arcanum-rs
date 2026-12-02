@@ -286,22 +286,7 @@ impl InventoryReader {
         let Outcome::Return { run_default } = result.outcome else {
             return Err(format!("Unexpected {:?} outcome", attachment.event));
         };
-        let feedback = if let Some(line) = staged.print_lines.take().unwrap().last() {
-            let path = program
-                .source
-                .virtual_path
-                .replace("scr/", "dlg/")
-                .replace(".scr", ".dlg");
-            let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
-            Some(
-                table
-                    .printed_line(*line, world.character_statistics().gender == 0)
-                    .ok_or_else(|| format!("{path} lacks printed line {line}"))?
-                    .to_owned(),
-            )
-        } else {
-            None
-        };
+        let feedback = self.script_feedback(&mut staged, program, world)?;
         if let Some(request) = staged.written {
             self.written_document(request)?;
         }
@@ -317,6 +302,30 @@ impl InventoryReader {
             world.ability.message = feedback.unwrap_or_default();
         }
         Ok(run_default)
+    }
+
+    pub(super) fn script_feedback(
+        &mut self,
+        staged: &mut State,
+        program: &Script,
+        world: &InteractiveWorld,
+    ) -> Result<Option<String>, String> {
+        if let Some(line) = staged.print_lines.take().and_then(|v| v.last().copied()) {
+            let path = program
+                .source
+                .virtual_path
+                .replace("scr/", "dlg/")
+                .replace(".scr", ".dlg");
+            let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
+            Ok(Some(
+                table
+                    .printed_line(line, world.character_statistics().gender == 0)
+                    .ok_or_else(|| format!("{path} lacks printed line {line}"))?
+                    .to_owned(),
+            ))
+        } else {
+            Ok(None)
+        }
     }
 }
 

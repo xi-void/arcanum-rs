@@ -272,6 +272,13 @@ the active gameplay settings and the shared pause-menu scale.
 NPC dialogue uses HUD bindings for the speaker bubble, response rows, and
 contextual information. See [NPC dialogue](DIALOGUE.md#theme-and-diagnostics).
 
+On NPC examination, `object-portrait` draws the portrait or creature icon.
+`npc-name` displays the name. `npc-detail` and `npc-level` share a row in
+Classic with left and right alignment. The detail uses the installed reaction,
+alignment or prowling text. A corpse uses `npc-dead`. `npc-combat-hint`
+shows attack information in the portrait area. Read `npc_name`, `npc_detail`,
+`npc_level` and `npc_dead` under `ui.hud` in `rpc pos`.
+
 
 The Classic Spells button uses `toggle-spells` to open the college selector. The `cast-cantrip` action selects Unlocking Cantrip when the player has learned it and selected Conveyance. The `inventory-use` binding on the Use box submits a carried item to the shared targeting system. The `fatigue-fill` and `fatigue-value` bindings display current fatigue as it changes through casting and recovery.
 

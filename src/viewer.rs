@@ -4139,37 +4139,55 @@ impl WindowSurface {
         let object_text = hud
             .as_deref_mut()
             .and_then(|hud| hud.object_context(examination.as_ref()));
-        if world.conversation().is_none()
-            && let Some(hud) = hud.as_deref_mut()
-        {
-            let (mut context, gauges) = inventory_reader.map_or((None, None), |r| {
-                if object_text.is_some() {
-                    (object_text, None)
-                } else {
-                    (r.npc_context(world), r.hovered_vitals(world))
+        if let Some(hud) = hud.as_deref_mut() {
+            let feedback = world
+                .conversation()
+                .is_some_and(|s| s.response_feedback.is_some());
+            let npc = if object_text.is_none()
+                && !feedback
+                && !hud.written_open()
+                && !hud.inventory_open()
+            {
+                inventory_reader
+                    .as_deref_mut()
+                    .and_then(|r| r.examined_npc(world))
+            } else {
+                None
+            };
+            let npc_text = hud.npc_examination(npc.as_ref());
+            if let Some(session) = world.conversation() {
+                if !feedback {
+                    hud.set_label(
+                        hud::Binding::NpcContext,
+                        npc_text.as_deref().unwrap_or(&session.speaker),
+                    );
                 }
-            });
-            if world.hovered_trap_discovered() {
-                context = Some(
-                    context.map_or_else(|| "Trapped".into(), |text| format!("{text} · Trapped")),
+            } else {
+                let mut context = object_text
+                    .or(npc_text)
+                    .or_else(|| inventory_reader.and_then(|r| r.forced_structure_hint(world)));
+                if world.hovered_trap_discovered() {
+                    context = Some(
+                        context
+                            .map_or_else(|| "Trapped".into(), |text| format!("{text} · Trapped")),
+                    );
+                }
+                let combat_message = world.combat_status();
+                let sheet_message = hud.sheet_open().then(|| hud.sheet_message().to_owned());
+                let hotkey_label = hud.hovered_hotkey_label().map(str::to_owned);
+                hud.set_label(
+                    hud::Binding::NpcContext,
+                    if let Some(message) = sheet_message.as_deref() {
+                        message
+                    } else if let Some(label) = hotkey_label.as_deref() {
+                        label
+                    } else if context.is_some() || world.ability_message().is_empty() {
+                        context.as_deref().unwrap_or(&combat_message)
+                    } else {
+                        world.ability_message()
+                    },
                 );
             }
-            hud.set_npc_gauges(gauges);
-            let combat_message = world.combat_status();
-            let sheet_message = hud.sheet_open().then(|| hud.sheet_message().to_owned());
-            let hotkey_label = hud.hovered_hotkey_label().map(str::to_owned);
-            hud.set_label(
-                hud::Binding::NpcContext,
-                if let Some(message) = sheet_message.as_deref() {
-                    message
-                } else if let Some(label) = hotkey_label.as_deref() {
-                    label
-                } else if context.is_some() || world.ability_message().is_empty() {
-                    context.as_deref().unwrap_or(&combat_message)
-                } else {
-                    world.ability_message()
-                },
-            );
         }
         let start = trace.then(Instant::now);
         let pose = world.update_walk(elapsed);

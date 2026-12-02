@@ -3,6 +3,30 @@ use super::*;
 use crate::content::script::{Actor as Trigger, Attachment, Event, Invocation, Script};
 
 impl InventoryReader {
+    pub(in crate::content::world::inventory) fn allow_npc_examine(
+        &mut self,
+        w: &mut InteractiveWorld,
+        key: WorldOrder,
+        id: OriginalId,
+    ) -> bool {
+        if let Some((last, allowed)) = w.examined
+            && last == key
+        {
+            return allowed;
+        }
+        let allowed =
+            match self.actor_script(w, id, Some(Subject::Player), Event::Examine, "examine") {
+                Ok(Some((_, allowed))) => allowed,
+                Ok(None) => true,
+                Err(reason) => {
+                    w.ability.message = reason;
+                    false
+                }
+            };
+        w.examined = Some((key, allowed));
+        allowed
+    }
+
     pub(super) fn run_dying_scripts(&mut self, w: &mut InteractiveWorld) {
         for (id, killer) in std::mem::take(&mut w.cache.inventory.combat.deaths) {
             self.dispatch_dying_script(w, id, Some(subject(killer)));
@@ -84,6 +108,7 @@ impl InventoryReader {
         let object = resident.instance();
         let props = mobile::population::Effective::new(&object, resident.prototype.as_deref());
         let Some((script, initial)) = (match event {
+            Event::Examine => props.appearance.structure.examine,
             Event::Dying => props.appearance.dying,
             Event::Resurrect => props.appearance.party_events.map(|a| a[0]),
             Event::LeaderKilling => props.appearance.party_events.map(|a| a[1]),
@@ -102,9 +127,24 @@ impl InventoryReader {
             .field(128)
             .and_then(FieldValue::scalar)
             .or_else(|| resident.prototype.as_ref()?.defaults.npc_flags);
+        if event == Event::Examine
+            && w.cache
+                .scripts
+                .detached
+                .get(&attachment.owner)
+                .is_some_and(|events| events.contains(&event))
+        {
+            return Ok(None);
+        }
         let program = Script::load(&mut self.vfs, script)?;
         let mut staged = w.cache.scripts.clone();
-        staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
+        let reaction = if event == Event::Examine {
+            staged.print_lines = Some(Vec::new());
+            w.npc_reaction(&attachment.owner)
+        } else {
+            None
+        };
+        staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), reaction)?);
         let loc = match &killer {
             Some(Subject::Player) => w.cache.player.as_ref().map(Player::tile),
             Some(k) => Self::subject_aim(w, k).and_then(|a| {
@@ -137,11 +177,18 @@ impl InventoryReader {
             locations: [loc, Some(tile)],
             met: Some(w.cache.scripts.met_npcs.contains(&id.key())),
         };
-        let result = program
-            .execute(&input, &mut staged)
-            .map_err(|e| format!("{}: {e}", program.source))?;
+        let result = if event == Event::Examine {
+            program.execute_in(&mut self.vfs, &input, &mut staged)
+        } else {
+            program.execute(&input, &mut staged)
+        }
+        .map_err(|e| format!("{}: {e}", program.source))?;
+        let feedback = self.script_feedback(&mut staged, &program, w)?;
         w.commit_script_inventory(&mut self.vfs, &id.key(), &mut staged)?;
         w.cache.scripts = staged;
+        if let Some(message) = feedback {
+            w.ability.message = message;
+        }
         let allow = matches!(
             result.outcome,
             crate::content::script::Outcome::Return { run_default: true }

@@ -863,11 +863,6 @@ impl InventoryReader {
                 continue;
             };
             let o = r.instance();
-            let flags = o
-                .field(128)
-                .and_then(FieldValue::scalar)
-                .or(d.npc_flags)
-                .unwrap_or(0);
             let (character, s) = w.cache.inventory.npc_vitals(id, d, &o);
             let spell = character.spell_flags;
             let ally = spell & 0x08000000 != 0 || w.cache.scripts.following(&id.key());
@@ -882,8 +877,7 @@ impl InventoryReader {
                 .field(140)
                 .and_then(FieldValue::scalar)
                 .map_or(d.faction, |n| n as i32);
-            let social =
-                npc::NpcReaction::new(&o, d, Some(flags), Some(s.race), character.critter_flags);
+            let social = npc::NpcReaction::new(&o, d, character.critter_flags, spell, &s);
             let protects = faction != 0
                 && !social.same_faction(w)
                 && w.cache

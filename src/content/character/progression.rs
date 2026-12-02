@@ -72,6 +72,8 @@ pub struct ProgressionRules {
     pub sheet_labels: Vec<String>,
     skill_requirement_labels: Vec<String>,
     pub(crate) lock_labels: [String; 4],
+    pub(crate) examine_messages: Option<crate::mes::Mes>,
+    reaction_names: [String; 7],
     pub interface: BTreeMap<i32, String>,
     pub colleges: Vec<String>,
     pub disciplines: Vec<String>,
@@ -245,6 +247,9 @@ impl ProgressionRules {
         let messages = load("mes/intgame.mes")?;
         rules.lock_labels = [9, 10, 26, 27].map(|i| name(&messages, i));
         rules.skill_requirement_labels = (28..36).map(|i| name(&messages, i)).collect();
+        rules.examine_messages = Some(messages);
+        let reactions = load("mes/reaction.mes")?;
+        rules.reaction_names = std::array::from_fn(|i| name(&reactions, i as i32));
         rules.interface = load("art/interface/interface.mes")?
             .entries()
             .map(|(i, s)| (i, format!("art/interface/{}", s.trim())))
@@ -274,6 +279,20 @@ impl ProgressionRules {
         rules.reputations =
             crate::content::reputation::Registry::load(vfs, &mut rules.sources)?.into();
         Ok(rules)
+    }
+
+    pub(crate) fn reaction_name(&self, score: i32) -> &str {
+        // CE reaction_translate uses strict upper thresholds and preserves the raw score.
+        let index = match score {
+            101.. => 0,
+            81..=100 => 1,
+            61..=80 => 2,
+            41..=60 => 3,
+            21..=40 => 4,
+            1..=20 => 5,
+            ..=0 => 6,
+        };
+        &self.reaction_names[index]
     }
     pub(super) fn next_threshold(&self, level: i32) -> Option<i32> {
         (level >= 1 && (level as usize) < self.thresholds.len().saturating_sub(1))
