@@ -69,7 +69,11 @@ pub(in crate::content::world) fn prepared_scene(
     (world, camera, InventoryReader::new(open()))
 }
 
-fn actors(world: &InteractiveWorld, event: Event, number: i32) -> Vec<OriginalId> {
+pub(in crate::content::world) fn actors(
+    world: &InteractiveWorld,
+    event: Event,
+    number: i32,
+) -> Vec<OriginalId> {
     world
         .cache
         .ordered

@@ -670,22 +670,11 @@ mod tests {
     #[ignore = "requires installed Shrouded Hills guards, armor, and body ART"]
     fn installed_pickpocket_worn_armor_changes_defense_and_body_on_reload() {
         let (mut w, mut r) = npc::tests::campaign_at((90219, 84158), None);
-        let (id, at) = w
-            .cache
-            .ordered
-            .iter()
-            .find_map(|draw| {
-                let (n, at) = w.cache.npc(draw.key)?;
-                (Effective::new(&n.instance(), n.prototype.as_deref())
-                    .appearance
-                    .dialog_script
-                    == Some(1934))
-                .then_some((n.id, at))
-            })
-            .unwrap();
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1934)[0];
+        let key = w.actor_order(id).unwrap();
+        let (_, at) = w.cache.npc(key).unwrap();
         let pc = (at.0 + 1, at.1);
         w.cache.player.as_mut().unwrap().relocate(pc);
-        let key = w.actor_order(id).unwrap();
         r.resolve_skill(&mut w, 5, abilities::Aim::Object(key))
             .unwrap();
         w.player_command(&mut r.vfs, PlayerCommand::AddFatePoints(1))
@@ -733,16 +722,9 @@ mod tests {
         use crate::developer::PlayerCommand;
         let tile = (92960, 82595);
         let (mut w, mut r) = npc::tests::campaign_at(tile, None);
-        let (key, id, at) = w
-            .cache
-            .ordered
-            .iter()
-            .find_map(|draw| {
-                let (n, at) = w.cache.npc(draw.key)?;
-                let fields = Effective::new(&n.instance(), n.prototype.as_deref());
-                (fields.appearance.dialog_script == Some(1324)).then_some((draw.key, n.id, at))
-            })
-            .expect("Virgil");
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1324)[0];
+        let key = w.actor_order(id).unwrap();
+        let (_, at) = w.cache.npc(key).unwrap();
         let adjacent = (at.0 + 1, at.1);
         w.cache.player.as_mut().unwrap().relocate(adjacent);
         w.player_command(&mut r.vfs, PlayerCommand::AddFatePoints(3))
@@ -933,13 +915,23 @@ mod tests {
             charges - 1
         );
 
-        let (id, from) = w
+        let animal = w
             .cache
             .ordered
             .iter()
-            .find_map(|r| w.cache.npc(r.key).map(|(n, t)| (n.id, t)))
-            .unwrap();
+            .find_map(|r| {
+                let (n, _) = w.cache.npc(r.key)?;
+                (w.npc_sheet(n.id).ok()?.0.critter_flags & 8 != 0).then_some(r.key)
+            })
+            .expect("bridge animal");
+        assert_eq!(
+            r.resolve_skill(&mut w, 5, abilities::Aim::Object(animal))
+                .unwrap_err(),
+            "You cannot pickpocket this creature"
+        );
+        let id = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1041)[0];
         let actor = w.actor_order(id).unwrap();
+        let (_, from) = w.cache.npc(actor).unwrap();
         w.relocate_actor(id, Some(actor), from, (tile.0 + 1, tile.1));
         w.cache.activate(&w.cache.active.clone());
         let actor = w.actor_order(id).unwrap();
