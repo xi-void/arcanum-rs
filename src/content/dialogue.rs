@@ -1487,7 +1487,7 @@ mod tests {
         assert_eq!(diagnostic["stage"], "script_continuation");
         assert_eq!(diagnostic["response"], 11);
         assert_eq!(diagnostic["destination"], -2);
-        assert_eq!(diagnostic["effect"], "gv3 90, qu1010 2");
+        assert_eq!(diagnostic["effect"], "gv3 90, qu1010 2, fp");
         assert_eq!(diagnostic["script_fault"]["statement"], 3);
         assert_eq!(diagnostic["script_fault"]["opcode"], 23);
         assert_eq!(scripts, before); // Includes the RNG stream and staged global 8.
