@@ -14,6 +14,26 @@ mod scripts;
 
 type Actor = Option<OriginalId>;
 
+fn starting_ap(speed: i32) -> i32 {
+    speed.max(5)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombatHud {
+    Ready(i32),
+    PlayerTurn(i32),
+    Waiting,
+}
+
+impl CombatHud {
+    pub fn player_ap(self) -> i32 {
+        match self {
+            Self::Ready(ap) | Self::PlayerTurn(ap) => ap,
+            Self::Waiting => 0,
+        }
+    }
+}
+
 /// CE stores these switches independently. Space changes only the first one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -284,7 +304,7 @@ impl Combat {
         self.request = None;
         self.object_request = None;
         self.repeat_structure = None;
-        self.ap = self.party[self.turn].speed.max(5);
+        self.ap = starting_ap(self.party[self.turn].speed);
         self.log(json!({"event":"turn_started","actor":subject(self.party[self.turn].actor),"round":self.round,"ap":self.ap}));
     }
     fn join(
@@ -340,7 +360,7 @@ impl Combat {
                 .iter()
                 .position(|p| p.actor == initiator)
                 .unwrap_or(0);
-            self.ap = self.party[self.turn].speed.max(5);
+            self.ap = starting_ap(self.party[self.turn].speed);
             self.log(json!({"event":"engaged","initiator":initiator,"target":id}));
         }
     }
@@ -415,6 +435,15 @@ impl InteractiveWorld {
             } else {
                 0
             }
+        })
+    }
+    /// Before initiative starts, the HUD previews the player's opening turn.
+    pub fn combat_hud(&self, player_speed: Option<i32>) -> Option<CombatHud> {
+        let c = &self.cache.inventory.combat;
+        (c.armed && c.mode.turn_based).then(|| match c.party.get(c.turn) {
+            None => CombatHud::Ready(starting_ap(player_speed.unwrap_or(5))),
+            Some(p) if p.actor.is_none() => CombatHud::PlayerTurn(c.ap),
+            Some(_) => CombatHud::Waiting,
         })
     }
     pub fn combat_blocks_travel(&self) -> bool {
@@ -1267,7 +1296,7 @@ impl InventoryReader {
                 c.turn -= 1
             } else if i == c.turn && !c.party.is_empty() {
                 c.turn %= c.party.len();
-                c.ap = c.party[c.turn].speed.max(5)
+                c.ap = starting_ap(c.party[c.turn].speed)
             }
         }
     }
@@ -1917,6 +1946,59 @@ mod tests {
         assert!(!restored.instant_movement(None));
         restored.leave();
         assert!(!restored.instant_movement(foe));
+    }
+
+    #[test]
+    fn combat_hud_ap_follows_stance_before_and_during_initiative() {
+        let sector = Coordinates { x: 0, y: 0 };
+        let region = SectorRegion {
+            first: sector,
+            last: sector,
+        };
+        let mut world = WorldStream::new(
+            Vfs::new(crate::vfs::Policy::Ordered),
+            "fixture".into(),
+            region,
+            (0, 0),
+        )
+        .unwrap()
+        .into_interactive(|| {}, false)
+        .unwrap();
+        for fast_turn_based in [false, true] {
+            world.set_combat_mode(CombatMode {
+                turn_based: true,
+                fast_turn_based,
+            });
+            assert_eq!(world.combat_hud(Some(8)), None);
+            world.toggle_combat();
+            assert_eq!(world.combat_hud(Some(8)), Some(CombatHud::Ready(8)));
+            assert_eq!(world.combat_ap(), None);
+            assert!(!world.end_combat_turn());
+            world.toggle_combat();
+            assert_eq!(world.combat_hud(Some(8)), None);
+            world.toggle_combat();
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::Ready(5)));
+
+            world
+                .cache
+                .inventory
+                .combat
+                .join(opponent(), 7, false, 0, 3, Some(opponent()));
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::Waiting));
+            assert!(!world.end_combat_turn());
+            world.cache.inventory.combat.next_turn();
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::PlayerTurn(5)));
+            world.cache.inventory.pay_combat_ap(None, 2);
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::PlayerTurn(3)));
+            world.cache.inventory.pay_combat_ap(None, 3);
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::PlayerTurn(0)));
+            assert!(world.end_combat_turn());
+            assert_eq!(world.combat_hud(Some(3)), Some(CombatHud::Waiting));
+            world.cache.inventory.combat.leave();
+        }
+        world.set_turn_based(false);
+        world.toggle_combat();
+        assert_eq!(world.combat_hud(Some(8)), None);
     }
 
     #[test]

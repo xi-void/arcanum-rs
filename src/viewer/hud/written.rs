@@ -548,9 +548,6 @@ mod tests {
     #[test]
     #[ignore = "requires installed original note and a hardware Vulkan adapter"]
     fn installed_written_note_composites_original_paper_and_ink_in_gameplay_area() {
-        use arcanum_rs::gpu::{Compositor, hardware_adapter, instance, read_buffer};
-        use wgpu::{TextureFormat, TextureUsages};
-
         let (mut hud, mut reader, interface) = classic(100);
         let note = Request {
             kind: Kind::Note,
@@ -570,36 +567,7 @@ mod tests {
             .decoded
             .frame;
 
-        let adapter = hardware_adapter(&instance(), None).unwrap();
-        let format = TextureFormat::Rgba8Unorm;
-        let mut gpu = Compositor::new(&adapter, format, false).unwrap();
-        gpu.prepare_with_overlay(size, 1, [], hud.draws(false))
-            .unwrap();
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Classic reader regression"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        gpu.encode(
-            &mut encoder,
-            &target.create_view(&Default::default()),
-            [255, 0, 255],
-        )
-        .unwrap();
-        let (buffer, stride) =
-            crate::viewer::gpu::copy_pixels(&gpu.device, &mut encoder, &target, size);
-        let pixels =
-            read_buffer(&gpu.device, &buffer, gpu.queue.submit([encoder.finish()])).unwrap();
+        let (pixels, stride) = super::super::tests::render_hud(&hud, size);
 
         // Check both the visible stationery and the opaque strokes of the original
         // note, inside its text column and at its actual position over the world.

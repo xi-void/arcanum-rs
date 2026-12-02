@@ -421,7 +421,7 @@ impl Viewer<'_> {
         {
             hud.refresh_sheet(reader, world);
             hud.refresh_inventory(reader, world);
-            hud.update_fatigue(world);
+            hud.refresh_player_hud(world);
             if let Some(p) = world.merchant_portrait() {
                 hud.set_lens_asset(hud::Binding::MerchantPortrait, p.clone());
             }

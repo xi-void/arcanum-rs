@@ -3810,7 +3810,6 @@ impl Viewer<'_> {
                         }
                         if let (Some(hud), Some(reader)) = (hud.as_mut(), inventory_reader.as_mut())
                         {
-                            hud.set_combat_ap(world.combat_ap());
                             hud.refresh_inventory(reader, world);
                         }
                         view.redraw_stream(
@@ -4021,7 +4020,7 @@ impl WindowSurface {
                     (y - cy) * zoom + size.height as i32 / 2,
                 )
             });
-            hud.update_fatigue(world);
+            hud.refresh_player_hud(world);
 
             let dialogue = world
                 .conversation()
@@ -4050,8 +4049,8 @@ impl WindowSurface {
                 hud.refresh_party(reader, world);
                 hud.refresh_spellbook(reader, world);
                 hud.refresh_hotkeys(reader, world);
-                hud.layout((size.width, size.height));
             }
+            hud.layout((size.width, size.height));
             hud.hover(cursor);
         }
         let cursor = cursor.filter(|&point| {

@@ -12,7 +12,7 @@ use arcanum_rs::{
         Source,
         art::{LoadedFrame, load_frame},
         character::EquipmentSlot,
-        world::{Examination, InteractiveWorld},
+        world::{CombatHud, Examination, InteractiveWorld},
     },
     gpu::OverlayDraw,
     vfs::{MountId, Policy, Storage, Vfs},
@@ -173,6 +173,7 @@ pub(super) enum Binding {
     SheetValue,
     HealthFill,
     HealthValue,
+    ActionPointsValue,
     JournalLeft,
     JournalRight,
     JournalLeftHeader,
@@ -224,6 +225,7 @@ impl Binding {
             self,
             Self::SheetValue
                 | Self::HealthValue
+                | Self::ActionPointsValue
                 | Self::FatigueValue
                 | Self::MapTitle
                 | Self::MapWest
@@ -771,7 +773,8 @@ pub(crate) struct Hud {
     focus: Option<usize>,
     map_view: Option<MapView>,
     travel_available: bool,
-    combat_ap: Option<i32>,
+    combat: Option<CombatHud>,
+    player_speed: Option<i32>,
     npc_gauges: Option<([u32; 2], bool)>,
     party: Vec<arcanum_rs::content::world::PartyPortrait>,
     party_top: usize,
@@ -1154,7 +1157,8 @@ impl Hud {
             focus: None,
             map_view: None,
             travel_available: false,
-            combat_ap: None,
+            combat: None,
+            player_speed: None,
             effective_scale: 0,
             panel_band: Rect {
                 x: 0,
@@ -1198,12 +1202,18 @@ impl Hud {
         self.fatigue_revision = None;
         self.close_spells();
     }
-    pub fn update_fatigue(&mut self, world: &InteractiveWorld) {
+    pub fn refresh_player_hud(&mut self, world: &InteractiveWorld) {
+        self.update_vitals(world);
+        self.set_combat(world.combat_hud(self.player_speed));
+    }
+
+    fn update_vitals(&mut self, world: &InteractiveWorld) {
         if self.fatigue_revision == Some(world.inventory_revision()) {
             return;
         }
         self.fatigue_revision = Some(world.inventory_revision());
         let stats = world.character_statistics();
+        self.player_speed = stats.speed;
         let (current, maximum) = (stats.current_fatigue, stats.max_fatigue);
         self.health_percent = (stats.current_health.saturating_mul(100) / stats.max_health.max(1))
             .clamp(0, 100) as u32;
@@ -1452,7 +1462,7 @@ impl Hud {
         let mut top = 0;
         let mut bottom = 0;
         let mut turn_bottom = 0;
-        let show_turn = self.combat_ap.is_some()
+        let show_turn = self.combat.is_some()
             && !self.spells_open
             && panel.is_none()
             && !self.sheet.open
@@ -1827,11 +1837,20 @@ impl Hud {
             }
         }
     }
-    pub(super) fn set_combat_ap(&mut self, ap: Option<i32>) {
-        if self.combat_ap.is_some() != ap.is_some() {
+    fn set_combat(&mut self, combat: Option<CombatHud>) {
+        if self.combat == combat {
+            return;
+        }
+        if self.combat.is_some() != combat.is_some() {
             self.clear_layout();
         }
-        self.combat_ap = ap;
+        self.combat = combat;
+        let label = match combat {
+            None => String::new(),
+            Some(CombatHud::Waiting) => "0 AP (waiting)".into(),
+            Some(state) => format!("{} AP", state.player_ap()),
+        };
+        self.set_label(Binding::ActionPointsValue, &label);
     }
     pub(super) fn set_travel_available(&mut self, available: bool) -> bool {
         if self.travel_available == available {
@@ -2199,6 +2218,8 @@ impl Hud {
         let config = &self.components[index].config;
         config.action.filter(|action| {
             !config.disabled
+                && (*action != Action::EndTurn
+                    || matches!(self.combat, Some(CombatHud::PlayerTurn(_))))
                 && (!self.choosing_quantity() || matches!(action, Action::Quantity(_)))
                 && (self.written.is_none()
                     || matches!(
@@ -2466,7 +2487,7 @@ impl Hud {
                                 .config
                                 .ap_offsets
                                 .iter()
-                                .take(self.combat_ap.unwrap_or(0).max(0) as usize)
+                                .take(self.combat.map_or(0, CombatHud::player_ap) as usize)
                                 .filter_map(move |offset| {
                                     let rect = Rect {
                                         x: place.full.x + offset * place.scale as i32 / 100,
@@ -2982,6 +3003,136 @@ mod tests {
     }
 
     const EXAMPLE: &str = include_str!("../../ui/field-notes/theme.toml");
+
+    pub(super) fn render_hud(hud: &Hud, size: (u32, u32)) -> (Vec<u8>, u32) {
+        use arcanum_rs::gpu::{Compositor, hardware_adapter, instance, read_buffer};
+        use wgpu::{TextureFormat, TextureUsages};
+
+        let adapter = hardware_adapter(&instance(), None).unwrap();
+        let format = TextureFormat::Rgba8Unorm;
+        let mut gpu = Compositor::new(&adapter, format, false).unwrap();
+        gpu.prepare_with_overlay(size, 1, [], hud.draws(false))
+            .unwrap();
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Classic HUD regression"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        gpu.encode(
+            &mut encoder,
+            &target.create_view(&Default::default()),
+            [255, 0, 255],
+        )
+        .unwrap();
+        let (buffer, stride) =
+            crate::viewer::gpu::copy_pixels(&gpu.device, &mut encoder, &target, size);
+        (
+            read_buffer(&gpu.device, &buffer, gpu.queue.submit([encoder.finish()])).unwrap(),
+            stride,
+        )
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic HUD art and hardware Vulkan"]
+    fn classic_combat_hud_draws_opening_ap_on_the_first_frame() {
+        use arcanum_rs::content::world::{CombatMode, SectorRegion, WorldStream};
+        use arcanum_rs::sector::Coordinates;
+
+        let root = std::env::var_os("ARCANUM_GAME_DIR").expect("set ARCANUM_GAME_DIR");
+        let mut game = Vfs::from_game(root, Policy::Ce).unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), &mut game, Some(100)).unwrap();
+        let sector = Coordinates { x: 0, y: 0 };
+        let region = SectorRegion {
+            first: sector,
+            last: sector,
+        };
+        let mut world = WorldStream::new(game, "fixture".into(), region, (0, 0))
+            .unwrap()
+            .into_interactive(|| {}, false)
+            .unwrap();
+        let size = (800, 600);
+        let ap = world.character_statistics().speed.unwrap().max(5);
+        for fast_turn_based in [false, true] {
+            world.set_combat_mode(CombatMode {
+                turn_based: true,
+                fast_turn_based,
+            });
+            for armed in [true, false, true, false] {
+                world.toggle_combat();
+                hud.refresh_player_hud(&world);
+                hud.layout(size);
+                let count = |id| {
+                    hud.draws(false)
+                        .filter(|d| d.asset.source.virtual_path == id)
+                        .count()
+                };
+                assert_eq!(count("ui/action-points"), usize::from(armed));
+                assert_eq!(
+                    count("ui/available-ap"),
+                    if armed { ap as usize } else { 0 }
+                );
+                assert_eq!(count("ui/ap-count"), usize::from(armed));
+                if armed {
+                    let label =
+                        &hud.components[hud.bound(Binding::ActionPointsValue).unwrap()].label;
+                    assert_eq!(label.as_ref().unwrap().value, format!("{ap} AP"));
+                }
+            }
+        }
+
+        world.toggle_combat();
+        hud.refresh_player_hud(&world);
+        hud.layout(size);
+        let (pixels, stride) = render_hud(&hud, size);
+        // Match opaque artwork and glyphs at their actual destinations on the entry frame.
+        for id in ["ui/available-ap", "ui/ap-count"] {
+            let draw = hud
+                .draws(false)
+                .find(|d| d.asset.source.virtual_path == id)
+                .unwrap();
+            let frame = &draw.asset.decoded.frame;
+            let i = frame
+                .pixels
+                .iter()
+                .position(|p| p[3] == 255 && p[..3] != [0; 3])
+                .unwrap();
+            let x = draw.rect[0] as u32 + i as u32 % frame.width;
+            let y = draw.rect[1] as u32 + i as u32 / frame.width;
+            let at = (y * stride + x * 4) as usize;
+            assert_eq!(pixels[at..at + 4], frame.pixels[i], "{id}");
+        }
+
+        let end = hud
+            .components
+            .iter()
+            .position(|c| c.config.action == Some(Action::EndTurn))
+            .unwrap();
+        let count = hud.bound(Binding::ActionPointsValue).unwrap();
+        for (state, text, can_end) in [
+            (CombatHud::Waiting, "0 AP (waiting)", false),
+            (CombatHud::PlayerTurn(0), "0 AP", true),
+        ] {
+            hud.set_combat(Some(state));
+            hud.layout(size);
+            assert!(hud.bounds(Binding::ActionPointsValue).is_some());
+            assert_eq!(hud.components[count].label.as_ref().unwrap().value, text);
+            assert_eq!(hud.available_action(end).is_some(), can_end);
+            assert!(
+                !hud.draws(false)
+                    .any(|d| d.asset.source.virtual_path == "ui/available-ap")
+            );
+        }
+    }
 
     #[test]
     fn component_can_use_original_art_subrect_without_stretching_other_pixels() {

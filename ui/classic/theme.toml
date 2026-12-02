@@ -600,6 +600,17 @@ pressed_frame = 1
 action = "end-turn"
 
 [[hud]]
+id = "ap-count"
+anchor = "bottom"
+offset = [235, -164]
+size = [106, 18]
+turn_panel = true
+binding = "action-points-value"
+font = "body"
+align = "left"
+text_shadow = [0, 0, 0, 255]
+
+[[hud]]
 id = "skills"
 parent = "bottom"
 offset = [693, 15]
