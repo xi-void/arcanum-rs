@@ -12,6 +12,11 @@ use std::{
 };
 
 type Point = (u32, u32);
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct InterruptedTravel {
+    pub remaining: Vec<(Point, Option<i32>)>,
+    pub map_lock: Duration,
+}
 type Sector = (i32, i32);
 const DIRECTIONS: [Sector; 8] = [
     (-1, -1),
@@ -243,6 +248,32 @@ impl TravelMap {
                 .is_ok_and(|path| self.terrain_sectors.contains(&path))
     }
 
+    /// Resolve the sector under the moving atlas marker without streaming a scene.
+    pub(crate) fn encounter_terrain(
+        &self,
+        vfs: &mut Vfs,
+        tile: Point,
+    ) -> Result<Option<u16>, Box<dyn StdError>> {
+        let at = sector(tile);
+        let Some(word) = self.terrain.grid.at(at) else {
+            return Ok(None);
+        };
+        let coords = Coordinates {
+            x: tile.0 / 64,
+            y: tile.1 / 64,
+        };
+        let id = coords.id().ok_or("Invalid route sector")?;
+        let path = if self.authored_sectors.contains(&id) {
+            format!("maps/{}/{id}.sec", self.map)
+        } else {
+            self.terrain.template(coords)?
+        };
+        let (_, bytes) = read_bounded(vfs, &path, crate::sector::MAX_INPUT_BYTES)?;
+        let floor = crate::sector::decode_floor(&bytes)?;
+        let sector = crate::sector::objects::sector_properties(&bytes, floor.tile_offset)?;
+        Ok((sector.townmap == 0).then_some(word))
+    }
+
     fn passable(&self, at: Sector) -> bool {
         let Some(id) = sector_id(at) else {
             return false;
@@ -417,14 +448,17 @@ impl Journey {
         self.deadline
     }
 
-    pub fn advance(&mut self, now: Duration) -> usize {
-        let mut advanced = 0;
-        while self.done < self.steps.len() && now >= self.deadline {
+    pub fn next_step(&mut self, now: Duration) -> Option<Point> {
+        let tile = *self.steps.get(self.done)?;
+        (now >= self.deadline).then(|| {
             self.done += 1;
-            advanced += 1;
             self.deadline += STEP_DELAY;
-        }
-        advanced
+            tile
+        })
+    }
+
+    pub fn advance(&mut self, now: Duration) -> usize {
+        std::iter::from_fn(|| self.next_step(now)).count()
     }
 
     pub fn finished(&self) -> bool {
@@ -496,8 +530,9 @@ mod tests {
         let mut clock = Clock::new(15);
         let start = Duration::from_millis(100);
         let mut journey = Journey::new(vec![(32, 32), (96, 32), (160, 32)], start).unwrap();
-        assert_eq!(journey.advance(start), 0);
-        clock.advance_hours(journey.advance(start + INITIAL_DELAY) as u64);
+        assert_eq!(journey.next_step(start), None);
+        assert_eq!(journey.next_step(start + INITIAL_DELAY), Some((32, 32)));
+        clock.advance_hours(1);
         assert_eq!(journey.traversed(), &[(32, 32)]);
         assert_eq!(clock.hour(Duration::ZERO), 16);
         assert!(!journey.finished());

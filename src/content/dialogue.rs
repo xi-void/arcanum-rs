@@ -1298,6 +1298,13 @@ fn conditions(
                         return Some(scripts.has_reputation(n.checked_abs()?) == (n > 0));
                     }
                     "ch" => stats.attributes[7],
+                    "ps" => {
+                        scripts
+                            .interaction
+                            .as_ref()
+                            .map_or(stats.skills[11], |f| f.skills[11])
+                            .level
+                    }
                     "re" => state.reaction?,
                     "me" if matches!(n, 0 | 1) => return Some(state.met == (n == 1)),
                     "pe" => stats.attributes[5],

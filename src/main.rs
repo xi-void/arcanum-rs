@@ -1634,7 +1634,7 @@ fn show_world(
                             viewer::LocationMode::Travel { bypass } => world
                                 .with_arriving_player(previous)?
                                 .with_collision_bypass(bypass),
-                            viewer::LocationMode::Teleport => {
+                            viewer::LocationMode::Teleport | viewer::LocationMode::Encounter(_) => {
                                 world.with_arriving_player(previous)?
                             }
                             viewer::LocationMode::Save { state, doors } => {

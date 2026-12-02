@@ -95,8 +95,8 @@ overworld and `START_MAP`. The Classic HUD switches between
 `TMap_But.ART` and `WMap_But.ART` as eligibility changes. The same
 rules apply when opening the atlas from the keyboard. The alpha allows
 read-only world-map inspection from local views, including interiors
-with a world atlas. CE also checks combat, party readiness, and active
-encounters, which the alpha does not simulate.
+with a world atlas. Active combat prevents departure. Entering a random
+encounter also locks the atlas for the first four seconds of play.
 
 Verified launch points for testing are on the **overworld**. Tulla Interior
 (map 5031) and the separate K’na Tha map (5067) have different coordinate
@@ -170,11 +170,47 @@ arrival share the same streaming and collision preparation.
 Cancellation attempts to resume on foot at the current route sector
 center. If the center is blocked or has no authored on-foot data, the
 player resumes where they departed and keeps the elapsed game time.
-The route step that advances the party marker and discovers areas is
-the extension point for future encounter checks. CE's source exposes
-encounter state and access restrictions. Encounter generation, arbitrary
-terrain synthesis, and script-driven changes to sector travel blocks are
-outside this slice.
+On a wilderness crossing, the shared encounter timer checks the moving
+party's sector. CE's `wmap_rnd.c` schedules checks 300–700 game minutes
+apart. The installed `rules/wmap_rnd.mes` supplies frequency, regional
+power and table overrides. Both terrain types must allow encounters. The
+base terrain and time of day select a table, then character level, global
+flags and prior trigger counts determine the eligible rows.
+The loader honors the `MaxLevel:` fields in the original tables. CE’s
+parser repeats `MinLevel:` at that point and flags it for investigation.
+
+An encounter opens on foot at the interrupted sector on the overworld.
+Creatures use their original prototypes, equipment, AI and script attachments.
+Hostile creatures can start combat immediately. Roadside robbers can demand
+money, and the Molochean Hand has a Persuasion response. Open **M** when the
+encounter lock has expired and combat has ended. The remaining waypoints are
+already plotted. Click the green travel button to continue.
+
+### Native encounter acceptance
+
+The installed-data regressions can write three pre-departure saves into an
+isolated Linux save directory. From the repository root, set `ARCANUM_GAME_DIR`
+to the original installation and run the following command once.
+
+```sh
+XDG_DATA_HOME="$PWD/target/m104-acceptance" ARCANUM_WRITE_ENCOUNTER_SCENARIOS=1 \
+  cargo test --locked --lib installed_travel_encounter -- --ignored --test-threads=1
+```
+
+Launch the windowed release with the same save directory.
+
+```sh
+XDG_DATA_HOME="$PWD/target/m104-acceptance" target/release/arcanum-rs
+```
+
+Load **M104-R – Roadside robbers**, **M104-R – Molochean Hand** or
+**M104-R – Vendigroth spiders**. Open **M** and start the plotted trip.
+For the robbers, pay and check the 200-coin deduction. For the Hand,
+try the Persuasion replies or provoke a fight. For the spiders, check the
+wilderness formation and attempt to reopen the atlas during combat.
+After a peaceful resolution or victory, open the atlas and continue to
+the marked destination. Saving and reloading on foot should preserve the
+actors, the outcome and the plotted route.
 
 ## External layout
 

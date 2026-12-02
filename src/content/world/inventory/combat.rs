@@ -293,6 +293,9 @@ impl Combat {
     pub(super) fn active(&self) -> bool {
         !self.party.is_empty()
     }
+    pub(in crate::content::world) fn contains_actor(&self, id: OriginalId) -> bool {
+        self.party.iter().any(|p| p.actor == Some(id))
+    }
     fn next_turn(&mut self) {
         if !self.timed() {
             return;

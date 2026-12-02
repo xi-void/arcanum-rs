@@ -18,6 +18,13 @@ On Linux, slots live in `$XDG_DATA_HOME/arcanum-rs/saves/`, with
 created on the first write and is separate from configuration and installed
 game files. Keep the same original data and gameplay mods when loading a slot.
 
+An interrupted overland journey saves its outstanding waypoints and the
+remaining initial encounter lock. F7 during travel stops at the current
+route sector and saves the remaining route when that sector can be entered.
+The wilderness encounter deadline, random stream and trigger counts persist
+alongside the actors, their equipment and script state. Older slots can be
+loaded with an empty route.
+
 Merchant purses, trade reaction adjustments, identified items, named-item transfers, split stacks and pending restock events persist across maps and restarts. Opening a version-1 slot written before trading initializes the new fields from original data on demand.
 
 Spawn-once containers save their consumed inventory source by map and original object ID, including empty rolls. Generated loot uses the ordinary saved item IDs, prototypes, owners, quantities and slots. Each campaign starts with a fresh loot random stream and saves its position. When loading a pre-M98 save, completed merchant sources and spawn-once chests with recorded inventory transfers keep their saved contents. Untouched chests roll on first opening.

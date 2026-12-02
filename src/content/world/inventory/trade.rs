@@ -180,8 +180,16 @@ impl InventoryReader {
 
 impl Records<'_> {
     pub(super) fn npc_inventory(&mut self, id: OriginalId) -> Result<NpcInventory, String> {
-        let (_, bytes) = self.read(id)?;
-        let obj = objects::decode_instance(&bytes).map_err(|e| e.to_string())?;
+        let bytes;
+        let obj = if id.kind == u16::MAX {
+            self.actors
+                .and_then(|inv| inv.displaced_actor(id))
+                .ok_or("Generated NPC unavailable")?
+                .instance()
+        } else {
+            (_, bytes) = self.read(id)?;
+            objects::decode_instance(&bytes).map_err(|e| e.to_string())?
+        };
         if obj.id != id || obj.category != 16 {
             return Err("Expected a merchant NPC".into());
         }
@@ -579,6 +587,7 @@ impl InteractiveWorld {
         }
         let state = &mut self.cache.inventory.state;
         let mut records = Records {
+            actors: None,
             scripts: None,
             vfs,
             map: &self.map,
@@ -900,8 +909,7 @@ impl InteractiveWorld {
                 i64::from(self.account(npc).map_or(terms.gold, |a| a.gold)),
             ],
             substitute: terms.substitute.map(|id| id.key()),
-            // Live spell effects and summoned followers have no producers in exploration yet.
-            spell_flags: self.cache.inventory.character.spell_flags,
+            spell_flags: self.player_flags().0,
             ..Interaction::default()
         };
         let owners = [
@@ -917,6 +925,7 @@ impl InteractiveWorld {
             };
             let mut entries = Vec::new();
             let members = match &owner {
+                Owner::OriginalObject(_, id) if id.kind == u16::MAX => BTreeSet::new(),
                 Owner::Player => BTreeSet::new(),
                 Owner::OriginalObject(_, id) | Owner::Container(_, id) => {
                     records.index()?.members(*id)

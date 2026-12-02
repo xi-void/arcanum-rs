@@ -42,6 +42,8 @@ pub struct State {
     pub doors: BTreeMap<String, SavedDoors>,
     pub discovered: BTreeSet<i32>,
     pub explored: BTreeMap<u32, BTreeSet<u32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted_travel: Option<super::travel::InterruptedTravel>,
     #[serde(default)]
     pub town_notes: BTreeMap<u32, Vec<super::map_atlas::TownNote>>,
 }
@@ -369,6 +371,7 @@ mod tests {
             doors: Default::default(),
             discovered: BTreeSet::from([3, 7]),
             explored: BTreeMap::from([(2, BTreeSet::from([15]))]),
+            interrupted_travel: None,
             town_notes: BTreeMap::from([(
                 2,
                 vec![crate::content::map_atlas::TownNote {
