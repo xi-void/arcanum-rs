@@ -775,6 +775,17 @@ impl Viewer<'_> {
                 world.order_actor_attack(&id, forced)?;
                 json!({"requested_target":id})
             }
+            Request::Identify(id) => {
+                let reader = inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?;
+                reader
+                    .identify_item(world, &id)
+                    .map_err(|e| Failure::new("identification_rejected", e))?;
+                world
+                    .inspect_item_owner(reader.resources(), &id)
+                    .map_err(|e| Failure::new("item_unavailable", e))?
+            }
             Request::UseItem(id) => {
                 inventory_reader
                     .as_mut()

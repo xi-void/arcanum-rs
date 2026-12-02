@@ -19,7 +19,7 @@ pub(super) use debris::junk_pile;
 mod developer;
 mod equipment;
 mod examine;
-pub use examine::NpcExamination;
+pub use examine::{ItemExamination, NpcExamination};
 mod hotkeys;
 use crate::content::inventory::HOTKEY_START;
 pub use crate::content::inventory::{HOTKEY_COUNT, HotkeyAbility};
@@ -369,6 +369,13 @@ impl Records<'_> {
                 objects::has_inventory_scripts,
             ),
         };
+        if state
+            .identified_originals
+            .get(self.map)
+            .is_some_and(|ids| ids.contains(&id))
+        {
+            item.identify();
+        }
         item.resolve_scripts(self.vfs);
         Ok(item)
     }
@@ -700,6 +707,7 @@ pub struct InventoryContents {
     pub equipment: Vec<InventoryEntry>,
     pub paperdoll_available: bool,
     pub npc_totals: Option<[i32; 2]>,
+    pub player_attack: Option<i32>,
     pub portrait: Option<Arc<LoadedFrame>>,
     pub container_sound: Option<i32>,
     grid: Grid,
@@ -746,6 +754,9 @@ impl InventoryContents {
 }
 
 pub struct InventoryEntry {
+    pub name: String,
+    pub examination: ItemExamination,
+    pub identification_offer: Option<String>,
     pub id: String,
     pub equipment: Option<EquipmentSlot>,
     pub quantity: Option<u32>,
@@ -757,7 +768,6 @@ pub struct InventoryEntry {
     pub prototype: u32,
     pub slot: usize,
     pub cells: [usize; 2],
-    pub name: String,
     pub movable: bool,
     pub pickup_sound: i32,
     pub removable: bool,
@@ -765,6 +775,7 @@ pub struct InventoryEntry {
 }
 
 pub struct InventoryReader {
+    ground_examination: Option<(String, OriginalId, u64, ItemExamination)>,
     written: Option<Arc<crate::content::written::Document>>,
     summon_defaults: BTreeMap<u32, (u32, Arc<objects::PrototypeDefaults>)>,
     encounter_rules: Option<Result<casting::encounters::Ruleset, String>>,
@@ -775,6 +786,8 @@ pub struct InventoryReader {
     pub(super) frames: FrameCache,
     pub(super) descriptions: Vec<super::super::LoadedMes>,
     key_descriptions: Option<super::super::LoadedMes>,
+    item_effects: [Option<super::super::LoadedMes>; 2],
+    ammo_names: Option<super::super::LoadedMes>,
     msr_label: String,
     spell_fx: BTreeMap<i32, Result<Option<spell_fx::Definition>, String>>,
     pub quest_catalog: super::super::quest::Catalog,
@@ -834,8 +847,14 @@ impl InventoryReader {
             .and_then(|table| table.mes.get(8).map(str::to_owned))
             .unwrap_or_else(|| "MSR".into());
         let quest_catalog = super::super::quest::Catalog::load(&mut vfs);
+        let item_effects = ["mes/item_effect.mes", "mes/gameitemeffect.mes"]
+            .map(|path| super::super::load_mes(&mut vfs, path).ok());
+        let ammo_names = super::super::load_mes(&mut vfs, "mes/item.mes").ok();
         Self {
             written: None,
+            ground_examination: None,
+            item_effects,
+            ammo_names,
             vfs,
             frames: FrameCache::default(),
             descriptions,
@@ -957,10 +976,10 @@ impl InventoryReader {
             };
             Some((&change.item, 0, change.item.footprint.cells, Some(slot)))
         });
-        let (stats, npc_totals, portrait) = if let Some(id) = wearer {
+        let (stats, combat_totals, portrait) = if let Some(id) = wearer {
             let key = world.actor_order(id).ok_or("Character has left the map")?;
             let actor = self.target(world, abilities::Aim::Object(key))?;
-            let attack = world.cache.inventory.inventory_attack(id, &actor);
+            let attack = world.cache.inventory.inventory_attack(Some(id), &actor);
             let stats = actor.stats.ok_or("Missing character statistics")?;
             let totals = [attack, stats.defense];
             let portrait = if world.follower_orders(id).is_some() && stats.portrait > 0 {
@@ -975,6 +994,12 @@ impl InventoryReader {
                 self.sheet_art(path, 0)?
             };
             (stats, Some(totals), Some(portrait))
+        } else if owner == Owner::Player && world.cache.player.is_some() {
+            let actor = self.target(world, abilities::Aim::Player)?;
+            let attack = world.cache.inventory.inventory_attack(None, &actor);
+            let stats = actor.stats.ok_or("Missing player statistics")?;
+            let totals = [attack, stats.defense];
+            (stats, Some(totals), None)
         } else {
             (world.character_statistics(), None, None)
         };
@@ -983,29 +1008,21 @@ impl InventoryReader {
             .inventory
             .equipment_change(wearer, EquipmentSlot::Shield)
             .is_some();
+        let examiner = wearer.map(|_| world.character_statistics());
         for (item, slot, cells, equipped) in grid_items.chain(equipped_items) {
             if !item_visible(item) {
                 continue;
             }
-            let key_name = if item.category == 11 {
-                item.stats
-                    .key_ids
-                    .first()
-                    .and_then(|id| self.key_descriptions.as_ref()?.mes.get(*id))
-            } else {
-                None
-            };
-            let name = key_name
-                .or_else(|| {
-                    item.description.and_then(|id| {
-                        self.descriptions
-                            .iter()
-                            .find_map(|table| table.mes.get(id as i32))
-                    })
-                })
-                .or_else(|| objects::category_name(item.category))
-                .unwrap_or("Item")
-                .to_owned();
+            // CE uses the wearer's aptitude for equipped gear and the viewer's for pack items.
+            let examination = self.examine_item(
+                world,
+                item,
+                if equipped.is_some() {
+                    &stats
+                } else {
+                    examiner.as_ref().unwrap_or(&stats)
+                },
+            );
             let icon = super::super::inventory::inventory_frame(
                 &mut self.vfs,
                 &mut self.frames,
@@ -1018,7 +1035,7 @@ impl InventoryReader {
             let quote = world
                 .trading()
                 .then(|| world.quote(item, trading.is_some()).map(|(p, _)| p));
-            let mut detail = item.detail(stats.aptitude);
+            let mut detail = examination.detail();
             let msr_warning = item
                 .weapon_min_strength(stats.aptitude, shield)
                 .filter(|&required| stats.attributes[0] < required)
@@ -1037,6 +1054,12 @@ impl InventoryReader {
                 }
             }
             let entry = InventoryEntry {
+                name: examination.name.clone(),
+                identification_offer: world
+                    .identification
+                    .as_ref()
+                    .map(|s| s.offer(item).to_owned()),
+                examination,
                 pickup_sound: item.handling_sound(true, world.cache.inventory.aptitude()),
                 id: item.id.key(),
                 equipment: equipped,
@@ -1049,7 +1072,6 @@ impl InventoryReader {
                 prototype: item.prototype,
                 slot,
                 cells,
-                name,
                 movable: check_move(item, state).is_ok(),
                 removable: item.flags & ITEM_NO_DROP == 0,
                 icon,
@@ -1071,7 +1093,10 @@ impl InventoryReader {
             equipment,
             portrait,
             paperdoll_available,
-            npc_totals,
+            npc_totals: combat_totals.filter(|_| wearer.is_some()),
+            player_attack: combat_totals
+                .filter(|_| owner == Owner::Player)
+                .map(|[attack, _]| attack),
             grid: layout.grid,
         })
     }
@@ -1342,7 +1367,12 @@ impl InteractiveWorld {
         let pickup = matches!(action, Move::Pickup(_));
         let authorized = matches!(
             action,
-            Move::Transfer(_, _, _, Access::Trade | Access::Theft | Access::Script)
+            Move::Transfer(
+                _,
+                _,
+                _,
+                Access::Trade | Access::Purchase | Access::Theft | Access::Script
+            )
         );
         let (destination, requested) = match action {
             Move::Grant(slot) => (Place::Owned(Owner::Player), slot),
@@ -1375,6 +1405,9 @@ impl InteractiveWorld {
             }
             Move::Drop => return Err("Only player-owned items can be dropped".into()),
             Move::Transfer(from, to, slot, access) => {
+                if matches!(access, Access::Purchase) {
+                    item.identify();
+                }
                 if !authorized {
                     for owner in [&from, &to] {
                         if let Owner::OriginalObject(_, npc) = owner {
@@ -2021,6 +2054,7 @@ enum Access {
     Theft,
     Player,
     Trade,
+    Purchase,
     Script,
 }
 

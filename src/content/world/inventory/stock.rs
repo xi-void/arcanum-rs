@@ -396,6 +396,11 @@ mod tests {
 
         r.transfer(&mut w, helmet_id, chest, "player", None)
             .unwrap();
+        assert!(
+            !w.inspect_item_owner(&mut r.vfs, helmet_id).unwrap()["identified"]
+                .as_bool()
+                .unwrap()
+        );
         let remaining = item_list(&w, &mut r, chest);
         let random = w.cache.inventory.loot_random;
         assert_eq!(remaining.len(), 3);
@@ -404,6 +409,11 @@ mod tests {
         r.use_container(&mut w, id).unwrap();
         assert_eq!(item_list(&w, &mut r, chest), remaining);
         (w, r) = npc::tests::campaign_at(at, Some(&w));
+        assert!(
+            !w.inspect_item_owner(&mut r.vfs, helmet_id).unwrap()["identified"]
+                .as_bool()
+                .unwrap()
+        );
         r.use_container(&mut w, id).unwrap();
         assert_eq!(item_list(&w, &mut r, chest), remaining);
         assert_eq!(

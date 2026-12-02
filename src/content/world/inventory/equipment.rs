@@ -227,8 +227,7 @@ impl Session {
             }
             let magic_armor = stats.adjust_magic(stats.magic_armor_class, aptitude);
             armor += i64::from(stats.armor_class.unwrap_or_default()) + magic_armor;
-            let unidentified =
-                stats.complexity.is_some_and(|value| value > 0) && item.flags & 1 == 0;
+            let unidentified = !item.identified();
             if unidentified {
                 hidden_armor += magic_armor;
             }
@@ -634,7 +633,7 @@ impl SectorCache {
             )?;
             let kind = crate::prototype::decode_header(&bytes)?.object_type;
             let mut item = inventory.create_starting_item(vfs, frames, id, kind)?;
-            item.flags |= 1;
+            item.identify();
             let slot = grid
                 .fit(item.id, item.footprint.cells, Owner::Player.rows(), None)
                 .ok_or("Starting items exceed backpack space")?;

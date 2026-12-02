@@ -155,12 +155,26 @@ impl InteractiveWorld {
     }
 
     pub fn conversation(&self) -> Option<&Conversation> {
-        self.dialogue.as_ref().filter(|_| self.trade.is_none())
+        self.dialogue
+            .as_ref()
+            .filter(|_| !self.in_dialogue_inventory())
+    }
+
+    pub fn identifying(&self) -> bool {
+        self.identification.is_some()
+    }
+
+    pub fn in_dialogue_inventory(&self) -> bool {
+        self.trading() || self.identifying()
+    }
+
+    pub fn identification_portrait(&self) -> Option<&Arc<LoadedFrame>> {
+        self.identification.as_ref()?.portrait.as_ref()
     }
 
     pub fn dialogue_diagnostic(&self) -> serde_json::Value {
         json!({"active":self.conversation().map(Conversation::diagnostic),"trade":self.trade_diagnostic(),
-            "last_result":self.dialogue_status})
+            "identification":self.identification.as_ref().map(|s| &s.npc), "last_result":self.dialogue_status})
     }
 
     pub fn script_state(&self) -> &State {
@@ -218,6 +232,7 @@ impl InteractiveWorld {
     }
 
     pub fn close_dialogue(&mut self, reason: &str) {
+        self.identification = None;
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
             if matches!(reason, "completed" | "cancelled") {
@@ -549,6 +564,9 @@ impl super::inventory::InventoryReader {
     }
 
     pub fn finish_trade(&mut self, world: &mut InteractiveWorld) -> bool {
+        if let Some(service) = world.identification.take() {
+            return self.advance_dialogue(world, service.response, Some(service.destination));
+        }
         let Some(trade) = world.trade.take() else {
             return false;
         };
@@ -581,6 +599,21 @@ impl super::inventory::InventoryReader {
                 staged.interaction = Some(facts);
                 let selection = if let Some(next) = after_barter {
                     Selection::AfterBarter(next)
+                } else if session
+                    .turn
+                    .responses
+                    .get(index)
+                    .is_some_and(|r| r.opens_identification())
+                {
+                    let destination = session.select(index, &stats, &mut staged)?;
+                    let service = self
+                        .identification_service(world, &session, index, destination)
+                        .map_err(ResponseRejection::Effect)?;
+                    world
+                        .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
+                        .map_err(ResponseRejection::Effect)?;
+                    world.identification = Some(service);
+                    return Ok(true);
                 } else if session.turn.responses.get(index).is_some_and(|r| r.barter) {
                     if staged.following(&npc) {
                         let id = crate::sector::objects::OriginalId::parse_key(&npc)

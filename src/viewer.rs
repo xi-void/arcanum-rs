@@ -909,7 +909,7 @@ impl Viewer<'_> {
         if !hud.dismiss_inventory(world) {
             return false;
         }
-        if world.trading() {
+        if world.in_dialogue_inventory() {
             reader.finish_trade(world);
             if let Some(audio) = &self.audio {
                 audio.voice(world.conversation().and_then(|s| s.turn.voice.as_deref()));
@@ -919,7 +919,7 @@ impl Viewer<'_> {
     }
 
     fn hud_action(&mut self, action: hud::Action, event_loop: &ActiveEventLoop) {
-        if matches!(&self.content,ViewContent::Stream{world,..} if world.trading())
+        if matches!(&self.content,ViewContent::Stream{world,..} if world.in_dialogue_inventory())
             && matches!(
                 action,
                 hud::Action::Pause
@@ -2744,7 +2744,7 @@ impl ApplicationHandler for Viewer<'_> {
                 world.set_quest_time(clock.hours(play), clock.minute(play));
             }
         }
-        if matches!(&self.content,ViewContent::Stream{world,..} if world.trading())
+        if matches!(&self.content,ViewContent::Stream{world,..} if world.in_dialogue_inventory())
             && matches!(&event,WindowEvent::KeyboardInput{event:key,..} if matches!(&key.logical_key,Key::Named(NamedKey::F7|NamedKey::F8)) || matches!(&key.logical_key,Key::Character(ch) if ch.eq_ignore_ascii_case("m")))
         {
             return;
@@ -2937,7 +2937,7 @@ impl ApplicationHandler for Viewer<'_> {
                     && !hud.journal_open()
                     && !hud.sheet_open()
                     && !hud.written_open()
-                    && !world.trading()
+                    && !world.in_dialogue_inventory()
                     && world.conversation().is_none();
                 if hotkeys_available && let Some(n) = hotkey_digit(key.physical_key) {
                     self.hud_action(hud::Action::Hotkey(n), event_loop);
@@ -3041,7 +3041,7 @@ impl ApplicationHandler for Viewer<'_> {
                 }
             }
             if playing
-                && !world.trading()
+                && !world.in_dialogue_inventory()
                 && !world.selecting_spell_item()
                 && let WindowEvent::MouseInput {
                     button: MouseButton::Right,
@@ -3064,6 +3064,11 @@ impl ApplicationHandler for Viewer<'_> {
                 && let Some(reader) = inventory_reader
                 && hud.inventory_open()
             {
+                if hud.identification_click(reader, world, self.cursor, button, state.is_pressed())
+                {
+                    view.window.request_redraw();
+                    return;
+                }
                 if world.selecting_spell_item() {
                     if button == MouseButton::Right && !state.is_pressed() {
                         world.cancel_ability();
@@ -3426,8 +3431,12 @@ impl Viewer<'_> {
                 if let Some(index) = self.cursor.and_then(|point| hud.dialogue_choice(point)) {
                     sync_voice = reader.choose_dialogue_response(world, index);
                     if sync_voice {
-                        if let Some(target) = world.trade_target().map(str::to_owned)
-                            && let Err(error) = hud.open_inventory(reader, world, Some(target))
+                        if world.in_dialogue_inventory()
+                            && let Err(error) = hud.open_inventory(
+                                reader,
+                                world,
+                                world.trade_target().map(str::to_owned),
+                            )
                         {
                             world.close_dialogue(&error);
                             view.window.set_title(&format!("Arcanum-RS | {error}"));
@@ -4140,6 +4149,21 @@ impl WindowSurface {
             .as_deref_mut()
             .and_then(|hud| hud.object_context(examination.as_ref()));
         if let Some(hud) = hud.as_deref_mut() {
+            let ground_item = if !hud.inventory_open()
+                && !hud.sheet_open()
+                && !hud.journal_open()
+                && !hud.written_open()
+                && world.conversation().is_none()
+            {
+                inventory_reader
+                    .as_deref_mut()
+                    .and_then(|r| r.examined_ground_item(world))
+            } else {
+                None
+            };
+            if !hud.inventory_open() {
+                hud.item_examination(ground_item.as_ref());
+            }
             let feedback = world
                 .conversation()
                 .is_some_and(|s| s.response_feedback.is_some());
@@ -4163,7 +4187,10 @@ impl WindowSurface {
                     );
                 }
             } else {
-                let mut context = object_text
+                let mut context = ground_item
+                    .as_ref()
+                    .map(|item| hud.item_context_text(item))
+                    .or(object_text)
                     .or(npc_text)
                     .or_else(|| inventory_reader.and_then(|r| r.forced_structure_hint(world)));
                 if world.hovered_trap_discovered() {
@@ -4221,6 +4248,11 @@ impl WindowSurface {
             && let Some(portrait) = world.merchant_portrait()
         {
             hud.set_lens_asset(hud::Binding::MerchantPortrait, Arc::clone(portrait));
+        }
+        if let Some(hud) = hud.as_deref_mut()
+            && let Some(portrait) = world.identification_portrait()
+        {
+            hud.set_lens_asset(hud::Binding::IdentificationPortrait, Arc::clone(portrait));
         }
         if let Some(hud) = hud.as_deref_mut()
             && let Some(binding) = [

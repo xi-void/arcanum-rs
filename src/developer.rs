@@ -31,6 +31,7 @@ pub enum Request {
     Walk((u32, u32)),
     Attack(String, bool),
     UseItem(String),
+    Identify(String),
     HotkeyAssign(
         usize,
         Option<crate::content::world::HotkeyAbility>,
@@ -548,6 +549,15 @@ const COMMANDS: &[Command] = &[
                 [id, mode] if mode == "force" => Some(Request::Attack(id.clone(), true)),
                 _ => None,
             }
+        }
+    ),
+    command!(
+        "identify",
+        "identify ITEM_ID",
+        "Pay the active identification service to identify a carried item.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::Identify(id.clone()))
         }
     ),
     command!(

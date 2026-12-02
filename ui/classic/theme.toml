@@ -100,6 +100,14 @@ color = [255, 255, 255, 255]
 source = "vfs:art/interface/flare12font.art"
 color = [255, 0, 0, 255]
 
+[fonts.magick-name]
+source = "vfs:art/interface/morph15font.art"
+color = [100, 100, 255, 255]
+
+[fonts.hexed-name]
+source = "vfs:art/interface/morph15font.art"
+color = [255, 114, 0, 255]
+
 [fonts.fatigue]
 source = "vfs:art/interface/flare12font.art"
 color = [0, 0, 255, 255]
@@ -972,10 +980,28 @@ capture = true
 [[hud]]
 id = "paper-doll"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [0, 0]
 size = [358, 400]
 image = "vfs:art/interface/pdoll.art"
+
+[[hud]]
+id = "identification-portrait"
+parent = "inventory-panel"
+inventory_views = ["identify"]
+offset = [141, 36]
+size = [32, 32]
+binding = "identification-portrait"
+
+[[hud]]
+id = "identification-offer"
+parent = "inventory-panel"
+inventory_views = ["identify"]
+offset = [180, 29]
+size = [155, 65]
+binding = "identification-offer"
+font = "body"
+wrap = true
 
 [[hud]]
 id = "loot-background"
@@ -1003,7 +1029,7 @@ image = "vfs:art/interface/inventor.art"
 [[hud]]
 id = "equipment-world-inset"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [11, 9]
 size = [89, 89]
 binding = "inventory-lens"
@@ -1011,7 +1037,7 @@ binding = "inventory-lens"
 [[hud]]
 id = "equipment-inset-border"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [11, 9]
 size = [89, 89]
 image = "vfs:art/interface/lns_papr.art"
@@ -1173,7 +1199,7 @@ image = "vfs:art/interface/cvr_boot.art"
 id = "equipment-helmet"
 equipment_slot = "helmet"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [151, 107]
 size = [62, 64]
 image = "vfs:art/interface/cvr_helmet.art"
@@ -1183,7 +1209,7 @@ hover_message = "Helmet"
 id = "equipment-ring1"
 equipment_slot = "ring1"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [247, 107]
 size = [32, 32]
 image = "vfs:art/interface/cvr_ring1.art"
@@ -1193,7 +1219,7 @@ hover_message = "Left ring"
 id = "equipment-ring2"
 equipment_slot = "ring2"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [279, 107]
 size = [32, 32]
 image = "vfs:art/interface/cvr_ring2.art"
@@ -1203,7 +1229,7 @@ hover_message = "Right ring"
 id = "equipment-medalion"
 equipment_slot = "medallion"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [247, 139]
 size = [64, 31]
 image = "vfs:art/interface/cvr_medalion.art"
@@ -1214,7 +1240,7 @@ id = "equipment-weapon"
 equipment_slot = "weapon"
 msr_tint = [64, 0, 0, 255]
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [23, 170]
 size = [96, 128]
 image = "vfs:art/interface/cvr_weapon.art"
@@ -1233,7 +1259,7 @@ align = "center"
 id = "equipment-shield"
 equipment_slot = "shield"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [247, 171]
 size = [95, 127]
 image = "vfs:art/interface/cvr_shield.art"
@@ -1243,7 +1269,7 @@ hover_message = "Shield"
 id = "equipment-armor"
 equipment_slot = "armor"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [119, 171]
 size = [128, 160]
 image = "vfs:art/interface/cvr_armor.art"
@@ -1253,7 +1279,7 @@ hover_message = "Armor"
 id = "equipment-gauntlet"
 equipment_slot = "gauntlet"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [55, 107]
 size = [63, 64]
 image = "vfs:art/interface/cvr_gauntlet.art"
@@ -1263,7 +1289,7 @@ hover_message = "Gauntlet"
 id = "equipment-boot"
 equipment_slot = "boots"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [150, 331]
 size = [64, 63]
 image = "vfs:art/interface/cvr_boot.art"
@@ -1272,7 +1298,7 @@ hover_message = "Boots"
 [[hud]]
 id = "attack"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [29, 318]
 size = [54, 71]
 image = "vfs:art/interface/totalattack.art"
@@ -1281,7 +1307,7 @@ disabled = true
 [[hud]]
 id = "defense"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [254, 319]
 size = [83, 71]
 image = "vfs:art/interface/totaldefens.art"
@@ -1331,6 +1357,7 @@ hover_message = "Arrange"
 [[hud]]
 id = "use-item"
 parent = "inventory-panel"
+inventory_views = ["inventory", "trade", "container"]
 offset = [703, 290]
 size = [80, 43]
 image = "vfs:art/interface/use_box_off.art"
@@ -1340,6 +1367,7 @@ hover_message = "Use"
 [[hud]]
 id = "drop-item"
 parent = "inventory-panel"
+inventory_views = ["inventory", "trade", "container"]
 offset = [703, 344]
 size = [80, 43]
 image = "vfs:art/interface/drop_off.art"
@@ -1477,9 +1505,19 @@ binding = "inventory-speed"
 font = "body"
 
 [[hud]]
+id = "inventory-attack"
+parent = "inventory-panel"
+inventory_views = ["inventory", "identify"]
+offset = [80, 358]
+size = [23, 35]
+binding = "inventory-attack"
+font = "counters"
+align = "right"
+
+[[hud]]
 id = "inventory-defense"
 parent = "inventory-panel"
-inventory_views = ["inventory"]
+inventory_views = ["inventory", "identify"]
 offset = [261, 358]
 size = [23, 35]
 binding = "inventory-defense"
@@ -1512,6 +1550,88 @@ size = [383, 84]
 binding = "npc-context"
 font = "body"
 wrap = true
+
+[[hud]]
+id = "item-portrait"
+parent = "bottom"
+offset = [217, 69]
+size = [64, 64]
+binding = "item-portrait"
+
+[[hud]]
+id = "item-name"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 19]
+binding = "item-name"
+font = "object-name"
+
+[[hud]]
+id = "item-magickal-name"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 19]
+binding = "item-magic-name"
+font = "magick-name"
+
+[[hud]]
+id = "item-hexed-name"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 19]
+binding = "item-hexed-name"
+font = "hexed-name"
+
+[[hud]]
+id = "item-speed"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 19]
+binding = "item-speed"
+font = "object-detail"
+align = "right"
+
+[[hud]]
+id = "item-properties"
+parent = "bottom"
+offset = [290, 87]
+size = [291, 18]
+binding = "item-properties"
+font = "body"
+
+[[hud]]
+id = "item-power"
+parent = "bottom"
+offset = [290, 105]
+size = [291, 18]
+binding = "item-power"
+font = "body"
+
+[[hud]]
+id = "item-uses"
+parent = "bottom"
+offset = [290, 105]
+size = [291, 18]
+binding = "item-uses"
+font = "body"
+align = "right"
+
+[[hud]]
+id = "item-weight"
+parent = "bottom"
+offset = [290, 123]
+size = [291, 18]
+binding = "item-weight"
+font = "object-detail"
+
+[[hud]]
+id = "item-condition"
+parent = "bottom"
+offset = [290, 123]
+size = [291, 18]
+binding = "item-condition"
+font = "object-detail"
+align = "right"
 
 [[hud]]
 id = "npc-name"

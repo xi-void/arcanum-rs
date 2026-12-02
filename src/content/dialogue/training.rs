@@ -77,6 +77,83 @@ impl Conversation {
         );
         first_line(vfs, &path, key + 50 * self.social_class.unwrap_or(0), 50)
     }
+    fn npc_override(&self, vfs: &mut Vfs, gender: i32, key: i32) -> Option<String> {
+        if self.override_script <= 0 {
+            return None;
+        }
+        let path = super::super::script::path(vfs, self.override_script).ok()?;
+        let stem = path.strip_prefix("scr/")?.strip_suffix(".scr")?;
+        let dlg = Dialogue::load(vfs, &format!("dlg/{stem}.dlg")).ok()?;
+        let line = dlg.lines.get(&key)?;
+        let text = if gender == 1 {
+            &line.text
+        } else {
+            &line.alternate
+        };
+        (!text.is_empty()).then(|| text.clone())
+    }
+
+    fn npc_class(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+        start: i32,
+    ) -> Result<String, String> {
+        if let Some(text) = self.npc_override(vfs, stats.gender, 9999 + start / 1000) {
+            return Ok(text);
+        }
+        let gender = |g| if g == 1 { 'm' } else { 'f' };
+        let dumb = self.npc_intelligence.is_some_and(|i| i <= 4);
+        let path = format!(
+            "mes/gd_cls_{}{}2{}.mes",
+            if dumb { "dumb_" } else { "" },
+            gender(self.npc_gender.ok_or("Unknown speaker gender")?),
+            gender(stats.gender)
+        );
+        first_line(
+            vfs,
+            &path,
+            start
+                + if dumb {
+                    0
+                } else {
+                    50 * self.social_class.unwrap_or(0)
+                },
+            50,
+        )
+    }
+
+    pub(crate) fn identification_messages(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+    ) -> Result<[String; 3], String> {
+        let gender = |g| if g == 1 { 'm' } else { 'f' };
+        let path = format!(
+            "mes/gd_npc_{}2{}.mes",
+            gender(self.npc_gender.ok_or("Unknown speaker gender")?),
+            gender(stats.gender)
+        );
+        let generic = |vfs: &mut Vfs, start| {
+            self.npc_override(vfs, stats.gender, 11999 + start / 100)
+                .map_or_else(|| first_line(vfs, &path, start, 100), Ok)
+        };
+        Ok([
+            generic(vfs, 5800)?,
+            generic(vfs, 5700)?,
+            self.npc_class(vfs, stats, 2000)?,
+        ]
+        .map(|s| {
+            substitute(
+                &s,
+                &stats.name,
+                &self.speaker,
+                self.turn.line,
+                &mut Vec::new(),
+            )
+        }))
+    }
+
     pub(super) fn service_turn(
         &self,
         vfs: &mut Vfs,
@@ -90,40 +167,7 @@ impl Conversation {
                 .map(str::to_owned)
                 .ok_or_else(|| format!("Missing PC training response {start}"))
         };
-        let npc = |vfs: &mut Vfs, start: i32| {
-            if self.override_script > 0
-                && let Ok(path) = super::super::script::path(vfs, self.override_script)
-                && let Some(name) = path
-                    .strip_prefix("scr/")
-                    .and_then(|s| s.strip_suffix(".scr"))
-                && let Ok(resource) = Dialogue::load(vfs, &format!("dlg/{name}.dlg"))
-                && let Some(line) = resource.lines.get(&(9999 + start / 1000))
-            {
-                let text = if stats.gender == 1 {
-                    &line.text
-                } else {
-                    &line.alternate
-                };
-                if !text.is_empty() {
-                    return Ok(text.clone());
-                }
-            }
-            let gender = |g| if g == 1 { 'm' } else { 'f' };
-            let dumb = self.npc_intelligence.is_some_and(|i| i <= 4);
-            let start = start
-                + if dumb {
-                    0
-                } else {
-                    50 * self.social_class.unwrap_or(0)
-                };
-            let path = format!(
-                "mes/gd_cls_{}{}2{}.mes",
-                if dumb { "dumb_" } else { "" },
-                gender(self.npc_gender.ok_or("Unknown trainer gender")?),
-                gender(stats.gender)
-            );
-            first_line(vfs, &path, start, 50)
-        };
+        let npc = |vfs: &mut Vfs, start| self.npc_class(vfs, stats, start);
         let mut choices = Vec::new();
         let mut choice = |text, step| {
             choices.push(Response {
@@ -295,5 +339,5 @@ fn first_line(vfs: &mut Vfs, path: &str, start: i32, count: i32) -> Result<Strin
         .entries()
         .find(|(n, s)| (start..start + count).contains(n) && !s.is_empty())
         .map(|(_, s)| s.to_owned())
-        .ok_or_else(|| format!("Missing training text {start} in {path}"))
+        .ok_or_else(|| format!("Missing dialogue text {start} in {path}"))
 }

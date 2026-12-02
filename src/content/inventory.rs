@@ -171,6 +171,14 @@ pub(super) struct Item {
 }
 
 impl Item {
+    pub fn identified(&self) -> bool {
+        self.stats.complexity.unwrap_or_default() <= 0 || self.flags & 1 != 0
+    }
+
+    pub fn identify(&mut self) {
+        self.flags |= 1;
+    }
+
     pub fn broken(&self) -> bool {
         self.inventory_art
             .is_some_and(|v| v >> 28 == 6 && v & 0x400 != 0)
@@ -189,7 +197,7 @@ impl Item {
         }
     }
     pub fn worth(&self) -> i32 {
-        if self.stats.complexity.unwrap_or_default() > 0 && self.flags & 1 == 0 {
+        if !self.identified() {
             300
         } else {
             self.stats.worth.max(2)
@@ -274,24 +282,12 @@ impl Item {
         )
     }
 
-    pub fn detail(&self, aptitude: i32) -> String {
-        let mut detail = self
-            .stats
-            .quantity
-            .map_or_else(String::new, |quantity| format!("×{quantity}  "));
-        use std::fmt::Write;
-        let _ = write!(detail, "Weight: {} st", self.weight(aptitude));
-        if self.category == 7 {
-            let armor = i64::from(self.stats.armor_class.unwrap_or_default())
-                + self
-                    .stats
-                    .adjust_magic(self.stats.magic_armor_class, aptitude);
-            let _ = write!(detail, "  AC: {armor:+}");
-        }
-        detail
+    pub fn same_stack(&self, other: &Self) -> bool {
+        self.identified() == other.identified() && self.same_stack_type(other)
     }
 
-    pub fn same_stack(&self, other: &Self) -> bool {
+    // Historical merges remain valid if the surviving stack is subsequently identified.
+    pub fn same_stack_type(&self, other: &Self) -> bool {
         matches!(self.category, 6 | 8)
             && self.category == other.category
             && self.prototype == other.prototype
@@ -305,7 +301,7 @@ impl Item {
             "id":self.id.key(),"category":crate::sector::objects::category_name(self.category),
             "prototype":self.prototype,"origin_map":self.origin_map,"generated":self.generated,
             "quantity":self.stats.quantity, "ammo_type":self.stats.ammo_type,
-            "item_statistics":self.stats,
+            "item_statistics":self.stats, "identified":self.identified(),
             "instance_source":diagnostics::source(&self.instance_source),
             "prototype_source":diagnostics::source(&self.prototype_source),
             "durability":{"maximum":self.stats.hp[0].saturating_add(self.stats.hp[1]),"damage":self.stats.hp[2],"broken":self.broken()},
@@ -407,6 +403,8 @@ impl Change {
 pub(super) struct State {
     pub hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
     pub changes: BTreeMap<OriginalId, Change>,
+    // Original items can be appraised in place before their first inventory transaction.
+    pub identified_originals: BTreeMap<String, BTreeSet<OriginalId>>,
     pub spent_sources: BTreeMap<String, BTreeSet<OriginalId>>,
     pub next_generated: u64,
 }
@@ -456,7 +454,15 @@ impl State {
         }
     }
 
-    pub fn put(&mut self, item: Item, destination: Place, slot: Option<usize>) {
+    pub fn put(&mut self, mut item: Item, destination: Place, slot: Option<usize>) {
+        if let Some(ids) = self.identified_originals.get_mut(&item.origin_map)
+            && ids.remove(&item.id)
+        {
+            if ids.is_empty() {
+                self.identified_originals.remove(&item.origin_map);
+            }
+            item.identify();
+        }
         if destination == Place::Consumed
             && let Some(index) = self.changes.get(&item.id).and_then(Change::hotkey)
             && let Some(next) = self
@@ -548,6 +554,34 @@ pub(super) mod tests {
             stats: ItemStats::default(),
             generated: false,
         }
+    }
+
+    #[test]
+    fn identification_changes_only_the_appraised_stack() {
+        let mut item = fixture_item(id(1), 123, 6);
+        item.stats.quantity = Some(2);
+        item.stats.worth = 525;
+        for complexity in [0, -20] {
+            item.stats.complexity = Some(complexity);
+            assert!(item.identified());
+            assert_eq!(item.worth(), 525);
+        }
+        item.stats.complexity = Some(20);
+        let mut state = State::default();
+        state
+            .identified_originals
+            .entry(item.origin_map.clone())
+            .or_default()
+            .insert(item.id);
+        assert_eq!(item.worth(), 300);
+        state.put(item.clone(), Place::Owned(Owner::Player), Some(0));
+        assert!(state.identified_originals.is_empty());
+        let known = &state.changes[&item.id].item;
+        assert_eq!(known.worth(), 525);
+        assert!(!known.same_stack(&item));
+        assert!(known.same_stack_type(&item));
+        item.identify();
+        assert!(known.same_stack(&item));
     }
 
     #[test]

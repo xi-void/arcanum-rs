@@ -114,9 +114,8 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   Initial reaction includes the player's matching reputation effects for the NPC's origin and faction.
   Authored reaction changes and previous meetings persist in the NPC account and script state. Live AI reaction changes remain pending.
 - Some greetings and response directives need class-, race-, quest- or
-  service-specific dialogue. Companion recruitment uses the installed join and refusal branches. Service-specific
-  actions such as identification remain deferred. Scriptless NPCs have no conversation panel.
-- In the fresh campaign the Wise Woman's identification response was visible but disabled. TRADE-001 tracks the merchant's eligibility conditions and the separate spell check.
+  service-specific dialogue. Companion recruitment uses the installed join and refusal branches. Scriptless NPCs have no conversation panel.
+- The Wise Woman's previously disabled identification response now opens her service through the authored `ii` directive. TRADE-001 tracks verification.
 - **DLG-008 — Cannot speak to the human guard at the Bates Mansion entrance, Tarant · P1 · Open.** In the post-M99 native campaign, the player explored P. Schuyler & Sons, read the telegram recovered from a cabinet, then went to request an audience with Gilbert Bates. Trying to speak to the human guard at the mansion entrance opened no dialogue. The player believes this was the captain. The actor's identity and the prerequisites for an audience remain unverified.
   - Identify the selected placed actor and its effective dialogue attachment. The installed resources include separate captain (`01060captbatesguard.scr`) and house guard (`01160bateshouseguarddialog.scr`) scripts. Compare the campaign's quest flags and talk eligibility with the original conditions in CE and the attached SCR/DLG. Trace the talk request from target selection through dialogue activation, and record any rejected script operation and statement.
 
@@ -152,7 +151,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 - **Priority:** P2 | **Status:** Deferred
 - Doc Roberts's initial and repeat greetings were verified in an earlier milestone. See QUEST-002 below for the bank encounter.
-- Native clicks now reach the Wise Woman's and Black Root Herbalist's greetings and barter responses. Their other services, including identification, remain pending.
+- Native clicks reach the Wise Woman's and Black Root Herbalist's greetings and barter responses. The Wise Woman's identification service is covered under TRADE-001.
 - **Bridge gate resolved in M74-R.** Paying Lukan transfers his original bridge key. Clicking the leaf opens the gate and runs Use script 30019. The changed collision edge allows passage. [Installed-data reproduction](AGENT_WORKFLOW.md#shrouded-hills-interaction-check).
 - First and recurring NPC heartbeats now run on active mobiles. Some script operations in Shrouded Hills still require implementation. Doc's first heartbeat
   `01302docfirst_heartbeat.scr` can change his day standpoint and remove the
@@ -277,7 +276,7 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 - **UI-022 — NPC disposition on ordinary hover · Accepted in native play in M102-R.** The previous HUD showed only the NPC's name. In the player's 800×600 original-game capture, Virgil shows `Reaction: 197 (Love)` and `Level: 100`. In the 1280×720 Arcanum-RS capture he shows `Reaction: 61 (Courteous)` and `Level: 1`. Both place the portrait on the left, the white reaction beneath the name, the level on the right and the gauges below. The player confirmed the presentation and clearing on pointer exit. Installed-data checks cover live score changes from Beauty, equipment, reputation and dialogue.
   - **P2 · Prowling awareness.** Prowling suppresses disposition and Detect Alignment. The HUD shows the installed prowling label. CE also grades the examined NPC's ability to see and hear the PC. The engine lacks that combined awareness query.
   - **P2 · Personal hostility.** CE's `reaction_get` returns zero when the NPC has placed the PC on its personal hostility list. Arcanum-RS tracks encounter participants and numeric reaction but lacks this distinct AI memory.
-- **UI-021 — Missing inventory item classification indicators · P2 · Open.** In the fresh native campaign, the Classic inventory lacked the visual cues used in vanilla to distinguish magickal, technological and neutral items. Compare an item of each class in CE and inspect the inventory artwork, icons, frames and selection rules. Check the same magickal item before and after identification to establish which cues the player should see.
+- **UI-021 — Inventory item classification indicators · Corrected in M103-R, pending native acceptance.** Classic examination uses the original item-class ART, magickal and hexed name colors, and separate property, power, speed, weight and condition fields. In the player's vanilla captures, identifying a Charmed Great Sword leaves its blue name color and sword icon in place, reveals both +4 damage bonuses and the mana property, and adds the available magick power line.
 - **UI-018 — Empty ammunition counter · P2 · Open.** During native play, the rectangular counter beside the lower-left health meter stayed empty. In vanilla, it shows the ammunition icon for the equipped weapon and the player's total available quantity of that ammunition type.
   - The Tesla Gun and tesla rod show charges, all bows show arrows, pistols and other bullet-firing firearms show bullets, and the Flamethrower shows fuel.
   - With no ammunition-consuming weapon equipped, the counter shows the player's gold. An equipped magical weapon that uses no ammunition and has a positive `OBJ_F_ITEM_MANA_STORE` shows its stored energy and the mana icon.
@@ -314,8 +313,8 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 ### TRADE-001 — Merchant service and equipment dependencies
 
 - **Priority:** P2 | **Status:** Deferred
-- Classic barter accepts a merchant item dropped on the original gambling box. Identification, NPC equipment selection and inventory scripts with unsupported side effects need their corresponding gameplay systems. A purchase predicate that the interpreter cannot evaluate rejects the sale. Shop stock uses original item records and probability tables for replacement.
-- **Wise Woman identification, fresh native campaign.** “Can you identify something for me?” was greyed out, leaving the merchant service unavailable. Compare the original dialogue eligibility conditions with the Divine Magick identification service. Check the identification spell independently on an eligible unidentified item. Candidates include magickal loot from a randomized chest, Baleful Gauntlets and the Hexed Amulet. The spell's behavior is unverified. INV-005 separately tracks whether randomized loot is generated.
+- Classic barter accepts a merchant item dropped on the original gambling box. NPC equipment selection and inventory scripts with unsupported side effects need their corresponding gameplay systems. A purchase predicate that the interpreter cannot evaluate rejects the sale. Shop stock uses original item records and probability tables for replacement.
+- **Wise Woman identification · Corrected in M103-R, pending native acceptance.** The installed Shrouded Hills dialogue offers the service through its original Intelligence branches. The player’s vanilla captures show a 100-coin quote, a balance change from 80,518 to 80,418, and the already-identified reply on the same sword. The installed-data regression exercises the dialogue, exact payment, insufficient funds, repeat attempts and Divine Magick on an equipped Ring of Protection. The ring’s actual armor and resistance bonuses apply before identification and persist through the reveal.
 
 ### TRADE-002 — Barter dialogue response requires a second click
 
