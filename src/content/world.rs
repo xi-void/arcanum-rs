@@ -46,6 +46,7 @@ pub use debug::{DebugCollision, DebugObject};
 mod prefetch;
 pub use super::jumps::Destination;
 pub use interaction::{DoorStates, Examination, SavedDoors};
+pub use inventory::casting::Encounter;
 pub use inventory::combat::{CombatHud, CombatMode};
 pub use inventory::rest::RestMode;
 pub use inventory::{

@@ -217,6 +217,7 @@ pub(super) struct SceneryInvocation {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
+    pub attachee_in_combat: Option<bool>,
     pub vicinity: Vec<Actor>,
     pub action: Option<ActorAction>,
     pub initially_off: bool,
@@ -1265,6 +1266,11 @@ impl Code {
                     .heartbeat
                     .as_ref()
                     .map(|h| view.state().actor_off(&attachment.owner, h.initially_off)),
+                31 if cond.focus(0) == 1 => view
+                    .state()
+                    .heartbeat
+                    .as_ref()
+                    .and_then(|h| h.attachee_in_combat),
                 20 if cond.focus(0) == 12
                     && view.state().interaction.as_ref().is_some_and(|i| {
                         i.item_use.as_ref().is_some_and(|u| u.extra.is_some())
@@ -1776,6 +1782,20 @@ impl Code {
                         .filter(|u| u.extra.is_some())
                         .ok_or_else(unresolved)?
                         .extra_art_number = Some(n);
+                    None
+                }
+                99 if action.focus(0) == 1
+                    && value(action, 1) == Some(19)
+                    && value(action, 2) == Some(0) =>
+                {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .detached
+                        .entry(attachee.clone())
+                        .or_default()
+                        .insert(Event::Heartbeat);
                     None
                 }
                 99 if action.focus(0) == 12 && value(action, 1) == Some(1) => {

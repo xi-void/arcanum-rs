@@ -617,6 +617,7 @@ mod actors;
 mod appearance;
 mod consumable;
 pub(in crate::content::world::inventory) mod encounters;
+pub use encounters::Encounter;
 mod explosives;
 pub(super) mod follower;
 mod lifecycle;

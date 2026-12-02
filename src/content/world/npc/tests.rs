@@ -770,6 +770,7 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
             discovered: Default::default(),
             explored: Default::default(),
             town_notes: Default::default(),
+            interrupted_travel: None,
         };
         store
             .quicksave(

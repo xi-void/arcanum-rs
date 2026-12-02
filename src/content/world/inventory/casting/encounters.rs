@@ -12,6 +12,40 @@ pub(in crate::content::world::inventory) struct Schedule {
     #[serde(default, skip_deserializing)]
     last: Option<Value>,
 }
+impl Schedule {
+    fn tick(&mut self, now: u64) -> bool {
+        if self.due.is_some_and(|due| now < due) {
+            return false;
+        }
+        let delay = 60 * (300 + self.random.below(401));
+        self.due.replace(now.saturating_add(delay)).is_some()
+    }
+
+    fn count(&mut self, key: i32) {
+        let count = self.counts.entry(key).or_default();
+        *count = count.saturating_add(1);
+    }
+}
+
+pub struct Encounter {
+    pub tile: Tile,
+    entry: i32,
+    source: String,
+    second: u64,
+    groups: Vec<(u32, u16)>,
+}
+
+struct Member {
+    resident: mobile::population::Resident,
+    facing: u8,
+    frame: Arc<LoadedFrame>,
+    gear: loadout::Loadout,
+}
+
+pub struct PreparedEncounter {
+    members: Vec<Member>,
+    random: Random,
+}
 pub(in crate::content::world::inventory) struct Ruleset {
     start_map: String,
     source: String,
@@ -72,8 +106,8 @@ impl Entry {
                 }
                 "minlevel" => e.min = number(v)?,
                 "maxlevel" => e.max = number(v)?,
-                "globalflag" => e.flag = Some(number(v)?),
-                "triggercount" => e.limit = Some(number(v)?),
+                "globalflag" => e.flag = Some(number(v)?).filter(|&n| n != -1),
+                "triggercount" => e.limit = u32::try_from(number::<i32>(v)?).ok(),
                 _ => return Err(format!("Unknown encounter field {label}")),
             }
         }
@@ -88,6 +122,7 @@ impl Ruleset {
         let catalog = Catalog::load(vfs).map_err(|e| e.to_string())?;
         let start_map = catalog.new_game()?.directory.clone();
         let table = load_mes(vfs, "rules/wmap_rnd.mes").map_err(|e| e.to_string())?;
+        let tables_end = 54 + i64::from(number::<u32>(table.mes.get(49999).unwrap_or("0"))?);
         let mut charts: [Vec<(Tile, u32, i32)>; 3] = Default::default();
         let mut tables: BTreeMap<i32, Vec<Entry>> = BTreeMap::new();
         for (key, row) in table.mes.entries() {
@@ -109,11 +144,12 @@ impl Ruleset {
                     };
                     charts[i].push(((number(x)?, number(y)?), number(r)?, value));
                 }
-                50000.. => {
-                    tables
-                        .entry((key - 50000) / 100)
-                        .or_default()
-                        .push(Entry::parse(key, row).map_err(|e| format!("{key}: {e}"))?);
+                50000.. if i64::from((key - 50000) / 100) < tables_end => {
+                    let entries = tables.entry((key - 50000) / 100).or_default();
+                    if entries.len() != ((key - 50000) % 100) as usize {
+                        return Err(format!("Discontinuous encounter table at {key}"));
+                    }
+                    entries.push(Entry::parse(key, row).map_err(|e| format!("{key}: {e}"))?);
                 }
                 _ => (),
             }
@@ -128,14 +164,14 @@ impl Ruleset {
             tables,
         })
     }
-    fn roll(
+    fn roll_table(
         &self,
-        w: &InteractiveWorld,
+        resting: bool,
         at: Tile,
         word: u16,
         now: u64,
         rng: &mut Random,
-    ) -> Option<&Entry> {
+    ) -> Option<i32> {
         let region = |i: usize| {
             self.charts[i]
                 .iter()
@@ -144,7 +180,7 @@ impl Ruleset {
         };
         let frequency = region(0)
             .unwrap_or(5)
-            .saturating_mul(if w.rest.is_some() { 5 } else { 1 });
+            .saturating_mul(if resting { 5 } else { 1 });
         if rng.below(100) as i32 >= frequency {
             return None;
         }
@@ -164,21 +200,26 @@ impl Ruleset {
             return None;
         }
         let night = !(6..18).contains(&((now / 3600) % 24));
-        let table = region(2).unwrap_or(i32::from(night) + 2 * power + 6 * terrain - 8);
-        let level = w.character_statistics().level;
+        Some(
+            region(2)
+                .filter(|v| *v != -1)
+                .unwrap_or(i32::from(night) + 2 * power + 6 * terrain - 8),
+        )
+    }
+
+    fn draw(
+        &self,
+        table: i32,
+        level: i32,
+        scripts: &crate::content::script::State,
+        counts: &BTreeMap<i32, u32>,
+        rng: &mut Random,
+    ) -> Option<&Entry> {
         let eligible = self.tables.get(&table)?.iter().filter(|e| {
             (e.min..=e.max).contains(&level)
-                && e.flag.is_none_or(|f| w.cache.scripts.global_flag(f))
-                && e.limit.is_none_or(|max| {
-                    w.cache
-                        .inventory
-                        .encounter
-                        .counts
-                        .get(&e.key)
-                        .copied()
-                        .unwrap_or(0)
-                        < max
-                })
+                && e.flag.is_none_or(|f| scripts.global_flag(f))
+                && e.limit
+                    .is_none_or(|max| counts.get(&e.key).copied().unwrap_or(0) < max)
         });
         let total = eligible.clone().map(|e| u64::from(e.weight)).sum::<u64>();
         if total == 0 {
@@ -198,199 +239,554 @@ impl Ruleset {
 }
 
 impl InventoryReader {
-    pub fn tick_wilderness_encounter(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
-        let schedule = &mut w.cache.inventory.encounter;
-        let delay = |rng: &mut Random| 60 * (300 + rng.below(401));
-        let due = *schedule
-            .due
-            .get_or_insert_with(|| now.saturating_add(delay(&mut schedule.random)));
-        if now < due {
-            return false;
+    pub fn travel_encounter(
+        &mut self,
+        w: &mut InteractiveWorld,
+        map: &crate::content::travel::TravelMap,
+        at: Tile,
+        now: u64,
+    ) -> Result<Option<Encounter>, String> {
+        if !w.cache.inventory.encounter.tick(now) {
+            return Ok(None);
         }
-        let Some((at, town)) = w.player_map_position() else {
-            return false;
-        };
-        let schedule = &mut w.cache.inventory.encounter;
-        let mut rng = schedule.random;
-        schedule.due = Some(now.saturating_add(delay(&mut rng)));
-        schedule.random = rng;
-        if town != 0 {
-            return false;
-        }
-        let Some(word) = w
-            .cache
-            .entries
-            .get(&tile_sector_id(at))
-            .and_then(|e| e.0.terrain_word)
+        let Some(word) = map
+            .encounter_terrain(&mut self.vfs, at)
+            .map_err(|e| e.to_string())?
         else {
-            return false;
+            return Ok(None);
         };
+        self.select_encounter(w, at, word, now)
+    }
+
+    fn select_encounter(
+        &mut self,
+        w: &mut InteractiveWorld,
+        at: Tile,
+        word: u16,
+        now: u64,
+    ) -> Result<Option<Encounter>, String> {
         let rules = self
             .encounter_rules
-            .get_or_insert_with(|| Ruleset::load(&mut self.vfs));
-        let result: Result<Option<Value>, String> = (|| {
-            let rules = rules.as_ref().map_err(Clone::clone)?;
-            if rules.start_map != w.map {
-                return Ok(None);
-            }
-            let Some(e) = rules.roll(w, at, word, now, &mut rng) else {
-                return Ok(None);
-            };
-            let index = e.key;
-            let groups = e.groups.clone();
-            let source = rules.source.clone();
-            let spawned = spawn_group(&mut self.vfs, &mut self.frames, w, at, &groups, &mut rng)?;
-            let count = w.cache.inventory.encounter.counts.entry(index).or_default();
-            *count = count.saturating_add(1);
-            Ok(Some(
-                json!({"entry":index,"source":source,"actors":spawned,"second":now}),
-            ))
-        })();
-        w.cache.inventory.encounter.random = rng;
-        match result {
-            Ok(Some(report)) => {
-                if report["actors"].as_array().is_some_and(|a| !a.is_empty()) {
-                    w.finish_rest("wilderness_encounter");
-                    w.refresh_spell_state();
-                }
-                w.cache.inventory.encounter.last = Some(report);
-                true
-            }
-            Ok(None) => false,
-            Err(e) => {
-                w.cache.inventory.encounter.last = Some(json!({"error":e,"second":now}));
-                false
+            .get_or_insert_with(|| Ruleset::load(&mut self.vfs))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        if rules.start_map != w.map {
+            return Ok(None);
+        }
+        let mut rng = w.cache.inventory.encounter.random;
+        let selected = rules
+            .roll_table(w.rest.is_some(), at, word, now, &mut rng)
+            .and_then(|table| {
+                rules.draw(
+                    table,
+                    w.character_statistics().level,
+                    &w.cache.scripts,
+                    &w.cache.inventory.encounter.counts,
+                    &mut rng,
+                )
+            });
+        let schedule = &mut w.cache.inventory.encounter;
+        schedule.random = rng;
+        let Some(e) = selected else { return Ok(None) };
+        let groups: Vec<_> = e
+            .groups
+            .iter()
+            .map(|&(proto, lo, hi)| {
+                (
+                    proto,
+                    if lo == hi {
+                        lo
+                    } else {
+                        lo + schedule.random.below(u64::from(hi - lo) + 1) as u16
+                    },
+                )
+            })
+            .collect();
+        if groups.iter().all(|&(_, count)| count == 0) {
+            schedule.count(e.key);
+            return Ok(None);
+        }
+        Ok(Some(Encounter {
+            tile: at,
+            entry: e.key,
+            source: rules.source.clone(),
+            second: now,
+            groups,
+        }))
+    }
+
+    pub fn tick_wilderness_encounter(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
+        if !w.cache.inventory.encounter.tick(now) {
+            return false;
+        }
+        let Some((at, 0)) = w.player_map_position() else {
+            return false;
+        };
+        let Some(word) = w.cache.entries[&tile_sector_id(at)].0.terrain_word else {
+            return false;
+        };
+        let result = self
+            .select_encounter(w, at, word, now)
+            .and_then(|selected| {
+                let Some(encounter) = selected else {
+                    return Ok(false);
+                };
+                let group = self.prepare_encounter(w, w, &encounter)?;
+                group.enter(w, &encounter);
+                Ok(true)
+            });
+        result.unwrap_or_else(|e| {
+            w.cache.inventory.encounter.last = Some(json!({"error":e,"second":now}));
+            false
+        })
+    }
+
+    /// Validate the complete group against the destination before transferring the party.
+    pub fn prepare_encounter(
+        &mut self,
+        w: &InteractiveWorld,
+        previous: &InteractiveWorld,
+        encounter: &Encounter,
+    ) -> Result<PreparedEncounter, String> {
+        let at = encounter.tile;
+        if w.player_map_position() != Some((at, 0)) {
+            return Err("Encounter requires a loaded wilderness sector".into());
+        }
+        let mut slots = Vec::new();
+        let mut prototypes = Prototypes::default();
+        let inv = &previous.cache.inventory;
+        let mut occupied: BTreeSet<_> = inv
+            .magick
+            .offsets
+            .values()
+            .filter(|p| p.map == w.map)
+            .map(|p| p.tile)
+            .collect();
+        let mut seq = inv.state.next_generated;
+        let mut rng = inv.encounter.random;
+        let origin = if rng.below(100) < 50 {
+            (at.0.saturating_sub(6), at.1)
+        } else {
+            (at.0, at.1.saturating_sub(6))
+        };
+        for &(proto, count) in &encounter.groups {
+            let serial = crate::prototype::BasicPrototypeId(proto)
+                .serialized()
+                .ok_or("Invalid encounter prototype")?;
+            for k in 0..u32::from(count) {
+                let ideal = (
+                    origin.0.saturating_add(u32::from(k != 0)),
+                    origin.1.saturating_add(if k == 0 { 1 } else { k / 3 }),
+                );
+                let cell = |t| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t);
+                let Some(tile) = spawn_tile(at, ideal, cell, &occupied, &mut rng) else {
+                    continue;
+                };
+                let mut id = OriginalId {
+                    kind: u16::MAX,
+                    payload: [0; 16],
+                };
+                id.payload[..8].copy_from_slice(&seq.to_le_bytes());
+                let r = mobile::population::Resident::generated_npc(
+                    id,
+                    serial.0,
+                    tile,
+                    &mut self.vfs,
+                    &mut prototypes,
+                )?;
+                let facing = npc::facing(tile, at).unwrap_or(0);
+                let art = r
+                    .current_art
+                    .value()
+                    .ok_or("Encounter actor has no original art")?;
+                let frame = standing(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    (art & !(7 << 11)) | u32::from(facing) << 11,
+                )?;
+                let gear = loadout::Loadout::prepare(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    &r.prototype.as_ref().unwrap().defaults,
+                    &mut rng,
+                )?;
+                seq = seq
+                    .checked_add(1 + gear.count() as u64)
+                    .filter(|n| *n < (usize::MAX / 2 - 2) as u64)
+                    .ok_or("Runtime identity overflow")?;
+                occupied.insert(tile);
+                slots.push(Member {
+                    resident: r,
+                    facing,
+                    frame,
+                    gear,
+                });
             }
         }
+        Ok(PreparedEncounter {
+            members: slots,
+            random: rng,
+        })
     }
 }
 
-fn spawn_group(
-    vfs: &mut Vfs,
-    frames: &mut FrameCache,
-    w: &mut InteractiveWorld,
+fn spawn_tile(
     at: Tile,
-    groups: &[(u32, u16, u16)],
+    ideal: Tile,
+    cell: impl Fn(Tile) -> Option<collision::Cell>,
+    occupied: &BTreeSet<Tile>,
     rng: &mut Random,
-) -> Result<Vec<Value>, String> {
-    let mut slots = Vec::new();
-    let mut prototypes = Prototypes::default();
-    let mut occupied = BTreeSet::new();
-    let mut seq = w.cache.inventory.state.next_generated;
-    let counts: Vec<_> = groups
-        .iter()
-        .map(|&(n, lo, hi)| {
-            (
-                n,
-                if lo == hi {
-                    lo
-                } else {
-                    lo + rng.below(u64::from(hi - lo) + 1) as u16
-                },
-            )
-        })
-        .collect();
-    let origin = if rng.below(100) < 50 {
-        (at.0.saturating_sub(6), at.1)
-    } else {
-        (at.0, at.1.saturating_sub(6))
-    };
-    for (proto, count) in counts {
-        let serial = crate::prototype::BasicPrototypeId(proto)
-            .serialized()
-            .ok_or("Invalid encounter prototype")?;
-        for k in 0..u32::from(count) {
-            let ideal = (
-                origin.0.saturating_add(u32::from(k != 0)),
-                origin.1.saturating_add(if k == 0 { 1 } else { k / 3 }),
-            );
-            if occupied.contains(&ideal) {
-                continue;
-            }
-            let free = |t: Tile| {
-                t != at
-                    && !occupied.contains(&t)
-                    && collision::can_stand(SectorCache::player_cell(
-                        &w.cache.entries,
-                        &w.cache.door_states,
-                        t,
-                    ))
-            };
-            let tile = if free(ideal) {
-                ideal
-            } else {
-                let candidates = (-6i32..=6).flat_map(|x| (-6i32..=6).map(move |y| (x, y)));
-                let Some(t) = candidates
-                    .filter_map(|(x, y)| {
-                        Some((at.0.checked_add_signed(x)?, at.1.checked_add_signed(y)?))
-                    })
-                    .filter(|&t| free(t))
-                    .min_by_key(|t| t.0.abs_diff(ideal.0).max(t.1.abs_diff(ideal.1)))
-                else {
-                    continue;
-                };
-                t
-            };
-            let mut id = OriginalId {
-                kind: u16::MAX,
-                payload: [0; 16],
-            };
-            id.payload[..8].copy_from_slice(&seq.to_le_bytes());
-            let r = mobile::population::Resident::generated_npc(
-                id,
-                serial.0,
-                tile,
-                vfs,
-                &mut prototypes,
-            )?;
-            let facing = npc::facing(tile, at).unwrap_or(0);
-            let art = r
-                .current_art
-                .value()
-                .ok_or("Encounter actor has no original art")?;
-            let frame = standing(vfs, frames, (art & !(7 << 11)) | u32::from(facing) << 11)?;
-            let gear = loadout::Loadout::prepare(
-                vfs,
-                frames,
-                &r.prototype.as_ref().unwrap().defaults,
-                rng,
-            )?;
-            seq = seq
-                .checked_add(1 + gear.count() as u64)
-                .filter(|n| *n < (usize::MAX / 2 - 2) as u64)
-                .ok_or("Runtime identity overflow")?;
-            occupied.insert(tile);
-            slots.push((r, tile, facing, frame, gear));
+) -> Option<Tile> {
+    let free = |tile| tile != at && !occupied.contains(&tile) && collision::can_stand(cell(tile));
+    if !cell(ideal)?.terrain_blocked {
+        return free(ideal).then_some(ideal);
+    }
+    // CE target_find_displacement_loc takes the first unoccupied step on a
+    // short path from the PC toward a random point six tiles away.
+    let &(dx, dy) = collision::DIRECTIONS.get(rng.below(9) as usize)?;
+    let goal = (
+        at.0.checked_add_signed(6 * dx)?,
+        at.1.checked_add_signed(6 * dy)?,
+    );
+    let path = crate::content::player::path::find(at, goal, &cell)?;
+    if path.len() > 7 {
+        return None;
+    }
+    let mut tile = at;
+    for direction in path {
+        tile = interaction::neighbor(tile, direction)?;
+        if free(tile) {
+            return Some(tile);
         }
     }
-    let inv = &mut w.cache.inventory;
-    let mut report = Vec::new();
-    for (r, tile, facing, frame, gear) in slots {
-        let id = r.id;
-        let sequence = inv.state.next_generated;
-        inv.state.next_generated += 1;
-        gear.commit(inv, &w.map, id);
-        report.push(json!({"id":id.key(),"prototype":r.prototype_id,"tile":tile}));
-        inv.magick.offsets.insert(
-            id.key(),
-            Placement {
-                prototype: Some(r.prototype_id),
-                origin_map: None,
-                map: w.map.clone(),
-                source: tile,
-                tile,
-                sequence,
-            },
+    None
+}
+
+impl PreparedEncounter {
+    pub fn enter(self, w: &mut InteractiveWorld, encounter: &Encounter) {
+        let inv = &mut w.cache.inventory;
+        let mut report = Vec::new();
+        for Member {
+            resident: r,
+            facing,
+            frame,
+            gear,
+        } in self.members
+        {
+            let tile = r.tile.expect("prepared encounter placement");
+            let sequence = inv.state.next_generated;
+            // Follower transfer can allocate runtime identities before entry.
+            let mut r = r;
+            r.id = inv.state.generated_id();
+            let id = r.id;
+            inv.state.next_generated += 1;
+            gear.commit(inv, &w.map, id);
+            report.push(json!({"id":id.key(),"prototype":r.prototype_id,"tile":tile}));
+            inv.magick.offsets.insert(
+                id.key(),
+                Placement {
+                    prototype: Some(r.prototype_id),
+                    origin_map: None,
+                    map: w.map.clone(),
+                    source: tile,
+                    tile,
+                    sequence,
+                },
+            );
+            inv.magick.moved.insert(id, (Arc::new(r), frame));
+            inv.magick.face(id, facing);
+        }
+        inv.encounter.random = self.random;
+        inv.encounter.count(encounter.entry);
+        inv.encounter.last = Some(
+            json!({"entry":encounter.entry,"source":encounter.source,"actors":report,"tile":encounter.tile,"second":encounter.second}),
         );
-        inv.magick.moved.insert(id, (Arc::new(r), frame));
-        inv.magick.face(id, facing);
+        w.finish_rest("wilderness_encounter");
+        w.refresh_spell_state();
     }
-    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::{
+        map_atlas::{Area, Atlas},
+        save,
+        travel::{InterruptedTravel, TravelMap},
+    };
+
+    fn write_scenario(w: &InteractiveWorld, destination: &Area, name: &str) {
+        if std::env::var_os("ARCANUM_WRITE_ENCOUNTER_SCENARIOS").is_none() {
+            return;
+        }
+        let state = save::State {
+            map: w.map.clone(),
+            tile: w.player_map_position().unwrap().0,
+            facing: w.player_facing().unwrap(),
+            camera_offset: None,
+            clock: (11, 0),
+            objects: w.save_objects(),
+            scripts: w.script_state().clone(),
+            doors: Default::default(),
+            discovered: [destination.id].into(),
+            explored: Default::default(),
+            town_notes: Default::default(),
+            interrupted_travel: Some(InterruptedTravel {
+                remaining: vec![(destination.tile, Some(destination.id))],
+                map_lock: Duration::ZERO,
+            }),
+        };
+        save::Store::user()
+            .unwrap()
+            .write(
+                None,
+                save::Metadata {
+                    name: format!("M104-R – {name}"),
+                    location: format!("Road to {}", destination.name),
+                    hours: 11,
+                    saved_at_ms: 0,
+                },
+                &state,
+                &[],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires installed Arcanum encounter tables, prototypes, SCR and DLG"]
+    fn installed_travel_encounter_dialogue_and_restart() {
+        let open = || {
+            Vfs::from_game(
+                std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+                crate::vfs::Policy::Ce,
+            )
+            .unwrap()
+        };
+        let mut vfs = open();
+        let atlas = Atlas::load(&mut vfs).unwrap();
+        let map = atlas.catalog.new_game().unwrap();
+        let terrain = TravelMap::load(&mut vfs, &map.directory).unwrap();
+        let tarant = atlas.areas.values().find(|a| a.name == "Tarant").unwrap();
+        let origin = (62624, 66080);
+        let at = terrain.route(origin, tarant.tile).unwrap()[0];
+        let second = 12 * 3600;
+        for (flag, expected) in [(2626, 50608), (2627, 50604)] {
+            let (mut w, mut reader) = npc::tests::campaign_at(origin, None);
+            w.cache.scripts.set_global_flag(flag).unwrap();
+            if flag == 2626 {
+                w.cache.inventory.character.base[7] = 15;
+                w.cache.inventory.character.basic_skills[11] = 3;
+            }
+            w.adjust_player_gold(&mut vfs, 1000).unwrap();
+            let schedule = &mut w.cache.inventory.encounter;
+            schedule.random = serde_json::from_value(json!(119)).unwrap();
+            schedule.due = Some(second);
+            write_scenario(
+                &w,
+                tarant,
+                if flag == 2626 {
+                    "Molochean Hand"
+                } else {
+                    "Roadside robbers"
+                },
+            );
+            let rolled = reader
+                .travel_encounter(&mut w, &terrain, at, second)
+                .unwrap()
+                .unwrap();
+            assert_eq!(rolled.entry, expected);
+            let (mut destination, _, _) = npc::tests::prepared_scene("5000", Some(at), None);
+            destination.start_placed_player().unwrap();
+            let group = reader.prepare_encounter(&destination, &w, &rolled).unwrap();
+            destination.inherit_object_state(&mut w);
+            group.enter(&mut destination, &rolled);
+            let schedule = &destination.cache.inventory.encounter;
+            assert_eq!(schedule.counts[&rolled.entry], 1);
+            let members = schedule.last.as_ref().unwrap()["actors"]
+                .as_array()
+                .unwrap()
+                .clone();
+            // CE restarts formation offsets for each prototype slot and discards overlaps.
+            assert_eq!(members.len(), usize::from(rolled.groups.last().unwrap().1));
+            reader.tick_heartbeats(&mut destination, Duration::ZERO, (800, 600));
+            reader.present_script_speech(&mut destination);
+            assert!(
+                destination.conversation().is_some(),
+                "members {members:?} heartbeats {} dialogue {}",
+                destination.heartbeat_report(),
+                destination.dialogue_diagnostic()
+            );
+            let answer = |reader: &mut InventoryReader, w: &mut InteractiveWorld, line| {
+                let i = w
+                    .conversation()
+                    .unwrap()
+                    .turn
+                    .responses
+                    .iter()
+                    .position(|r| r.id == Some(line) && r.available)
+                    .unwrap_or_else(|| {
+                        panic!("missing response {line}: {}", w.dialogue_diagnostic())
+                    });
+                assert!(
+                    reader.choose_dialogue_response(w, i),
+                    "{}",
+                    w.dialogue_diagnostic()
+                );
+            };
+            if flag == 2626 {
+                for line in [2, 32, 51] {
+                    answer(&mut reader, &mut destination, line);
+                }
+            } else {
+                let gold = destination.inventory_counters()[0];
+                answer(&mut reader, &mut destination, 62);
+                assert_eq!(destination.inventory_counters()[0], gold - 200);
+            }
+            assert!(destination.conversation().is_none());
+            let gold = destination.inventory_counters()[0];
+            let (mut restored, mut reader) = npc::tests::campaign_at(at, Some(&destination));
+            for actor in members {
+                let id = parse_id(actor["id"].as_str().unwrap()).unwrap();
+                assert!(restored.actor_order(id).is_some());
+            }
+            assert_eq!(restored.cache.inventory.encounter.counts[&rolled.entry], 1);
+            assert_eq!(
+                restored.cache.inventory.encounter.random,
+                destination.cache.inventory.encounter.random
+            );
+            assert_eq!(
+                restored.cache.inventory.encounter.due,
+                destination.cache.inventory.encounter.due
+            );
+            for second in [0, 5] {
+                reader.tick_heartbeats(&mut restored, Duration::from_secs(second), (800, 600));
+                reader.present_script_speech(&mut restored);
+                reader.tick_combat(&mut restored, Duration::from_secs(second));
+                assert!(restored.conversation().is_none());
+                assert!(!restored.combat_blocks_travel());
+                assert_eq!(restored.inventory_counters()[0], gold);
+            }
+        }
+    }
+
+    fn seed(value: u64) -> Random {
+        serde_json::from_value(json!(value)).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires installed Arcanum terrain, encounter prototypes and combat data"]
+    fn installed_travel_encounter_vendigroth_spiders() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let atlas = Atlas::load(&mut vfs).unwrap();
+        let terrain =
+            TravelMap::load(&mut vfs, &atlas.catalog.new_game().unwrap().directory).unwrap();
+        let tulla = atlas.areas.values().find(|a| a.name == "Tulla").unwrap();
+        let origin = (23520, 36256);
+        let at = terrain.route(origin, tulla.tile).unwrap()[0];
+        let (mut w, mut reader) = npc::tests::campaign_at(origin, None);
+        let noon = 12 * 3600;
+        w.cache.inventory.encounter.random = seed(203);
+        w.cache.inventory.encounter.due = Some(noon);
+        write_scenario(&w, tulla, "Vendigroth spiders");
+        let rolled = reader
+            .travel_encounter(&mut w, &terrain, at, noon)
+            .unwrap()
+            .unwrap();
+        assert_eq!(rolled.entry, 53402);
+        let (mut next, camera, _) = npc::tests::prepared_scene("5000", Some(at), None);
+        next.start_placed_player().unwrap();
+        let group = reader.prepare_encounter(&next, &w, &rolled).unwrap();
+        next.inherit_object_state(&mut w);
+        group.enter(&mut next, &rolled);
+        next.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+        reader.tick_heartbeats(&mut next, Duration::ZERO, (800, 600));
+        reader.tick_combat(&mut next, Duration::ZERO);
+        assert!(next.conversation().is_none());
+        assert!(next.combat_blocks_travel(), "{}", next.combat_status());
+    }
+
+    #[test]
+    fn encounter_table_depends_on_both_terrain_types_region_frequency_and_hour() {
+        let at = (500, 500);
+        let mut rules = Ruleset {
+            start_map: String::new(),
+            source: String::new(),
+            charts: [
+                vec![(at, 10, 100)],
+                vec![(at, 2, 1)],
+                vec![(at, 0, 55), (at, 10, -1)],
+            ],
+            tables: BTreeMap::new(),
+        };
+        let plains = 3 << 11;
+        let lookup = |rules: &Ruleset, pos, word, hour: u64, resting| {
+            rules.roll_table(resting, pos, word, hour * 3600, &mut seed(1))
+        };
+        assert_eq!(lookup(&rules, at, plains, 12, false), Some(55));
+        assert_eq!(lookup(&rules, (501, 501), plains, 6, false), Some(6));
+        assert_eq!(lookup(&rules, (502, 502), plains, 18, false), Some(7));
+        assert_eq!(lookup(&rules, (503, 503), plains, 17, false), Some(8));
+        for word in [2 << 11, plains | (9 << 6)] {
+            assert_eq!(lookup(&rules, at, word, 12, false), None);
+        }
+        rules.charts[1][0].2 = 0;
+        assert_eq!(lookup(&rules, at, plains, 12, false), None);
+        rules.charts[1].clear();
+        let roll = seed(1).below(100) as i32 + 1;
+        rules.charts[0][0].2 = roll - 1;
+        assert_eq!(lookup(&rules, at, plains, 12, false), None);
+        assert_eq!(lookup(&rules, at, plains, 12, true), Some(55));
+        rules.charts[0][0].2 = roll;
+        assert_eq!(lookup(&rules, at, plains, 12, false), Some(55));
+    }
+
+    #[test]
+    fn encounter_weights_only_include_eligible_rows_and_preserve_ce_boundary() {
+        let rows = [
+            "2%, First: 11001, 1, MinLevel: 3, MaxLevel: 4, GlobalFlag: 300, TriggerCount: 1",
+            "1%, First: 11002, 1, MinLevel: 4, MaxLevel: 4",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, row)| Entry::parse(50000 + i as i32, row).unwrap())
+        .collect();
+        let rules = Ruleset {
+            start_map: String::new(),
+            source: String::new(),
+            charts: Default::default(),
+            tables: [(0, rows)].into(),
+        };
+        let mut scripts = crate::content::script::State::default();
+        let mut counts = BTreeMap::new();
+        let draw = |level, state: &_, counts: &_, s| {
+            rules
+                .draw(0, level, state, counts, &mut seed(s))
+                .map(|e| e.key)
+        };
+        assert_eq!(draw(3, &scripts, &counts, 1), None);
+        scripts.set_global_flag(300).unwrap();
+        for l in [2, 5] {
+            assert_eq!(draw(l, &scripts, &counts, 1), None);
+        }
+        assert_eq!(draw(3, &scripts, &counts, 1), Some(50000));
+        let mut seen = BTreeSet::new();
+        for s in 1..=34 {
+            let roll = seed(s).below(3) + 1;
+            seen.insert(roll);
+            assert_eq!(
+                draw(4, &scripts, &counts, s),
+                Some(if roll < 2 { 50000 } else { 50001 })
+            );
+        }
+        assert_eq!(seen.len(), 3);
+        counts.insert(50000, 1);
+        assert_eq!(draw(4, &scripts, &counts, 1), Some(50001));
+        assert_eq!(draw(3, &scripts, &counts, 1), None);
+    }
 
     #[test]
     fn encounter_groups_preserve_counts_and_eligibility() {

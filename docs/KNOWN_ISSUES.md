@@ -516,7 +516,9 @@ These are planned capabilities, not regressions. Implement in their own mileston
 
 ### MAP-004 — Random encounters during world-map travel
 
-- **Deferred feature.** World-map travel lacks original random encounters. A dedicated travel milestone should use CE’s encounter selection and the original resources to determine when travel is interrupted, which encounter map loads and what spawns there.
+- **Implemented in M104-R, pending native acceptance.** Travel previously advanced the clock without checking the sector beneath the moving party, and reopening the atlas cleared the route. Travel now uses the wilderness encounter scheduler, the original regional and terrain tables, and the normal overworld, dialogue and combat systems.
+- **Vanilla reference.** The player confirmed immediate entry, hostile encounters locking travel, and the previous destination remaining plotted. Their screenshots show spiders in the Vendigroth Wastes, the Molochean Hand addressing the party, and a robber offering to accept 200 coins on the plains. Three pre-departure saves exercise these cases in Arcanum-RS. [Native acceptance steps](MAP_UI.md#native-encounter-acceptance)
+- **Headless verification.** Installed-data replays reached combat with Dread Spiders, paid the robber and passed the Hand’s Persuasion checks. Reloading preserved the peaceful outcomes, gold and actor identities. The atlas regression crossed a waypoint, checked both map locks and resumed at the next sector to the exact Tarant arrival tile.
 
 ### Destructible World Objects
 

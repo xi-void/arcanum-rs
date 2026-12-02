@@ -4,7 +4,8 @@ use super::hud::{Action, Binding, Hit, Hud, MapView as Mode, Rect};
 use arcanum_rs::{
     art::SpriteFrame,
     content::map_atlas::{Atlas, Bitmap, Point, Sheet, Town, TownNote, world_pixel},
-    content::travel::{self, Journey, TravelMap},
+    content::travel::{self, InterruptedTravel, Journey, TravelMap},
+    content::world::Encounter,
     vfs::Vfs,
 };
 use std::{
@@ -59,9 +60,10 @@ struct Waypoint {
 }
 
 pub(super) enum Arrival {
+    Encounter(i32, Encounter),
     Destination(i32, Point),
     Spell(i32, Point),
-    Cancelled(i32, Option<Point>),
+    Cancelled(i32, Option<Point>, Option<InterruptedTravel>),
 }
 
 pub(crate) struct MapUi {
@@ -83,6 +85,7 @@ pub(crate) struct MapUi {
     waypoints: Vec<Waypoint>,
     active_waypoint: Option<usize>,
     journey: Option<Journey>,
+    interrupted: Option<InterruptedTravel>,
     travel_message: Option<String>,
     tile: Option<Point>,
     world_tile: Option<Point>,
@@ -147,6 +150,7 @@ impl MapUi {
             waypoints: Vec::new(),
             active_waypoint: None,
             journey: None,
+            interrupted: None,
             travel_message: None,
             town: None,
             town_id: 0,
@@ -199,7 +203,15 @@ impl MapUi {
         )
     }
 
-    pub(super) fn save_discovery(&self, state: &mut arcanum_rs::content::save::State) {
+    pub(super) fn save_discovery(
+        &self,
+        state: &mut arcanum_rs::content::save::State,
+        elapsed: Duration,
+    ) {
+        state.interrupted_travel = self.interrupted.clone().map(|mut ride| {
+            ride.map_lock = ride.map_lock.saturating_sub(elapsed);
+            ride
+        });
         state.discovered.clone_from(&self.atlas.discovered);
         state.explored.clone_from(&self.explored);
         state.town_notes.clone_from(&self.atlas.town_notes);
@@ -216,13 +228,22 @@ impl MapUi {
         self.atlas.town_notes.clear();
         self.waypoints.clear();
         self.journey = None;
+        self.interrupted = None;
         self.origin_map = None;
         self.tile = None;
         self.invalidate_sheet();
     }
 
-    pub(super) fn restore_discovery(&mut self, state: arcanum_rs::content::save::State) {
+    pub(super) fn restore_discovery(
+        &mut self,
+        state: arcanum_rs::content::save::State,
+        elapsed: Duration,
+    ) {
         self.close();
+        self.interrupted = state.interrupted_travel.map(|mut ride| {
+            ride.map_lock += elapsed;
+            ride
+        });
         self.atlas.discovered = state.discovered;
         self.atlas.destination = None;
         self.explored = state.explored;
@@ -236,6 +257,15 @@ impl MapUi {
         &self,
         state: &arcanum_rs::content::save::State,
     ) -> Result<(), String> {
+        if let Some(ride) = &state.interrupted_travel
+            && (ride.map_lock > Duration::from_secs(4)
+                || ride.remaining.len() > 30
+                || ride.remaining.iter().any(|(tile, area)| {
+                    area.is_some_and(|id| self.atlas.areas.get(&id).is_none_or(|a| a.tile != *tile))
+                }))
+        {
+            return Err("Invalid interrupted world-map journey".into());
+        }
         if state
             .discovered
             .iter()
@@ -428,6 +458,68 @@ impl MapUi {
             Mode::World
         };
         self.switch(mode);
+        if self.can_travel
+            && let Some(ride) = &self.interrupted
+        {
+            let stops = ride
+                .remaining
+                .iter()
+                .copied()
+                .skip_while(|(tile, _)| {
+                    self.world_tile
+                        .is_some_and(|p| p.0 / 64 == tile.0 / 64 && p.1 / 64 == tile.1 / 64)
+                })
+                .collect();
+            self.replace_waypoints(Vec::new(), stops);
+        }
+    }
+
+    pub(super) fn encounter_feedback(&mut self, elapsed: Duration, combat: bool) -> Option<String> {
+        let ride = self.interrupted.as_ref()?;
+        let key = if elapsed < ride.map_lock {
+            602
+        } else if combat {
+            600
+        } else {
+            return None;
+        };
+        Some(
+            arcanum_rs::content::load_mes(&mut self.vfs, "mes/worldmap.mes")
+                .ok()
+                .and_then(|m| m.mes.get(key).map(str::to_owned))
+                .unwrap_or_else(|| "The world map is unavailable during this encounter.".into()),
+        )
+    }
+
+    pub(super) fn forget_interruption(&mut self) {
+        self.interrupted = None;
+    }
+
+    pub(super) fn interrupt_journey(&mut self, lock_until: Duration) {
+        let Some(journey) = self.journey.take() else {
+            return;
+        };
+        self.interrupted = Some(InterruptedTravel {
+            remaining: self.remaining_stops(journey.traversed().len()),
+            map_lock: lock_until,
+        });
+    }
+
+    fn remaining_stops(&self, steps: usize) -> Vec<(Point, Option<i32>)> {
+        let mut end = 0;
+        self.waypoints
+            .iter()
+            .filter_map(|p| {
+                end += p.steps.len();
+                (end > steps).then_some((p.tile, p.area))
+            })
+            .collect()
+    }
+
+    fn remember_edits(&mut self) {
+        if let Some(ride) = &mut self.interrupted {
+            ride.remaining = self.waypoints.iter().map(|p| (p.tile, p.area)).collect();
+        }
     }
 
     pub(super) fn toggle_overview(&mut self, detail: bool) {
@@ -587,7 +679,7 @@ impl MapUi {
             Action::MapTravel if self.spell_selection => {}
             Action::MapTravel => {
                 if self.journey.is_some() {
-                    return self.cancel_journey();
+                    return self.stop_journey(false);
                 }
                 self.start_journey(now);
             }
@@ -634,18 +726,40 @@ impl MapUi {
             last.tile
         );
         self.journey = Journey::new(steps, now);
+        self.interrupted = None;
         self.travel_message = None;
         self.dirty = true;
     }
 
-    pub(super) fn advance_travel(&mut self, now: Duration) -> (usize, Option<Arrival>) {
+    pub(super) fn advance_travel(
+        &mut self,
+        now: Duration,
+        mut check: impl FnMut(&TravelMap, Point, bool) -> Result<Option<Encounter>, String>,
+    ) -> (usize, Option<Arrival>) {
         let Some(journey) = &mut self.journey else {
             return (0, None);
         };
-        let old_count = journey.traversed().len();
-        let steps = journey.advance(now);
-        for &tile in &journey.traversed()[old_count..] {
+        let mut steps = 0;
+        while let Some(tile) = journey.next_step(now) {
+            steps += 1;
             self.atlas.discover_near(tile);
+            match check(
+                self.travel_map.as_ref().expect("route terrain"),
+                tile,
+                journey.finished(),
+            ) {
+                Ok(Some(encounter)) => {
+                    return (
+                        steps,
+                        Some(Arrival::Encounter(self.atlas.start_map, encounter)),
+                    );
+                }
+                Ok(None) => (),
+                Err(error) => {
+                    self.travel_message = Some(error.clone());
+                    eprintln!("World-map encounter at {tile:?}: {error}");
+                }
+            }
         }
         let finished = journey.finished();
         if steps > 0 {
@@ -658,7 +772,7 @@ impl MapUi {
         (steps, arrival)
     }
 
-    pub(super) fn cancel_journey(&mut self) -> Option<Arrival> {
+    pub(super) fn stop_journey(&mut self, preserve_route: bool) -> Option<Arrival> {
         let journey = self.journey.take()?;
         let stop = journey.traversed().last().copied();
         self.dirty = true;
@@ -666,7 +780,15 @@ impl MapUi {
             "World travel cancelled after {} sector steps",
             journey.traversed().len()
         );
-        Some(Arrival::Cancelled(self.atlas.start_map, stop))
+        let checkpoint = preserve_route.then(|| InterruptedTravel {
+            remaining: self.remaining_stops(journey.traversed().len()),
+            map_lock: Duration::ZERO,
+        });
+        Some(Arrival::Cancelled(self.atlas.start_map, stop, checkpoint))
+    }
+
+    pub(super) fn restore_checkpoint(&mut self, checkpoint: InterruptedTravel) {
+        self.interrupted = Some(checkpoint);
     }
 
     pub(super) fn travel_notice(&mut self, message: &str) {
@@ -727,6 +849,7 @@ impl MapUi {
             self.atlas.destination = previous_selection;
             self.travel_notice(&error);
         } else {
+            self.remember_edits();
             self.atlas.destination = None;
             if let Some(id) = self.waypoints.last().and_then(|point| point.area) {
                 let _ = self.atlas.select(id, &self.vfs);
@@ -738,7 +861,7 @@ impl MapUi {
 
     pub(super) fn remove_waypoint(&mut self, point: Option<Point>) -> Option<Arrival> {
         if self.travelling() {
-            return self.cancel_journey();
+            return self.stop_journey(false);
         }
         if let Some(index) = point
             .and_then(|p| self.pick_waypoint(p))
@@ -824,10 +947,13 @@ impl MapUi {
         } else if let Err(error) = self.append_waypoint(tile, area) {
             self.atlas.destination = previous_selection;
             self.travel_notice(&error);
-        } else if let Some(id) = area {
-            eprintln!("Map destination {:?}", self.atlas.areas[&id]);
         } else {
-            self.atlas.destination = None;
+            self.remember_edits();
+            if let Some(id) = area {
+                eprintln!("Map destination {:?}", self.atlas.areas[&id]);
+            } else {
+                self.atlas.destination = None;
+            }
         }
     }
 
@@ -1385,6 +1511,80 @@ fn draw_marker(canvas: &mut SpriteFrame, t: Transform, pixel: Point, frame: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Arcanum world atlas and terrain"]
+    fn installed_encounter_lock_and_remaining_waypoints() {
+        let vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            arcanum_rs::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let mut ui = MapUi::load(&ThemeSource::map(), vfs, None, false, false).unwrap();
+        let overworld = ui.atlas.catalog.new_game().unwrap().directory.clone();
+        let origin = (62624, 66080);
+        let area = ui
+            .atlas
+            .areas
+            .values()
+            .find(|a| a.name == "Tarant")
+            .unwrap();
+        let (id, tarant) = (area.id, area.tile);
+        let first = ui
+            .travel_map
+            .as_ref()
+            .unwrap()
+            .route(origin, tarant)
+            .unwrap()[0];
+        let scripts = arcanum_rs::content::script::State::default();
+        ui.atlas.discovered.insert(id);
+        ui.observe(&overworld, origin, 0, &scripts, false);
+        ui.open(None);
+        ui.append_waypoint(first, None).unwrap();
+        ui.append_waypoint(tarant, Some(id)).unwrap();
+        ui.start_journey(Duration::ZERO);
+        let (steps, arrival) = ui.advance_travel(travel::INITIAL_DELAY, |_, tile, done| {
+            assert_eq!(tile, first);
+            assert!(!done);
+            Ok(None)
+        });
+        assert_eq!(steps, 1);
+        assert!(arrival.is_none());
+        ui.interrupt_journey(Duration::from_secs(4));
+        ui.close();
+        assert_eq!(
+            ui.interrupted.as_ref().unwrap().remaining,
+            [(tarant, Some(id))]
+        );
+        assert!(
+            ui.encounter_feedback(Duration::from_millis(3999), false)
+                .is_some()
+        );
+        assert!(
+            ui.encounter_feedback(Duration::from_secs(4), true)
+                .is_some()
+        );
+        assert!(
+            ui.encounter_feedback(Duration::from_secs(4), false)
+                .is_none()
+        );
+        ui.observe(&overworld, first, 0, &scripts, false);
+        ui.open(None);
+        assert_eq!(ui.waypoints[0].tile, tarant);
+        assert_eq!(
+            ui.waypoints[0].steps,
+            ui.travel_map
+                .as_ref()
+                .unwrap()
+                .route(first, tarant)
+                .unwrap()
+        );
+        ui.start_journey(Duration::ZERO);
+        let (steps, arrival) = ui.advance_travel(Duration::from_secs(60), |_, _, _| Ok(None));
+        assert!(steps > 1);
+        assert!(matches!(arrival,Some(Arrival::Destination(_,tile)) if tile == tarant));
+        assert!(ui.interrupted.is_none());
+    }
 
     #[test]
     fn coordinate_readouts_use_original_west_and_south_format() {

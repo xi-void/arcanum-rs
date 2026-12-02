@@ -509,7 +509,10 @@ impl Objects {
         for (map, accounts) in &self.accounts {
             let index = map_index(vfs, catalog, &mut indices, map)?;
             for (key, account) in accounts {
-                if index.category(parse_id(key)?) != Some(16) || account.gold > i32::MAX as u32 {
+                let id = parse_id(key)?;
+                if (index.category(id) != Some(16) && !session.magick.owns_spawn(map, id))
+                    || account.gold > i32::MAX as u32
+                {
                     return Err("Invalid saved merchant account".into());
                 }
             }
@@ -599,6 +602,7 @@ impl Objects {
 
 pub(super) fn records<'a>(vfs: &'a mut Vfs, map: &'a str, index: Option<&'a Index>) -> Records<'a> {
     Records {
+        actors: None,
         scripts: None,
         vfs,
         map,

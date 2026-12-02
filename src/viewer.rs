@@ -25,8 +25,8 @@ use arcanum_rs::compositor::{Modulation, SpriteDraw};
 use arcanum_rs::content::{
     art::LoadedFrame,
     world::{
-        Destination, DoorStates, InteractiveWorld, InventoryReader, SoundEvent, WorldDraw,
-        WorldStream,
+        Destination, DoorStates, Encounter, InteractiveWorld, InventoryReader, SoundEvent,
+        WorldDraw, WorldStream,
     },
 };
 use arcanum_rs::content::{save, travel::Clock};
@@ -195,6 +195,7 @@ pub(crate) enum LocationMode<'a> {
     Creation(&'a arcanum_rs::content::world::CreationBuild),
     Start(&'a arcanum_rs::content::world::Objects, Option<i32>),
     Teleport,
+    Encounter(&'a Encounter),
     Travel {
         bypass: bool,
     },
@@ -633,7 +634,7 @@ impl Viewer<'_> {
                 Some((state.clock.0 % 24) as u8),
                 false,
             ),
-            LocationMode::Travel { .. } | LocationMode::Teleport => (
+            LocationMode::Travel { .. } | LocationMode::Teleport | LocationMode::Encounter(_) => (
                 None,
                 self.clock
                     .as_ref()
@@ -642,7 +643,12 @@ impl Viewer<'_> {
             ),
         };
         let restoring = map_hint.is_some();
-        let placed = restoring || matches!(mode, LocationMode::Teleport);
+        let placed =
+            restoring || matches!(mode, LocationMode::Teleport | LocationMode::Encounter(_));
+        let encounter = match &mode {
+            LocationMode::Encounter(encounter) => Some(*encounter),
+            _ => None,
+        };
         let view = self.view.as_mut().ok_or("World window is unavailable")?;
         let ViewContent::Stream {
             world,
@@ -654,6 +660,8 @@ impl Viewer<'_> {
             last_presented,
             last_viewport,
             hud,
+            inventory_reader,
+            map_ui,
             ..
         } = &mut self.content
         else {
@@ -691,6 +699,14 @@ impl Viewer<'_> {
         } else {
             next.start_player()?;
         }
+        let group = encounter
+            .map(|e| {
+                inventory_reader
+                    .as_mut()
+                    .ok_or("Missing encounter resources")?
+                    .prepare_encounter(&next, world, e)
+            })
+            .transpose()?;
         if let Some(scripts) = saved_scripts {
             next.restore_script_state(scripts.clone());
         } else if fresh {
@@ -703,6 +719,14 @@ impl Viewer<'_> {
                 next.restore_door_states(states);
             }
             next.inherit_object_state(world);
+        }
+        if let Some((group, encounter)) = group.zip(encounter) {
+            group.enter(&mut next, encounter);
+            if let Some(hour) = hour {
+                next.set_game_hour(hour);
+            }
+        } else if let Some(map) = map_ui {
+            map.forget_interruption();
         }
         eprintln!(
             "Entered {map} at {:?}, game hour {hour:?}",
@@ -756,7 +780,37 @@ impl Viewer<'_> {
     }
 
     fn finish_travel(&mut self, event_loop: &ActiveEventLoop, arrival: Arrival) {
-        let (map, tile, cancelled) = match arrival {
+        let (map, tile, cancelled, checkpoint) = match arrival {
+            Arrival::Encounter(map, encounter) => {
+                let facing = match &self.content {
+                    ViewContent::Stream { world, .. } => world.player_facing().unwrap_or(4),
+                    _ => return,
+                };
+                let result = self.enter_location(
+                    Destination {
+                        map: Some(map),
+                        tile: encounter.tile,
+                    },
+                    facing,
+                    LocationMode::Encounter(&encounter),
+                );
+                let elapsed = self.play_elapsed(Instant::now());
+                if let ViewContent::Stream {
+                    map_ui: Some(ui), ..
+                } = &mut self.content
+                {
+                    if let Err(error) = result {
+                        ui.travel_notice(&format!(
+                            "Cannot enter encounter at {:?}: {error}",
+                            encounter.tile
+                        ));
+                        return;
+                    }
+                    ui.interrupt_journey(elapsed + Duration::from_secs(4));
+                }
+                self.close_map(event_loop);
+                return;
+            }
             Arrival::Spell(map, tile) => {
                 if let ViewContent::Stream { world, .. } = &mut self.content {
                     world.select_spell_destination(Destination {
@@ -769,8 +823,8 @@ impl Viewer<'_> {
                 self.update_control_flow(event_loop);
                 return;
             }
-            Arrival::Destination(map, tile) => (map, Some(tile), false),
-            Arrival::Cancelled(map, tile) => (map, tile, true),
+            Arrival::Destination(map, tile) => (map, Some(tile), false, None),
+            Arrival::Cancelled(map, tile, checkpoint) => (map, tile, true, checkpoint),
         };
         let facing = if let ViewContent::Stream { world, .. } = &mut self.content {
             world.cancel_player_route();
@@ -813,6 +867,12 @@ impl Viewer<'_> {
             eprintln!(
                 "Cancellation stopped at the departure location; the current route sector cannot be entered on foot."
             );
+        } else if let Some(checkpoint) = checkpoint
+            && let ViewContent::Stream {
+                map_ui: Some(ui), ..
+            } = &mut self.content
+        {
+            ui.restore_checkpoint(checkpoint);
         }
         self.close_map(event_loop);
     }
@@ -1450,6 +1510,7 @@ impl Viewer<'_> {
             discovered: Default::default(),
             explored: Default::default(),
             town_notes: Default::default(),
+            interrupted_travel: None,
         };
         let location = map_ui
             .as_ref()
@@ -1457,7 +1518,7 @@ impl Viewer<'_> {
             .unwrap_or(&travel.map)
             .to_owned();
         if let Some(map) = map_ui {
-            map.save_discovery(&mut state);
+            map.save_discovery(&mut state, elapsed);
         }
         let view = self.view.as_mut().ok_or("World window is unavailable")?;
         let mut preview_camera = camera.clone();
@@ -1524,6 +1585,7 @@ impl Viewer<'_> {
         if self.map_since.is_some() {
             self.close_map(event_loop);
         }
+        let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
             travel: Some(travel),
             map_ui,
@@ -1532,7 +1594,7 @@ impl Viewer<'_> {
         {
             travel.doors = doors;
             if let Some(map) = map_ui {
-                map.restore_discovery(state);
+                map.restore_discovery(state, elapsed);
             }
         }
         self.save_event("save_loaded", Some(id), None);
@@ -1546,7 +1608,7 @@ impl Viewer<'_> {
                 if let ViewContent::Stream {
                     map_ui: Some(map), ..
                 } = &mut self.content
-                    && let Some(arrival) = map.cancel_journey()
+                    && let Some(arrival) = map.stop_journey(true)
                 {
                     self.finish_travel(event_loop, arrival);
                 } else {
@@ -1737,6 +1799,7 @@ impl Viewer<'_> {
     }
 
     fn open_map(&mut self, event_loop: &ActiveEventLoop) {
+        let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
             map_ui: Some(map),
             hud,
@@ -1747,6 +1810,13 @@ impl Viewer<'_> {
             ..
         } = &mut self.content
         {
+            if let Some(message) = map.encounter_feedback(elapsed, world.combat_blocks_travel()) {
+                world.ability_feedback(message);
+                if let Some(view) = &self.view {
+                    view.window.request_redraw();
+                }
+                return;
+            }
             if let Some((tile, town)) = world.player_map_position() {
                 if let Some(travel) = travel {
                     map.observe(
@@ -1947,7 +2017,7 @@ impl Viewer<'_> {
                 ..
             } if event.state.is_pressed() => match &event.logical_key {
                 Key::Named(NamedKey::Escape) if !event.repeat => {
-                    if let Some(arrival) = map.cancel_journey() {
+                    if let Some(arrival) = map.stop_journey(false) {
                         self.finish_travel(loop_, arrival);
                     } else {
                         self.close_map(loop_);
@@ -1955,7 +2025,7 @@ impl Viewer<'_> {
                     return true;
                 }
                 Key::Character(key) if key.eq_ignore_ascii_case("m") && !event.repeat => {
-                    if let Some(arrival) = map.cancel_journey() {
+                    if let Some(arrival) = map.stop_journey(false) {
                         self.finish_travel(loop_, arrival);
                     } else {
                         self.close_map(loop_);
@@ -2248,14 +2318,28 @@ impl ApplicationHandler for Viewer<'_> {
                 map_ui: Some(map),
                 world,
                 hud,
+                inventory_reader,
                 ..
             } = &mut self.content
             {
-                let (steps, arrival) =
-                    map.advance_travel(now.saturating_duration_since(self.epoch));
+                let (steps, arrival) = map.advance_travel(
+                    now.saturating_duration_since(self.epoch),
+                    |terrain, tile, finished| {
+                        let Some(clock) = self.clock.as_mut() else {
+                            return Ok(None);
+                        };
+                        clock.advance_hours(1);
+                        if finished {
+                            return Ok(None);
+                        }
+                        inventory_reader
+                            .as_mut()
+                            .ok_or("Missing encounter resources")?
+                            .travel_encounter(world, terrain, tile, clock.game_second(game_elapsed))
+                    },
+                );
                 let mut redraw = steps > 0;
                 if let Some(clock) = &mut self.clock {
-                    clock.advance_hours(steps as u64);
                     if !map.travelling() && arrival.is_none() {
                         redraw |= world.set_game_hour(clock.hour(game_elapsed));
                     }

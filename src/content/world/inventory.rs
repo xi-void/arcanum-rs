@@ -264,6 +264,7 @@ impl SectorCache {
 }
 
 struct Records<'a> {
+    actors: Option<&'a Session>,
     scripts: Option<&'a crate::content::script::State>,
     vfs: &'a mut Vfs,
     map: &'a str,
@@ -501,12 +502,12 @@ impl Records<'_> {
         }
         let mut layout = Layout::default();
         let members = match owner {
+            Owner::OriginalObject(_, id) if id.kind == u16::MAX => None,
             Owner::OriginalObject(map, id)
                 if map == self.map && self.index()?.category(*id) == Some(16) =>
             {
                 Some(self.index()?.members(*id))
             }
-            Owner::OriginalObject(_, id) if id.kind == u16::MAX => None,
             Owner::OriginalObject(..) => return Err("Invalid NPC inventory owner".into()),
             _ => container.map(|c| c.members.clone()),
         };
@@ -1109,6 +1110,7 @@ impl InteractiveWorld {
 
     fn records<'a>(&'a self, vfs: &'a mut Vfs) -> Records<'a> {
         Records {
+            actors: Some(&self.cache.inventory),
             scripts: Some(&self.cache.scripts),
             vfs,
             map: &self.map,

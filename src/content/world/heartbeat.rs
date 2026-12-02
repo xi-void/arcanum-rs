@@ -529,6 +529,7 @@ impl InventoryReader {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
         }
         staged.heartbeat = Some(HeartbeatContext {
+            attachee_in_combat: Some(w.cache.inventory.combat.contains_actor(id)),
             vicinity,
             initially_off: r.initially_off,
             ..Default::default()
