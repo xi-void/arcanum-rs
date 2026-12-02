@@ -138,8 +138,10 @@ rows. Set `wrap = true` to wrap a response using the font metrics. Place
 the rows with top-left anchors under a shared bottom-anchored dialogue
 root to let the panel grow and scroll within the gameplay band. The
 configured row sizes are minimums and the offsets set the gaps. Use `hover_text_color` for the available choice under the pointer.
-`npc-context` displays the contextual name. See the Classic package for
-working geometry and font definitions. Use `disabled_text_color` to
+`npc-context` displays messages and blocked-response feedback. A theme can
+lay out the speaker's `npc-name`, `npc-detail`, `npc-level` and `npc-dead`
+labels with the same bindings used for world hover. Themes that only bind
+`npc-context` receive the combined examination text. Use `disabled_text_color` to
 style a visible response with an unresolved action.
 
 `rpc pos` includes `player.navigation.hovered_npc`, `dialogue.active`,

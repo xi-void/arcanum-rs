@@ -12,7 +12,7 @@ use arcanum_rs::{
         Source,
         art::{LoadedFrame, load_frame},
         character::EquipmentSlot,
-        world::{CombatHud, Examination, InteractiveWorld},
+        world::{CombatHud, Examination, InteractiveWorld, NpcExamination},
     },
     gpu::OverlayDraw,
     vfs::{MountId, Policy, Storage, Vfs},
@@ -198,6 +198,11 @@ pub(super) enum Binding {
     JournalRightFooter,
     InventoryHover,
     NpcContext,
+    NpcName,
+    NpcDetail,
+    NpcDead,
+    NpcLevel,
+    NpcCombatHint,
     ObjectPortrait,
     InventoryPortrait,
     ObjectContext,
@@ -256,6 +261,11 @@ impl Binding {
                 | Self::NpcHpText
                 | Self::NpcFtText
                 | Self::NpcContext
+                | Self::NpcName
+                | Self::NpcDetail
+                | Self::NpcDead
+                | Self::NpcLevel
+                | Self::NpcCombatHint
                 | Self::ObjectContext
                 | Self::ObjectLock
                 | Self::ObjectHp
@@ -1721,7 +1731,7 @@ impl Hud {
                     || (component.config.journal_panel && !self.journal.open)
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
-                    || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
+                    || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::NpcName | Binding::NpcDetail | Binding::NpcDead | Binding::NpcLevel | Binding::NpcCombatHint | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
                         && (panel.is_some() || self.spells_open || self.skills_open))
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
@@ -1841,6 +1851,7 @@ impl Hud {
             .map(|(x, phase)| serde_json::json!({"strip_x":x,"moon_phase":phase}));
         serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.spells_open,"journal":self.journal_diagnostic(),"written":self.written.as_ref().map(written::Panel::diagnostic),"context_message":label(Binding::InventoryHover),
             "party":self.party,"party_controls":party_controls,"party_first":self.party_top,"party_hidden":self.party_hidden,"party_menu":self.party_selection,"npc_context":label(Binding::NpcContext),"npc_gauges":self.npc_gauges,"cursor":self.cursor_diagnostic(),"spell_cursor_frame":self.cursor_frame.filter(|(mode,_)| *mode==CursorMode::Spell).map(|(_,i)| i),"dialogue_responses":responses,"dialogue_scroll":self.dialogue_layout.diagnostics(),
+            "npc_name":label(Binding::NpcName),"npc_detail":label(Binding::NpcDetail),"npc_dead":label(Binding::NpcDead),"npc_level":label(Binding::NpcLevel),
             "map_status":label(Binding::MapStatus),"scale_percent":self.scale,"effective_scale_percent":self.effective_scale,"inventory":self.inventory_diagnostics(),"fonts":self.font_profiles,"image_references":images,
             "focused":control(self.focus),"hovered":control(self.hover),"pressed":control(self.pressed)})
     }
@@ -1905,10 +1916,37 @@ impl Hud {
             serde_json::json!({"mode":mode,"frame":frame,"asset":clip.path,"winner":clip.winner,"hotspot":clip.hotspots[frame]}),
         )
     }
-    pub(super) fn set_npc_gauges(
-        &mut self,
-        gauges: Option<arcanum_rs::content::world::HoveredVitals>,
-    ) {
+    pub(super) fn npc_examination(&mut self, npc: Option<&NpcExamination>) -> Option<String> {
+        self.set_npc_gauges(npc.and_then(|n| n.vitals));
+        self.set_label(Binding::NpcName, npc.map_or("", |n| &n.name));
+        self.set_label(
+            Binding::NpcDetail,
+            npc.filter(|n| !n.dead).map_or("", |n| &n.detail),
+        );
+        self.set_label(
+            Binding::NpcDead,
+            npc.filter(|n| n.dead).map_or("", |n| &n.detail),
+        );
+        self.set_label(Binding::NpcLevel, npc.map_or("", |n| &n.level));
+        let hint = npc.and_then(|n| n.combat_hint.as_deref()).unwrap_or("");
+        self.set_label(Binding::NpcCombatHint, hint);
+        let npc = npc?;
+        if let Some(icon) = &npc.icon {
+            self.set_lens_asset(Binding::ObjectPortrait, icon.clone());
+        }
+        // Packages with only the original context binding still receive the complete message.
+        Some(if self.bound(Binding::NpcName).is_some() {
+            String::new()
+        } else {
+            [&npc.name, &npc.detail, &npc.level, hint]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    }
+
+    fn set_npc_gauges(&mut self, gauges: Option<arcanum_rs::content::world::HoveredVitals>) {
         self.npc_gauges = gauges.map(|g| (g.percent, g.poisoned));
         if let Some(g) = gauges {
             for (i, binding) in [Binding::NpcHpText, Binding::NpcFtText]
@@ -2525,8 +2563,8 @@ impl Hud {
                 ) = component.config.binding
                 {
                     let (pct, poison) = self.npc_gauges?;
-                    if self.dialogue_open
-                        || self.spells_open
+                    if self.spells_open
+                        || self.skills_open
                         || self.inventory_open()
                         || self.sheet.open
                         || self.journal.open
@@ -3179,6 +3217,81 @@ mod tests {
             read_buffer(&gpu.device, &buffer, gpu.queue.submit([encoder.finish()])).unwrap(),
             stride,
         )
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic fonts and hardware Vulkan"]
+    fn classic_npc_disposition_matches_the_original_message_window() {
+        let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut game = Vfs::from_game(root, Policy::Ce).unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), &mut game, Some(100)).unwrap();
+        // Text and values visible in the player's 800x600 original-game reference.
+        let npc = NpcExamination {
+            name: "Virgil".into(),
+            detail: "Reaction: 197 (Love)".into(),
+            dead: false,
+            level: "Level: 100".into(),
+            icon: None,
+            combat_hint: None,
+            vitals: None,
+        };
+        for (size, requested) in [
+            ((640, 480), 50),
+            ((800, 600), 100),
+            ((1280, 720), 125),
+            ((1920, 1080), 200),
+            ((3840, 2160), 300),
+        ] {
+            hud.set_scale(requested);
+            hud.layout(size);
+            hud.npc_examination(Some(&npc));
+            let (detail, scale) = hud.bounds(Binding::NpcDetail).unwrap();
+            let bottom = hud
+                .components
+                .iter()
+                .position(|c| c.config.id == "bottom")
+                .unwrap();
+            let panel = hud.placed[bottom].as_ref().unwrap().rect;
+            assert_eq!(
+                detail,
+                Rect {
+                    x: panel.x + (290 * scale / 100) as i32,
+                    y: panel.y + (87 * scale / 100) as i32,
+                    w: 291 * scale / 100,
+                    h: 18 * scale / 100
+                }
+            );
+            assert_eq!(hud.bounds(Binding::NpcLevel).unwrap().0, detail);
+            assert!(hud.bounds(Binding::NpcName).unwrap().0.y < detail.y);
+            assert!(
+                hud.draws(false)
+                    .any(|draw| draw.asset.source.virtual_path == "ui/npc-detail")
+            );
+            if size == (800, 600) {
+                let (pixels, stride) = render_hud(&hud, size);
+                for binding in [Binding::NpcDetail, Binding::NpcLevel] {
+                    let frame = &hud.components[hud.bound(binding).unwrap()]
+                        .art
+                        .decoded
+                        .frame;
+                    let mut strokes = 0;
+                    for (i, glyph) in frame.pixels.iter().enumerate().filter(|(_, p)| p[3] == 255) {
+                        assert_eq!(*glyph, [255; 4]);
+                        let x = detail.x as u32 + i as u32 % frame.width;
+                        let y = detail.y as u32 + i as u32 / frame.width;
+                        let at = (y * stride + x * 4) as usize;
+                        assert_eq!(pixels[at..at + 4], *glyph);
+                        strokes += 1;
+                    }
+                    assert!(strokes > 0);
+                }
+            }
+            hud.npc_examination(None);
+            assert!(
+                !hud.draws(false)
+                    .any(|draw| draw.asset.source.virtual_path == "ui/npc-detail")
+            );
+        }
     }
 
     #[test]

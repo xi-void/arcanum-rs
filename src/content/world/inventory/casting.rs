@@ -413,6 +413,10 @@ impl State {
             .and_then(|s| self.art.get(&s.model_key(items)))
             .is_some_and(|model| model.actor)
     }
+    pub(super) fn spawn_prototype(&self, id: OriginalId) -> Option<u32> {
+        Some(self.spawn(id)?.prototype)
+    }
+
     fn spawn(&self, id: OriginalId) -> Option<&Spawn> {
         self.active
             .iter()

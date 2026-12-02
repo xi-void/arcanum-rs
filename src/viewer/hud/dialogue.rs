@@ -78,7 +78,6 @@ impl Hud {
                 );
             }
         } else {
-            self.set_label(Binding::NpcContext, &session.speaker);
             self.set_label(Binding::DialogueText, &session.turn.text);
         }
         self.dialogue_available =

@@ -564,8 +564,7 @@ impl InventoryReader {
         inv.record_attack(event);
     }
     /// CE intgame_message_window_display_critter shows percentages for independent actors.
-    pub fn hovered_vitals(&mut self, w: &InteractiveWorld) -> Option<HoveredVitals> {
-        let t = self.target(w, Aim::Object(w.cache.hover?)).ok()?;
+    pub(in crate::content::world::inventory) fn target_vitals(t: &Target) -> Option<HoveredVitals> {
         let s = t.stats.as_ref()?;
         if s.current_health <= 0 {
             return None;
@@ -586,44 +585,44 @@ impl InventoryReader {
             ],
         })
     }
-    pub(in crate::content::world) fn combat_target_hint(
+    pub fn forced_structure_hint(&mut self, w: &InteractiveWorld) -> Option<String> {
+        let key = w.cache.hover?;
+        let structure = w.cache.structure(key)?;
+        if !w.force_attack || !w.combat_ready() {
+            return None;
+        }
+        let target = self.target(w, Aim::Object(key)).ok()?;
+        Some(if structure.attackable(&w.cache.door_states) {
+            format!(
+                "HP {}/{}",
+                target.maximum.saturating_sub(target.hp),
+                target.maximum
+            )
+        } else {
+            "Invulnerable".into()
+        })
+    }
+
+    pub(in crate::content::world::inventory) fn combat_target_hint(
         &mut self,
         w: &InteractiveWorld,
         key: WorldOrder,
+        target: &Target,
     ) -> Option<String> {
         let inv = &w.cache.inventory;
         if !inv.combat.armed {
             return None;
         }
-        let target = self.target(w, Aim::Object(key)).ok()?;
-        if w.force_attack
-            && let Some(s) = w.cache.structure(key)
-        {
-            return Some(if s.attackable(&w.cache.door_states) {
-                format!(
-                    "HP {}/{}",
-                    target.maximum.saturating_sub(target.hp),
-                    target.maximum
-                )
-            } else {
-                "Invulnerable".into()
-            });
-        }
-        let stats = target.stats.as_ref()?;
-        if stats.current_health <= 0 {
-            return Some("Dead".into());
+        if target.stats.as_ref()?.current_health <= 0 || !w.can_attack(key) {
+            return None;
         }
         let player = self.target(w, Aim::Player).ok()?;
         let weapon = inv.weapon(None, &player);
-        let vital = format!("Level {}", stats.level);
-        if !w.can_attack(key) {
-            return Some(vital);
-        }
         if !reachable(w, player.tile, target.tile, weapon.range) {
-            return Some(format!("{vital}  Out of range"));
+            return Some("Out of range".into());
         }
-        let (_, chance) = inv.attack_rating(&player, &target, &weapon);
-        Some(format!("{vital}  To Hit {}%", chance.clamp(0, 100)))
+        let (_, chance) = inv.attack_rating(&player, target, &weapon);
+        Some(format!("To Hit {}%", chance.clamp(0, 100)))
     }
 }
 

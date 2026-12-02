@@ -90,7 +90,7 @@ color = [255, 255, 255, 255]
 
 [fonts.health]
 source = "vfs:art/interface/flare12font.art"
-color = [255, 56, 56, 255]
+color = [255, 0, 0, 255]
 
 [fonts.object-name]
 source = "vfs:art/interface/morph15font.art"
@@ -102,7 +102,7 @@ color = [255, 0, 0, 255]
 
 [fonts.fatigue]
 source = "vfs:art/interface/flare12font.art"
-color = [80, 144, 255, 255]
+color = [0, 0, 255, 255]
 
 [fonts.counters]
 source = "vfs:art/interface/cloister18font.art"
@@ -1511,6 +1511,49 @@ offset = [211, 66]
 size = [383, 84]
 binding = "npc-context"
 font = "body"
+wrap = true
+
+[[hud]]
+id = "npc-name"
+parent = "bottom"
+offset = [290, 63]
+size = [291, 19]
+binding = "npc-name"
+font = "object-name"
+
+[[hud]]
+id = "npc-detail"
+parent = "bottom"
+offset = [290, 87]
+size = [291, 18]
+binding = "npc-detail"
+font = "body"
+
+[[hud]]
+id = "npc-dead"
+parent = "bottom"
+offset = [290, 87]
+size = [291, 18]
+binding = "npc-dead"
+font = "object-detail"
+
+[[hud]]
+id = "npc-level"
+parent = "bottom"
+offset = [290, 87]
+size = [291, 18]
+binding = "npc-level"
+font = "body"
+align = "right"
+
+[[hud]]
+id = "npc-combat-hint"
+parent = "bottom"
+offset = [217, 69]
+size = [64, 64]
+binding = "npc-combat-hint"
+font = "body"
+align = "center"
 wrap = true
 
 [[hud]]

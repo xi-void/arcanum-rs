@@ -36,7 +36,7 @@ pub(super) struct NpcInventory {
     flags: u32,
     pub(super) substitute: Option<OriginalId>,
     pub(super) source: u32,
-    social: super::super::npc::NpcReaction,
+    audience: crate::content::reputation::Audience,
 }
 
 impl InventoryReader {
@@ -56,11 +56,8 @@ impl InventoryReader {
         let name = self.npc_name(npc, true);
         let id = npc.id;
         let key = id.key();
+        let reaction = world.resident_reaction(npc).unwrap_or(50);
         let terms = world.records(&mut self.vfs).npc_inventory(id)?;
-        let reaction = terms
-            .social
-            .score(world, &world.character_statistics(), &key)
-            .unwrap_or(50);
         let table = load_mes(&mut self.vfs, "rules/invensource.mes").map_err(|e| e.to_string())?;
         world.exchange(|world| {
             let mut random = crate::random::Random::fresh();
@@ -135,13 +132,7 @@ impl Records<'_> {
                     .copied()
             });
         let mut result = NpcInventory {
-            social: super::super::npc::NpcReaction::new(
-                &obj,
-                defaults,
-                field(128).or(defaults.npc_flags),
-                race,
-                flags,
-            ),
+            audience: crate::content::reputation::Audience::npc(&obj, defaults),
             portrait,
             predicate: obj
                 .field(31)
@@ -769,7 +760,7 @@ impl InteractiveWorld {
             reaction,
             reputation_context: Some((
                 self.progression_rules().reputations.clone(),
-                terms.social.audience,
+                terms.audience,
             )),
             aptitude: self.character_statistics().aptitude,
             gold: [

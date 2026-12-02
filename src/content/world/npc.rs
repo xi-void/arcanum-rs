@@ -106,7 +106,7 @@ impl InteractiveWorld {
     }
 
     pub(super) fn active_npc(&self, id: &str) -> Result<WorldOrder, String> {
-        let actor = crate::sector::objects::OriginalId::parse_key(id).ok_or("Invalid actor ID")?;
+        let actor = inventory::parse_id(id).map_err(|_| "Invalid actor ID")?;
         self.actor_order(actor)
             .filter(|key| self.cache.npc(*key).is_some())
             .ok_or_else(|| "Actor is outside the active scene".into())
@@ -130,6 +130,28 @@ impl InteractiveWorld {
             interaction::Action::Npc(id) | interaction::Action::Summon(id) => Some(id.key()),
             _ => None,
         }
+    }
+
+    pub fn npc_reaction(&self, id: &str) -> Option<i32> {
+        let (resident, _) = self.cache.npc(self.active_npc(id).ok()?)?;
+        self.resident_reaction(resident)
+    }
+
+    pub(super) fn resident_reaction(&self, resident: &mobile::population::Resident) -> Option<i32> {
+        let object = resident.instance();
+        let defaults = &resident.prototype.as_ref()?.defaults;
+        let (actor, stats) = self
+            .cache
+            .inventory
+            .npc_vitals(resident.id, defaults, &object);
+        NpcReaction::new(
+            &object,
+            defaults,
+            actor.critter_flags,
+            actor.spell_flags,
+            &stats,
+        )
+        .score(self, &self.character_statistics(), &resident.id.key())
     }
 
     pub fn conversation(&self) -> Option<&Conversation> {
@@ -209,31 +231,6 @@ impl InteractiveWorld {
 }
 
 impl super::inventory::InventoryReader {
-    pub fn npc_context(&mut self, world: &InteractiveWorld) -> Option<String> {
-        if world.force_attack && world.cache.structure(world.cache.hover?).is_some() {
-            return self.combat_target_hint(world, world.cache.hover?);
-        }
-        let (resident, _) = world.cache.npc(world.cache.hover?)?;
-        let name = self.npc_name(
-            resident,
-            world.cache.scripts.met_npcs.contains(&resident.id.key()),
-        );
-        if let Some(combat) = self.combat_target_hint(world, world.cache.hover?) {
-            return Some(format!("{name}  {combat}"));
-        }
-        if world.player_flags().0 & 0x80 != 0
-            && let Some(proto) = resident.prototype.as_ref()
-        {
-            let (_, stats) = world.cache.inventory.npc_vitals(
-                resident.id,
-                &proto.defaults,
-                &resident.instance(),
-            );
-            return Some(format!("{name}  Alignment {}", stats.alignment));
-        }
-        Some(name)
-    }
-
     pub(in crate::content::world) fn npc_name(
         &self,
         resident: &mobile::population::Resident,
@@ -251,6 +248,15 @@ impl super::inventory::InventoryReader {
                 .defaults
                 .npc_unknown_description
         });
+        self.actor_description(description, unknown, known)
+    }
+
+    pub(super) fn actor_description(
+        &self,
+        description: Option<u32>,
+        unknown: Option<u32>,
+        known: bool,
+    ) -> String {
         [
             if known {
                 description
@@ -378,7 +384,7 @@ impl super::inventory::InventoryReader {
         });
         let (hp, fatigue) = (Some(vitals.max_health), Some(vitals.max_fatigue));
         let (damage, fatigue_damage) = (actor.health_damage, actor.fatigue_damage);
-        let social = NpcReaction::new(&object, defaults, npc_flags, attribute(27), critter);
+        let social = NpcReaction::new(&object, defaults, critter, spell, &vitals);
         if critter & 0x3070 != 0
             || spell & 0x10000 != 0
             || npc_flags.is_some_and(|flags| flags & 0x80001 != 0)
@@ -393,14 +399,6 @@ impl super::inventory::InventoryReader {
         let target = resident.id.key();
         let reaction = social.score(world, &stats, &target);
         let met = world.cache.scripts.met_npcs.contains(&target);
-        let magick_reaction = if controlled {
-            -50
-        } else if spell & 0x00800000 != 0 && critter & 8 == 0 {
-            30
-        } else {
-            0
-        };
-        let reaction = reaction.map(|r| r.saturating_add(magick_reaction));
         let mut context = Context {
             target,
             speaker: self.npc_name(resident, true),
@@ -655,19 +653,21 @@ impl super::inventory::InventoryReader {
 pub(super) struct NpcReaction {
     base: Option<i32>,
     flags: Option<u32>,
-    race: Option<i32>,
+    race: i32,
     critter: u32,
+    spell: u32,
+    adjustment: i64,
     packet: u32,
-    pub audience: crate::content::reputation::Audience,
+    audience: crate::content::reputation::Audience,
 }
 
 impl NpcReaction {
     pub fn new(
         obj: &crate::sector::objects::Instance<'_>,
         defaults: &crate::sector::objects::PrototypeDefaults,
-        flags: Option<u32>,
-        race: Option<i32>,
         critter: u32,
+        spell: u32,
+        stats: &super::super::character::CharacterStatistics,
     ) -> Self {
         Self {
             base: obj
@@ -675,9 +675,14 @@ impl NpcReaction {
                 .and_then(FieldValue::scalar)
                 .map(|v| v as i32)
                 .or(defaults.reaction_base),
-            flags,
-            race,
+            flags: obj
+                .field(128)
+                .and_then(FieldValue::scalar)
+                .or(defaults.npc_flags),
+            race: stats.race,
             critter,
+            spell,
+            adjustment: stats.reaction_adjustment,
             packet: obj
                 .field(130)
                 .and_then(FieldValue::scalar)
@@ -735,7 +740,7 @@ impl NpcReaction {
         if self.flags? & 0x20000 != 0 || self.critter & 0x2000_800c != 0 {
             return Some(0);
         }
-        let race = RACIAL.get(usize::try_from(self.race?).ok()?)?;
+        let race = RACIAL.get(usize::try_from(self.race).ok()?)?;
         Some(
             race.get(usize::try_from(player.race).ok()?)?
                 .saturating_add(player.reaction_modifier),
@@ -748,16 +753,30 @@ impl NpcReaction {
         player: &super::super::character::CharacterStatistics,
         npc: &str,
     ) -> Option<i32> {
-        Some(
-            self.base?
-                .saturating_add(world.reaction_delta(npc))
-                .saturating_add(self.personal_modifier(player)?)
-                .saturating_add(
-                    world
-                        .progression_rules()
-                        .reputations
-                        .total(&world.cache.scripts.reputations, self.audience),
-                ),
-        )
+        let value = self
+            .base?
+            .saturating_add(world.reaction_delta(npc))
+            .saturating_add(self.personal_modifier(player)?)
+            .saturating_add(
+                world
+                    .progression_rules()
+                    .reputations
+                    .total(&world.cache.scripts.reputations, self.audience),
+            );
+        // CE reaction_get applies reaction effects on the NPC. The PC's
+        // equipment contributes through their effective Beauty/reaction modifier.
+        let adjusted = i64::from(value)
+            .saturating_add(self.adjustment)
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        Some(if self.spell & 0x08000000 != 0 {
+            // CE magictech_component_obj_flag exempts summons from the
+            // control penalty; reaction_get floors either controlled score.
+            let penalty = if self.spell & 0x4000 == 0 { 50 } else { 0 };
+            adjusted.saturating_sub(penalty).max(50)
+        } else if self.spell & 0x00800000 != 0 && self.critter & 8 == 0 {
+            adjusted.saturating_add(30)
+        } else {
+            adjusted
+        })
     }
 }

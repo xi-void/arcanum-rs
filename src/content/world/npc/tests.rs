@@ -348,6 +348,7 @@ fn installed_stationary_guard_rescans_after_personal_reaction_changes() {
 
     let (mut w, mut reader) = campaign_at((90219, 84158), None);
     let guard = actors(&w, Event::Dialogue, 1934)[0];
+    let before = w.npc_reaction(&guard.key()).unwrap();
     let tile = w.cache.npc(w.active_npc(&guard.key()).unwrap()).unwrap().1;
     w.cache.player.as_mut().unwrap().relocate(tile);
     reader.tick_combat(&mut w, Duration::from_secs(1));
@@ -368,6 +369,7 @@ fn installed_stationary_guard_rescans_after_personal_reaction_changes() {
     w.commit_script_inventory(&mut reader.vfs, &guard.key(), &mut staged)
         .unwrap();
     w.cache.scripts = staged;
+    assert_eq!(w.npc_reaction(&guard.key()), Some(before - 100));
     reader.tick_combat(&mut w, Duration::from_secs(2));
     assert!(
         w.combat_report()["participants"]
@@ -376,6 +378,108 @@ fn installed_stationary_guard_rescans_after_personal_reaction_changes() {
             .iter()
             .any(|p| p["actor"] == json!(guard) && p["ally"] == false)
     );
+}
+
+#[test]
+#[ignore = "requires installed Shrouded Hills guard and Medallion of Beauty"]
+fn installed_npc_reaction_tracks_beauty_and_equipment_between_conversations() {
+    use crate::{
+        content::character::EquipmentSlot, developer::PlayerCommand,
+        prototype::SerializedPrototypeId,
+    };
+
+    let (mut w, mut reader) = campaign_at((90219, 84158), None);
+    let guard = actors(&w, Event::Dialogue, 1934)[0].key();
+    w.cache.hover = Some(w.active_npc(&guard).unwrap());
+    let base = w.npc_reaction(&guard).unwrap();
+    let detail = |w: &InteractiveWorld, score| {
+        format!(
+            "Reaction: {score} ({})",
+            w.progression_rules().reaction_name(score)
+        )
+    };
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        detail(&w, base)
+    );
+    for (low, high, label) in [
+        (-500, 0, "Hatred"),
+        (1, 20, "Dislike"),
+        (21, 40, "Suspicious"),
+        (41, 60, "Neutral"),
+        (61, 80, "Courteous"),
+        (81, 100, "Amiable"),
+        (101, 197, "Love"),
+    ] {
+        assert_eq!(w.progression_rules().reaction_name(low), label);
+        assert_eq!(w.progression_rules().reaction_name(high), label);
+    }
+    let initial = w.character_statistics().reaction_modifier;
+    w.player_command(&mut reader.vfs, PlayerCommand::SetStat("BE".into(), 16))
+        .unwrap();
+    let beautiful = w.character_statistics().reaction_modifier;
+    assert!(beautiful > initial);
+    let expected = base + beautiful - initial;
+    assert_eq!(w.npc_reaction(&guard), Some(expected));
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        detail(&w, expected)
+    );
+
+    let grant = w
+        .player_command(
+            &mut reader.vfs,
+            PlayerCommand::AddItem(SerializedPrototypeId(8180), 1),
+        )
+        .unwrap();
+    reader
+        .change_equipment(
+            &mut w,
+            EquipmentSlot::Medallion,
+            grant["items"][0].as_str(),
+            None,
+        )
+        .unwrap();
+    let worn = w.character_statistics().reaction_modifier;
+    assert!(worn > beautiful);
+    assert_eq!(w.npc_reaction(&guard), Some(base + worn - initial));
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        detail(&w, base + worn - initial)
+    );
+    reader
+        .change_equipment(&mut w, EquipmentSlot::Medallion, None, None)
+        .unwrap();
+    assert_eq!(w.npc_reaction(&guard), Some(expected));
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        detail(&w, expected)
+    );
+    w.cache.inventory.character.spell_flags |= 0x80;
+    assert!(
+        reader
+            .examined_npc(&mut w)
+            .unwrap()
+            .detail
+            .starts_with("Alignment: ")
+    );
+    w.cache.inventory.character.critter_flags |= 1;
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        "Prowling state"
+    );
+    reader
+        .script_kill(
+            &mut w,
+            OriginalId::parse_key(&guard).unwrap(),
+            Duration::ZERO,
+        )
+        .unwrap();
+    let corpse = reader.examined_npc(&mut w).unwrap();
+    assert!(corpse.dead && corpse.level.is_empty() && corpse.vitals.is_none());
+    assert_eq!(corpse.detail, "Dead");
+    w.cache.hover = None;
+    assert!(reader.examined_npc(&mut w).is_none());
 }
 
 #[test]
@@ -394,6 +498,7 @@ fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction
     w.cache.player.as_mut().unwrap().relocate(guard_at);
     reader.talk_to_actor(&mut w, &guard.key()).unwrap();
     let guard_base = w.conversation().unwrap().reaction().unwrap();
+    assert_eq!(w.npc_reaction(&guard.key()), Some(guard_base));
     w.close_dialogue("cancelled");
     w.cache.player.as_mut().unwrap().relocate(at);
     // Mentioned quest enables the teller's hold-up response. An existing
@@ -414,9 +519,19 @@ fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction
     assert!(!w.cache.scripts.has_reputation(1050));
     reply(&mut reader, &mut w, 14);
     w.cache.scripts.set_reputation(1049, true);
+    assert_eq!(w.npc_reaction(&guard.key()), Some(guard_base + 15));
     w.cache.player.as_mut().unwrap().relocate(guard_at);
     reader.talk_to_actor(&mut w, &guard.key()).unwrap();
     assert_eq!(w.conversation().unwrap().reaction(), Some(guard_base + 15));
+    let guard_display = reader.examined_npc(&mut w).unwrap();
+    assert_eq!(
+        guard_display.detail,
+        format!(
+            "Reaction: {} ({})",
+            guard_base + 15,
+            w.progression_rules().reaction_name(guard_base + 15)
+        )
+    );
     w.close_dialogue("cancelled");
     w.cache.player.as_mut().unwrap().relocate(at);
     let grant = w
@@ -441,6 +556,8 @@ fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction
     assert_eq!(w.conversation().unwrap().turn.line, 10);
     assert_eq!(w.conversation().unwrap().reaction(), Some(base));
     assert!(!w.cache.scripts.has_reputation(1049));
+    assert_eq!(w.npc_reaction(&teller.key()), Some(base));
+    assert_eq!(w.npc_reaction(&guard.key()), Some(guard_base - 500));
     assert!(
         w.reputation_entries()
             .any(|(id, _, text)| id == 1050
@@ -448,6 +565,11 @@ fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction
     );
     w.close_dialogue("cancelled");
     w.cache.player.as_mut().unwrap().relocate(guard_at);
+    w.cache.hover = Some(w.active_npc(&guard.key()).unwrap());
+    assert_eq!(
+        reader.examined_npc(&mut w).unwrap().detail,
+        format!("Reaction: {} (Hatred)", guard_base - 500)
+    );
     assert!(
         reader
             .talk_to_actor(&mut w, &guard.key())
@@ -973,6 +1095,7 @@ fn installed_bridge_assignment_three_deaths_and_single_turn_in() {
         .unwrap();
     reader.talk_to_actor(&mut bridge, &lukan.key()).unwrap();
     assert_eq!(bridge.conversation().unwrap().reaction(), Some(100));
+    assert_eq!(bridge.npc_reaction(&lukan.key()), Some(100));
     assert_eq!(bridge.fate_flags(), 0);
     for id in [2, 20] {
         reply(&mut reader, &mut bridge, id);

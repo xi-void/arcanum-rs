@@ -93,9 +93,9 @@ impl InventoryReader {
                         && let Some(reaction) = npc::NpcReaction::new(
                             &o,
                             d,
-                            field(128).or(d.npc_flags),
-                            Some(stats.race),
                             actor.critter_flags,
+                            actor.spell_flags,
+                            &stats,
                         )
                         .score(w, pc, &actor_key)
                         && let Err(reason) = crate::content::script::party::eligibility(

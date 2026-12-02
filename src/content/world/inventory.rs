@@ -18,6 +18,8 @@ mod debris;
 pub(super) use debris::junk_pile;
 mod developer;
 mod equipment;
+mod examine;
+pub use examine::NpcExamination;
 mod hotkeys;
 use crate::content::inventory::HOTKEY_START;
 pub use crate::content::inventory::{HOTKEY_COUNT, HotkeyAbility};
@@ -684,7 +686,7 @@ struct Layout {
     grid: Grid,
 }
 
-fn parse_id(key: &str) -> Result<OriginalId, String> {
+pub(super) fn parse_id(key: &str) -> Result<OriginalId, String> {
     OriginalId::parse_key(key)
         .or_else(|| OriginalId::parse_with_kind(key, u16::MAX))
         .ok_or_else(|| "Expected an original GUID or a session item ID".into())
