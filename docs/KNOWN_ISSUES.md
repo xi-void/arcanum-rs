@@ -317,6 +317,13 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 - **Restored in M92.** The portal importer required a door wall piece and dropped window leaves before scene preparation. It now orders a window after its matching wall and reads its ART, rotation, frame and offset from the original record. The Shrouded Hills fixtures cover the two-frame village window and one-frame barred window. Native appearance and hover presentation await manual acceptance.
 
+### WORLD-007 — Outdoor lanterns and street lamps fail to illuminate their surroundings at night
+
+- **P2 · Open.** During native playtesting in Tarant, street lamps and lanterns left nearby terrain and objects dark at night. This issue covers outdoor lamp lighting across maps. Tarant is the confirmed observation.
+- **Expected behavior.** Outdoor lamps and lanterns should activate according to their original day/night rules and cast light on surrounding terrain and objects.
+- **Investigation.** Compare a placed lamp before and after nightfall in vanilla or Arcanum-CE and Arcanum-RS. Check its original light-source definition, object flags and artwork. Trace static and object-attached light sources from import through day/night activation to the renderer. Compare the radius, intensity and color on nearby terrain and objects to identify where the illumination diverges.
+- Track the Bates Mansion lighting and shadow baselines separately unless investigation establishes a shared cause.
+
 ### UI-004 — World map HUD toggle
 - Priority: P2
 - Clicking the world map HUD button while the map is open does not close it.
