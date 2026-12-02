@@ -541,11 +541,7 @@ impl Conversation {
                     continue;
                 }
                 Effect::Reputation(n) => {
-                    if n > 0 {
-                        scripts.reputations.insert(n);
-                    } else {
-                        scripts.reputations.remove(&n.saturating_abs());
-                    }
+                    scripts.set_reputation(n.checked_abs().ok_or("Invalid reputation ID")?, n > 0);
                     continue;
                 }
                 Effect::MarkArea(id) => {
@@ -712,16 +708,19 @@ impl Conversation {
             return Ok(turn);
         }
         let generated = line.text.eq_ignore_ascii_case("g:");
-        let raw = if generated {
-            self.greeting(vfs, stats).ok_or_else(|| {
-                format!("NPC dialogue line {id} needs an unresolved greeting resource or condition")
-            })?
+        let (raw, voiced) = if generated {
+            self.greeting(vfs, stats, scripts, condition_state.reaction)
+                .ok_or_else(|| {
+                    format!(
+                        "NPC dialogue line {id} needs an unresolved greeting resource or condition"
+                    )
+                })?
         } else if raw.is_empty() || matches!(directive(raw), Some('g' | 'i' | 'm' | 'r')) {
             return Err(format!(
                 "NPC dialogue line {id} requires an unsupported text directive or has no speaker text"
             ));
         } else {
-            raw.clone()
+            (raw.clone(), true)
         };
         let mut turn = Turn {
             line: id,
@@ -729,7 +728,7 @@ impl Conversation {
             responses: vec![],
             dependencies: vec![],
             voice: None,
-            speech_id: line.test.parse().ok(),
+            speech_id: voiced.then(|| line.test.parse().ok()).flatten(),
             conditions: condition_state,
         };
         turn.text = substitute(
@@ -757,7 +756,9 @@ impl Conversation {
                 value: error.clone(),
             });
         }
-        turn.voice = self.voice(vfs, line, stats.gender, &mut turn.dependencies);
+        if voiced {
+            turn.voice = self.voice(vfs, line, stats.gender, &mut turn.dependencies);
+        }
         for (_, response) in self
             .dialogue
             .lines
@@ -891,10 +892,16 @@ impl Conversation {
         Ok(turn)
     }
 
-    fn greeting(&self, vfs: &mut Vfs, stats: &CharacterStatistics) -> Option<String> {
+    fn greeting(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+        scripts: &mut State,
+        reaction: Option<i32>,
+    ) -> Option<(String, bool)> {
         // CE sub_419260: ordinary G: greetings in the current, spell-free
         // exploration runtime. Numeric greeting directives remain unresolved.
-        let reaction = self.state.reaction?;
+        let reaction = reaction?;
         let genders = |gender| if gender == 1 { 'm' } else { 'f' };
         let dumb = self.npc_intelligence? <= 4;
         let mut start = match self.player_armor? {
@@ -923,7 +930,21 @@ impl Conversation {
             && let Ok(table) = Dialogue::load(vfs, &format!("dlg/{stem}.dlg"))
             && let Some(message) = table.printed_line(override_line, stats.gender == 0)
         {
-            return Some(message.to_owned());
+            return Some((message.to_owned(), true));
+        }
+        if !matches!(self.player_armor?, 0 | 7)
+            && let Some(id) = scripts.greeting_reputation(reaction)
+            && let Ok(table) = load_mes(
+                vfs,
+                &format!(
+                    "mes/game_rp_npc_{}2{}.mes",
+                    genders(self.npc_gender?),
+                    genders(stats.gender)
+                ),
+            )
+            && let Some(text) = table.mes.get(id).filter(|s| !s.trim().is_empty())
+        {
+            return Some((text.to_owned(), false));
         }
         let family = if start >= 8000 {
             if !dumb {
@@ -946,7 +967,7 @@ impl Conversation {
         table
             .entries()
             .find(|(id, text)| (start..start + 50).contains(id) && !text.trim().is_empty())
-            .map(|(_, text)| text.to_owned())
+            .map(|(_, text)| (text.to_owned(), true))
     }
 
     fn generic(&self, start: i32) -> Option<&str> {
@@ -1263,7 +1284,7 @@ fn conditions(
                     }
                     "ss" => scripts.story_state,
                     "rp" => {
-                        return Some(scripts.reputations.contains(&n.checked_abs()?) == (n >= 0));
+                        return Some(scripts.has_reputation(n.checked_abs()?) == (n > 0));
                     }
                     "ch" => stats.attributes[7],
                     "re" => state.reaction?,
@@ -1564,6 +1585,10 @@ mod tests {
             |text, scripts: &State| conditions(text, &stats, 5, &state, scripts, &attachment);
         assert_eq!(check("ch8, pe -9 ra1 $$5 re-61", &scripts), (true, vec![]));
         assert_eq!(check("ch9, pe -9, $$5", &scripts), (false, vec![]));
+        assert_eq!(check("rp-1049", &scripts), (true, vec![]));
+        scripts.set_reputation(1049, true);
+        assert_eq!(check("rp1049, rp-1050", &scripts), (true, vec![]));
+        assert_eq!(check("rp-1049", &scripts), (false, vec![]));
         assert_eq!(check("ch8gf2010 0, qu1020 2", &scripts), (false, vec![]));
         let writes = effects("GF2010 1, lf3 0, lf3 1, gv4 -5, lc2 3").unwrap();
         for effect in writes {

@@ -57,6 +57,7 @@ pub(super) enum Action {
     Sheet(sheet::Control),
     JournalQuests,
     JournalRumors,
+    JournalReputations,
     JournalBackground,
     JournalPrevious,
     JournalNext,
@@ -324,6 +325,7 @@ struct Element {
     offset: [i32; 2],
     size: [u32; 2],
     image: Option<String>,
+    notice_image: Option<String>,
     binding: Option<Binding>,
     #[serde(default)]
     map_views: Vec<MapView>,
@@ -444,6 +446,7 @@ struct Component {
     clock: Option<ClockArt>,
     art: Arc<LoadedFrame>,
     state_art: [Option<Arc<LoadedFrame>>; 3],
+    notice_art: Option<[Arc<LoadedFrame>; 3]>,
     msr_tint: Option<Arc<LoadedFrame>>,
 }
 
@@ -913,6 +916,7 @@ impl Hud {
                 config.fill.unwrap_or([0; 4]),
             );
             let mut state_frames = [None, None, None];
+            let mut notice_art = None;
             let mut prepared_text = None;
             let mut label = None;
             let mut clock = None;
@@ -939,6 +943,28 @@ impl Hud {
                     art.paint(&mut base, 0, config.fill.unwrap_or([0; 4]));
                     clock = Some(art);
                 } else if let Some(asset) = &config.image {
+                    if let Some(path) = &config.notice_image {
+                        let normal = Arc::new(resource(game, &mut files, path, config.frame)?);
+                        let mut variant = |frame: Option<usize>| {
+                            // TIG wraps an unavailable hover frame to frame zero (log_on.art has two).
+                            let frame = frame.unwrap_or(config.frame);
+                            let index = if frame < normal.decoded.frame_count {
+                                frame
+                            } else {
+                                0
+                            };
+                            if index == config.frame {
+                                Ok(normal.clone())
+                            } else {
+                                resource(game, &mut files, path, index).map(Arc::new)
+                            }
+                        };
+                        notice_art = Some([
+                            normal.clone(),
+                            variant(config.pressed_frame)?,
+                            variant(config.hover_frame)?,
+                        ]);
+                    }
                     let mut load = |frame| -> Result<SpriteFrame, Box<dyn Error>> {
                         let art = resource(game, &mut files, asset, frame)
                             .map_err(|error| format!("{}: {error}", config.id))?;
@@ -1077,6 +1103,7 @@ impl Hud {
                 clock,
                 art: generated_frame("empty", sprite([1, 1], [0; 4])),
                 state_art: [None, None, None],
+                notice_art,
             };
             component.art = native_art(&component, &component.base, None);
             if !component.config.disabled && component.config.action.is_some() {
@@ -2328,6 +2355,7 @@ impl Hud {
                         Action::ToggleJournal
                             | Action::JournalQuests
                             | Action::JournalRumors
+                            | Action::JournalReputations
                             | Action::JournalBackground
                             | Action::JournalPrevious
                             | Action::JournalNext
@@ -2454,7 +2482,21 @@ impl Hud {
                     .response
                     .filter(|&row| !self.dialogue_available[row])
                     .and(component.state_art[2].as_ref());
-                let asset = disabled_choice
+                let notice = component
+                    .notice_art
+                    .as_ref()
+                    .filter(|_| self.journal.notice && action == Some(Action::ToggleJournal))
+                    .map(|frames| {
+                        &frames[if hot && self.pressed == Some(index) {
+                            1
+                        } else if hot || self.focus == Some(index) {
+                            2
+                        } else {
+                            0
+                        }]
+                    });
+                let asset = notice
+                    .or(disabled_choice)
                     .or(state)
                     .or(selected)
                     .or(highlighted)
@@ -3449,10 +3491,27 @@ mod tests {
             hud.advance_focus(false);
             assert_eq!(hud.focused_action(), Some(Action::OpenMap));
             assert!(hud.bounds(Binding::JournalLeft).is_none());
+            hud.journal.notice = true;
+            assert!(
+                hud.draws(false)
+                    .any(|draw| draw.asset.source.virtual_path == "art/interface/log_on.art")
+            );
             hud.toggle_journal();
             hud.layout((1920, 1080));
             let (page, _) = hud.bounds(Binding::JournalLeft).unwrap();
             assert_eq!(hud.hit((page.x as u32, page.y as u32)), Hit::Panel);
+            let tab = hud
+                .components
+                .iter()
+                .position(|c| c.config.id == "journal-reputations")
+                .unwrap();
+            let tab = hud.placed[tab].as_ref().unwrap().rect;
+            assert_eq!(
+                hud.hit((tab.x as u32 + tab.w / 2, tab.y as u32 + tab.h / 2)),
+                Hit::Button(Action::JournalReputations)
+            );
+            hud.select_journal(Action::JournalReputations);
+            assert_eq!(hud.journal_diagnostic()["tab"], "reputations");
             assert!(hud.draws(false).count() > idle_draw_count);
         }
     }

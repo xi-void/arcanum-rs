@@ -26,6 +26,7 @@ struct Row {
 #[derive(Default)]
 pub(super) struct Journal {
     pub(super) open: bool,
+    pub(super) notice: bool,
     tab: Option<Action>,
     spread: usize,
     pages: Vec<Vec<Row>>,
@@ -92,14 +93,30 @@ impl Hud {
     pub(in crate::viewer) fn refresh_journal(
         &mut self,
         catalog: &Catalog,
-        world: &InteractiveWorld,
+        world: &mut InteractiveWorld,
     ) {
+        self.journal.notice = world.script_state().reputation_notice && !self.journal.open;
         if !self.journal.open {
             return;
         }
+        world.acknowledge_logbook();
         let stats = world.character_statistics();
         let state = world.script_state();
         let (title, entries) = match self.journal.tab() {
+            Action::JournalReputations => (
+                catalog.label(2).unwrap_or("Reputations"),
+                world
+                    .reputation_entries()
+                    .map(|(_, minute, description)| {
+                        let text = description.unwrap_or_default();
+                        let entry = match minute {
+                            Some(minute) => format!("{}\n{text}", timestamp(catalog, minute)),
+                            None => text.to_owned(),
+                        };
+                        (Status::Unknown, entry)
+                    })
+                    .collect(),
+            ),
             Action::JournalRumors => {
                 let mut known = state.rumors.iter().collect::<Vec<_>>();
                 known.sort_by_key(|&(&id, &minute)| (minute, id));
@@ -250,6 +267,7 @@ impl Hud {
                         Action::ToggleJournal
                             | Action::JournalQuests
                             | Action::JournalRumors
+                            | Action::JournalReputations
                             | Action::JournalBackground
                             | Action::JournalPrevious
                             | Action::JournalNext
@@ -261,7 +279,7 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        json!({"open":self.journal.open,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalBackground=>"background",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
+        json!({"open":self.journal.open,"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
             "pages":PAGES.map(bounds),"controls":controls})
     }
 }
@@ -350,6 +368,58 @@ fn paginate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Classic logbook and reputation tables"]
+    fn installed_reputation_spread_displays_timed_and_legacy_awards() {
+        use arcanum_rs::content::{
+            maps,
+            world::{InventoryReader, WorldStream},
+        };
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let maps = maps::Catalog::load(&mut vfs).unwrap();
+        let map = maps.find("5000").unwrap();
+        let region = map.files(&mut vfs).unwrap().bounds();
+        let tile = (90232, 84178);
+        let camera = region.camera(tile).unwrap();
+        let mut stream = WorldStream::new(vfs, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream.prepare(&camera, (800, 600)).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+
+        let mut snapshot = serde_json::to_value(world.script_state()).unwrap();
+        snapshot["reputations"] = serde_json::json!([1047, {"id": 1049, "minute": 2118}]);
+        world.restore_script_state(serde_json::from_value(snapshot).unwrap());
+        let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        hud.toggle_journal();
+        hud.select_journal(Action::JournalReputations);
+        hud.refresh_journal(&reader.quest_catalog, &mut world);
+        let state = hud.journal_diagnostic();
+        let entries = state["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        let original = world.reputation_entries().collect::<Vec<_>>();
+        assert_eq!(entries[0], original[0].2.unwrap());
+        assert_eq!(
+            entries[1],
+            format!(
+                "{}\n{}",
+                timestamp(&reader.quest_catalog, 2118),
+                original[1].2.unwrap()
+            )
+        );
+        assert!(
+            entries[1]
+                .as_str()
+                .unwrap()
+                .contains("Hero of Shrouded Hills.")
+        );
+        assert!(hud.journal.pages.iter().flatten().all(|row| !row.strike));
+    }
 
     #[test]
     fn journal_paginates_wrapped_entries_and_bounds_spread_turns() {

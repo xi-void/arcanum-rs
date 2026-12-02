@@ -162,6 +162,7 @@ parent = "top"
 offset = [41, 2]
 size = [34, 34]
 image = "vfs:art/interface/log_but.art"
+notice_image = "vfs:art/interface/log_on.art"
 hover_frame = 2
 pressed_frame = 1
 selected_frame = 1
@@ -1855,6 +1856,8 @@ parent = "journal-panel"
 offset = [696, 175]
 size = [46, 41]
 image = "vfs:art/interface/tab_rep.art"
+selected_frame = 1
+action = "journal-reputations"
 
 [[hud]]
 id = "journal-blessings"

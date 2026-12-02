@@ -90,16 +90,17 @@ impl InventoryReader {
                             .progression_rules()
                             .ai_packets
                             .get(&field(130).unwrap_or(d.ai_packet))
-                        && let Some(reaction) = npc::initial_reaction(
-                            field(143).map(|n| n as i32).or(d.reaction_base),
+                        && let Some(reaction) = npc::NpcReaction::new(
+                            &o,
+                            d,
                             field(128).or(d.npc_flags),
                             Some(stats.race),
                             actor.critter_flags,
-                            pc,
                         )
+                        .score(w, pc, &actor_key)
                         && let Err(reason) = crate::content::script::party::eligibility(
                             packet,
-                            reaction.saturating_add(w.reaction_delta(&actor_key)),
+                            reaction,
                             [pc.level, stats.level],
                             [pc.alignment, stats.alignment],
                         )
