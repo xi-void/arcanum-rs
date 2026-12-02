@@ -11,7 +11,7 @@ use crate::{
     vfs::Vfs,
 };
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type Tile = (u32, u32);
 pub(super) const COLUMNS: usize = 10;
@@ -407,6 +407,7 @@ impl Change {
 pub(super) struct State {
     pub hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
     pub changes: BTreeMap<OriginalId, Change>,
+    pub spent_sources: BTreeMap<String, BTreeSet<OriginalId>>,
     pub next_generated: u64,
 }
 

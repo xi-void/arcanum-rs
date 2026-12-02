@@ -20,6 +20,10 @@ pub struct Objects {
     #[serde(default)]
     restocks: stock::Events,
     #[serde(default)]
+    spent_sources: Option<BTreeMap<String, BTreeSet<OriginalId>>>,
+    #[serde(default)]
+    loot_random: crate::random::Random,
+    #[serde(default)]
     skill_random: crate::random::Random,
     #[serde(default)]
     recharges: BTreeMap<String, use_action::Recharge>,
@@ -75,6 +79,7 @@ impl InteractiveWorld {
         }
         objects.accounts.clear();
         objects.restocks.clear();
+        objects.spent_sources = Some(BTreeMap::new());
         objects.container_art.clear();
         objects.scenery_art.clear();
         objects
@@ -102,6 +107,8 @@ impl InteractiveWorld {
             encounter: session.encounter.clone(),
             accounts: session.accounts.clone(),
             restocks: session.restocks.clone(),
+            spent_sources: Some(session.state.spent_sources.clone()),
+            loot_random: session.loot_random,
             magick: session.magick.clone(),
             character: session.character.clone(),
             skill_random: session.skill_random,
@@ -417,6 +424,7 @@ impl Objects {
         }
         session.refresh_worn();
         session.skill_random = self.skill_random;
+        session.loot_random = self.loot_random;
         for (key, event) in &self.recharges {
             let id = parse_id(key)?;
             if event.spent <= 0
@@ -483,6 +491,42 @@ impl Objects {
                 }
             }
         }
+        if let Some(spent_sources) = &self.spent_sources {
+            for (map, ids) in spent_sources {
+                let index = map_index(vfs, catalog, &mut indices, map)?;
+                if ids.iter().any(|id| index.category(*id) != Some(2)) {
+                    return Err("Invalid saved container inventory source identity".into());
+                }
+            }
+            session.state.spent_sources = spent_sources.clone();
+        } else {
+            // Pre-M98 saves can contain player deposits or withdrawals from a chest
+            // without an open marker. Preserve those inventories on the first new open.
+            let mut used = BTreeSet::new();
+            for change in session.state.changes.values() {
+                for place in [&change.item.original, &change.place] {
+                    if let Place::Owned(Owner::Container(map, id)) = place
+                        && id.kind != u16::MAX
+                    {
+                        used.insert((map, *id));
+                    }
+                }
+            }
+            for (map, id) in used {
+                let index = map_index(vfs, catalog, &mut indices, map)?;
+                let container = records(vfs, map, Some(index)).container(id)?;
+                if container.subtype_flags & OCOF_INVEN_SPAWN_ONCE != 0
+                    && container.inventory_source.unwrap_or_default() != 0
+                {
+                    session
+                        .state
+                        .spent_sources
+                        .entry(map.clone())
+                        .or_default()
+                        .insert(id);
+                }
+            }
+        }
         for (map, events) in &self.restocks {
             let index = map_index(vfs, catalog, &mut indices, map)?;
             for (key, event) in events {
@@ -490,6 +534,18 @@ impl Objects {
                     || index.category(parse_id(&event.merchant)?) != Some(16)
                 {
                     return Err("Invalid merchant restock identity".into());
+                }
+                if event.legacy_once_completed {
+                    let id = parse_id(key)?;
+                    if index.category(id) != Some(2) {
+                        return Err("Invalid completed merchant container identity".into());
+                    }
+                    session
+                        .state
+                        .spent_sources
+                        .entry(map.clone())
+                        .or_default()
+                        .insert(id);
                 }
             }
         }
@@ -525,6 +581,7 @@ pub(super) fn records<'a>(vfs: &'a mut Vfs, map: &'a str, index: Option<&'a Inde
         map,
         index,
         piles: None,
+        spent_sources: None,
         foreign: None,
         frames: FrameCache::default(),
         prototypes: Prototypes::default(),

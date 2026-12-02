@@ -31,16 +31,13 @@ impl Loadout {
         if gold > 0 {
             selected.push((9076, Some(gold)));
         }
-        for (rate, n) in set.items {
-            if rng.below(100) < u64::from(rate) {
-                selected.push((
-                    crate::prototype::BasicPrototypeId(n)
-                        .serialized()
-                        .ok_or("Invalid inventory source prototype")?
-                        .0,
-                    None,
-                ));
-            }
+        for base in set.roll_items(rng) {
+            selected.push((
+                base.serialized()
+                    .ok_or("Invalid inventory source prototype")?
+                    .0,
+                None,
+            ));
         }
         let pc = npc_character(d, None);
         for (index, (proto, qty)) in selected.into_iter().enumerate() {
