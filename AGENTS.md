@@ -4,6 +4,16 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 
 **Instruction precedence:** This file defines how the agent works. The current milestone defines what must be implemented. Files under `docs/`, including `docs/AGENT_WORKFLOW.md`, are technical references and historical examples, **not additional mandatory acceptance tests or instructions to recreate old testing procedures**. When those examples encourage unnecessary GUI automation or conflict with this file's execution rules, follow this file.
 
+## Human-assisted native verification — priority policy
+
+- Proactively request screenshots from the user whenever original-game visual behaviour or native gameplay presentation needs verification.
+- Prefer human-assisted visual verification over speculative reconstruction, unnecessary reverse engineering or GUI automation.
+- Specify the required game state, interaction and information to capture.
+- Use corresponding vanilla and Arcanum-RS screenshots for direct visual comparison when appropriate.
+- Request targeted manual gameplay checks when automated tests or RPC cannot establish the required behaviour.
+- Record user-confirmed native acceptance as milestone verification evidence.
+- These requests do not authorize automated mouse or keyboard input.
+
 ## Mandatory execution policy
 
 - Native GUI verification is opt-in and requires explicit user authorization for each milestone.
