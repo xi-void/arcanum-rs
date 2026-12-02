@@ -11,6 +11,9 @@ pub(super) enum FallStart {
 #[derive(Clone, Copy)]
 enum Action {
     Strike,
+    Unconceal {
+        elapsed: Duration,
+    },
     Fall {
         dead: bool,
         settled: bool,
@@ -44,6 +47,7 @@ impl Motion {
                     as usize
             }),
             Action::Strike => self.clip.one_shot_index(elapsed),
+            Action::Unconceal { elapsed: prior } => self.clip.one_shot_index(prior + elapsed),
             Action::Fall {
                 settled,
                 elapsed: prior,
@@ -94,6 +98,9 @@ impl Motion {
     pub(super) fn dead(&self) -> bool {
         matches!(self.action, Action::Fall { dead: true, .. })
     }
+    pub(super) fn unconcealing(&self, now: Duration) -> bool {
+        matches!(self.action, Action::Unconceal { .. }) && self.animating(now)
+    }
     fn offset(&self, now: Duration) -> (i32, i32) {
         if let Action::Walk {
             delta, duration, ..
@@ -122,12 +129,25 @@ impl Motion {
     }
 }
 impl Combat {
+    pub(in crate::content::world) fn unconcealing(&self, actor: Actor, now: Duration) -> bool {
+        self.poses.get(&actor).is_some_and(|p| p.unconcealing(now))
+    }
+
     pub(in crate::content::world::inventory) fn snapshot(&self, now: Duration) -> Self {
         let mut saved = self.clone();
         for &id in &self.falls {
             saved.fall_progress.push((id, 0));
         }
         for (id, p) in &self.poses {
+            if let Some(id) = id
+                && let Action::Unconceal { elapsed } = p.action
+                && p.animating(now)
+            {
+                saved.unconceal_progress.push((
+                    *id,
+                    (elapsed + now.saturating_sub(p.start)).as_millis() as u64,
+                ));
+            }
             if let Some(id) = id
                 && let Action::Fall {
                     dead: true,
@@ -180,7 +200,76 @@ impl Combat {
     pub(super) fn pose_report(&self, now: Duration) -> Value {
         json!(self.poses.iter().map(|(id,p)|json!({"actor":subject(*id),"path":p.clip.frames[0].source.virtual_path,
             "frame":p.index(now),"frames":p.clip.frames.len(),"facing":p.dir,"offset":p.offset(now),"down":p.hold(),"dead":p.dead(),
-            "action": match p.action {Action::Walk{..}=>"walk",Action::Strike=>"attack",Action::Fall{..} if p.animating(now)=>"fall",Action::Fall{dead:true,..}=>"corpse",Action::Fall{..}=>"prone"}})).collect::<Vec<_>>())
+            "action": match p.action {Action::Walk{..}=>"walk",Action::Strike=>"attack",Action::Unconceal{..}=>"unconceal",Action::Fall{..} if p.animating(now)=>"fall",Action::Fall{dead:true,..}=>"corpse",Action::Fall{..}=>"prone"}})).collect::<Vec<_>>())
+    }
+}
+impl InteractiveWorld {
+    fn unconceal_motion(
+        &self,
+        key: WorldOrder,
+        start: Duration,
+        elapsed: Duration,
+    ) -> Option<Motion> {
+        let resident = self.cache.npc(key)?.0;
+        Some(Motion {
+            clip: resident.concealment.clone()?,
+            dir: ((resident.current_art.value()? >> 11) & 7) as u8,
+            start,
+            action: Action::Unconceal { elapsed },
+        })
+    }
+
+    pub(super) fn restore_unconcealment(&mut self, now: Duration) {
+        for (id, ms) in std::mem::take(&mut self.cache.inventory.combat.unconceal_progress) {
+            if self.cache.inventory.magick.down(id) {
+                continue;
+            }
+            if let Some(key) = self.actor_order(id) {
+                if let Some(motion) = self.unconceal_motion(key, now, Duration::from_millis(ms)) {
+                    self.cache.inventory.combat.poses.insert(Some(id), motion);
+                }
+            } else {
+                self.cache
+                    .inventory
+                    .combat
+                    .unconceal_progress
+                    .push((id, ms));
+            }
+        }
+    }
+
+    pub(super) fn unconceal_for_action(
+        &mut self,
+        actor: &Target,
+        now: Duration,
+    ) -> Result<bool, String> {
+        let Subject::Mobile(id) = actor.subject else {
+            return Ok(false);
+        };
+        if actor.critter & mobile::CONCEALED == 0 {
+            return Ok(false);
+        }
+        let Some(motion) = actor
+            .key
+            .and_then(|key| self.unconceal_motion(key, now, Duration::ZERO))
+        else {
+            return Ok(false);
+        };
+        let inv = &mut self.cache.inventory;
+        inv.combat.check(Some(id), 2, 0)?;
+        inv.pay_combat_ap(Some(id), 2);
+        // Commit the paid goal to this identity. Restoring a save resumes its
+        // animation without charging again or putting the actor back underground.
+        inv.permanent_flags(
+            &actor.subject,
+            crate::content::magick::Field::Critter,
+            mobile::CONCEALED | mobile::MOVING_SILENTLY,
+            false,
+        );
+        inv.combat.poses.insert(Some(id), motion);
+        inv.revision += 1;
+        self.cache.activate(&self.cache.active.clone());
+        Ok(true)
     }
 }
 impl InventoryReader {

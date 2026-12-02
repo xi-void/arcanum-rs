@@ -118,6 +118,8 @@ pub(in crate::content::world) struct Combat {
     pub(super) falls: BTreeSet<OriginalId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fall_progress: Vec<(OriginalId, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unconceal_progress: Vec<(OriginalId, u64)>,
     #[serde(skip)]
     settled_bodies: Vec<OriginalId>,
     #[serde(skip)]
@@ -199,6 +201,7 @@ impl Combat {
         if self
             .fall_progress
             .iter()
+            .chain(&self.unconceal_progress)
             .any(|(_, ms)| *ms > u64::from(u32::MAX))
             || self.shots.iter().any(|s| !s.valid())
             || self.ap < 0
@@ -245,6 +248,7 @@ impl Combat {
         self.sounds.clear();
         self.falls.clear();
         self.fall_progress.clear();
+        self.unconceal_progress.clear();
         self.next_ordinary = Duration::ZERO;
         self.ordinary_due = None;
         self.shots.clear();
@@ -987,6 +991,7 @@ impl InventoryReader {
             return false;
         };
         let at = pc.tile();
+        w.restore_unconcealment(now);
         if let Some(id) = w.cache.inventory.combat.provoked.take() {
             w.close_dialogue("combat");
             if let Err(e) = self.engage(w, id, false, Some(id)) {
@@ -1181,6 +1186,9 @@ impl InventoryReader {
             if c.timed() && c.party[c.turn].actor != actor {
                 continue;
             }
+            if c.unconcealing(actor, now) {
+                continue;
+            }
             if (c.timed() && w.turn_action_pending(actor)
                 || actor.is_none() && w.ability.casting.is_some())
                 && !unable
@@ -1348,6 +1356,9 @@ impl InventoryReader {
         if attacker.unable() {
             return Err("Attacker is incapacitated".into());
         }
+        if w.unconceal_for_action(&attacker, now)? {
+            return Ok(());
+        }
         if let Some(id) = source
             && w.cache.scripts.following(&id.key())
             && self.follower_cast(w, id, victim, now)
@@ -1484,6 +1495,9 @@ impl InventoryReader {
         now: Duration,
         cost: i32,
     ) -> Result<(), String> {
+        if w.unconceal_for_action(attacker, now)? {
+            return Ok(());
+        }
         let duration = self.walk_actor(w, attacker, id, dir, to, now)?;
         if let Some(p) = w
             .cache
@@ -1633,6 +1647,147 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Schuyler levels 1 and 2 and lesser zombie ART"]
+    fn installed_schuyler_buried_encounters() {
+        let entry = (96, 126);
+        for (map, tile, count) in [("5002", (93, 92), 8), ("5003", (97, 115), 16)] {
+            let (mut w, camera, mut reader) = npc::tests::prepared_scene(map, Some(entry), None);
+            w.start_placed_player().unwrap();
+            w.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+            let actors: Vec<_> = w
+                .cache
+                .active_actors
+                .keys()
+                .filter_map(|&key| w.cache.npc(key))
+                .filter(|(r, _)| r.prototype_id == 28342)
+                .collect();
+            assert_eq!(actors.len(), count, "placed actors on map {map}");
+            for (r, _) in &actors {
+                let f = Effective::new(&r.instance(), r.prototype.as_deref()).appearance;
+                assert_eq!(f.flags, Some(0x4030));
+                assert_eq!(f.critter_flags, Some(0x0400a007));
+                assert!(
+                    f.heartbeat
+                        .is_none_or(|slots| slots.iter().all(|(id, _)| *id == 0))
+                );
+                let clip = r.concealment.as_ref().unwrap();
+                assert_eq!(
+                    clip.frames[0].source.virtual_path,
+                    "art/monster/lz1/lz1uwxaf.art"
+                );
+                assert_eq!(
+                    (clip.frames.len(), clip.period()),
+                    (13, Duration::from_millis(100))
+                );
+                let key = w.actor_order(r.id).unwrap();
+                let raster = &w.cache.ordered[w.cache.raster_index(key).unwrap()];
+                assert!(Arc::ptr_eq(&raster.frame, &clip.frames[0]));
+                assert!(raster.animation.is_none() && raster.shadow.is_none());
+            }
+            let id = actors.iter().find(|(_, at)| *at == tile).unwrap().0.id;
+            reader.tick_combat(&mut w, Duration::ZERO);
+            assert!(
+                !w.cache
+                    .inventory
+                    .combat
+                    .party
+                    .iter()
+                    .any(|p| p.actor == Some(id))
+            );
+
+            (w, reader) = npc::tests::scene_at(map, Some(entry), Some(&w));
+            let near = (tile.0, tile.1 + 1);
+            w.cache.player.as_mut().unwrap().relocate(near);
+            let t = reader.fighter(&w, Some(id)).unwrap();
+            assert_eq!(t.critter & 7, 7);
+            let key = w.actor_order(id).unwrap();
+            let resident = w.cache.npc(key).unwrap().0;
+            let clip = resident.concealment.clone().unwrap();
+            let art = resident.current_art.value().unwrap();
+            let pose = mobile::Pose::new(art, clip.frames[0].source.virtual_path.clone());
+            for (step, frame) in clip.frames.iter().enumerate() {
+                let original = pose
+                    .load(&mut reader.vfs, &mut reader.frames, 12 - step)
+                    .unwrap();
+                assert_eq!(frame.decoded, original.decoded);
+            }
+            reader.tick_combat(&mut w, Duration::ZERO);
+            assert!(
+                w.cache
+                    .inventory
+                    .combat
+                    .party
+                    .iter()
+                    .any(|p| p.actor == Some(id) && !p.ally),
+                "proximity acquisition on map {map}: {}",
+                w.combat_report()
+            );
+            let start = Duration::from_millis(400);
+            reader.tick_combat(&mut w, start);
+            let midpoint = start + Duration::from_millis(600);
+            let frame = w.cache.inventory.combat.pose(Some(id), midpoint).unwrap();
+            assert!(Arc::ptr_eq(frame, &clip.frames[6]));
+            assert_eq!(reader.fighter(&w, Some(id)).unwrap().tile, tile);
+            w.cache.effect_time = midpoint;
+            (w, reader) = npc::tests::scene_at(map, Some(near), Some(&w));
+            reader.tick_combat(&mut w, Duration::ZERO);
+            let key = w.actor_order(id).unwrap();
+            let clip = w.cache.npc(key).unwrap().0.concealment.clone().unwrap();
+            assert!(Arc::ptr_eq(
+                w.cache
+                    .inventory
+                    .combat
+                    .pose(Some(id), Duration::ZERO)
+                    .unwrap(),
+                &clip.frames[6]
+            ));
+            let emerged = Duration::from_secs(1);
+            reader.tick_combat(&mut w, emerged);
+            let t = reader.fighter(&w, Some(id)).unwrap();
+            assert_eq!(t.critter & 7, 4);
+            assert!(
+                w.cache
+                    .inventory
+                    .combat
+                    .history
+                    .iter()
+                    .any(|e| e["attacker"] == json!(subject(Some(id)))),
+                "expected attack from the original actor: {}",
+                w.combat_report()
+            );
+            w.cache.effect_time = emerged;
+            (w, reader) = npc::tests::scene_at(map, Some(near), Some(&w));
+            w.cache.activate(&[]);
+            w.cache.activate(&[tile_sector_id(tile)]);
+            assert_eq!(reader.fighter(&w, Some(id)).unwrap().critter & 7, 4);
+            let key = w.actor_order(id).unwrap();
+            assert!(
+                w.cache.ordered[w.cache.raster_index(key).unwrap()]
+                    .frame
+                    .source
+                    .virtual_path
+                    .ends_with("xaa.art")
+            );
+
+            reader.script_kill(&mut w, id, emerged).unwrap();
+            (w, reader) = npc::tests::scene_at(map, Some(near), Some(&w));
+            w.cache.activate(&[]);
+            w.cache.activate(&[tile_sector_id(tile)]);
+            reader.tick_combat(&mut w, Duration::ZERO);
+            assert_eq!(w.corpse_tile(id), Some(tile));
+            assert!(
+                !w.cache
+                    .inventory
+                    .combat
+                    .party
+                    .iter()
+                    .any(|p| p.actor == Some(id))
+            );
+        }
+    }
+
     fn opponent() -> OriginalId {
         OriginalId {
             kind: 2,

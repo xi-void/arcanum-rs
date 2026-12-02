@@ -1068,7 +1068,21 @@ impl SectorCache {
         for id in required {
             let (sector, touched) = self.entries.get_mut(id).expect("activate prepared sector");
             *touched = Some(self.step);
-            self.ordered.extend(sector.draws.iter().cloned());
+            self.ordered
+                .extend(sector.draws.iter().cloned().map(|mut raster| {
+                    if let Some(resident) = raster
+                        .key
+                        .1
+                        .5
+                        .checked_sub(mobile_draw_slot(0))
+                        .and_then(|i| sector.mobiles.get(i))
+                    {
+                        self.inventory
+                            .magick
+                            .project_concealment(resident, &mut raster);
+                    }
+                    raster
+                }));
             self.ordered
                 .extend(sector.floor_traps.visible(&self.scripts));
         }

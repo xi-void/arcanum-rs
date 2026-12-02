@@ -271,10 +271,16 @@ impl InventoryReader {
                 w.cache.npc_door_step(at, goal, now, following, can_jump)
             });
             if let Some((dir, to)) = step {
-                match self.walk_actor(w, &t, id, dir, to, now) {
-                    Ok(_) => {
+                match w.unconceal_for_action(&t, now).and_then(|started| {
+                    if started {
+                        Ok(false)
+                    } else {
+                        self.walk_actor(w, &t, id, dir, to, now).map(|_| true)
+                    }
+                }) {
+                    Ok(stepped) => {
                         moved = true;
-                        if let Some(n) = waypoint {
+                        if stepped && let Some(n) = waypoint {
                             w.cache.inventory.magick.set_waypoint(id, n)
                         }
                     }

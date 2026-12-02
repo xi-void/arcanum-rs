@@ -26,6 +26,17 @@ pub(super) const MAP: &str = "bates mansion lev 1";
 #[cfg(test)]
 pub(super) const SECTOR: u64 = 67_108_865;
 pub(super) const VERIFIED_SHADOW: u32 = 0x9030_0001;
+pub(super) const CONCEALED: u32 = 1;
+pub(super) const MOVING_SILENTLY: u32 = 2;
+const CONCEAL_FIDGET: u32 = 5;
+
+pub(super) fn standing_aid(art: u32) -> u32 {
+    if (art >> 6) & 31 == CONCEAL_FIDGET {
+        art & !((31 << 6) | (31 << 14))
+    } else {
+        art
+    }
+}
 const RABBIT_MAP: &str = "k'na tha";
 pub(super) const RABBIT_SECTOR: u64 = 805_306_374;
 
@@ -123,6 +134,26 @@ impl Pose {
             }
         }
         Ok(self)
+    }
+
+    fn authored_animation(
+        art: u32,
+        names: Option<&Mes>,
+        vfs: &Vfs,
+    ) -> Result<Self, Box<dyn Error>> {
+        let mut pose = Self::decode(art & !(31 << 6), names)?;
+        let stem = pose
+            .path
+            .strip_suffix("aa.art")
+            .ok_or("invalid unarmed critter path")?;
+        let action = char::from(b'a' + ((art >> 6) & 31) as u8);
+        let primary = format!("{stem}a{action}.art");
+        pose.path = if vfs.resolve(&primary)?.winner().is_some() {
+            primary
+        } else {
+            format!("{stem}b{action}.art")
+        };
+        Ok(pose)
     }
 
     pub(super) fn in_direction(mut self, direction: u8) -> Self {
@@ -375,6 +406,7 @@ pub(super) fn prepare(
                 "unresolved"
             };
             let mut render_issue = None;
+            let mut concealment = None;
             if let Some(tile) = world_tile {
                 let frame = if flags.is_none() {
                     Err("unresolved object visibility flags".into())
@@ -411,11 +443,28 @@ pub(super) fn prepare(
                         // Walking remains a diagnostic for the verified rabbit
                         // asset. Populating a map does not start NPC behavior.
                         let walk = walking && art >> 28 == 12;
+                        let mut standing = effective;
+                        let mut stand_art = art;
+                        if effective.appearance.critter_flags.unwrap_or_default() & CONCEALED != 0
+                            && (art >> 6) & 31 == CONCEAL_FIDGET
+                        {
+                            let pose = Pose::authored_animation(art, names, vfs)?;
+                            // CE's AG_UNCONCEAL reverses the current AID from its stored frame.
+                            let frames = (0..=pose.frame)
+                                .rev()
+                                .map(|i| pose.load(vfs, cache, i))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let fps = u32::try_from(frames[0].decoded.frames_per_second)?;
+                            concealment = Some(Arc::new(FrameLoop::timed(frames, fps)?));
+                            standing.appearance.critter_flags =
+                                standing.appearance.critter_flags.map(|f| f & !CONCEALED);
+                            stand_art = standing_aid(art);
+                        }
                         load_critter(
                             vfs,
                             cache,
-                            &effective,
-                            (art, tile),
+                            &standing,
+                            (stand_art, tile),
                             reference,
                             names,
                             (fidget, walk),
@@ -466,6 +515,7 @@ pub(super) fn prepare(
                 tile: if contained { None } else { tile },
                 blocks,
                 initially_off,
+                concealment,
                 render_issue,
                 raster: None,
                 bytes,
@@ -552,19 +602,7 @@ fn load_critter(
     let flat = flags & 4 != 0;
     let animation = (art >> 6) & 31;
     let pose = if flat && animation != 0 {
-        let mut pose = Pose::decode(art & !(31 << 6), names)?;
-        let stem = pose
-            .path
-            .strip_suffix("aa.art")
-            .ok_or("invalid unarmed critter path")?;
-        let suffix = char::from(b'a' + animation as u8);
-        let primary = format!("{stem}a{suffix}.art");
-        pose.path = if vfs.resolve(&primary)?.winner().is_some() {
-            primary
-        } else {
-            format!("{stem}b{suffix}.art")
-        };
-        pose
+        Pose::authored_animation(art, names, vfs)?
     } else {
         cache
             .resolve(|| Pose::decode(art, names))?

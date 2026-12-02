@@ -508,7 +508,13 @@ impl Session {
             _ => (),
         }
     }
-    pub(super) fn permanent_flags(&mut self, t: &Subject, field: Field, mask: u32, on: bool) {
+    pub(in crate::content::world::inventory) fn permanent_flags(
+        &mut self,
+        t: &Subject,
+        field: Field,
+        mask: u32,
+        on: bool,
+    ) {
         match t {
             Subject::Player => {
                 let bits = match field {
