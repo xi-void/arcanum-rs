@@ -205,19 +205,40 @@ impl Session {
         Some((i64::from(min) + i64::from(max)) / 2 * i64::from(effectiveness) / 100)
     }
 
-    fn attack_rating(&self, a: &Target, t: &Target, w: &Weapon) -> (i32, i64) {
+    pub(in crate::content::world::inventory) fn inventory_attack(
+        &self,
+        id: OriginalId,
+        actor: &Target,
+    ) -> i32 {
+        let weapon = self.weapon(Some(id), actor);
+        let damage = weapon
+            .bounds
+            .iter()
+            .zip([12, 12, 18, 15, 12])
+            .map(|(&[min, max], weight)| ((i64::from(min) + i64::from(max)) / 2) * weight)
+            .sum::<i64>();
+        ((15 * i64::from(self.weapon_effectiveness(actor, None, &weapon)) + damage) / 90) as i32
+    }
+
+    fn weapon_effectiveness(&self, a: &Target, t: Option<&Target>, w: &Weapon) -> i32 {
         let s = a.stats.as_ref().unwrap();
-        let d = t.stats.as_ref().unwrap();
         let skill = s.skills[w.skill];
         let mut effectiveness = 25
             + skill.level * if w.skill == 3 { 7 } else { 5 }
             + if s.attributes[4] >= 20 { 10 } else { 0 };
-        if w.skill == 13 && t.spell & 0x00400000 != 0 {
+        if w.skill == 13 && t.is_some_and(|target| target.spell & 0x00400000 != 0) {
             effectiveness -= 20
         }
         if a.subject == Subject::Player {
             effectiveness = self.difficulty.adjust(effectiveness);
         }
+        effectiveness
+    }
+
+    fn attack_rating(&self, a: &Target, t: &Target, w: &Weapon) -> (i32, i64) {
+        let s = a.stats.as_ref().unwrap();
+        let d = t.stats.as_ref().unwrap();
+        let effectiveness = self.weapon_effectiveness(a, Some(t), w);
         let awareness = if t.critter & 0x40 != 0 || d.current_fatigue <= 0 {
             50
         } else if t.critter & 0x20 != 0 {

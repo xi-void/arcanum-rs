@@ -16,6 +16,7 @@ pub(super) fn standing_pose(vfs: &mut Vfs, art: u32) -> Result<mobile::Pose, Str
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ModelKey {
+    Clothing(u32),
     Form(u32, u8),
     Summon(u32, Option<u8>, bool),
     Equipped(u32, Option<u8>, bool, u32),
@@ -28,9 +29,107 @@ impl ModelKey {
     }
     pub(super) fn load(self, vfs: &mut Vfs, cache: &mut FrameCache) -> Result<Model, String> {
         match self {
+            Self::Clothing(art) => actor(vfs, cache, art, 100, false, false, false),
             Self::Form(n, p) => form_frame(vfs, cache, n, p),
             Self::Summon(n, p, restore) => spawn_frame(vfs, cache, n, p, restore, None),
             Self::Equipped(n, p, r, a) => spawn_frame(vfs, cache, n, p, r, Some(a)),
+        }
+    }
+}
+
+pub(super) fn clothing_key(base: u32, fragment: Option<u32>) -> Result<ModelKey, String> {
+    let art = match fragment {
+        Some(fragment) if fragment >> 28 == 6 => {
+            (base & !0x30) | (fragment & 0x30) | ((fragment >> 6) & 15) << 20
+        }
+        Some(_) => return Err("Invalid NPC armor use ART fragment".into()),
+        None => base,
+    };
+    Ok(ModelKey::Clothing(art))
+}
+
+pub(in crate::content::world::inventory) struct Clothing {
+    actor: OriginalId,
+    base: u32,
+    model: Option<(ModelKey, Model)>,
+}
+
+impl Clothing {
+    pub(in crate::content::world::inventory) fn commit(self, inv: &mut Session) {
+        inv.magick
+            .actors
+            .entry(self.actor.key())
+            .or_default()
+            .clothing_base = Some(self.base);
+        if let Some((key, model)) = self.model {
+            inv.magick.art.insert(key, model);
+        }
+    }
+}
+
+impl InteractiveWorld {
+    pub(in crate::content::world::inventory) fn prepare_clothing(
+        &self,
+        vfs: &mut Vfs,
+        id: OriginalId,
+        armor: Option<&Item>,
+    ) -> Result<Option<Clothing>, String> {
+        let Some((npc, _)) = self.actor_order(id).and_then(|k| self.cache.npc(k)) else {
+            return Ok(None);
+        };
+        let Some(current) = npc.current_art.value().filter(|art| art >> 28 == 2) else {
+            return Ok(None);
+        };
+        let original = npc
+            .instance()
+            .field(0)
+            .and_then(FieldValue::scalar)
+            .or_else(|| npc.prototype.as_ref()?.defaults.original_art)
+            .unwrap_or(current);
+        let base = (current & 0xff00_0000) | (original & 0x30);
+        let key = clothing_key(
+            base,
+            armor
+                .map(|item| item.stats.use_art.ok_or("Missing NPC armor ART"))
+                .transpose()?,
+        )?;
+        let model = if self.cache.inventory.magick.art.contains_key(&key) {
+            None
+        } else {
+            Some((key, key.load(vfs, &mut FrameCache::default())?))
+        };
+        Ok(Some(Clothing {
+            actor: id,
+            base,
+            model,
+        }))
+    }
+}
+
+impl Session {
+    pub(super) fn project_clothing(&self, id: OriginalId, raster: &mut Raster) {
+        let Some(base) = self
+            .magick
+            .actors
+            .get(&id.key())
+            .and_then(|a| a.clothing_base)
+        else {
+            return;
+        };
+        let fragment = self
+            .equipment_change(Some(id), EquipmentSlot::Armor)
+            .and_then(|c| c.item.stats.use_art);
+        if let Some(model) = clothing_key(base, fragment)
+            .ok()
+            .and_then(|k| self.magick.art.get(&k))
+        {
+            let dir = raster
+                .facing
+                .unwrap_or(raster.frame.decoded.stored_rotation);
+            raster.frame = model.sample(dir, None, false, Duration::ZERO).clone();
+            raster.actor_art = Some(model.art | u32::from(dir) << 11);
+            raster.bounds = raster.frame_bounds(&raster.frame);
+            raster.animation = None;
         }
     }
 }

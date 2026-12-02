@@ -727,7 +727,7 @@ impl Viewer<'_> {
         world.close_written();
         if let Some(hud) = hud {
             hud.close_written();
-            hud.close_inventory();
+            hud.dismiss_inventory(world);
             hud.show_rest(None);
             hud.close_journal();
             hud.close_sheet();
@@ -906,10 +906,9 @@ impl Viewer<'_> {
         if cancel_drag && hud.cancel_inventory_drag() {
             return true;
         }
-        if !hud.close_inventory() {
+        if !hud.dismiss_inventory(world) {
             return false;
         }
-        world.close_theft_inventory();
         if world.trading() {
             reader.finish_trade(world);
             if let Some(audio) = &self.audio {
@@ -1034,7 +1033,7 @@ impl Viewer<'_> {
                     } else if world.rest_deadline().is_none() {
                         match reader.rest_mode(world, false) {
                             Ok(mode) => {
-                                hud.close_inventory();
+                                hud.dismiss_inventory(world);
                                 hud.show_rest(Some(mode));
                                 world.cancel_player_route();
                             }
@@ -1086,7 +1085,7 @@ impl Viewer<'_> {
                             world.ability_feedback(e);
                         }
                         if world.selecting_skill() || world.selected_spell().is_some() {
-                            hud.close_inventory();
+                            hud.dismiss_inventory(world);
                         }
                         if world.selecting_spell_item()
                             && let Some(reader) = inventory_reader.as_mut()
@@ -1238,6 +1237,8 @@ impl Viewer<'_> {
                 }
             }
             hud::Action::InventoryTakeAll
+            | hud::Action::NpcInventory
+            | hud::Action::NpcEquipment
             | hud::Action::InventoryArrange
             | hud::Action::Quantity(_) => {
                 if let ViewContent::Stream {
@@ -1760,7 +1761,7 @@ impl Viewer<'_> {
                 }
             }
             if let Some(hud) = hud {
-                hud.close_inventory();
+                hud.dismiss_inventory(world);
             }
             map.open(hud.as_ref().map(|hud| hud.scale()));
             if world.selecting_spell_destination()
@@ -2340,7 +2341,7 @@ impl ApplicationHandler for Viewer<'_> {
                         if !talking && world.conversation().is_some() {
                             if let Some(hud) = hud.as_mut().filter(|h| h.supports_dialogue()) {
                                 hud.show_rest(None);
-                                hud.close_inventory();
+                                hud.dismiss_inventory(world);
                                 hud.cancel_press();
                                 self.navigation = Navigation::default();
                                 world.update_hover(None, (0, 0), camera, elapsed);
@@ -2391,7 +2392,7 @@ impl ApplicationHandler for Viewer<'_> {
                                     if hud.as_ref().is_some_and(|hud| hud.supports_dialogue()) =>
                                 {
                                     if let Some(hud) = hud.as_mut() {
-                                        hud.close_inventory();
+                                        hud.dismiss_inventory(world);
                                         hud.cancel_press();
                                     }
                                     self.navigation = Navigation::default();
@@ -2432,6 +2433,7 @@ impl ApplicationHandler for Viewer<'_> {
                                 (hud.as_mut(), inventory_reader.as_mut())
                         {
                             if let Err(error) = hud.open_inventory(reader, world, Some(target)) {
+                                world.close_theft_inventory();
                                 eprintln!("Container: {error}");
                                 view.window.set_title(&format!("Arcanum-RS | {error}"));
                             }
@@ -3064,7 +3066,7 @@ impl ApplicationHandler for Viewer<'_> {
                 if world.selecting_spell_item() {
                     if button == MouseButton::Right && !state.is_pressed() {
                         world.cancel_ability();
-                        hud.close_inventory();
+                        hud.dismiss_inventory(world);
                     }
                     let bank = world.hotkeys();
                     if button == MouseButton::Left
@@ -3082,7 +3084,7 @@ impl ApplicationHandler for Viewer<'_> {
                         })
                         && world.select_spell_item(item)
                     {
-                        hud.close_inventory();
+                        hud.dismiss_inventory(world);
                         self.player_deadline = Some(Instant::now());
                     }
                     view.window.request_redraw();
@@ -3201,6 +3203,8 @@ impl ApplicationHandler for Viewer<'_> {
                                     | hud::Action::InventoryScrollDown
                                     | hud::Action::InventoryArrange
                                     | hud::Action::InventoryTakeAll
+                                    | hud::Action::NpcInventory
+                                    | hud::Action::NpcEquipment
                             ) {
                                 hud.press(self.cursor.unwrap());
                                 view.window.request_redraw();

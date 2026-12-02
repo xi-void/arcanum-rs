@@ -28,6 +28,16 @@ fn grants_preserve_inventory_identity_and_progression_on_repeats_and_rejection()
     world.start_player().unwrap();
 
     let before = world.inventory_counters()[0];
+    let fate = world.character_statistics().base[20];
+    let revision = world.inventory_revision();
+    let scripts = serde_json::to_value(world.script_state()).unwrap();
+    let result = world
+        .player_command(&mut vfs, PlayerCommand::AddFatePoints(10))
+        .unwrap();
+    assert_eq!(result["fate_points"], fate + 10);
+    assert_eq!(world.character_statistics().base[20], fate + 10);
+    assert!(world.inventory_revision() > revision);
+    assert_eq!(serde_json::to_value(world.script_state()).unwrap(), scripts);
     world
         .player_command(&mut vfs, PlayerCommand::AddGold(1000))
         .unwrap();
@@ -66,6 +76,9 @@ fn grants_preserve_inventory_identity_and_progression_on_repeats_and_rejection()
     let saved = serde_json::to_value(world.save_objects()).unwrap();
     for rejected in [
         PlayerCommand::AddGold(i32::MAX),
+        PlayerCommand::AddFatePoints(i32::MAX),
+        PlayerCommand::AddFatePoints(100),
+        PlayerCommand::AddFatePoints(0),
         // Individual bows fill the grid partway through this single grant.
         PlayerCommand::AddItem(SerializedPrototypeId(6116), 100),
         PlayerCommand::SetSkill("melee".into(), 6),

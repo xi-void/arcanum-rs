@@ -49,6 +49,7 @@ pub struct AppearanceFields {
     pub(crate) heartbeat: Option<[(i32, crate::content::script::Local); 2]>,
     pub(crate) party_events: Option<[(i32, crate::content::script::Local); 3]>,
     pub(crate) dying: Option<(i32, crate::content::script::Local)>,
+    pub(crate) theft_events: Option<[(i32, crate::content::script::Local); 2]>,
     pub dialog_script: Option<i32>,
     pub dialog_local_flags: Option<u32>,
     pub(crate) dialog_local_counters: Option<u32>,
@@ -766,6 +767,15 @@ impl Fields {
                     crate::content::script::Local::from_attachment,
                 ),
             ));
+            self.appearance.theft_events = Some([11, 33].map(|slot| {
+                (
+                    script(slot),
+                    value
+                        .array_entry(slot)
+                        .map(crate::content::script::Local::from_attachment)
+                        .unwrap_or_default(),
+                )
+            }));
             self.appearance.dialog_script = Some(script(9));
             self.appearance.dialog_local_flags = Some(value.array_entry(9).map_or(0, |entry| {
                 u32::from_le_bytes(entry[..4].try_into().unwrap())

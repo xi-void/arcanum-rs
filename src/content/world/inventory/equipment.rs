@@ -38,6 +38,11 @@ impl Session {
             character.health_damage = defaults.npc_damage[0];
             character.background = defaults.background.unwrap_or_default();
             character.sound_effect = defaults.appearance.sound_effect;
+            character.caught_thief_script = defaults
+                .appearance
+                .theft_events
+                .map(|events| events[1])
+                .filter(|(script, _)| *script > 0);
             character.original_palette = defaults.original_art.map_or(0, |art| (art >> 4) & 3);
             character.base_ac = defaults.armor_class.unwrap_or_default();
             character.hp = defaults.hp;
@@ -180,17 +185,33 @@ impl Session {
     }
 
     pub(in crate::content::world) fn statistics(&self) -> CharacterStatistics {
+        self.equipment_statistics(&self.character, &self.rules, None, self.weight())
+    }
+
+    pub(super) fn equipment_statistics(
+        &self,
+        character: &Character,
+        rules: &Rules,
+        wearer: Option<OriginalId>,
+        weight: i64,
+    ) -> CharacterStatistics {
         let mut armor = 0;
         let mut resistance = [0; 5];
         let mut incomplete = false;
         let mut hidden_armor = 0;
         let mut hidden_resistance = [0; 5];
-        let aptitude = self.aptitude();
+        let aptitude = character.aptitude(rules);
         for change in self
             .state
             .changes
             .values()
-            .filter(|change| matches!(change.place, Place::Equipped(_)))
+            .filter(|change| match change.place {
+                Place::Equipped(_) => wearer.is_none(),
+                Place::WornBy(_, id, _) => {
+                    wearer == Some(id) && character.spell_flags & 0x2003c == 0
+                }
+                _ => false,
+            })
         {
             let item = &change.item;
             let stats = &item.stats;
@@ -224,20 +245,20 @@ impl Session {
                 }
             }
         }
-        let mut stats = self.character.statistics(
-            &self.rules,
-            Some(self.weight()),
-            armor,
-            resistance,
-            incomplete,
-        );
-        let identified = self.character.statistics(
-            &self.rules,
-            stats.weight,
-            armor - hidden_armor,
-            std::array::from_fn(|i| resistance[i] - hidden_resistance[i]),
-            incomplete,
-        );
+        let mut stats = character.statistics(rules, Some(weight), armor, resistance, incomplete);
+        let appraised;
+        let identified = if hidden_armor == 0 && hidden_resistance == [0; 5] {
+            &stats
+        } else {
+            appraised = character.statistics(
+                rules,
+                stats.weight,
+                armor - hidden_armor,
+                std::array::from_fn(|i| resistance[i] - hidden_resistance[i]),
+                incomplete,
+            );
+            &appraised
+        };
         // CE item_total_defence uses only appraised armor and resistance.
         stats.defense = 2
             * ((24 * identified.armor_class

@@ -50,7 +50,7 @@ impl Hud {
         for (i, c) in self.components.iter_mut().enumerate() {
             if let Some(Action::UseSkill(skill)) = c.config.action {
                 c.config.hover_message = rules.skills.get(skill).cloned();
-                c.config.disabled = skills.get(skill).is_none_or(|s| s.level <= 0);
+                c.config.disabled = skill != 5 && skills.get(skill).is_none_or(|s| s.level <= 0);
                 continue;
             }
             let Some(Action::Hotkey(index)) = c.config.action else {

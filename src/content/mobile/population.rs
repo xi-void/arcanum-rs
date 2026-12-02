@@ -348,6 +348,7 @@ impl Effective {
             unlock_local: explicit.unlock_local.or(defaults.unlock_local),
             party_events: explicit.party_events.or(defaults.party_events),
             dying: explicit.dying.or(defaults.dying),
+            theft_events: explicit.theft_events.or(defaults.theft_events),
             heartbeat: explicit.heartbeat.or(defaults.heartbeat),
             dialog_script: explicit.dialog_script.or(defaults.dialog_script),
             dialog_local_flags: explicit.dialog_local_flags.or(defaults.dialog_local_flags),

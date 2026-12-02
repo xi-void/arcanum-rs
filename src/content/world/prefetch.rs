@@ -301,7 +301,7 @@ pub struct InteractiveWorld {
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
     pub(super) container_request: Option<crate::sector::objects::OriginalId>,
-    pub(super) theft_target: Option<crate::sector::objects::OriginalId>,
+    pub(super) theft: Option<inventory::Theft>,
     pub(super) open_trapped_container: Option<crate::sector::objects::OriginalId>,
     pickup_request: Option<crate::sector::objects::OriginalId>,
     pub(super) route_goal: Option<((u32, u32), bool)>,
@@ -396,7 +396,7 @@ impl InteractiveWorld {
             dialogue_status: None,
             follower_aim: None,
             container_request: None,
-            theft_target: None,
+            theft: None,
             open_trapped_container: None,
             pickup_request: None,
             route_goal: None,
@@ -1058,6 +1058,9 @@ impl InteractiveWorld {
     }
 
     pub fn cancel_player_route(&mut self) {
+        if let Some(theft) = &mut self.theft {
+            theft.cancel_approach();
+        }
         self.cache.inventory.combat.object_request = None;
         self.cache.inventory.combat.repeat_structure = None;
         self.cache.inventory.combat.request = None;

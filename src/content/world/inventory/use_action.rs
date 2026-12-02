@@ -231,6 +231,9 @@ pub(super) struct Recharge {
 
 impl InventoryReader {
     pub fn resolve_targeted_action(&mut self, world: &mut InteractiveWorld, now: Duration) -> bool {
+        if self.finish_theft_approach(world) {
+            return true;
+        }
         let (key, method, impact) = if let Some((key, method, due)) = world.ability.casting {
             if now < due {
                 return false;

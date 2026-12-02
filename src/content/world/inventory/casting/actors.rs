@@ -104,6 +104,18 @@ impl Session {
         let mut art = BTreeMap::new();
         let mut ids = BTreeSet::new();
         let mut stuns = BTreeMap::new();
+        for (actor, delta) in &self.magick.actors {
+            if let Some(base) = delta.clothing_base {
+                let id = parse_id(actor)?;
+                let fragment = self
+                    .equipment_change(Some(id), EquipmentSlot::Armor)
+                    .and_then(|c| c.item.stats.use_art);
+                let key = appearance::clothing_key(base, fragment)?;
+                if let std::collections::btree_map::Entry::Vacant(e) = art.entry(key) {
+                    e.insert(key.load(vfs, &mut frames)?);
+                }
+            }
+        }
         for run in &self.magick.active {
             let program = self.program(run.spell)?;
             if program.maintain.is_some() && run.due.is_none() && !run.ending {
@@ -298,8 +310,6 @@ impl Session {
         pc: &Character,
         mut rules: Rules,
     ) -> CharacterStatistics {
-        let mut armor = 0;
-        let mut resistance = [0; 5];
         for c in self.state.changes.values() {
             let worn = matches!(c.place,Place::WornBy(_,who,_) if who==id);
             if worn && pc.spell_flags & 0x2003c == 0 {
@@ -336,20 +346,7 @@ impl Session {
                 ));
             }
         }
-        for c in self.state.changes.values().filter(|c| {
-            pc.spell_flags & 0x2003c == 0
-                && matches!(c.place,Place::WornBy(_,who,_) if who==id)
-                && c.item.category == 7
-        }) {
-            let item = &c.item.stats;
-            armor += i64::from(item.armor_class.unwrap_or_default())
-                + item.adjust_magic(item.magic_armor_class, aptitude);
-            for (i, r) in resistance.iter_mut().enumerate() {
-                *r += i64::from(item.resistance.unwrap_or_default()[i].unwrap_or(0))
-                    + item.adjust_magic(item.magic_resistance.unwrap_or_default()[i], aptitude);
-            }
-        }
-        pc.statistics(&rules, Some(0), armor, resistance, false)
+        self.equipment_statistics(pc, &rules, Some(id), 0)
     }
     pub(in crate::content::world::inventory) fn tick_actor_poison(&mut self, now: u64) -> bool {
         let mut hits = Vec::new();

@@ -19,6 +19,9 @@ pub(in crate::content::world) enum Subject {
 }
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 struct VitalChanges {
+    // Original undressed body and palette, captured when a humanoid changes armor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clothing_base: Option<u32>,
     #[serde(default)]
     item_stolen: bool,
     #[serde(default)]

@@ -25,12 +25,26 @@ pub(super) struct InventoryPanel {
     hovered: Option<String>,
     error: Option<String>,
     vertical: bool,
+    npc_paperdoll: bool,
+    theft: bool,
     drag: Option<Drag>,
     pointer: Option<(u32, u32)>,
     quantity: Option<Quantity>,
 }
 
 impl InventoryPanel {
+    pub(super) fn target_portrait(&self) -> Option<&Arc<LoadedFrame>> {
+        self.container.as_ref()?.portrait.as_ref()
+    }
+
+    pub(super) fn selected_tab(&self, action: Option<Action>) -> bool {
+        action
+            == Some(if self.npc_paperdoll {
+                Action::NpcEquipment
+            } else {
+                Action::NpcInventory
+            })
+    }
     pub(super) fn view(&self) -> Option<InventoryView> {
         self.view
     }
@@ -243,6 +257,11 @@ impl Hud {
         was_open
     }
 
+    pub(in crate::viewer) fn dismiss_inventory(&mut self, world: &mut InteractiveWorld) -> bool {
+        world.close_theft_inventory();
+        self.close_inventory()
+    }
+
     pub(in crate::viewer) fn open_inventory(
         &mut self,
         reader: &mut InventoryReader,
@@ -275,6 +294,7 @@ impl Hud {
             target,
             backpack: Some(backpack),
             container,
+            theft: world.pick_pocket_open(),
             revision: world.inventory_revision(),
             ..InventoryPanel::default()
         };
@@ -286,14 +306,19 @@ impl Hud {
     pub(in crate::viewer) fn refresh_inventory(
         &mut self,
         reader: &mut InventoryReader,
-        world: &InteractiveWorld,
+        world: &mut InteractiveWorld,
     ) {
         let revision = world.inventory_revision();
+        if self.inventory.theft && !world.pick_pocket_open() {
+            self.close_inventory();
+            return;
+        }
         if !self.inventory_open() || self.inventory.revision == revision {
             return;
         }
         let scroll = self.inventory.scroll;
         let vertical = self.inventory.vertical;
+        let paperdoll = self.inventory.npc_paperdoll;
         let error = self.inventory.error.take();
         let quantity = self.inventory.quantity.take();
         let target = self.inventory.target.clone();
@@ -301,6 +326,7 @@ impl Hud {
             Ok(()) => {
                 self.inventory.scroll = scroll;
                 self.inventory.vertical = vertical;
+                self.inventory.npc_paperdoll = paperdoll && self.npc_equipment_available();
                 self.inventory.error = error;
                 self.inventory.quantity = quantity.filter(|q| {
                     q.unit_price.is_some()
@@ -313,7 +339,7 @@ impl Hud {
                 if world.trading() {
                     self.inventory.revision = revision;
                 } else {
-                    self.close_inventory();
+                    self.dismiss_inventory(world);
                 }
                 self.inventory.error = Some(error);
             }
@@ -360,6 +386,12 @@ impl Hud {
                 .map_or_else(String::new, |speed| format!("Speed: {speed}")),
         );
         self.set_label(Binding::InventoryDefense, &stats.defense.to_string());
+        if let Some([attack, defense]) =
+            self.inventory.container.as_ref().and_then(|c| c.npc_totals)
+        {
+            self.set_label(Binding::NpcInventoryAttack, &attack.to_string());
+            self.set_label(Binding::NpcInventoryDefense, &defense.to_string());
+        }
         let msr = self
             .equipped(EquipmentSlot::Weapon)
             .and_then(|i| i.msr_warning.clone());
@@ -377,10 +409,39 @@ impl Hud {
             })
     }
 
+    fn npc_equipment_available(&self) -> bool {
+        self.inventory
+            .container
+            .as_ref()
+            .is_some_and(|c| c.paperdoll_available)
+    }
+
+    pub(super) fn inventory_component_visible(&self, c: &Element) -> bool {
+        match c.action {
+            Some(Action::NpcInventory | Action::NpcEquipment) => {
+                return self.npc_equipment_available();
+            }
+            Some(Action::InventoryTakeAll) if self.inventory.theft => return false,
+            Some(Action::InventoryScrollUp | Action::InventoryScrollDown)
+                if self.inventory.npc_paperdoll =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        if matches!(
+            c.binding,
+            Some(Binding::ContainerGrid | Binding::ContainerThumb)
+        ) && self.inventory.npc_paperdoll
+        {
+            return false;
+        }
+        !c.npc_paperdoll || self.inventory.npc_paperdoll
+    }
+
     pub(super) fn equipped(&self, slot: EquipmentSlot) -> Option<&InventoryEntry> {
         self.inventory
-            .backpack
-            .as_ref()?
+            .contents(usize::from(self.inventory.npc_paperdoll))?
             .equipment
             .iter()
             .find(|item| item.equipment == Some(slot))
@@ -471,6 +532,7 @@ impl Hud {
             .map(|(_, _, i)| i)
             .or_else(|| {
                 self.equipment_at(point)
+                    .filter(|_| !self.inventory.npc_paperdoll)
                     .and_then(|(slot, _)| self.equipped(slot))
             })?;
         Some(&item.id)
@@ -483,7 +545,7 @@ impl Hud {
             let sound = item.pickup_sound;
             self.inventory.drag = Some(Drag {
                 id: item.id.clone(),
-                source: 0,
+                source: usize::from(self.inventory.npc_paperdoll),
                 equipped: Some(slot),
                 grab_cell: [0, 0],
                 grab_pixels: [
@@ -679,6 +741,7 @@ impl Hud {
                 clip: grid.clip,
                 valid: item.movable
                     && (drag.equipped.is_none() || index == 0 && item.removable)
+                    && !(self.inventory.theft && drag.source == 1 && index == 1)
                     && (drag.source == index || item.removable)
                     && slot.is_some_and(|slot| contents.fits(item, slot, drag.source == index)),
                 slot: slot.map(|slot| (index, slot)),
@@ -732,7 +795,7 @@ impl Hud {
             {
                 match reader.use_backpack_item(world, &drag.id, self_target) {
                     Ok(()) => {
-                        self.close_inventory();
+                        self.dismiss_inventory(world);
                     }
                     Err(e) => self.inventory.error = Some(e),
                 }
@@ -740,7 +803,7 @@ impl Hud {
             return;
         }
         if let Some((slot, _)) = point.and_then(|point| self.equipment_at(point)) {
-            if drag.source == 0 && drag.equipped.is_none() {
+            if !self.inventory.npc_paperdoll && drag.source == 0 && drag.equipped.is_none() {
                 self.inventory.error = reader
                     .change_equipment(world, slot, Some(&drag.id), None)
                     .err();
@@ -754,7 +817,9 @@ impl Hud {
             self.inventory.error = Some("Item cannot be placed at this destination".into());
             return;
         }
-        if let Some(slot) = drag.equipped {
+        if let Some(slot) = drag.equipped
+            && drag.source == 0
+        {
             if let Some((0, cell)) = preview.slot {
                 self.inventory.error = reader.change_equipment(world, slot, None, Some(cell)).err();
             }
@@ -765,15 +830,17 @@ impl Hud {
             .slot
             .and_then(|(index, _)| self.inventory.owner(index))
             .unwrap_or("ground");
-        if let Some(q) = self.dragged_item(&drag).and_then(|item| {
-            Quantity::for_transfer(
-                item,
-                from,
-                to,
-                preview.slot.map(|(_, cell)| cell),
-                self.inventory.view == Some(InventoryView::Trade) && preview.slot.is_some(),
-            )
-        }) {
+        if !self.inventory.theft
+            && let Some(q) = self.dragged_item(&drag).and_then(|item| {
+                Quantity::for_transfer(
+                    item,
+                    from,
+                    to,
+                    preview.slot.map(|(_, cell)| cell),
+                    self.inventory.view == Some(InventoryView::Trade) && preview.slot.is_some(),
+                )
+            })
+        {
             self.request_quantity(reader, world, q, point);
             return;
         }
@@ -795,7 +862,7 @@ impl Hud {
         } else {
             reader.drop_item(world, &drag.id)
         };
-        self.inventory.error = result.err();
+        self.inventory.error = transfer_feedback(result);
     }
 
     pub(in crate::viewer) fn quick_inventory_transfer(
@@ -805,8 +872,18 @@ impl Hud {
         point: (u32, u32),
     ) {
         if let Some((slot, _)) = self.equipment_at(point) {
-            if self.equipped(slot).is_some() {
-                self.inventory.error = reader.change_equipment(world, slot, None, None).err();
+            if let Some(item) = self.equipped(slot) {
+                self.inventory.error = if self.inventory.npc_paperdoll {
+                    transfer_feedback(reader.transfer(
+                        world,
+                        &item.id,
+                        self.inventory.owner(1).expect("NPC paperdoll"),
+                        "player",
+                        None,
+                    ))
+                } else {
+                    reader.change_equipment(world, slot, None, None).err()
+                };
             }
         } else if self.inventory.view == Some(InventoryView::Inventory) {
             if let Some((0, _, item)) = self.grid_item(point)
@@ -827,7 +904,8 @@ impl Hud {
             {
                 self.request_quantity(reader, world, q, Some(point));
             } else {
-                self.inventory.error = reader.transfer(world, &item.id, from, to, None).err();
+                self.inventory.error =
+                    transfer_feedback(reader.transfer(world, &item.id, from, to, None));
             }
         }
     }
@@ -850,7 +928,9 @@ impl Hud {
                     return Ok(());
                 }
             }
-            if let Some((slot, _)) = self.equipment_at(point) {
+            if !self.inventory.npc_paperdoll
+                && let Some((slot, _)) = self.equipment_at(point)
+            {
                 reader.change_equipment(world, slot, Some(id), None)?;
                 return Ok(());
             }
@@ -899,6 +979,14 @@ impl Hud {
     ) {
         self.inventory.error = match action {
             Action::Quantity(action) => return self.quantity_action(reader, world, action),
+            Action::NpcEquipment | Action::NpcInventory
+                if self.npc_equipment_available() && !self.dragging_inventory() =>
+            {
+                self.inventory.npc_paperdoll = action == Action::NpcEquipment;
+                self.inventory.hovered = None;
+                self.clear_layout();
+                None
+            }
             Action::InventoryTakeAll => self
                 .inventory
                 .target
@@ -1044,7 +1132,7 @@ impl Hud {
                     return None;
                 }
                 let asset = item.icon.as_ref().ok();
-                let rect = asset.map_or(p.full, |art| equipment_icon(p, art));
+                let rect = asset.map_or(p.full, |art| self.worn_icon(p, art));
                 let icon = asset.and_then(|art| Some(overlay(art, rect, rect.intersect(p.rect)?)));
                 let mut tint = None;
                 let mut caption = None;
@@ -1114,9 +1202,13 @@ impl Hud {
                 let component = self
                     .components
                     .iter()
-                    .position(|component| component.config.equipment_slot == Some(slot))?;
+                    .enumerate()
+                    .find(|(i, component)| {
+                        component.config.equipment_slot == Some(slot) && self.placed[*i].is_some()
+                    })?
+                    .0;
                 let p = self.placed[component].as_ref()?;
-                (equipment_icon(p, asset), p.full, p.scale)
+                (self.worn_icon(p, asset), p.full, p.scale)
             } else {
                 let (grid, contents) = self.grid(drag.source)?;
                 (
@@ -1208,12 +1300,23 @@ impl Hud {
                 "item":item.map(|item| &item.id), "name":item.map(|item| &item.name),
                 "art":item.and_then(|item| item.icon.as_ref().ok()).map(|art|&art.source.virtual_path)})))
         }).collect();
-        json!({"mode":self.inventory.view,"equipment":equipment,"quantity":self.inventory.quantity.as_ref()
+        json!({"mode":self.inventory.view,"theft":self.inventory.theft,"npc_paperdoll":self.inventory.npc_paperdoll,"equipment":equipment,"quantity":self.inventory.quantity.as_ref()
             .map(|q| json!({"max":q.max,"input":q.input,"item":q.id,"from":q.from,"to":q.to,
                 "unit_price":q.unit_price,"total":q.total()})),"container_id":self.inventory.target,
             "panel_bounds":panel_bounds,"lens_bounds":component_bounds(Binding::InventoryLens),
             "backpack":owner(0),"container":owner(1),"hovered_item":self.inventory.hovered,
             "error":self.inventory.error,"drag":drag,"controls":controls})
+    }
+}
+
+fn transfer_feedback(result: Result<Value, String>) -> Option<String> {
+    match result {
+        Err(reason) => Some(reason),
+        Ok(r) if r["detected"] == true => Some("Caught!".into()),
+        Ok(r) if r["success"] == false => Some("You fail.".into()),
+        Ok(r) if r["critical"] == true => Some("Critical success!".into()),
+        Ok(r) if r["success"] == true => Some("You succeed.".into()),
+        _ => None,
     }
 }
 
@@ -1236,6 +1339,21 @@ pub(super) fn equipment_icon(placement: &Placement, asset: &LoadedFrame) -> Rect
 }
 
 impl Hud {
+    fn worn_icon(&self, p: &Placement, asset: &LoadedFrame) -> Rect {
+        if !self.inventory.npc_paperdoll {
+            return equipment_icon(p, asset);
+        }
+        let frame = &asset.decoded.frame;
+        let w = (frame.width * 2 / 3 * p.scale / 100).max(1);
+        let h = (frame.height * 2 / 3 * p.scale / 100).max(1);
+        Rect {
+            x: p.full.x + (p.full.w as i32 - w as i32) / 2,
+            y: p.full.y + (p.full.h as i32 - h as i32) / 2,
+            w,
+            h,
+        }
+    }
+
     pub(in crate::viewer) fn inventory_message(&self) -> &str {
         self.inventory
             .error
@@ -1254,6 +1372,122 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Shrouded Hills guard and Classic UI"]
+    fn installed_classic_npc_paperdoll_switches_views_and_preserves_equipment_identity() {
+        use arcanum_rs::{
+            content::{maps::Catalog, world::WorldStream},
+            developer::ObjectFilter,
+        };
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let catalog = Catalog::load(&mut vfs).unwrap();
+        let map = catalog.find("5000").unwrap();
+        let bounds = map.files(&mut vfs).unwrap().bounds();
+        let tile = (90219, 84158);
+        let size = (800, 600);
+        let camera = bounds.camera(tile).unwrap();
+        let mut stream = WorldStream::new(vfs, map.directory.clone(), bounds, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream.prepare(&camera, size).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let objects = world.debug_objects(
+            &ObjectFilter {
+                tile: Some(tile),
+                radius: 4,
+                category: Some("npc".into()),
+                ..Default::default()
+            },
+            &camera,
+            size,
+            Duration::ZERO,
+        );
+        let guard = objects["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["effective"]["appearance"]["dialog_script"] == 1934)
+            .expect("trainer");
+        let npc = guard["original_id"].as_str().unwrap();
+        // Establish a consenting follower, then open its inventory through the party order.
+        let mut scripts = serde_json::to_value(world.script_state()).unwrap();
+        scripts["followers"][npc] = json!({"name":0,"forced":false,"waiting":false,"spread":false});
+        world.restore_script_state(serde_json::from_value(scripts).unwrap());
+        let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
+        reader.issue_follower_order(&mut world, npc, 6).unwrap();
+        let target = world.take_container_request();
+        assert_eq!(target.as_deref(), Some(npc));
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(125)).unwrap();
+        hud.open_inventory(&mut reader, &world, target).unwrap();
+        let weapon = hud
+            .inventory
+            .container
+            .as_ref()
+            .unwrap()
+            .equipment
+            .iter()
+            .find(|i| i.equipment == Some(EquipmentSlot::Weapon))
+            .unwrap()
+            .id
+            .clone();
+        for size in [(800, 600), (1280, 800)] {
+            hud.layout(size);
+            assert!(hud.grid(1).is_some());
+            assert!(!hud.inventory.theft);
+            assert!(
+                !hud.grid(1)
+                    .unwrap()
+                    .1
+                    .entries
+                    .iter()
+                    .any(|i| i.id == weapon)
+            );
+            hud.inventory_action(&mut reader, &mut world, Action::NpcEquipment);
+            hud.layout(size);
+            assert!(hud.grid(1).is_none());
+            assert_eq!(hud.equipped(EquipmentSlot::Weapon).unwrap().id, weapon);
+            let report = hud.inventory_diagnostics();
+            assert_eq!(report["equipment"].as_object().unwrap().len(), 9);
+            assert_eq!(report["equipment"]["weapon"]["item"], weapon);
+            assert!(hud.inventory_draws().count() > 0);
+            hud.inventory_action(&mut reader, &mut world, Action::NpcInventory);
+        }
+        hud.dismiss_inventory(&mut world);
+        reader.activate_skill(&mut world, 5).unwrap();
+        world.select_party_actor(npc, false);
+        assert!(reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        let target = world.take_container_request();
+        assert_eq!(target.as_deref(), Some(npc));
+        hud.open_inventory(&mut reader, &world, target).unwrap();
+        assert!(hud.inventory.theft);
+        assert!(!hud.npc_equipment_available());
+        let balance = world.character_statistics().base[20];
+        world
+            .player_command(
+                reader.resources(),
+                arcanum_rs::developer::PlayerCommand::AddFatePoints(1),
+            )
+            .unwrap();
+        hud.refresh_player_hud(&world);
+        let counter = hud.bound(Binding::FateValue).unwrap();
+        assert_eq!(
+            hud.components[counter].label.as_ref().unwrap().value,
+            format!("{:02}", balance + 1)
+        );
+        world
+            .set_fate(arcanum_rs::content::fate::Fate::PickPocket, true)
+            .unwrap();
+        hud.refresh_inventory(&mut reader, &mut world);
+        hud.inventory_action(&mut reader, &mut world, Action::NpcEquipment);
+        hud.layout(size);
+        assert_eq!(hud.equipped(EquipmentSlot::Weapon).unwrap().id, weapon);
+        hud.dismiss_inventory(&mut world);
+        assert!(!world.pick_pocket_open());
+    }
 
     #[test]
     #[ignore = "requires installed weapon, paper-doll ART and Classic HUD resources"]
@@ -1296,7 +1530,10 @@ mod tests {
         let slot = hud
             .components
             .iter()
-            .position(|c| c.config.equipment_slot == Some(weapon))
+            .position(|c| {
+                c.config.equipment_slot == Some(weapon)
+                    && c.config.inventory_views.contains(&InventoryView::Inventory)
+            })
             .unwrap();
         let label = hud.bound(Binding::InventoryWeaponMsr).unwrap();
         for strength in [13, 14] {
@@ -1306,7 +1543,7 @@ mod tests {
                     PlayerCommand::SetStat("ST".into(), strength),
                 )
                 .unwrap();
-            hud.refresh_inventory(&mut reader, &world);
+            hud.refresh_inventory(&mut reader, &mut world);
             for size in [(800, 600), (1280, 800)] {
                 hud.layout(size);
                 let placement = hud.placed[slot].as_ref().unwrap();
@@ -1466,7 +1703,7 @@ mod tests {
             world.inventory_counters()[0],
             counts[0] - u64::from(3 * buy)
         );
-        hud.refresh_inventory(&mut reader, &world);
+        hud.refresh_inventory(&mut reader, &mut world);
         hud.layout(size);
         let (point, sell) = arrows(&mut hud, 0);
         hud.quick_inventory_transfer(&mut reader, &mut world, point);
@@ -1495,7 +1732,7 @@ mod tests {
         let started = stream.into_interactive(|| {}, false).unwrap();
         assert_eq!(started.inventory_counters(), world.inventory_counters());
 
-        hud.refresh_inventory(&mut reader, &world);
+        hud.refresh_inventory(&mut reader, &mut world);
         hud.layout(size);
         let (point, sell) = arrows(&mut hud, 0);
         hud.quick_inventory_transfer(&mut reader, &mut world, point);

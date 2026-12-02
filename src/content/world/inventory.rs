@@ -10,6 +10,7 @@ pub(super) mod casting;
 pub(super) mod combat;
 mod fate_skills;
 pub use casting::follower::PartyPortrait;
+pub(super) use fate_skills::Theft;
 mod crafting;
 pub use crafting::SchematicComponent;
 mod creation;
@@ -695,8 +696,24 @@ pub struct InventoryContents {
     pub rows: usize,
     pub entries: Vec<InventoryEntry>,
     pub equipment: Vec<InventoryEntry>,
+    pub paperdoll_available: bool,
+    pub npc_totals: Option<[i32; 2]>,
+    pub portrait: Option<Arc<LoadedFrame>>,
     pub container_sound: Option<i32>,
     grid: Grid,
+}
+
+// CE intgame_examine_portrait selects a creature icon before considering race.
+fn npc_portrait_icon(flags: u32, race: i32) -> i32 {
+    [(4, 384), (0x8000, 383), (8, 385), (0x20000000, 434)]
+        .into_iter()
+        .find_map(|(flag, art)| (flags & flag != 0).then_some(art))
+        .or_else(|| {
+            [375, 378, 376, 377, 379, 380, 381, 382, 376, 382, 381]
+                .get(usize::try_from(race).ok()?)
+                .copied()
+        })
+        .unwrap_or(432)
 }
 
 impl InventoryContents {
@@ -715,11 +732,14 @@ impl InventoryContents {
         {
             return true;
         }
-        parse_id(&item.id).is_ok_and(|id| {
-            self.grid
-                .fit(id, item.cells, self.rows, Some(slot))
-                .is_some()
-        })
+        parse_id(&item.id)
+            .ok()
+            .or_else(|| OriginalId::parse_with_kind(&item.id, u16::MAX - 1))
+            .is_some_and(|id| {
+                self.grid
+                    .fit(id, item.cells, self.rows, Some(slot))
+                    .is_some()
+            })
     }
 }
 
@@ -874,13 +894,12 @@ impl InventoryReader {
             t.stock.clone()
         } else {
             match target {
-                Some(id) if world.theft_target == Some(id) => {
-                    world.check_theft_target(id)?;
+                Some(id) if world.stealing_from(id) => {
+                    world.check_theft_target(id, false)?;
                     world.actor_owner(id)
                 }
                 Some(id)
-                    if world.corpse_tile(id).is_some()
-                        || world.cache.scripts.following(&id.key()) =>
+                    if world.corpse_tile(id).is_some() || world.follower_orders(id).is_some() =>
                 {
                     world.check_actor_inventory(id)?;
                     world.actor_owner(id)
@@ -902,28 +921,23 @@ impl InventoryReader {
         }
         let mut layout =
             records.layout(&world.cache.inventory.state, &owner, container.as_ref())?;
-        if let Owner::OriginalObject(_, actor) = &owner
-            && (world.cache.scripts.following(&actor.key()) || world.theft_target == Some(*actor))
+        let wearer = target.filter(|id| {
+            trading.is_none()
+                && (world.stealing_from(*id)
+                    || world.follower_orders(*id).is_some() && world.corpse_tile(*id).is_none())
+        });
+        let paperdoll_available =
+            wearer.is_some_and(|id| !world.stealing_from(id) || world.theft_equipment_access(id));
+        if let Some(id) = wearer.filter(|id| world.stealing_from(*id))
+            && let Some(coins) = world.purse_item(&mut self.vfs, id)?
         {
-            for c in world
-                .cache
-                .inventory
-                .state
-                .changes
-                .values()
-                .filter(|c| matches!(c.place, Place::WornBy(_, id, _) if id == *actor))
-            {
-                let item = &c.item;
-                let cell = layout
-                    .grid
-                    .fit(item.id, item.footprint.cells, owner.rows(), None)
-                    .ok_or("Insufficient display space for worn equipment")?;
-                layout
-                    .grid
-                    .items
-                    .insert(item.id, (cell, item.footprint.cells));
-                layout.items.insert(item.id, item.clone());
-            }
+            let cells = coins.footprint.cells;
+            let cell = layout
+                .grid
+                .fit(coins.id, cells, owner.rows(), None)
+                .ok_or("No room to display the NPC purse")?;
+            layout.grid.items.insert(coins.id, (cell, cells));
+            layout.items.insert(coins.id, coins);
         }
         let mut entries = Vec::new();
         let mut equipment = Vec::new();
@@ -934,20 +948,34 @@ impl InventoryReader {
             .map(|(&id, &(slot, cells))| (&layout.items[&id], slot, cells, None));
         let state = &world.cache.inventory.state;
         let equipped_items = state.changes.values().filter_map(|change| {
-            let Place::Equipped(slot) = change.place else {
-                return None;
+            let slot = match change.place {
+                Place::Equipped(slot) if owner == Owner::Player => slot,
+                Place::WornBy(_, id, slot) if Some(id) == wearer && paperdoll_available => slot,
+                _ => return None,
             };
-            (owner == Owner::Player).then_some((
-                &change.item,
-                0,
-                change.item.footprint.cells,
-                Some(slot),
-            ))
+            Some((&change.item, 0, change.item.footprint.cells, Some(slot)))
         });
-        let wearer = target.filter(|id| world.cache.scripts.following(&id.key()));
-        let stats = wearer
-            .and_then(|id| self.follower_statistics(world, &id.key()))
-            .unwrap_or_else(|| world.character_statistics());
+        let (stats, npc_totals, portrait) = if let Some(id) = wearer {
+            let key = world.actor_order(id).ok_or("Character has left the map")?;
+            let actor = self.target(world, abilities::Aim::Object(key))?;
+            let attack = world.cache.inventory.inventory_attack(id, &actor);
+            let stats = actor.stats.ok_or("Missing character statistics")?;
+            let totals = [attack, stats.defense];
+            let portrait = if world.follower_orders(id).is_some() && stats.portrait > 0 {
+                self.portrait(stats.portrait)?
+            } else {
+                let art = npc_portrait_icon(actor.critter, stats.race);
+                let path = world
+                    .progression_rules()
+                    .interface
+                    .get(&art)
+                    .ok_or("Missing NPC portrait ART")?;
+                self.sheet_art(path, 0)?
+            };
+            (stats, Some(totals), Some(portrait))
+        } else {
+            (world.character_statistics(), None, None)
+        };
         let shield = world
             .cache
             .inventory
@@ -1039,6 +1067,9 @@ impl InventoryReader {
             rows: owner.rows(),
             entries,
             equipment,
+            portrait,
+            paperdoll_available,
+            npc_totals,
             grid: layout.grid,
         })
     }
@@ -1287,7 +1318,7 @@ impl InteractiveWorld {
         let id = item.id;
         let mut records = self.records(vfs);
         let state = &self.cache.inventory.state;
-        let incoming = matches!(action, Move::Grant);
+        let incoming = matches!(action, Move::Grant(_));
         let current = state.place(&item).clone();
         let scripted_transfer = matches!(action, Move::Transfer(_, _, _, Access::Script));
         let flags = check_move_access(&item, state, scripted_transfer)?;
@@ -1312,7 +1343,7 @@ impl InteractiveWorld {
             Move::Transfer(_, _, _, Access::Trade | Access::Theft | Access::Script)
         );
         let (destination, requested) = match action {
-            Move::Grant => (Place::Owned(Owner::Player), None),
+            Move::Grant(slot) => (Place::Owned(Owner::Player), slot),
             Move::Pickup(slot) => {
                 let Place::Ground(map, tile) = &current else {
                     return Err("Item is not on the ground".into());
@@ -1349,7 +1380,7 @@ impl InteractiveWorld {
                         }
                     }
                 }
-                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && (matches!(access,Access::Theft) || self.cache.scripts.following(&id.key())));
+                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && (matches!(access,Access::Theft) || self.follower_orders(*id).is_some()));
                 if worn {
                     check_removal(&item)?;
                 }
@@ -1583,7 +1614,21 @@ impl InteractiveWorld {
         } else {
             None
         };
-        let world_changed = matches!(current, Place::Ground(..)) || ground.is_some();
+        let removed_clothing = if let Place::WornBy(_, actor, EquipmentSlot::Armor) = &current {
+            self.prepare_clothing(vfs, *actor, None)?
+        } else {
+            None
+        };
+        let added_clothing = if let Some((Place::WornBy(_, actor, EquipmentSlot::Armor), _)) = &wear
+        {
+            self.prepare_clothing(vfs, *actor, Some(&item))?
+        } else {
+            None
+        };
+        let world_changed = matches!(current, Place::Ground(..))
+            || ground.is_some()
+            || removed_clothing.is_some()
+            || added_clothing.is_some();
         let wield = if wear.is_some() {
             self.cache.inventory.prepare_wield(vfs, &item)?
         } else {
@@ -1603,7 +1648,11 @@ impl InteractiveWorld {
                     item.stats.carry_scripts[0],
                 ),
             ] {
-                let Place::Owned(owner) = place else { continue };
+                let owner = match place {
+                    Place::Owned(owner) => owner,
+                    Place::WornBy(map, id, _) => &Owner::OriginalObject(map.clone(), *id),
+                    _ => continue,
+                };
                 if (incoming && event == super::super::script::Event::RemoveItem)
                     || script == 0
                     || staged
@@ -1715,6 +1764,9 @@ impl InteractiveWorld {
             session.ground.insert(id, art);
         }
         session.revision += 1;
+        for clothing in removed_clothing.into_iter().chain(added_clothing) {
+            clothing.commit(session);
+        }
         if let Some(scripts) = callbacks {
             self.cache.scripts = scripts;
         }
@@ -1729,6 +1781,9 @@ impl InteractiveWorld {
     }
 
     fn take_all(&mut self, vfs: &mut Vfs, target: &str) -> Result<(), String> {
+        if self.stealing_from(parse_id(target)?) {
+            return Err("Select one item to pick pocket".into());
+        }
         if self.trading() {
             return Err("Take all is unavailable while trading".into());
         }
@@ -1789,7 +1844,7 @@ impl InteractiveWorld {
         let mut planned = Vec::new();
         for owner in ["player"]
             .into_iter()
-            .chain(target.filter(|_| !self.trading()))
+            .chain(target.filter(|_| !self.trading() && self.theft.is_none()))
         {
             let owner = self.inventory_owner(owner)?;
             let container = match &owner {
@@ -1954,7 +2009,7 @@ fn check_move_access(item: &Item, state: &State, scripted_transfer: bool) -> Res
 }
 
 enum Move {
-    Grant,
+    Grant(Option<usize>),
     Pickup(Option<usize>),
     Drop,
     Transfer(Owner, Owner, Option<usize>, Access),
