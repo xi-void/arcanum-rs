@@ -1142,7 +1142,7 @@ impl InventoryReader {
                                 "This movement spell requires the player as its target".into()
                             );
                         }
-                        if !impact {
+                        if !impact && s == "teleport_area_portal" {
                             continue;
                         }
                         let atlas = crate::content::map_atlas::Atlas::load(&mut self.vfs)
@@ -1258,6 +1258,17 @@ impl InventoryReader {
             return Ok((
                 format!("{name} failed: insufficient magickal power"),
                 json!({"method":method,"spell":id,"outcome":"failed","reason":"item-power","aptitude":caster_aptitude,"fatigue_cost":0}),
+            ));
+        }
+        // CE also checks Teleportation's origin at invocation, before the
+        // caster animation and Begin cost. Item Use still destroys the scroll.
+        if !impact && let Some(reason) = travel_blocker {
+            if let Some(item) = scroll {
+                w.consume_scroll(item);
+            }
+            return Ok((
+                reason.to_owned(),
+                json!({"method":method,"spell":id,"outcome":"failed","movement_error":reason,"fatigue_cost":0}),
             ));
         }
         let cost = program.cost;

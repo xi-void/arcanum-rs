@@ -740,7 +740,12 @@ mod tests {
             let scrolls = grant(&mut r, &mut w, prototype, 2);
             r.use_backpack_item(&mut w, &scrolls[0], false).unwrap();
             assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
-            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+            // Teleportation checks the origin at invocation. Exiting runs
+            // its area-portal component at impact after the caster effect.
+            assert_eq!(
+                r.resolve_targeted_action(&mut w, Duration::from_secs(30)),
+                prototype == 11161
+            );
             assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "failed");
             assert!(w.ability_message().contains("restricted"));
             assert!(!w.selecting_spell_destination());
@@ -755,6 +760,14 @@ mod tests {
                 Place::Owned(Owner::Player)
             );
         }
+        w.cache.inventory.character.base[6] = 18;
+        w.cache.inventory.character.colleges[0] = 5;
+        let fatigue = w.cache.inventory.character.fatigue_damage;
+        w.select_spell(4);
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "failed");
+        assert!(w.ability.casting.is_none());
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
     }
 
     #[test]
