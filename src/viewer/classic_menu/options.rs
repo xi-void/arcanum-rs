@@ -60,7 +60,7 @@ impl Category {
             Self::Video => &[
                 Row::InactiveBar("Brightness"),
                 Row::InactiveBar("Text Duration"),
-                Row::Disabled("Floats", "On"),
+                Row::CombatText,
                 Row::InactiveBar("Float Speed"),
                 Row::Disabled("Combat Taunts", "On"),
                 Row::Zoom,
@@ -82,6 +82,7 @@ enum Row {
     Run,
     Zoom,
     Lighting,
+    CombatText,
     Shadows,
     Effects,
     Voice,
@@ -98,6 +99,7 @@ impl Row {
             Self::Run => "Always Run",
             Self::Zoom => "World Zoom",
             Self::Lighting => "Lighting",
+            Self::CombatText => "Floating Combat Text",
             Self::Shadows => "Shadows",
             Self::Effects => "Effects",
             Self::Voice => "Voice",
@@ -137,6 +139,7 @@ impl Row {
                 .to_owned(),
             Self::Run => on(settings.run).to_owned(),
             Self::Lighting => on(settings.lighting).to_owned(),
+            Self::CombatText => on(settings.floating_combat_text).to_owned(),
             Self::Shadows => on(settings.shadows).to_owned(),
             Self::Zoom => format!("{}x", settings.zoom),
             _ => String::new(),
@@ -161,6 +164,7 @@ impl Row {
             }
             Self::Run => settings.run = !settings.run,
             Self::Lighting => settings.lighting = !settings.lighting,
+            Self::CombatText => settings.floating_combat_text = !settings.floating_combat_text,
             Self::Shadows => settings.shadows = !settings.shadows,
             Self::Zoom => {
                 settings.zoom = ((settings.zoom as i8 - 1 + step).rem_euclid(3) + 1) as u8
@@ -371,7 +375,12 @@ impl Classic {
                 .options
                 .strings
                 .get(100 * (1 + options.category as i32) + index as i32)
-                .filter(|_| !matches!(row, Row::Zoom | Row::Lighting | Row::Shadows))
+                .filter(|_| {
+                    !matches!(
+                        row,
+                        Row::Zoom | Row::Lighting | Row::Shadows | Row::CombatText
+                    )
+                })
                 .unwrap_or_else(|| row.label())
                 .to_owned();
             self.draw_text(

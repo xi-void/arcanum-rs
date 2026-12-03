@@ -1466,7 +1466,11 @@ impl InteractiveWorld {
         size: (u32, u32),
         elapsed: Duration,
     ) -> Option<Duration> {
-        self.cache.animation_delay(camera, size, elapsed)
+        self.cache
+            .animation_delay(camera, size, elapsed)
+            .into_iter()
+            .chain(self.combat_text_delay())
+            .min()
     }
 
     pub fn visible_assets_at(

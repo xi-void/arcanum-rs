@@ -4,6 +4,10 @@ scale = 125
 rest_messages = "mes/sleepui.mes"
 party_messages = "mes/follower_ui.mes"
 
+[combat_text]
+font = "vfs:art/interface/flare12font.art"
+messages = "mes/combat.mes"
+
 [fate]
 messages = "mes/fate_ui.mes"
 row_height = 18

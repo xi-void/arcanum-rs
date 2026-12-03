@@ -973,6 +973,7 @@ mod tests {
     #[ignore = "requires installed UAP Harm scroll and Shrouded Hills guard"]
     fn installed_scroll_harm_rejects_self_and_damages_the_selected_actor() {
         let (mut w, mut r) = npc::tests::campaign_at((90219, 84158), None);
+        w.enable_combat_text(true);
         let guard = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1934)[0];
         let target = w.actor_order(guard).unwrap();
         let (_, tile) = w.cache.npc(target).unwrap();
@@ -1000,9 +1001,16 @@ mod tests {
         let result = w.ability.last.as_ref().unwrap();
         assert_eq!(result["outcome"], "success", "{result}");
         let hit = &result["targets"][0];
-        assert!(
-            hit["health_damage"].as_i64().unwrap() > hit["health_damage_before"].as_i64().unwrap()
-        );
+        let delta =
+            hit["health_damage"].as_i64().unwrap() - hit["health_damage_before"].as_i64().unwrap();
+        assert!(delta > 0);
+        w.combat_labels(Duration::from_secs(30), 14);
+        let labels = w.combat_labels(Duration::from_millis(30150), 14);
+        assert!(labels.iter().any(|label| label.caption
+            == combat::CombatCaption::Damage {
+                health: delta as i32,
+                fatigue: 0
+            }));
         assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
         assert_eq!(w.cache.inventory.state.changes[&id].place, Place::Consumed);
     }
@@ -1240,12 +1248,14 @@ mod tests {
         w.cache.inventory.character.base[20] = 3;
         w.cache.inventory.character.health_damage = 5;
         w.cache.inventory.character.critter_flags |= 0x80;
+        w.cache.inventory.character.scars = 2;
         w.set_fate(Fate::Heal, true).unwrap();
         r.use_backpack_item(&mut w, &key, true).unwrap();
         assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
         assert_eq!(w.ability.last.as_ref().unwrap()["critical"], true);
         assert_eq!(w.cache.inventory.character.health_damage, 4);
         assert_eq!(w.cache.inventory.character.critter_flags & 0x80, 0);
+        assert_eq!(w.cache.inventory.character.scars, 1);
         assert_eq!(w.fate_flags(), 0);
         let (mut w, mut r) = npc::tests::campaign_at(tile, Some(&w));
         assert_eq!(

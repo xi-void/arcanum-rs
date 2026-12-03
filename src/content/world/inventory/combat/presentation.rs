@@ -135,6 +135,7 @@ impl Combat {
 
     pub(in crate::content::world::inventory) fn snapshot(&self, now: Duration) -> Self {
         let mut saved = self.clone();
+        saved.floaters = Default::default();
         for &id in &self.falls {
             saved.fall_progress.push((id, 0));
         }

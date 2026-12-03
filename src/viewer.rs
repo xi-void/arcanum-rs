@@ -944,6 +944,13 @@ impl Viewer<'_> {
             if current.lighting != previous.lighting {
                 preferences.set("display", "lighting", current.lighting);
             }
+            if current.floating_combat_text != previous.floating_combat_text {
+                preferences.set(
+                    "display",
+                    "floating_combat_text",
+                    current.floating_combat_text,
+                );
+            }
             if current.shadows != previous.shadows {
                 preferences.set("display", "shadows", current.shadows);
             }
@@ -4137,6 +4144,12 @@ impl WindowSurface {
         }
         world.start_player()?;
         let frame_start = Instant::now();
+        world.enable_combat_text(
+            settings.floating_combat_text
+                && hud
+                    .as_ref()
+                    .is_some_and(|h| h.combat_font_height().is_some()),
+        );
         let mut hud = hud.filter(|_| menu.is_none());
         if let Some(hud) = hud.as_deref_mut() {
             let npc_at = world.dialogue_anchor().map(|(x, y)| {
@@ -4348,6 +4361,13 @@ impl WindowSurface {
             )?;
             hud.set_lens_asset(binding, Arc::clone(inset));
         }
+        let captions = hud
+            .as_deref_mut()
+            .and_then(|hud| {
+                let labels = world.combat_labels(elapsed, hud.combat_font_height()?);
+                Some(hud.combat_captions(labels))
+            })
+            .unwrap_or_default();
         let hud = hud.as_deref();
         let scale = hud.map(|hud| hud.scale());
         let (console, status) = developer.as_deref_mut().map_or((None, None), |dev| {
@@ -4365,11 +4385,28 @@ impl WindowSurface {
             )
         });
         let developer = developer.as_deref();
-        let draws = scene_draws(world, camera, viewport, elapsed, settings).chain(
-            developer
-                .into_iter()
-                .flat_map(|dev| dev.world_marks(world, camera, viewport)),
-        );
+        let draws = scene_draws(world, camera, viewport, elapsed, settings)
+            .chain(captions.iter().map(|(asset, (x, y), alpha)| {
+                let (cx, cy) = camera.position();
+                let mut draw = unlit(
+                    asset,
+                    (
+                        x - cx + (viewport.0 / 2) as i32,
+                        y - cy + (viewport.1 / 2) as i32,
+                    ),
+                );
+                draw.modulation = Modulation::Fade {
+                    color: [255; 3],
+                    corners: [*alpha; 4],
+                    columns: &[],
+                };
+                draw
+            }))
+            .chain(
+                developer
+                    .into_iter()
+                    .flat_map(|dev| dev.world_marks(world, camera, viewport)),
+            );
         if trace {
             eprintln!(
                 "GPU world camera {:?} animation {}ms schedule {:?} order {:?} shading {:?}",

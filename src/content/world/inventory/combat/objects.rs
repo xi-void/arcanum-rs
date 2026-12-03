@@ -210,7 +210,27 @@ impl InventoryReader {
         ammo: u32,
     ) -> Result<Value, String> {
         if t.kind == Kind::Actor {
-            return Ok(w.cache.inventory.strike(a, t, weapon, ammo));
+            let light = w.cache.combat_light(t.tile);
+            let (mut event, effects, location) =
+                w.cache.inventory.strike(a, t, weapon, ammo, light);
+            let receiver = if event["outcome"] == "Critical failure" {
+                &*a
+            } else {
+                &*t
+            };
+            if effects.flags != 0 {
+                let source = a
+                    .mobile()
+                    .map_or(script::Actor::Player, |id| script::Actor::Npc(id, None));
+                let messages = event["messages"].as_array_mut().expect("attack messages");
+                if let Err(fault) =
+                    self.critical_equipment(w, receiver, source, effects.flags, location, messages)
+                {
+                    event["equipment_fault"] = json!(fault);
+                }
+                w.cache.update_character_movement();
+            }
+            return Ok(event);
         }
         if t.object_flags & 0x00400003 != 0 {
             return Err("Object is invulnerable or destroyed".into());
@@ -225,7 +245,7 @@ impl InventoryReader {
         let attacker_before = a.hp;
         let mut wear_amount = 0;
         if !failed {
-            damage = weapon.roll_channels(a.spell, &mut inv.skill_random);
+            damage = weapon.roll_channels(a.spell, t, &mut inv.skill_random);
             if !weapon.ignore_resistance {
                 for (i, v) in damage.iter_mut().enumerate() {
                     *v = CHANNELS[i].after_resistance(*v, &t.resistance);
@@ -260,7 +280,14 @@ impl InventoryReader {
                     .map(|c| &c.item);
                 wear_amount = wear(t.material, item, weapon.art);
                 if let Some(id) = weapon.id {
-                    self.wear_weapon(w, id, wear_amount)?;
+                    if wear_amount > 0 {
+                        let broken =
+                            self.wear_equipment(w, id, wear_amount, a, script::Actor::Player)?;
+                        w.cache
+                            .inventory
+                            .combat
+                            .caption(a, CombatCaption::Message(if broken { 23 } else { 8 }));
+                    }
                 } else {
                     wear_amount = wear_amount
                         .min(a.maximum.saturating_sub(a.hp).saturating_sub(1))
@@ -334,20 +361,29 @@ impl InventoryReader {
             None,
         );
         inv.revision += 1;
+        inv.combat.caption(
+            t,
+            CombatCaption::Damage {
+                health: damage - t.hp,
+                fatigue: 0,
+            },
+        );
         t.hp = damage;
         t.item = Some(item);
         w.cache.activate(&w.cache.active.clone());
         callbacks.commit(self, w, t.key, &mut pending);
         self.apply_damage_queue(w, pending)
     }
-    fn wear_weapon(
+    fn wear_equipment(
         &mut self,
         w: &mut InteractiveWorld,
         id: OriginalId,
         wear: i32,
-    ) -> Result<(), String> {
+        wearer: &Target,
+        source: script::Actor,
+    ) -> Result<bool, String> {
         if wear == 0 {
-            return Ok(());
+            return Ok(false);
         }
         let item = &w
             .cache
@@ -368,24 +404,48 @@ impl InventoryReader {
                 .item
                 .stats
                 .hp[2] = damage;
-            return Ok(());
+            w.cache.inventory.revision += 1;
+            return Ok(false);
         }
         // A broken weapon keeps its identity. CE tries the backpack, then the wielder's tile.
         let mut broken = item.clone();
-        let tile = w.cache.player.as_ref().ok_or("Missing wielder")?.tile();
-        let mut callbacks = Callbacks::item(&broken, tile, script::Actor::Player);
+        let tile = wearer.tile;
+        let actor = wearer.mobile();
+        let owner = actor.map_or(Owner::Player, |id| w.actor_owner(id));
+        let body = w
+            .cache
+            .inventory
+            .worn(actor, EquipmentSlot::Armor)
+            .is_some_and(|item| item.id == id);
+        let appearance = if body && actor.is_none() {
+            Some(Arc::new(
+                Appearance::load(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    w.cache.inventory.body_art(None)?,
+                )
+                .map_err(|e| e.to_string())?,
+            ))
+        } else {
+            None
+        };
+        let clothing = if let Some(id) = actor.filter(|_| body) {
+            w.prepare_clothing(&mut self.vfs, id, None)?
+        } else {
+            None
+        };
+        let mut callbacks = Callbacks::item(&broken, tile, source);
         callbacks.invoke(self, w, 1, Event::Bust)?;
         broken.set_broken();
-        let layout =
-            w.records(&mut self.vfs)
-                .layout(&w.cache.inventory.state, &Owner::Player, None)?;
+        let layout = w
+            .records(&mut self.vfs)
+            .layout(&w.cache.inventory.state, &owner, None)?;
         let slot = layout
             .grid
-            .fit(id, broken.footprint.cells, Owner::Player.rows(), None);
+            .fit(id, broken.footprint.cells, owner.rows(), None);
         let place = if slot.is_some() {
-            Place::Owned(Owner::Player)
+            Place::Owned(owner)
         } else {
-            let tile = w.cache.player.as_ref().ok_or("Missing wielder")?.tile();
             let art = w
                 .records(&mut self.vfs)
                 .ground_art(&broken, tile, w.reference)?;
@@ -394,10 +454,136 @@ impl InventoryReader {
         };
         w.cache.inventory.wielded.remove(&id);
         w.cache.inventory.state.put(broken, place, slot);
+        if let (Some(model), Some(player)) = (appearance, w.cache.player.as_mut()) {
+            player.appearance = model;
+        }
+        if let Some(clothing) = clothing {
+            clothing.commit(&mut w.cache.inventory);
+        }
+        w.cache.inventory.revision += 1;
+        w.cache.activate(&w.cache.active.clone());
         w.cache.update_character_movement();
         let mut pending = DamageQueue::new();
         callbacks.commit(self, w, None, &mut pending);
-        self.apply_damage_queue(w, pending)
+        self.apply_damage_queue(w, pending)?;
+        Ok(true)
+    }
+
+    fn critical_equipment(
+        &mut self,
+        w: &mut InteractiveWorld,
+        target: &Target,
+        source: script::Actor,
+        flags: u32,
+        location: critical::Location,
+        messages: &mut Vec<Value>,
+    ) -> Result<(), String> {
+        use critical::*;
+        let actor = target.mobile();
+        let mut drops = Vec::new();
+        let weapon = w
+            .cache
+            .inventory
+            .worn(actor, EquipmentSlot::Weapon)
+            .cloned();
+        if flags & DAMAGE_ARMOR != 0
+            && let Some(item) = w.cache.inventory.worn(actor, location.armor())
+        {
+            let broken = self.wear_equipment(w, item.id, 10, target, source)?;
+            messages.push(json!(if broken { 24 } else { 7 }));
+        }
+        if flags & DROP_HELMET != 0 {
+            drops.push((EquipmentSlot::Helmet, 20));
+        }
+        if let Some(item) = weapon {
+            let vulnerable = item.effective.flags.value().unwrap_or(0) & 0x00400000 == 0;
+            let broken = vulnerable
+                && flags & DAMAGE_WEAPON != 0
+                && self.wear_equipment(w, item.id, 10, target, source)?;
+            if vulnerable && flags & DAMAGE_WEAPON != 0 {
+                messages.push(json!(if broken { 23 } else { 8 }));
+            }
+            if vulnerable && flags & (DESTROY_WEAPON | EXPLODE_WEAPON) != 0 {
+                if flags & EXPLODE_WEAPON != 0 {
+                    self.script_eye(w, 55, target.key, w.cache.effect_time);
+                }
+                w.cache.inventory.ground.remove(&item.id);
+                w.cache.inventory.wielded.remove(&item.id);
+                w.cache.inventory.state.put(item, Place::Consumed, None);
+                w.cache.inventory.revision += 1;
+                w.cache.activate(&w.cache.active.clone());
+                messages.push(json!(22));
+            } else {
+                if flags & (DESTROY_AMMO | LOST_AMMO) != 0 {
+                    let ammo = item.stats.ammo_type.filter(|n| *n < 4).map(|kind| {
+                        (
+                            kind,
+                            (item.stats.consumption.max(0) as u32).saturating_mul(5),
+                        )
+                    });
+                    match self.ammo_quantity_plan(w, actor, ammo, flags & DESTROY_AMMO != 0) {
+                        Ok(plan) => {
+                            if w.cache.inventory.consume_ammo(plan) > 0 {
+                                messages.push(json!(9));
+                            }
+                        }
+                        Err(e) if e != "Out of ammunition" => return Err(e),
+                        _ => {}
+                    }
+                }
+                let crippled = flags & CRIPPLE_ARM != 0
+                    && (target.critter & 0x200 != 0
+                        || target.critter & 0x100 != 0
+                            && item.stats.equipment_flags.unwrap_or(0) & 0xc == 0xc);
+                if !broken && (flags & DROP_WEAPON != 0 || crippled) {
+                    drops.push((EquipmentSlot::Weapon, 19));
+                }
+            }
+        }
+        if flags & CRIPPLE_ARM != 0 && target.critter & 0x200 != 0 {
+            drops.push((EquipmentSlot::Shield, 20));
+        }
+        for (slot, message) in drops {
+            let Some(item) = w.cache.inventory.worn(actor, slot).cloned() else {
+                continue;
+            };
+            if check_removal(&item).is_err() {
+                continue;
+            }
+            if item.stats.other_inventory_events {
+                return Err(format!(
+                    "Drop script requires inventory dispatch for {}",
+                    item.id.key()
+                ));
+            }
+            let rng = &mut w.cache.inventory.skill_random;
+            let distance = 2 + rng.below(3) as i32;
+            let cell =
+                |tile| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile);
+            let free = |tile| {
+                w.cache.player.as_ref().is_none_or(|p| p.tile() != tile)
+                    && !w.cache.active_actors.keys().any(|k| (k.1.2, k.1.1) == tile)
+                    && collision::can_stand(cell(tile))
+            };
+            let tile = (0..10)
+                .find_map(|_| {
+                    casting::encounters::displacement(target.tile, distance, cell, free, rng)
+                })
+                .unwrap_or(target.tile);
+            let art = w
+                .records(&mut self.vfs)
+                .ground_art(&item, tile, w.reference)?;
+            w.cache.inventory.ground.insert(item.id, art);
+            w.cache.inventory.wielded.remove(&item.id);
+            w.cache
+                .inventory
+                .state
+                .put(item, Place::Ground(w.map.clone(), tile), None);
+            w.cache.inventory.revision += 1;
+            w.cache.activate(&w.cache.active.clone());
+            messages.push(json!(message));
+        }
+        Ok(())
     }
 
     pub(in crate::content::world::inventory) fn damage_structure(
@@ -458,6 +644,10 @@ impl InventoryReader {
                 self.spill_container(w, id, s.tile)?;
             }
             if allowed {
+                w.cache
+                    .inventory
+                    .combat
+                    .structure_caption(key, damage - old.damage);
                 let respawn_at = (destroy && respawn).then(|| {
                     let delay = s.fields.respawn_delay.unwrap_or(0);
                     w.game_second.saturating_add(match delay {
@@ -546,6 +736,7 @@ mod tests {
         w.cache.hover = Some(control);
         assert!(w.hover_attack_cursor());
         assert!(w.combat_click(control));
+        w.enable_combat_text(true);
         let damage = |w: &InteractiveWorld| {
             w.cache
                 .structure(control)
@@ -556,6 +747,15 @@ mod tests {
         reader.tick_combat(&mut w, Duration::ZERO);
         let first = damage(&w);
         assert!(first > 0, "{}", w.combat_report());
+        let _ = w.combat_labels(Duration::ZERO, 14);
+        let labels = w.combat_labels(Duration::from_millis(100), 14);
+        assert!(labels.iter().any(|l| l.caption
+            == CombatCaption::Damage {
+                health: first,
+                fatigue: 0
+            }));
+        w.enable_combat_text(false);
+        assert!(w.combat_labels(Duration::from_millis(100), 14).is_empty());
         reader.tick_combat(&mut w, Duration::from_millis(80));
         assert_eq!(damage(&w), first);
         w.set_force_attack(false);

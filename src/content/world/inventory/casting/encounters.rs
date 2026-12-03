@@ -441,15 +441,24 @@ fn spawn_tile(
     if !cell(ideal)?.terrain_blocked {
         return free(ideal).then_some(ideal);
     }
-    // CE target_find_displacement_loc takes the first unoccupied step on a
-    // short path from the PC toward a random point six tiles away.
+    displacement(at, 6, &cell, free, rng)
+}
+
+// CE target_find_displacement_loc follows a short path in a random direction.
+pub(in crate::content::world::inventory) fn displacement(
+    at: Tile,
+    distance: i32,
+    cell: impl Fn(Tile) -> Option<collision::Cell>,
+    free: impl Fn(Tile) -> bool,
+    rng: &mut Random,
+) -> Option<Tile> {
     let &(dx, dy) = collision::DIRECTIONS.get(rng.below(9) as usize)?;
     let goal = (
-        at.0.checked_add_signed(6 * dx)?,
-        at.1.checked_add_signed(6 * dy)?,
+        at.0.checked_add_signed(distance * dx)?,
+        at.1.checked_add_signed(distance * dy)?,
     );
     let path = crate::content::player::path::find(at, goal, &cell)?;
-    if path.len() > 7 {
+    if path.len() > distance as usize + 1 {
         return None;
     }
     let mut tile = at;

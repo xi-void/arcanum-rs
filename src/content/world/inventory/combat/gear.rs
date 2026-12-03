@@ -134,6 +134,16 @@ impl InventoryReader {
         actor: Actor,
         weapon: &Weapon,
     ) -> Result<Vec<(Item, u32, usize)>, String> {
+        self.ammo_quantity_plan(w, actor, weapon.ammo, false)
+    }
+
+    pub(super) fn ammo_quantity_plan(
+        &mut self,
+        w: &InteractiveWorld,
+        actor: Actor,
+        ammo: Option<(u32, u32)>,
+        all: bool,
+    ) -> Result<Vec<(Item, u32, usize)>, String> {
         if actor.is_none() && w.cache.inventory.combat.god_mode {
             return Ok(vec![]);
         }
@@ -145,7 +155,7 @@ impl InventoryReader {
         }) {
             return Ok(vec![]);
         }
-        let Some((kind, mut needed)) = weapon.ammo else {
+        let Some((kind, mut needed)) = ammo else {
             return Ok(vec![]);
         };
         let owner = actor.map_or(Owner::Player, |id| w.actor_owner(id));
@@ -158,18 +168,19 @@ impl InventoryReader {
             .into_values()
             .filter(|i| i.category == 6 && i.stats.ammo_type == Some(kind))
         {
-            let take = needed.min(item.stats.quantity.unwrap_or(0));
+            let quantity = item.stats.quantity.unwrap_or(0);
+            let take = if all { quantity } else { needed.min(quantity) };
             if take > 0
                 && let Some(&(slot, _)) = layout.grid.items.get(&item.id)
             {
                 plan.push((item, take, slot));
-                needed -= take;
-                if needed == 0 {
+                needed = needed.saturating_sub(take);
+                if needed == 0 && !all {
                     break;
                 }
             }
         }
-        if needed != 0 {
+        if needed != 0 && !all {
             return Err("Out of ammunition".into());
         }
         Ok(plan)
@@ -254,7 +265,7 @@ impl Session {
                 (self.state.place(&item).clone(), Some(slot))
             };
             self.state.put(item, place, slot);
-            total += n;
+            total = u32::saturating_add(total, n);
         }
         total
     }

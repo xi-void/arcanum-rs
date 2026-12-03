@@ -34,6 +34,7 @@ pub(super) fn npc_character(
     pc.tech_skills = std::array::from_fn(|i| array(68, i, defaults.tech_skills[i] as i32) as u32);
     pc.colleges = std::array::from_fn(|i| array(69, i, defaults.colleges[i] as i32) as u32);
     pc.portrait = scalar(77, defaults.portrait);
+    pc.critical_body = scalar(73, defaults.critical_body as i32) as u32;
     pc.base_ac = scalar(25, defaults.armor_class.unwrap_or(0));
     pc.critter_flags2 = scalar(65, defaults.appearance.critter_flags2.unwrap_or(0) as i32) as u32;
     pc.hp = std::array::from_fn(|i| scalar(26 + i, defaults.hp[i]));
@@ -83,8 +84,16 @@ impl Session {
             .program
             .clone()
     }
-    pub(super) fn refresh_magick(&mut self) {
+    pub(in crate::content::world::inventory) fn refresh_magick(&mut self) {
         self.rules.temporary = self.magick.effects(&Subject::Player, &self.rules);
+        if self.character.scars > 0
+            && let Some(scar) = self.rules.progression.spell_effects.get(&50)
+        {
+            self.rules.temporary.push((
+                Arc::clone(scar),
+                self.character.scars.min(i32::MAX as u32) as i32,
+            ));
+        }
         let (spell, critter) = self.magick.flags(&Subject::Player);
         self.rules.temporary_critter = critter;
         self.rules.tempo = if spell & 0x04000000 != 0 { 10 } else { 0 };
@@ -376,10 +385,31 @@ impl Session {
         }
         for (mut t, damage) in hits {
             let before = t.hp;
-            self.change_vitals(&mut t, Channel::Normal, damage);
+            self.damage_vital(&mut t, Channel::Normal, damage);
             self.note_death(&t, before, None);
         }
         changed
+    }
+
+    pub(in crate::content::world::inventory) fn damage_vital(
+        &mut self,
+        t: &mut Target,
+        channel: Channel,
+        amount: i32,
+    ) {
+        let before = (t.hp, t.fatigue, t.poison);
+        self.change_vitals(t, channel, amount);
+        self.combat.caption(
+            t,
+            combat::CombatCaption::Damage {
+                health: t.hp - before.0,
+                fatigue: t.fatigue - before.1,
+            },
+        );
+        if t.poison > before.2 {
+            self.combat
+                .caption(t, combat::CombatCaption::Poison(t.poison - before.2));
+        }
     }
 
     pub(in crate::content::world::inventory) fn change_vitals(
