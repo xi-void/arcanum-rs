@@ -699,6 +699,7 @@ mod tests {
         assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
         assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
         assert_eq!(w.player_flags().0 & 0x300, 0x300);
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
         let (mut w, mut r) = scene(Some(&w));
         assert_eq!(
             r.hotkey_item_art(&w, &ring[0]).unwrap().0,
@@ -710,7 +711,7 @@ mod tests {
         let due = w.cache.inventory.spell_deadline().unwrap();
         assert!(r.tick_magick(&mut w, due, Duration::from_secs(40)));
         assert_eq!(w.player_flags().0 & 0x300, 0x300);
-        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue + 5);
         r.dismiss_spell(&mut w, 0, Duration::from_secs(41));
         assert_eq!(w.player_flags().0 & 0x300, 0);
         r.use_backpack_item(&mut w, &sense[2], false).unwrap();
@@ -730,6 +731,43 @@ mod tests {
         assert_eq!(place(&w, &sense[1]), Place::Consumed);
         assert_eq!(w.player_flags().0 & 0x300, 0);
         assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
+    }
+
+    #[test]
+    #[ignore = "requires installed Sense Hidden scroll and spell rules"]
+    fn installed_scroll_upkeep_expires_at_two_minutes_across_reload() {
+        let scene =
+            |save: Option<&InteractiveWorld>| npc::tests::scene_at("5011", Some((80, 102)), save);
+        let (mut w, mut r) = scene(None);
+        w.cache.inventory.character.fatigue[1] = 100;
+        let scroll = grant(&mut r, &mut w, 11087, 2);
+        let damage = w.cache.inventory.character.fatigue_damage;
+        r.use_backpack_item(&mut w, &scroll[0], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(1)));
+        let start = w.game_second;
+        assert_eq!(w.cache.inventory.spell_deadline().unwrap(), start + 80);
+        r.tick_magick(&mut w, start + 8 * 60, Duration::from_secs(60));
+        assert_eq!(w.cache.inventory.character.fatigue_damage, damage + 30);
+        let (mut w, mut r) = scene(Some(&w));
+        r.tick_magick(&mut w, start + 8 * 120 - 1, Duration::from_secs(119));
+        assert_eq!(w.cache.inventory.character.fatigue_damage, damage + 55);
+        assert_eq!(w.player_flags().0 & 0x300, 0x300);
+        r.tick_magick(&mut w, start + 8 * 120, Duration::from_secs(120));
+        assert_eq!(w.cache.inventory.character.fatigue_damage, damage + 60);
+        assert_eq!(w.player_flags().0 & 0x300, 0);
+        r.tick_magick(&mut w, start + 8 * 130, Duration::from_secs(130));
+        assert_eq!(w.cache.inventory.character.fatigue_damage, damage + 60);
+
+        r.use_backpack_item(&mut w, &scroll[1], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(131)));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(132)));
+        let due = w.cache.inventory.spell_deadline().unwrap();
+        w.cache.inventory.character.fatigue_damage =
+            w.character_statistics().max_fatigue as i32 - 5;
+        r.tick_magick(&mut w, due, Duration::from_secs(142));
+        assert_eq!(w.character_statistics().current_fatigue, 0);
+        assert!(w.maintained_spells().next().is_none());
     }
 
     #[test]

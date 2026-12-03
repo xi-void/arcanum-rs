@@ -966,7 +966,13 @@ impl InventoryReader {
                     }
                 }))
                 .map(|n| w.game_second.saturating_add(n)),
-            ticks: program.triggers,
+            // Vanilla Sense Hidden expires after twelve ten-second upkeeps.
+            // An authored trigger count takes precedence for other scrolls.
+            ticks: if scroll.is_some() && program.maintain.is_some() {
+                Some(program.triggers.filter(|&n| n > 0).unwrap_or(12))
+            } else {
+                program.triggers
+            },
         };
         let active = &w.cache.inventory.magick.active;
         if trap.is_none()

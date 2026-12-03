@@ -525,22 +525,21 @@ impl InventoryReader {
                 } else {
                     0
                 });
-                // CE detaches a destroyed scroll as the spell's energy source.
-                // Maintenance with a null source succeeds without charging the reader.
-                if run.trap_origin.is_some() || run.scroll.is_some() {
+                if run.trap_origin.is_some() {
                     keep = true;
                 } else if stats.current_fatigue > 0
                     && stats.current_health > 0
-                    && stats.attributes[4] >= 5
-                    && stats.attributes[6]
-                        >= inv
-                            .rules
-                            .progression
-                            .spells
-                            .get(run.spell)
-                            .and_then(|s| s.willpower.as_ref().ok())
-                            .copied()
-                            .unwrap_or(i32::MAX)
+                    && (run.scroll.is_some()
+                        || stats.attributes[4] >= 5
+                            && stats.attributes[6]
+                                >= inv
+                                    .rules
+                                    .progression
+                                    .spells
+                                    .get(run.spell)
+                                    .and_then(|s| s.willpower.as_ref().ok())
+                                    .copied()
+                                    .unwrap_or(i32::MAX))
                 {
                     keep = inv
                         .charge_spell(
@@ -550,7 +549,13 @@ impl InventoryReader {
                             due,
                             true,
                         )
-                        .is_ok_and(|(energy, _)| i64::from(energy) <= stats.current_fatigue)
+                        .is_ok_and(|(energy, _)| {
+                            if run.scroll.is_some() {
+                                i64::from(energy) < stats.current_fatigue
+                            } else {
+                                i64::from(energy) <= stats.current_fatigue
+                            }
+                        })
                 }
                 if keep {
                     let r = &mut inv.magick.active[index];
