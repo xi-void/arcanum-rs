@@ -522,13 +522,31 @@ impl Session {
         } else {
             base_cost
         });
-        let inventory = self;
+        let (remaining, mana) =
+            self.charge_spell_stores(None, check, charge, fatigue, now, commit)?;
+        let pc = &mut self.character;
+        if commit && remaining > 0 {
+            pc.fatigue_damage = pc.fatigue_damage.saturating_add(remaining);
+            pc.recover_at.get_or_insert(now.saturating_add(80));
+        }
+        Ok((remaining, mana))
+    }
+
+    pub(super) fn charge_spell_stores(
+        &mut self,
+        actor: Option<OriginalId>,
+        check: i32,
+        charge: i32,
+        fatigue: i64,
+        now: u64,
+        commit: bool,
+    ) -> Result<(i32, i32), String> {
         let stores: Vec<_> = EquipmentSlot::ALL
             .into_iter()
             .filter_map(|slot| {
-                let item = &inventory.equipped(slot)?.item;
+                let item = &self.equipment_change(actor, slot)?.item;
                 let key = item.id.key();
-                let available = inventory.available_mana(item);
+                let available = self.available_mana(item);
                 (available > 0).then_some((key, available))
             })
             .collect();
@@ -543,8 +561,7 @@ impl Session {
             }
             let used = remaining.min(available);
             if commit {
-                inventory
-                    .recharges
+                self.recharges
                     .entry(key)
                     .or_insert(Recharge {
                         spent: 0,
@@ -554,12 +571,6 @@ impl Session {
             }
             remaining -= used;
         }
-        let pc = &mut inventory.character;
-        if commit && remaining > 0 {
-            pc.fatigue_damage = pc.fatigue_damage.saturating_add(remaining);
-            pc.recover_at.get_or_insert(now.saturating_add(80));
-        }
-
         Ok((remaining, charge - remaining))
     }
 }

@@ -720,7 +720,13 @@ pub(crate) fn prototype_defaults(
                     91 => level_scheme = value.scalar().unwrap_or_default() as i32,
                     77 => portrait = value.scalar().unwrap_or_default() as i32,
                     130 => ai_packet = value.scalar().unwrap_or_default(),
-                    69 => colleges = int_array(value).map(|n| n.unwrap_or_default() as u32),
+                    69 => {
+                        colleges = int_array(value).map(|n| n.unwrap_or_default() as u32);
+                        mastery = value
+                            .array_entry(16)
+                            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                            .filter(|n| *n < 16);
+                    }
                     143 => reaction_base = value.scalar().map(|v| v as i32),
                     144 => social_class = value.scalar().map(|v| v as i32),
                     _ => {}

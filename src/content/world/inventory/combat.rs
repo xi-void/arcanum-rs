@@ -133,6 +133,8 @@ pub(in crate::content::world) struct Combat {
     history: std::collections::VecDeque<Value>,
     #[serde(skip)]
     poses: BTreeMap<Actor, presentation::Motion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) casts: Vec<casting::follower::Cast>,
     #[serde(skip)]
     pub(super) player_death_anim: Option<u8>,
     #[serde(skip)]
@@ -219,6 +221,14 @@ impl Session {
 }
 
 impl Combat {
+    pub(super) fn casting(&self, actor: Actor) -> bool {
+        self.casts.iter().any(|cast| Some(cast.caster) == actor)
+    }
+
+    pub(super) fn actor_busy_for_spell(&self, id: OriginalId, now: Duration) -> bool {
+        self.casting(Some(id)) || self.poses.get(&Some(id)).is_some_and(|p| p.animating(now))
+    }
+
     pub(super) fn validate(&self) -> Result<(), String> {
         let ids: BTreeSet<_> = self.party.iter().map(|p| p.actor).collect();
         if self
@@ -246,6 +256,11 @@ impl Combat {
         }
         self.history.push_back(event);
     }
+    pub(super) fn log_spell_rejection(&mut self, event: Value) {
+        if !self.history.contains(&event) {
+            self.log(event);
+        }
+    }
     pub(in crate::content::world) fn leave(&mut self) {
         self.movement_due = false;
         self.armed = false;
@@ -265,6 +280,9 @@ impl Combat {
     }
     pub(super) fn new_map(&mut self) {
         self.leave();
+        for cast in std::mem::take(&mut self.casts) {
+            self.log(cast.interruption("Caster changed maps"));
+        }
         self.object_ready = Duration::ZERO;
         self.poses.clear();
         self.settled_bodies.clear();
@@ -412,7 +430,10 @@ impl InteractiveWorld {
         if previous.turn_based != mode.turn_based {
             // CE cannot interrupt a priority-four casting goal on the player.
             // Released weapon missiles already own their AP and ammunition.
-            if self.ability.casting.is_some() {
+            if self.ability.casting.is_some()
+                || self.cache.inventory.combat.active()
+                    && !self.cache.inventory.combat.casts.is_empty()
+            {
                 self.cache.inventory.combat.message =
                     "Finish the current action before switching combat mode".into();
                 return false;
@@ -452,7 +473,7 @@ impl InteractiveWorld {
 
     pub fn combat_report(&self) -> Value {
         let c = &self.cache.inventory.combat;
-        json!({"god_mode":c.god_mode,"difficulty":self.cache.inventory.difficulty,"armed":c.armed,"mode":c.mode.name(),"fast_turn_based":c.mode.fast_turn_based,"participants":c.party,"round":c.round,"turn":c.party.get(c.turn).map(|p|subject(p.actor)), "ap":c.ap,"target":c.focus.map(OriginalId::key),"message":c.message,"history":c.history,"poses":c.pose_report(self.cache.effect_time),"projectiles":c.shots,"experience_pools":c.pools})
+        json!({"god_mode":c.god_mode,"difficulty":self.cache.inventory.difficulty,"armed":c.armed,"mode":c.mode.name(),"fast_turn_based":c.mode.fast_turn_based,"participants":c.party,"round":c.round,"turn":c.party.get(c.turn).map(|p|subject(p.actor)), "ap":c.ap,"target":c.focus.map(OriginalId::key),"message":c.message,"history":c.history,"casts":c.casts,"poses":c.pose_report(self.cache.effect_time),"projectiles":c.shots,"experience_pools":c.pools})
     }
     pub fn take_elapsed_combat_rounds(&mut self) -> u64 {
         std::mem::take(&mut self.cache.inventory.combat.elapsed_rounds)
@@ -565,7 +586,8 @@ impl InteractiveWorld {
         {
             return Some(tick.saturating_sub(now));
         }
-        if self.cache.inventory.magick.animation_callback_pending()
+        if !c.casts.is_empty()
+            || self.cache.inventory.magick.animation_callback_pending()
             || !c.falls.is_empty()
             || c.poses.values().any(|p| p.awaiting_frame(now))
         {
@@ -962,7 +984,8 @@ impl InventoryReader {
             }
         }
         self.advance_followers(w);
-        let mut changed = self.tick_combat_once(w, now);
+        let mut changed = self.advance_follower_casts(w, now);
+        changed |= self.tick_combat_once(w, now);
         // CE's AGbeginAnimMove finishes the affordable path before presentation.
         // Re-enter the ordinary scheduler at the same instant after each paid NPC
         // step, so occupancy, target selection and AP are checked at every tile.
@@ -1219,7 +1242,7 @@ impl InventoryReader {
             if c.timed() && c.party[c.turn].actor != actor {
                 continue;
             }
-            if c.unconcealing(actor, now) {
+            if c.unconcealing(actor, now) || c.casting(actor) && !unable {
                 continue;
             }
             if (c.timed() && w.turn_action_pending(actor)
@@ -1616,7 +1639,7 @@ fn approach_step(
     Some((dir, collision::step(from, dir, cell)?))
 }
 impl Target {
-    fn unable(&self) -> bool {
+    pub(super) fn unable(&self) -> bool {
         self.hp >= self.maximum
             || self.critter & 0x60 != 0
             || self.spell & 0x10000 != 0

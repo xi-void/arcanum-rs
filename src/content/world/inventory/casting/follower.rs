@@ -1,6 +1,11 @@
 //! Select an NPC's learned, direct-action spells from the installed AI lists.
 use super::*;
 
+mod action;
+#[cfg(test)]
+mod tests;
+pub(in crate::content::world::inventory) use action::Cast;
+
 const MIND_CONTROLLED: u32 = 0x08000000;
 
 impl State {
@@ -92,6 +97,9 @@ impl InventoryReader {
         enemy: Option<OriginalId>,
         now: Duration,
     ) -> bool {
+        if w.cache.inventory.combat.actor_busy_for_spell(id, now) {
+            return false;
+        }
         let Some(Aim::Object(key)) = Self::subject_aim(w, &Subject::Mobile(id)) else {
             return false;
         };
@@ -115,7 +123,7 @@ impl InventoryReader {
         let Some(params) = w.progression_rules().ai_packets.get(&packet).copied() else {
             return false;
         };
-        let Ok(mut caster) = self.target(w, Aim::Object(key)) else {
+        let Ok(caster) = self.target(w, Aim::Object(key)) else {
             return false;
         };
         let Some(stats) = caster.stats.as_ref() else {
@@ -124,7 +132,7 @@ impl InventoryReader {
         if stats.current_health <= 0
             || stats.current_fatigue <= 0
             || stats.attributes[4] < 5
-            || caster.spell & 0x1800 != 0
+            || caster.spell & 0x11800 != 0
             || caster.critter & 0x70 != 0
             || w.cache
                 .inventory
@@ -157,18 +165,8 @@ impl InventoryReader {
                         .as_ref()
                         .is_ok_and(|wp| stats.attributes[6] >= *wp)
                     && (npc_flags & 0x40000 == 0 || stats.colleges[i / 5] as usize == i % 5 + 1)
-                    && stats.current_fatigue > i64::from(p.cost)
-                    && p.maintain.is_none()
-                    && p.missile.is_none()
-                    && !p.ai.is_empty()
-                    && p.components.iter().all(|c| {
-                        matches!(c.phase, Phase::Begin | Phase::Callback)
-                            && c.apply.is_empty()
-                            && matches!(
-                                c.operation,
-                                Operation::Vital { .. } | Operation::Eye { add: true, .. }
-                            )
-                    }))
+                    && stats.current_fatigue > i64::from(caster.follower_spell_cost(i, p.cost).0)
+                    && action::supported(p))
                 .then(|| (i, p.clone()))
             })
             .collect();
@@ -195,11 +193,16 @@ impl InventoryReader {
             let Some(aim) = Self::subject_aim(w, &subject) else {
                 continue;
             };
-            let Ok(mut target) = self.target(w, aim) else {
+            let Ok(target) = self.target(w, aim) else {
                 continue;
             };
-            let hp = 100 * i64::from(target.maximum.saturating_sub(target.hp))
-                / i64::from(target.maximum.max(1));
+            let Some(patient) = &target.stats else {
+                continue;
+            };
+            if patient.max_health <= 0 {
+                continue;
+            }
+            let hp = 100 * patient.current_health / patient.max_health;
             let hostile = matches!(subject,Subject::Mobile(other) if Some(other)==enemy);
             if !hostile && !allow && hp > 30 {
                 continue;
@@ -227,101 +230,41 @@ impl InventoryReader {
                 }
                 let spell = choices
                     .iter()
-                    .filter(|(_, p)| {
-                        p.ai.contains_key(category)
-                            && p.disallowed_caster & caster.spell == 0
-                            && p.disallowed_critter & target.critter == 0
-                            && p.disallowed_target & target.spell == 0
-                            && p.range
-                                >= caster
-                                    .tile
-                                    .0
-                                    .abs_diff(target.tile.0)
-                                    .max(caster.tile.1.abs_diff(target.tile.1))
-                            && target
-                                .matches_from(&p.targets, &caster.subject)
-                                .unwrap_or(false)
-                            && p.components.iter().all(|c| {
-                                target
-                                    .matches_from(&c.targets, &caster.subject)
-                                    .unwrap_or(false)
-                            })
+                    .filter(|(i, p)| {
+                        if !p.ai.contains_key(category) || !action::valid_target(p, &caster, &target) {
+                            return false;
+                        }
+                        // CE permits White Necromancy on a patient at or below 30%
+                        // even when the ordinary failure estimate is too high.
+                        if *i / 5 == 12 && hp <= 30 || action::ai_accepts_spell(p, &caster, &target, &mut w.cache.inventory.skill_random) {
+                            return true;
+                        }
+                        w.cache.inventory.combat.log_spell_rejection(json!({"event":"spell_rejected","reason":"failure_chance",
+                            "caster":id.key(),"target":subject,"spell":i,"patient_hp":patient.current_health,
+                            "max_hp":patient.max_health,"resistance":target.magick_resistance(p,false)}));
+                        false
                     })
                     .max_by_key(|(_, p)| p.ai[category]);
-                let Some((spell, p)) = spell else { continue };
-                let inv = &mut w.cache.inventory;
-                let aptitude = caster.aptitude;
-                let before = target.hp;
-                inv.change_vitals(&mut caster, Channel::Fatigue, p.cost);
-                inv.pay_combat_ap(Some(id), 4);
-                let (passes, resistance) =
-                    saving_throw(p, &target, target.subject == caster.subject, false, inv);
-                let passes = passes && target.spell & 0x800 == 0;
-                inv.magick.actors.entry(id.key()).or_default().cast_again =
-                    w.game_second.saturating_add(8);
-                inv.revision += 1;
-                self.spell_eye(w, *spell as i32 * 10, Some(key), now, Cue::Forward);
-                if passes {
-                    let mut binding = Binding::new(subject.clone());
-                    binding.resistance = resistance;
-                    binding.maximum = target.maximum;
-                    let mut callback = None;
-                    for c in p.components.iter().filter(|c| c.phase == Phase::Begin) {
-                        match &c.operation {
-                            Operation::Vital { .. } => self.apply_actor_vital(
-                                w,
-                                &mut target,
-                                c,
-                                aptitude,
-                                resistance,
-                                Some(&Subject::Mobile(id)),
-                            ),
-                            Operation::Eye { index, play, .. } => {
-                                let (effect, fx) = self.start_attachment(
-                                    w,
-                                    target.key,
-                                    *spell as i32 * 10 + index,
-                                    play,
-                                    now,
-                                    binding.visuals.last(),
-                                );
-                                if has(play, "callback") {
-                                    callback = Some((
-                                        effect
-                                            .as_ref()
-                                            .and_then(|v| v.until)
-                                            .unwrap_or(w.game_second),
-                                        Duration::from_millis(
-                                            fx["duration_ms"].as_u64().unwrap_or(0),
-                                        ),
-                                    ));
-                                }
-                                if let Some(effect) = effect {
-                                    binding.visuals.push(effect);
-                                }
-                            }
-                            _ => unreachable!("validated direct-action spell"),
+                let Some((spell, _)) = spell else { continue };
+                let mut key = key;
+                if let Some(dir) = npc::facing(caster.tile, target.tile)
+                    && w.cache.inventory.magick.facing(id) != Some(dir)
+                {
+                    match self.place_actor_facing(w, id, key, caster.tile, caster.tile, dir) {
+                        Ok(Some(facing_key)) => key = facing_key,
+                        Ok(None) => return false,
+                        Err(reason) => {
+                            w.cache.inventory.combat.log_spell_rejection(json!({"event":"animation_unavailable","actor":id.key(),"reason":reason}));
+                            return false;
                         }
                     }
-                    if let Some((due, left)) = callback {
-                        w.cache.inventory.magick.active.push(Active {
-                            scroll: None,
-                            trap_origin: None,
-                            caster: Some(id),
-                            spell: *spell,
-                            bindings: vec![binding],
-                            summons: vec![],
-                            due: None,
-                            ticks: None,
-                            aptitude,
-                            callback: Some(due),
-                            callback_left: Some(left),
-                            ending: false,
-                            center: Some((w.map.clone(), target.tile)),
-                        });
-                    }
                 }
-                w.cache.inventory.combat.log(json!({"event":"spell","caster":id.key(),"target":subject,"spell":spell,"category":category,"resisted":!passes,"health_damage_before":before,"health_damage_after":target.hp,"fatigue_cost":p.cost,"ap_cost":if combat{4}else{0}}));
+                self.start_follower_cast(
+                    w,
+                    key,
+                    Cast::new(id, subject.clone(), *spell, category),
+                    now,
+                );
                 return true;
             }
         }

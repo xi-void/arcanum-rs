@@ -222,6 +222,8 @@ pub(super) struct Target {
     pub(super) maximum: i32,
     attributes: [i32; 8],
     pub(super) resistance: [i32; 5],
+    stored_magic_resistance: i32,
+    mastery: Option<u32>,
     aptitude: i32,
     weight: Option<i32>,
     pub(super) material: Option<u32>,
@@ -248,6 +250,27 @@ impl Placement {
     }
 }
 impl Target {
+    fn magick_resistance(&self, program: &Program, maximized: bool) -> i32 {
+        // Vanilla healing reads OBJ_F_RESISTANCE_IDX. Equipped armour can
+        // raise the displayed resistance without making a patient unhealable.
+        let healing = !program.aggressive
+            && program
+                .components
+                .iter()
+                .any(|c| matches!(c.operation, Operation::Vital { heal: true, .. }));
+        let resistance = if healing {
+            self.stored_magic_resistance
+        } else {
+            self.resistance[4]
+        }
+        .clamp(0, 100);
+        if !maximized && self.aptitude < 0 {
+            100 - (100 - resistance) * (100 + self.aptitude) / 100
+        } else {
+            resistance
+        }
+    }
+
     pub(super) fn mobile(&self) -> Option<OriginalId> {
         if let Subject::Mobile(id) = self.subject {
             Some(id)
@@ -275,6 +298,8 @@ impl Target {
             maximum: 0,
             attributes: [0; 8],
             resistance: [0; 5],
+            stored_magic_resistance: 0,
+            mastery: None,
             aptitude: 0,
             weight: None,
             material: None,
@@ -297,6 +322,8 @@ impl Target {
         self.maximum = stats.max_health.clamp(0, i32::MAX.into()) as i32;
         self.attributes = stats.attributes;
         self.resistance = stats.resistance;
+        self.stored_magic_resistance = pc.base_resistance[4];
+        self.mastery = pc.mastery;
         self.aptitude = stats.aptitude;
         self.critter = pc.critter_flags;
         self.spell = pc.spell_flags;
@@ -774,10 +801,7 @@ fn saving_throw(
     if p.technological || p.no_resist || self_cast || t.kind != Kind::Actor {
         return (true, 0);
     }
-    let mut resistance = t.resistance[4];
-    if !maximized && t.aptitude < 0 {
-        resistance = 100 - (100 - resistance) * (100 + t.aptitude) / 100
-    }
+    let resistance = t.magick_resistance(p, maximized);
     let fated = t.subject == Subject::Player && inv.character.resolve_fate(Fate::SaveAgainstMagick);
     // magictech.c sub_4537B0 sets the run's component resistance to ten,
     // then still performs the spell's normal attribute save if present.
