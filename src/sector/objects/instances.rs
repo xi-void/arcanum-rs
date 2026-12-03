@@ -332,6 +332,8 @@ pub(crate) struct ItemStats {
     pub consumption: i32,
     pub missile: Option<u32>,
     pub magic_critical: [i32; 2],
+    pub critical_chart: [u32; 2],
+    pub critical_effect: [i32; 2],
     pub unarmed_bonus: i32,
     pub weapon_hit_bonus: Option<i32>,
     pub weapon_speed: Option<i32>,
@@ -463,7 +465,11 @@ impl ItemStats {
             (5, 110) => self.consumption = signed.unwrap_or_default(),
             (5, 111) => self.missile = scalar.filter(|n| *n != u32::MAX),
             (5, 114) => self.magic_critical[0] = signed.unwrap_or_default(),
+            (5, 113) => self.critical_chart[0] = scalar.unwrap_or_default(),
+            (5, 115) => self.critical_effect[0] = signed.unwrap_or_default(),
+            (5, 116) => self.critical_chart[1] = scalar.unwrap_or_default(),
             (5, 117) => self.magic_critical[1] = signed.unwrap_or_default(),
+            (5, 118) => self.critical_effect[1] = signed.unwrap_or_default(),
             (7, 104) => self.unarmed_bonus = signed.unwrap_or_default(),
             (5, 103) => self.weapon_speed = signed,
             (5, 107) => self.weapon_min_strength = signed,
@@ -514,6 +520,7 @@ pub(crate) struct PrototypeDefaults {
     pub object_name: u32,
     pub xp: [i32; 2],
     pub natural_damage: [i32; 10],
+    pub critical_body: u32,
     pub npc_ammo: [u32; 4],
     pub npc_damage: [i32; 2],
     pub npc_unknown_description: Option<u32>,
@@ -585,6 +592,7 @@ pub(crate) fn prototype_defaults(
     let mut hp = [0; 2];
     let mut xp = [0; 2];
     let mut natural_damage = [0; 10];
+    let mut critical_body = 0;
     let mut npc_ammo = [0; 4];
     let mut npc_damage = [0; 2];
     let mut npc_unknown_description = None;
@@ -666,6 +674,7 @@ pub(crate) fn prototype_defaults(
                             .filter(|n| *n < 16);
                     }
                     72 => fatigue_damage = value.scalar().unwrap_or_default() as i32,
+                    73 => critical_body = value.scalar().unwrap_or_default(),
                     67 => basic_skills = int_array(value).map(|x| x.unwrap_or_default() as u32),
                     77 => portrait = value.scalar().unwrap_or(0) as i32,
                     132 => background = value.scalar().map(|v| v as i32),
@@ -698,6 +707,7 @@ pub(crate) fn prototype_defaults(
                     79..=82 => npc_ammo[index - 79] = value.scalar().unwrap_or_default(),
                     151 => natural_damage = int_array(value).map(Option::unwrap_or_default),
                     72 => npc_damage[1] = value.scalar().unwrap_or_default() as i32,
+                    73 => critical_body = value.scalar().unwrap_or_default(),
                     78 => merchant_gold = value.scalar().unwrap_or_default(),
                     85 => inventory_source = value.scalar(),
                     141 => retail = value.scalar().unwrap_or_default() as i32,
@@ -723,7 +733,7 @@ pub(crate) fn prototype_defaults(
         subtype_flags = read_value(&mut reader, 64, category)?.scalar();
         if let Some(item) = &mut item {
             let last = match category {
-                5 => 117,
+                5 => 118,
                 6 => 98,
                 7 => 105,
                 8 => 97,
@@ -778,6 +788,7 @@ pub(crate) fn prototype_defaults(
         object_name,
         xp,
         natural_damage,
+        critical_body,
         npc_ammo,
         npc_damage,
         npc_unknown_description,

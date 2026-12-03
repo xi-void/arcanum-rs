@@ -1683,6 +1683,7 @@ fn show_world(
                         edge_scroll_speed: config.camera.edge_scroll_speed,
                         recenter_key: config.camera.recenter_key,
                         lighting: config.display.lighting,
+                        floating_combat_text: config.display.floating_combat_text,
                         shadows: config.display.shadows,
                         run: config.input.run,
                         difficulty: config.gameplay.difficulty,

@@ -209,6 +209,7 @@ pub(super) struct Target {
     pub(super) worth: [i32; 2],
     pub(super) critter2: u32,
     pub(super) natural: [i32; 10],
+    pub(super) critical_body: u32,
     pub(super) subject: Subject,
     pub(super) tile: Tile,
     pub(super) key: Option<WorldOrder>,
@@ -247,6 +248,13 @@ impl Placement {
     }
 }
 impl Target {
+    pub(super) fn mobile(&self) -> Option<OriginalId> {
+        if let Subject::Mobile(id) = self.subject {
+            Some(id)
+        } else {
+            None
+        }
+    }
     pub(super) fn new(subject: Subject, tile: Tile, key: Option<WorldOrder>, kind: Kind) -> Self {
         Self {
             party: false,
@@ -254,6 +262,7 @@ impl Target {
             stats: None,
             worth: [0; 2],
             natural: [0; 10],
+            critical_body: 0,
             subject,
             tile,
             key,
@@ -279,6 +288,7 @@ impl Target {
         }
     }
     pub(super) fn actor(&mut self, pc: &Character, stats: &CharacterStatistics) {
+        self.critical_body = pc.critical_body;
         self.critter2 = pc.critter_flags2;
         self.stats = Some(stats.clone());
         self.hp = pc.health_damage;
@@ -1995,7 +2005,11 @@ fn apply_vital_from(
         }
     }
     let before = t.hp;
-    inv.change_vitals(t, *channel, if *heal { -amount } else { amount });
+    if *heal {
+        inv.change_vitals(t, *channel, -amount);
+    } else {
+        inv.damage_vital(t, *channel, amount);
+    }
     if !heal {
         match source {
             Some(Subject::Player) => {
@@ -2017,6 +2031,10 @@ fn apply_vital_from(
         }
     }
     if *heal && has(flags, "full") {
+        if t.subject == Subject::Player {
+            inv.character.scars = inv.character.scars.saturating_sub(5);
+            inv.refresh_magick();
+        }
         inv.change_vitals(t, Channel::Fatigue, -i32::MAX);
         inv.permanent_flags(&t.subject, Field::Critter, 0x780, false)
     }

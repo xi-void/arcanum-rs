@@ -30,6 +30,7 @@ impl Session {
             character.fatigue_damage = defaults.fatigue_damage;
             character.critter_flags = defaults.appearance.critter_flags.unwrap_or_default();
             character.critter_flags2 = defaults.appearance.critter_flags2.unwrap_or_default();
+            character.critical_body = defaults.critical_body;
             character.name = defaults.player_name;
             character.background_text = defaults.background_text;
             character.portrait = defaults.portrait;
@@ -318,6 +319,14 @@ impl Session {
             }
         }
         let two_handed = |flags: u32| flags & 0xc == 0xc;
+        if matches!(slot, EquipmentSlot::Weapon | EquipmentSlot::Shield)
+            && (character.critter_flags & 0x200 != 0
+                || slot == EquipmentSlot::Weapon
+                    && two_handed(flags)
+                    && character.critter_flags & 0x100 != 0)
+        {
+            return Err("Crippled arms prevent equipping this item".into());
+        }
         if (slot == EquipmentSlot::Weapon
             && two_handed(flags)
             && equipped(EquipmentSlot::Shield).is_some())

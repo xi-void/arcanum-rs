@@ -699,6 +699,10 @@ impl InventoryReader {
             };
             healed = heal.min(target.hp);
             inv.change_vitals(&mut target, Channel::Normal, -heal);
+            if critical && target.subject == casting::Subject::Player && inv.character.scars > 0 {
+                inv.character.scars -= 1;
+                inv.refresh_magick();
+            }
             if critical
                 && let Some(mask) = [0x80, 0x200, 0x100, 0x400]
                     .into_iter()

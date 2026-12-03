@@ -1,4 +1,5 @@
 //! CE skill invocation, item_weapon_damage, combat_calc_dmg and critter kill rewards.
+use super::critical::{Effects, Location};
 use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -17,6 +18,12 @@ pub(super) struct Weapon {
     strength: i32,
     pub(super) bounds: [[i32; 2]; 5],
     critical: [i32; 2],
+    #[serde(default)]
+    chart: [u32; 2],
+    #[serde(default)]
+    pub(super) severity: [i32; 2],
+    #[serde(default)]
+    damages_armor: bool,
     pub(super) ignore_resistance: bool,
     #[serde(default)]
     pub(super) aptitude_failure: i32,
@@ -56,9 +63,18 @@ fn hit_chance(
 }
 
 impl Weapon {
+    pub(super) fn charts(&self) -> [u32; 2] {
+        if self.id.is_none() {
+            [1, 5]
+        } else {
+            self.chart
+        }
+    }
+
     pub(super) fn roll_channels(
         &self,
         source_spell: u32,
+        target: &Target,
         rng: &mut crate::random::Random,
     ) -> [i32; 5] {
         let form = [(8, 0, 5), (16, 3, 15), (32, 4, 15), (0x80000000, 0, 2)]
@@ -66,8 +82,14 @@ impl Weapon {
             .find(|(flag, _, _)| self.id.is_none() && source_spell & flag != 0);
         std::array::from_fn(|i| {
             let [min, max] = self.bounds[i];
-            let amount =
+            let mut amount =
                 min.saturating_add(rng.below(max.saturating_sub(min).max(0) as u64 + 1) as i32);
+            if i == 4 && target.critter2 & 8 != 0 {
+                amount = amount.saturating_mul(4);
+            }
+            if i == 4 && target.critter & 0x80000000 != 0 {
+                amount /= 4;
+            }
             amount.saturating_add(form.filter(|(_, j, _)| *j == i).map_or(0, |(_, _, n)| n))
         })
     }
@@ -146,7 +168,20 @@ impl Session {
                 .filter(|&n| n < 4 && item.consumption > 0)
                 .map(|n| (n, item.consumption as u32)),
             missile: item.missile,
-            critical: item.magic_critical.map(magic),
+            critical: {
+                let [hit, miss] = item.magic_critical.map(magic);
+                let [base, adj, damage] = item.hp;
+                let max = i64::from(base) + i64::from(adj);
+                let wear = if max > 0 {
+                    100 * i64::from(damage.max(0)) / (7 * max)
+                } else {
+                    0
+                };
+                [hit, miss.saturating_add(wear as i32)]
+            },
+            chart: item.critical_chart,
+            severity: item.critical_effect.map(magic),
+            damages_armor: flags & 0x100 != 0,
             aptitude_failure: if skill == 3 {
                 0
             } else {
@@ -180,7 +215,7 @@ impl Session {
         let effectiveness = if weapon.skill != 2 && skill.level == 0 {
             -1
         } else {
-            self.attack_rating(wielder, wielder, &weapon).0
+            self.weapon_effectiveness(wielder, Some(wielder), &weapon)
         };
         let [min, max] = weapon.bounds[4];
         Some((i64::from(min) + i64::from(max)) / 2 * i64::from(effectiveness) / 100)
@@ -216,19 +251,51 @@ impl Session {
         effectiveness
     }
 
-    fn attack_rating(&self, a: &Target, t: &Target, w: &Weapon) -> (i32, i64) {
+    fn attack_rating(
+        &self,
+        a: &Target,
+        t: &Target,
+        w: &Weapon,
+        light_color: Option<[u8; 3]>,
+    ) -> (i32, i64) {
         let s = a.stats.as_ref().unwrap();
         let d = t.stats.as_ref().unwrap();
         let effectiveness = self.weapon_effectiveness(a, Some(t), w);
         let awareness = if t.critter & 0x40 != 0 || d.current_fatigue <= 0 {
             50
-        } else if t.critter & 0x20 != 0 {
+        } else if t.critter & 0x20 != 0 || t.mobile().is_some_and(|id| self.combat.prone(id)) {
             30
+        } else if t.critter & 0x1000 != 0 {
+            50
         } else {
             0
         };
         let chance = hit_chance(effectiveness, w, s, d, distance(a.tile, t.tile), awareness);
-        (effectiveness, chance)
+        let light = light_color
+            .filter(|_| a.critter & 4 == 0 && !(w.skill == 2 && s.skills[2].training >= 2))
+            .map_or(0, |color| {
+                use_action::light_penalty(
+                    a.critter,
+                    a.critter2,
+                    if a.subject == Subject::Player {
+                        self.character.background
+                    } else {
+                        0
+                    },
+                    color,
+                )
+            });
+        let arms = if a.critter & 0x200 != 0 {
+            50
+        } else if a.critter & 0x100 != 0 {
+            20
+        } else {
+            0
+        };
+        (
+            effectiveness,
+            chance - i64::from(light + arms + 30 * i32::from(a.critter & 0x80 != 0)),
+        )
     }
 
     pub(super) fn commit_attack_fate(
@@ -256,10 +323,11 @@ impl Session {
         t: &mut Target,
         w: &Weapon,
         ammunition: u32,
-    ) -> Value {
+        light_color: Option<[u8; 3]>,
+    ) -> (Value, Effects, Location) {
         let d = t.stats.as_ref().unwrap();
         let skill = a.stats.as_ref().unwrap().skills[w.skill];
-        let (effectiveness, chance) = self.attack_rating(a, t, w);
+        let (effectiveness, chance) = self.attack_rating(a, t, w, light_color);
         let malfunction =
             w.aptitude_failure > 0 && self.skill_random.below(100) < w.aptitude_failure as u64;
         let roll = 1 + self.skill_random.below(100) as i64;
@@ -282,17 +350,21 @@ impl Session {
                             .max(2)
             };
         let dodge_base = 5 * d.skills[1].level + if d.attributes[4] >= 20 { 10 } else { 0 };
-        let dodge_chance = (if t.subject == Subject::Player {
+        let dodge_effectiveness = (if t.subject == Subject::Player {
             self.difficulty.adjust(dodge_base)
         } else {
             dodge_base
         })
         .clamp(0, 95);
+        let dodge_chance = (dodge_effectiveness
+            - 30 * i32::from(t.critter & 0x400 != 0)
+            - 30 * i32::from(t.critter & 0x80 != 0))
+        .max(0);
         let dodge = hit && !t.unable() && self.skill_random.below(100) < dodge_chance as u64;
         if dodge {
             hit = false;
             let trained = [0, 10, 50, 100][d.skills[1].training as usize];
-            critical = self.skill_random.below(100) < (dodge_chance / 20) as u64
+            critical = self.skill_random.below(100) < (dodge_effectiveness / 20) as u64
                 && self.skill_random.below(100) < trained;
         }
         if let Some(fate) = w.fate {
@@ -304,27 +376,33 @@ impl Session {
         let mut values = [0; 5];
         let player_attack = a.subject == Subject::Player;
         let fumble = !hit && critical;
-        let severity = a.stats.as_ref().unwrap().critical_severity[0];
+        let location = Location::roll(&mut self.skill_random);
+        let mut messages = Vec::new();
+        let mut effects = Effects::default();
         if hit || fumble {
             let source_spell = a.spell;
+            let victim = if fumble { &*a } else { &*t };
+            let protected = victim.object_flags & 0x00400000 != 0
+                || victim.critter2 & 0x200 != 0
+                || victim.subject == Subject::Player && self.combat.god_mode;
+            if critical && !protected {
+                effects = self.critical_effects(a, victim, w, location, fumble);
+            }
             let receiver = if fumble { &mut *a } else { &mut *t };
-            let severe = critical && (!fumble || self.skill_random.below(2) == 0);
-            let roll_bonus = |random: &mut crate::random::Random, base: i32| {
-                random.below(100) < severity.saturating_add(base).clamp(0, 100) as u64
-            };
-            let bonus = if !severe || !player_attack && receiver.subject == Subject::Player {
-                0
-            } else if roll_bonus(&mut self.skill_random, 10) {
-                200
-            } else if roll_bonus(&mut self.skill_random, 30) {
-                100
-            } else if roll_bonus(&mut self.skill_random, 60) {
-                50
-            } else {
-                0
-            };
+            let bonus = effects.bonus();
+            if critical {
+                messages.push(if fumble { 2 } else { 12 });
+            }
+            if bonus != 0 {
+                messages.push(match bonus {
+                    200 => 15,
+                    100 => 14,
+                    _ => 13,
+                });
+            }
+            self.apply_injuries(receiver, &effects, &mut messages);
 
-            let rolls = w.roll_channels(source_spell, &mut self.skill_random);
+            let rolls = w.roll_channels(source_spell, receiver, &mut self.skill_random);
             for (i, channel) in [
                 Channel::Normal,
                 Channel::Poison,
@@ -342,17 +420,12 @@ impl Session {
                 if !w.ignore_resistance {
                     amount = channel.after_resistance(amount, &receiver.resistance)
                 }
-                if receiver.spell & 0x10000 != 0
+                if protected
+                    || receiver.spell & 0x10000 != 0
                     || receiver.critter2 & 0x200 != 0
                     || i == 4 && receiver.critter & 0x04000000 != 0
                 {
                     amount = 0
-                }
-                if i == 4 && receiver.critter2 & 8 != 0 {
-                    amount = amount.saturating_mul(4)
-                }
-                if i == 4 && receiver.critter & 0x80000000 != 0 {
-                    amount /= 4
                 }
                 values[i] = amount;
                 if matches!(channel, Channel::Poison | Channel::Fatigue) && amount > 0 {
@@ -368,7 +441,23 @@ impl Session {
                 damage
             };
             let damage = (i64::from(damage) * (100 + bonus) / 100).min(i64::from(i32::MAX)) as i32;
+            if !protected && (values[3] > 0 || w.damages_armor) {
+                effects.flags |= critical::DAMAGE_ARMOR;
+            }
             self.change_vitals(receiver, Channel::Normal, damage);
+            if damage > 20
+                && receiver.hp >= receiver.maximum
+                && let Some(id) = receiver.mobile()
+            {
+                self.magick.set_death_animation(
+                    id,
+                    match location {
+                        Location::Head => 17,
+                        Location::Leg => 19,
+                        _ => 18,
+                    },
+                );
+            }
             if !fumble && w.skill == 2 && t.spell & 16 != 0 && a.spell & 16 == 0 {
                 let mut burn = Channel::Fire.after_resistance(5, &a.resistance);
                 if t.subject == Subject::Player {
@@ -406,7 +495,11 @@ impl Session {
             (_, _, true) => "Dodged",
             _ => "Miss",
         };
-        json!({"event":"attack","attacker":a.subject,"target":t.subject,"weapon":w.id.map(OriginalId::key),"skill":w.skill,"chance":chance.clamp(0,100),"roll":roll,"critical_roll":crit_roll,"outcome":outcome,"damage":values,"health_damage":t.hp-before,"attacker_health_damage":a.hp-source_before,"xp":xp,"target_hp":t.maximum.saturating_sub(t.hp).max(0),"ammo":ammunition,"cost":w.cost,"missile_art":w.missile})
+        (
+            json!({"event":"attack","attacker":a.subject,"target":t.subject,"weapon":w.id.map(OriginalId::key),"skill":w.skill,"chance":chance.clamp(0,100),"roll":roll,"critical_roll":crit_roll,"outcome":outcome,"dodged":dodge,"location":location,"critical_flags":effects.flags,"messages":messages,"damage":values,"health_damage":t.hp-before,"attacker_health_damage":a.hp-source_before,"xp":xp,"target_hp":t.maximum.saturating_sub(t.hp).max(0),"ammo":ammunition,"cost":w.cost,"missile_art":w.missile}),
+            effects,
+            location,
+        )
     }
     pub(in crate::content::world::inventory) fn combat_reward(
         &mut self,
@@ -494,6 +587,49 @@ impl InventoryReader {
             _ => None,
         };
         let inv = &mut w.cache.inventory;
+        if event["dodged"] == true {
+            inv.combat.caption(t, CombatCaption::Message(11));
+        }
+        let fumble = event["outcome"] == "Critical failure";
+        let receiver = if fumble { a } else { t };
+        for id in event["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_i64)
+        {
+            inv.combat
+                .caption(receiver, CombatCaption::Message(id as i32));
+        }
+        if (fumble || event["outcome"] == "Critical hit" || event["outcome"] == "Hit")
+            && receiver.kind == Kind::Actor
+        {
+            let hp = if fumble {
+                "attacker_health_damage"
+            } else {
+                "health_damage"
+            };
+            inv.combat.caption(
+                receiver,
+                CombatCaption::Damage {
+                    health: event[hp].as_i64().unwrap_or(0) as i32,
+                    fatigue: event["damage"][4].as_i64().unwrap_or(0) as i32,
+                },
+            );
+            if let Some(poison) = event["damage"][1].as_i64().filter(|n| *n > 0) {
+                inv.combat
+                    .caption(receiver, CombatCaption::Poison(poison as i32));
+            }
+        }
+        if !fumble && let Some(n) = event["attacker_health_damage"].as_i64().filter(|n| *n > 0) {
+            inv.combat.caption(
+                a,
+                CombatCaption::Damage {
+                    health: n as i32,
+                    fatigue: 0,
+                },
+            );
+        }
         let item = weapon
             .id
             .and_then(|id| inv.state.changes.get(&id))
@@ -602,7 +738,8 @@ impl InventoryReader {
         if !reachable(w, player.tile, target.tile, weapon.range) {
             return Some("Out of range".into());
         }
-        let (_, chance) = inv.attack_rating(&player, target, &weapon);
+        let (_, chance) =
+            inv.attack_rating(&player, target, &weapon, w.cache.combat_light(target.tile));
         Some(format!("To Hit {}%", chance.clamp(0, 100)))
     }
 }
@@ -610,6 +747,88 @@ impl InventoryReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed weapon, critter and effect data"]
+    fn installed_critical_leg_scar_and_worn_weapon_survive_restart() {
+        use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+        let scene =
+            |save: Option<&InteractiveWorld>| npc::tests::scene_at("5011", Some((80, 102)), save);
+        let (mut world, mut reader) = scene(None);
+        let granted = world
+            .player_command(
+                &mut reader.vfs,
+                PlayerCommand::AddItem(SerializedPrototypeId(6054), 1),
+            )
+            .unwrap();
+        let key = granted["items"][0].as_str().unwrap();
+        reader
+            .change_equipment(&mut world, EquipmentSlot::Weapon, Some(key), None)
+            .unwrap();
+        let mut pc = reader.target(&world, Aim::Player).unwrap();
+        let original = world.character_statistics();
+        let mut foe = Target::new(
+            Subject::Mobile(OriginalId {
+                kind: 2,
+                payload: [1; 16],
+            }),
+            pc.tile,
+            None,
+            Kind::Actor,
+        );
+        foe.stats = pc.stats.clone();
+        foe.maximum = 100;
+        pc.stats.as_mut().unwrap().attributes[2] = 1;
+        let mut weapon = world.cache.inventory.weapon(None, &pc);
+        weapon.fate = Some(CriticalOutcome::Hit);
+        weapon.hit = -1000;
+        weapon.severity[0] = 100;
+        weapon.bounds = [[0; 2]; 5];
+        world.cache.inventory.skill_random = serde_json::from_str("9").unwrap();
+        let event = reader
+            .resolve_strike(&mut world, &mut foe, &mut pc, &weapon, 0)
+            .unwrap();
+        assert_eq!(event["location"], "leg");
+        assert_eq!(event["messages"], json!([12, 3, 6, 8]));
+        let (mut world, mut reader) = scene(Some(&world));
+        assert_ne!(world.cache.inventory.character.critter_flags & 0x400, 0);
+        assert_eq!(world.cache.inventory.character.scars, 1);
+        let current = world.character_statistics();
+        assert_eq!(current.attributes[3], original.attributes[3] - 1);
+        assert_eq!(current.speed, original.speed.map(|s| (s - 5).max(1)));
+        let held = world
+            .cache
+            .inventory
+            .worn(None, EquipmentSlot::Weapon)
+            .unwrap();
+        assert_eq!(held.id.key(), key);
+        assert_eq!(held.stats.hp[2], 10);
+        let id = held.id;
+        // A severe self-hit can drop this same weapon. Reload must preserve the
+        // ground placement and the additional ten points of critical wear.
+        pc = reader.target(&world, Aim::Player).unwrap();
+        weapon.fate = Some(CriticalOutcome::Miss);
+        weapon.severity[1] = -100;
+        world.cache.inventory.skill_random = serde_json::from_str("1").unwrap();
+        let event = reader
+            .resolve_strike(&mut world, &mut pc, &mut foe, &weapon, 0)
+            .unwrap();
+        assert!(
+            event["messages"].as_array().unwrap().contains(&json!(19)),
+            "{event}"
+        );
+        let (restored, _) = scene(Some(&world));
+        assert!(
+            restored
+                .cache
+                .inventory
+                .worn(None, EquipmentSlot::Weapon)
+                .is_none()
+        );
+        let dropped = &restored.cache.inventory.state.changes[&id];
+        assert!(matches!(dropped.place, Place::Ground(_, _)));
+        assert_eq!(dropped.item.stats.hp[2], 20);
+    }
 
     #[test]
     fn fate_overrides_the_final_attack_and_preserves_the_other_direction() {
@@ -631,16 +850,23 @@ mod tests {
         weapon.hit = -1000;
         inv.commit_attack_fate(&mut weapon, &pc.subject, &foe.subject);
         assert_eq!(
-            inv.strike(&mut pc, &mut foe, &weapon, 0)["outcome"],
+            inv.strike(&mut pc, &mut foe, &weapon, 0, None).0["outcome"],
             "Critical hit"
         );
         assert!(Fate::CriticalMiss.active(inv.character.fate_flags));
         weapon.hit = 1000;
+        weapon.id = Some(id);
+        weapon.chart = [3, 8];
+        weapon.ammo = Some((0, 1));
+        weapon.severity[1] = 100;
+        // The guaranteed hit becomes a severe electrical-weapon fumble through Fate.
+        inv.skill_random = serde_json::from_str("1").unwrap();
         inv.commit_attack_fate(&mut weapon, &foe.subject, &pc.subject);
-        assert_eq!(
-            inv.strike(&mut foe, &mut pc, &weapon, 0)["outcome"],
-            "Critical failure"
-        );
+        let (event, effects, _) = inv.strike(&mut foe, &mut pc, &weapon, 0, None);
+        assert_eq!(event["outcome"], "Critical failure");
+        assert_eq!(event["health_damage"], 0);
+        let expected = critical::EXPLODE_WEAPON | critical::DESTROY_WEAPON | critical::DESTROY_AMMO;
+        assert_eq!(effects.flags & expected, expected);
         assert_eq!(inv.character.fate_flags, 0);
     }
 
@@ -662,7 +888,7 @@ mod tests {
         fists.hit = 1000;
         fists.critical[0] = -100;
         fists.bounds = [[0; 2]; 5];
-        let result = inv.strike(&mut attacker, &mut defender, &fists, 0);
+        let result = inv.strike(&mut attacker, &mut defender, &fists, 0, None).0;
         assert_eq!(result["outcome"], "Hit");
         assert_eq!(result["damage"], json!([0, 0, 0, 8, 0]));
         assert_eq!(result["health_damage"], 8);
@@ -709,6 +935,9 @@ mod tests {
             missile: None,
             bounds: [[0; 2]; 5],
             critical: [0; 2],
+            chart: [0; 2],
+            severity: [0; 2],
+            damages_armor: false,
             ignore_resistance: false,
             aptitude_failure: 0,
         };

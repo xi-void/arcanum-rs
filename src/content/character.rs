@@ -477,6 +477,10 @@ pub(crate) struct Character {
     #[serde(default)]
     pub(crate) critter_flags2: u32,
     #[serde(default)]
+    pub(crate) critical_body: u32,
+    #[serde(default)]
+    pub(crate) scars: u32,
+    #[serde(default)]
     pub(crate) spell_flags: u32,
     pub(crate) background: i32,
     #[serde(default)]
@@ -524,6 +528,8 @@ impl Default for Character {
             poison_timer: None,
             critter_flags: 0,
             critter_flags2: 0,
+            critical_body: 0,
+            scars: 0,
             spell_flags: 0,
             background: 0,
             sound_effect: None,
@@ -769,7 +775,11 @@ impl Character {
     }
 
     fn primary_max(&self, index: usize) -> i32 {
-        match (self.race(), index) {
+        Self::racial_attribute_max(self.race(), index)
+    }
+
+    pub(crate) fn racial_attribute_max(race: i32, index: usize) -> i32 {
+        match (race, index) {
             (1 | 6, 0 | 2) | (2 | 8, 1 | 3 | 6) | (3, 1) => 21,
             (4, 6) | (5, 1) | (10, 0 | 2) => 22,
             (7, 0) => 24,

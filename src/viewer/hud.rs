@@ -1,4 +1,5 @@
 //! Declarative HUD layout, assets and hit testing, in physical window pixels.
+mod combat_text;
 mod dialogue;
 mod hotkeys;
 mod inventory;
@@ -106,6 +107,7 @@ enum Align {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Theme {
+    combat_text: Option<combat_text::Style>,
     fate: Option<FatePanel>,
     name: String,
     author: Option<String>,
@@ -821,6 +823,7 @@ struct CursorClip {
 }
 
 pub(crate) struct Hud {
+    combat_text: Option<combat_text::TextFloats>,
     components: Vec<Component>,
     font_profiles: BTreeMap<String, serde_json::Value>,
     placed: Vec<Option<Placement>>,
@@ -1229,6 +1232,10 @@ impl Hud {
         }
         Ok(Self {
             cursors,
+            combat_text: theme
+                .combat_text
+                .map(|style| combat_text::TextFloats::load(style, source, game))
+                .transpose()?,
             cursor_frame: None,
             cursor_hidden: false,
             npc_gauges: None,

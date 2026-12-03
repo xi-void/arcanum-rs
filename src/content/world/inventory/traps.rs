@@ -515,7 +515,7 @@ impl Session {
         let raw = i32::from(min.min(max))
             + self.skill_random.below(u64::from(min.abs_diff(max)) + 1) as i32;
         let before = target.hp;
-        self.change_vitals(
+        self.damage_vital(
             target,
             channel,
             channel.after_resistance(raw, &target.resistance),

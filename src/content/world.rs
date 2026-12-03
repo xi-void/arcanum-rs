@@ -47,7 +47,7 @@ mod prefetch;
 pub use super::jumps::Destination;
 pub use interaction::{DoorStates, Examination, SavedDoors};
 pub use inventory::casting::Encounter;
-pub use inventory::combat::{CombatHud, CombatMode};
+pub use inventory::combat::{CombatCaption, CombatHud, CombatLabel, CombatMode};
 pub use inventory::rest::RestMode;
 pub use inventory::{
     ACTIVE_SKILLS, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey, HotkeyAbility,

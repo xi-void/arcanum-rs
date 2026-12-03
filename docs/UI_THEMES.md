@@ -269,6 +269,11 @@ roles. Coordinates are in the background ART's canvas. Older
 pause packages use the bundled Classic Options layout. Control actions use
 the active gameplay settings and the shared pause-menu scale.
 
+The HUD package's optional `[combat_text]` table supplies `font` (an ART font
+resource) and `messages` (a VFS MES path). Classic uses Flare12 at native
+size and `mes/combat.mes`. Captions follow the world camera and zoom. The
+Options → Video switch persists as `display.floating_combat_text`.
+
 NPC dialogue uses HUD bindings for the speaker bubble, response rows, and
 contextual information. See [NPC dialogue](DIALOGUE.md#theme-and-diagnostics).
 

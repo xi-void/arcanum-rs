@@ -51,6 +51,7 @@ impl Default for Window {
 #[derive(Deserialize)]
 #[serde(default)]
 pub(crate) struct Display {
+    pub floating_combat_text: bool,
     pub lighting: bool,
     pub shadows: bool,
 }
@@ -59,6 +60,7 @@ impl Default for Display {
     fn default() -> Self {
         Self {
             lighting: true,
+            floating_combat_text: true,
             shadows: true,
         }
     }
@@ -277,11 +279,13 @@ mod tests {
         first.save().unwrap();
         assert!(!path.exists());
         assert!(!defaults.developer.enabled && !defaults.developer.rpc);
+        assert!(defaults.display.floating_combat_text);
         fs::write(&path, "game_data = 'game'\n[ui]\nhud_scale = 125\n").unwrap();
         let (mut second, config) = ConfigFile::load(path.clone()).unwrap();
         assert_eq!(config.ui.hud_scale, Some(125));
         assert_eq!(second.resolve(Path::new("game")), dir.join("game"));
         first.set("camera", "zoom", 2_i64);
+        first.set("display", "floating_combat_text", false);
         first.save().unwrap();
         second.set("ui", "scale", 150_i64);
         second.save().unwrap();
@@ -290,6 +294,7 @@ mod tests {
         assert_eq!(merged.ui.scale, Some(150));
         assert_eq!(merged.ui.hud_scale, Some(125));
         assert_eq!(merged.camera.zoom, 2);
+        assert!(!merged.display.floating_combat_text);
         second.set("audio", "effects", 0_i64);
         second.set("audio", "voice", 7_i64);
         second.flush().unwrap();

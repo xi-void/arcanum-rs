@@ -397,7 +397,7 @@ impl InventoryReader {
                 let total = amount.saturating_mul(i32::try_from(pulses).unwrap_or(i32::MAX));
                 let before = t.hp;
                 let inv = &mut w.cache.inventory;
-                inv.change_vitals(&mut t, channel, total);
+                inv.damage_vital(&mut t, channel, total);
                 inv.note_death(&t, before, Some(emitter));
                 inv.combat_reward(&t, before, true);
                 changed |= total != 0;

@@ -4,7 +4,10 @@ use super::*;
 use crate::content::world::abilities::Aim;
 use crate::content::{player::path, vitals::Channel};
 use serde::{Deserialize, Serialize};
+mod critical;
+mod floaters;
 mod gear;
+pub use floaters::{CombatCaption, CombatLabel};
 mod missile;
 mod movement;
 mod objects;
@@ -13,6 +16,22 @@ mod resolution;
 mod scripts;
 
 type Actor = Option<OriginalId>;
+
+impl SectorCache {
+    fn combat_light(&self, tile: Tile) -> Option<[u8; 3]> {
+        let (ambient, reference) = self.ambient?;
+        let base = if self.outdoor(tile) {
+            ambient.outdoor
+        } else {
+            ambient.indoor
+        };
+        Some(lighting::point(
+            self.light_emitters(),
+            project_world_tile(tile, reference)?,
+            base,
+        ))
+    }
+}
 
 fn starting_ap(speed: i32) -> i32 {
     speed.max(5)
@@ -128,6 +147,8 @@ pub(in crate::content::world) struct Combat {
     next_loyalty: Duration,
     #[serde(skip)]
     sounds: Vec<(Duration, i32, i32)>,
+    #[serde(skip)]
+    floaters: floaters::Floaters,
     #[serde(skip)]
     ordinary_due: Option<Duration>,
     #[serde(skip)]
