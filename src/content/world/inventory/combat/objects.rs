@@ -489,6 +489,8 @@ impl InventoryReader {
         if flags & DAMAGE_ARMOR != 0
             && let Some(item) = w.cache.inventory.worn(actor, location.armor())
         {
+            // CE combat_dmg applies worn armour wear before the weapon-only
+            // OF_INVULNERABLE check. Direct attacks on objects check it separately.
             let broken = self.wear_equipment(w, item.id, 10, target, source)?;
             messages.push(json!(if broken { 24 } else { 7 }));
         }
@@ -523,13 +525,14 @@ impl InventoryReader {
                     });
                     match self.ammo_quantity_plan(w, actor, ammo, flags & DESTROY_AMMO != 0) {
                         Ok(plan) => {
-                            if w.cache.inventory.consume_ammo(plan) > 0 {
-                                messages.push(json!(9));
-                            }
+                            w.cache.inventory.consume_ammo(plan);
                         }
                         Err(e) if e != "Out of ammunition" => return Err(e),
                         _ => {}
                     }
+                    // combat_dmg emits the caption even when combat_consume_ammo
+                    // cannot pay for all five shots and leaves the reserve intact.
+                    messages.push(json!(9));
                 }
                 let crippled = flags & CRIPPLE_ARM != 0
                     && (target.critter & 0x200 != 0
@@ -698,6 +701,61 @@ mod tests {
         {
             assert_eq!(wear(Some(material as u32), None, 0), damage);
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed armour, flintlock and bullets"]
+    fn installed_fumble_preserves_short_ammo_reserve_and_wears_struck_armour() {
+        use crate::{content::mobile::population::Property, prototype::SerializedPrototypeId};
+        let (mut w, mut reader) = npc::tests::scene_at("5011", Some((80, 102)), None);
+        for (prototype, slot) in [(6136, EquipmentSlot::Weapon), (8111, EquipmentSlot::Armor)] {
+            let grant = w
+                .grant_items(&mut reader.vfs, SerializedPrototypeId(prototype), 1)
+                .unwrap();
+            let key = grant["items"][0].as_str().unwrap();
+            reader
+                .change_equipment(&mut w, slot, Some(key), None)
+                .unwrap();
+            let changes = &mut w.cache.inventory.state.changes;
+            let item = &mut changes.get_mut(&parse_id(key).unwrap()).unwrap().item;
+            item.effective.flags = Property::Instance(0x00400000);
+        }
+        let grant = w
+            .grant_items(&mut reader.vfs, SerializedPrototypeId(7059), 3)
+            .unwrap();
+        let bullets = parse_id(grant["items"][0].as_str().unwrap()).unwrap();
+        let pc = reader.target(&w, Aim::Player).unwrap();
+        let mut apply = |w: &mut InteractiveWorld, flags| {
+            let mut messages = vec![];
+            reader
+                .critical_equipment(
+                    w,
+                    &pc,
+                    script::Actor::Player,
+                    flags,
+                    critical::Location::Torso,
+                    &mut messages,
+                )
+                .unwrap();
+            messages
+        };
+        let wear = critical::LOST_AMMO | critical::DAMAGE_ARMOR | critical::DAMAGE_WEAPON;
+        assert_eq!(apply(&mut w, wear), [json!(7), json!(9)]);
+        let inv = &w.cache.inventory;
+        assert_eq!(
+            inv.worn(None, EquipmentSlot::Armor).unwrap().stats.hp[2],
+            10
+        );
+        assert_eq!(
+            inv.worn(None, EquipmentSlot::Weapon).unwrap().stats.hp[2],
+            0
+        );
+        assert_eq!(inv.state.changes[&bullets].item.stats.quantity, Some(3));
+        assert_eq!(apply(&mut w, critical::DESTROY_AMMO), [json!(9)]);
+        assert_eq!(
+            w.cache.inventory.state.changes[&bullets].place,
+            Place::Consumed
+        );
     }
 
     #[test]
