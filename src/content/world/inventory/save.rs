@@ -202,6 +202,13 @@ impl Objects {
         let backgrounds = load_mes(vfs, "rules/backgrnd.mes")?;
         session.load_rules(vfs, &backgrounds)?;
         self.combat.validate()?;
+        let mut casters = BTreeSet::new();
+        for cast in &self.combat.casts {
+            cast.validate(&session)?;
+            if !casters.insert(cast.caster) {
+                return Err("Duplicate saved follower cast".into());
+            }
+        }
         session.combat = self.combat.clone();
         session.magick = self.magick.clone();
 

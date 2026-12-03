@@ -33,6 +33,14 @@ pub(super) fn npc_character(
     pc.basic_skills = std::array::from_fn(|i| array(67, i, defaults.basic_skills[i] as i32) as u32);
     pc.tech_skills = std::array::from_fn(|i| array(68, i, defaults.tech_skills[i] as i32) as u32);
     pc.colleges = std::array::from_fn(|i| array(69, i, defaults.colleges[i] as i32) as u32);
+    pc.mastery = instance
+        .and_then(|o| o.field(69))
+        .map_or(defaults.mastery, |field| {
+            field
+                .array_entry(16)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .filter(|n| *n < 16)
+        });
     pc.portrait = scalar(77, defaults.portrait);
     pc.critical_body = scalar(73, defaults.critical_body as i32) as u32;
     pc.base_ac = scalar(25, defaults.armor_class.unwrap_or(0));
@@ -68,6 +76,13 @@ impl Session {
             .iter()
             .flat_map(|r| [r.due, r.callback.filter(|_| r.callback_left.is_none())])
             .flatten()
+            .chain(
+                self.magick
+                    .actors
+                    .values()
+                    .map(|d| d.cast_again)
+                    .filter(|&due| due > self.game_second),
+            )
             .min()
     }
     pub(in crate::content::world) fn program(&self, id: usize) -> Result<Arc<Program>, String> {

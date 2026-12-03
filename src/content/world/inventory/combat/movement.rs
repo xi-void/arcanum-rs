@@ -233,7 +233,7 @@ impl InventoryReader {
         for (id, at, goal, waypoint, retreat) in routes {
             let c = &mut w.cache.inventory.combat;
             c.ordinary_due = Some(c.next_ordinary);
-            if c.poses.get(&Some(id)).is_some_and(|p| p.animating(now)) {
+            if c.actor_busy_for_spell(id, now) {
                 continue;
             }
             let Ok(t) = self.fighter(w, Some(id)) else {

@@ -135,6 +135,9 @@ impl Combat {
 
     pub(in crate::content::world::inventory) fn snapshot(&self, now: Duration) -> Self {
         let mut saved = self.clone();
+        for cast in &mut saved.casts {
+            cast.snapshot_clock(now);
+        }
         saved.floaters = Default::default();
         for &id in &self.falls {
             saved.fall_progress.push((id, 0));
@@ -569,7 +572,26 @@ impl InventoryReader {
                 duration,
             ))
         };
-        // Prepare the original model's facing before committing the step, even in a temporary form.
+        self.place_actor_facing(w, id, key, t.tile, to, dir)?;
+        if let Some((clip, action, duration)) = gait {
+            self.install_pose(w, Some(id), dir, now, action, Ok(clip));
+            Ok(duration)
+        } else {
+            w.cache.inventory.combat.poses.remove(&Some(id));
+            Ok(Duration::ZERO)
+        }
+    }
+
+    pub(in crate::content::world::inventory) fn place_actor_facing(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        key: WorldOrder,
+        from: Tile,
+        to: Tile,
+        dir: u8,
+    ) -> Result<Option<WorldOrder>, String> {
+        // Prepare the original model's facing before committing the turn or step.
         let standing = w
             .cache
             .npc(key)
@@ -582,26 +604,20 @@ impl InventoryReader {
                 )
             })
             .transpose()?;
-        if w.cache.tile_script(to).is_some() || w.cache.floor_trap(to).is_some() {
+        if from != to && (w.cache.tile_script(to).is_some() || w.cache.floor_trap(to).is_some()) {
             let name = w.cache.npc(key).and_then(|(r, _)| r.script_name());
             w.cache
                 .enter_script_tile(to, crate::content::script::Actor::Npc(id, name));
         }
-        w.relocate_actor(id, Some(key), t.tile, to);
+        w.relocate_actor(id, Some(key), from, to);
         w.cache.inventory.magick.face(id, dir);
         if let Some(frame) = standing {
             w.cache.inventory.magick.set_resident_frame(id, frame);
         }
-        let next = w.cache.project_actor_step(id, key, t.tile, to);
+        let next = w.cache.project_actor_step(id, key, from, to);
         w.heartbeats.actor_moved(id, next);
         w.retarget_actor_step(key, next);
-        if let Some((clip, action, duration)) = gait {
-            self.install_pose(w, Some(id), dir, now, action, Ok(clip));
-            Ok(duration)
-        } else {
-            w.cache.inventory.combat.poses.remove(&Some(id));
-            Ok(Duration::ZERO)
-        }
+        Ok(next)
     }
 }
 

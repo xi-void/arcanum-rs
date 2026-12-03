@@ -294,6 +294,9 @@ impl Playback {
         self.age_offset = age;
         self.end = self.end.saturating_sub(age);
     }
+    pub(super) fn duration(&self) -> Duration {
+        self.end.saturating_sub(self.start)
+    }
     fn action_delay(&self) -> Duration {
         let clip = self.clip();
         let marker = clip.frames[0]

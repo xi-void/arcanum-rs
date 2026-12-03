@@ -31,6 +31,7 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `teleport X Y` | Relocates the player within the active map through the same validated transition path. |
 | `talk ACTOR_ID`, `reply LINE_ID`, `reply option:N` | Start a conversation within talk range. Select an available authored response by DLG line ID or a current response by its one-based position. Training choices and price confirmations use positions. |
 | `attack ACTOR_ID [force]`, `walk X Y` | Submit a combat attack or a ground movement request. Attacking an ally requires `force`, equivalent to holding Ctrl when selecting the target in combat stance. Inspect `combat` or `pos` for the outcome. |
+| `combat` | Shows turn state, active follower casts and recent actions, including outside combat. Read `casts` for the caster, target, elapsed time and commitment state. |
 | `useitem ITEM_ID` | Use a backpack item on the player. Readable items run their original Use attachment and open the appropriate Classic document panel. A new found schematic is learned and consumed. A duplicate stays in the backpack. |
 | `identify ITEM_ID` | Pay the current identification provider 100 coins for an unidentified carried or equipped item. Select the authored identification response first. |
 | `tcl` | Toggles collision for mouse routes and developer arrivals. **F6** invokes the same runtime action. |
@@ -44,6 +45,8 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `showsectors` | Shows original 64×64 sector boundaries in cyan. Use `pos` for the sector ID. |
 | `fps` | Shows the latest presentation cadence, host frame time, frame count, and streaming statistics. Uses normal frame submissions. |
 | `help [command]`, `clear` | Shows command usage or clears the output. |
+
+In the `combat` history, `spell_started` gives the action marker and clip duration in milliseconds. A `spell` entry records a committed cast, its game second, caster, target, `self_cast`, resistance outcome, fatigue, item mana, AP spent and the patient's damage before and after the cast. A decrease in damage means HP increased. `spell_interrupted` includes the reason and whether Begin already ran. `spell_rejected` identifies candidates declined by the AI's failure estimate.
 
 ## Player testing commands
 
