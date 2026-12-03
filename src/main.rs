@@ -1574,9 +1574,14 @@ fn show_world(
                         let id = dst.map.map(|id| id.to_string());
                         let fresh = matches!(
                             mode,
-                            viewer::LocationMode::Creation(_) | viewer::LocationMode::Start(..)
+                            viewer::LocationMode::MainMenu
+                                | viewer::LocationMode::Creation(_)
+                                | viewer::LocationMode::Start(..)
                         );
-                        let map = if matches!(mode, viewer::LocationMode::Creation(_)) {
+                        let map = if matches!(
+                            mode,
+                            viewer::LocationMode::MainMenu | viewer::LocationMode::Creation(_)
+                        ) {
                             catalog.shopping()?.unwrap_or(catalog.new_game()?)
                         } else if matches!(mode, viewer::LocationMode::Start(..)) {
                             catalog.new_game()?
@@ -1618,7 +1623,9 @@ fn show_world(
                         } else if let Some(hour) = hour {
                             world = world.with_lighting(current_hour.unwrap_or(hour))?;
                         }
+                        let menu = matches!(mode, viewer::LocationMode::MainMenu);
                         world = match mode {
+                            viewer::LocationMode::MainMenu => world,
                             viewer::LocationMode::Creation(build) => world.with_creation(build)?,
                             viewer::LocationMode::Start(objects, flag) => {
                                 let mut world = world.with_saved_player(
@@ -1646,7 +1653,9 @@ fn show_world(
                             world = world.with_object_audit();
                         }
                         world.set_arrival_facing(facing);
-                        world.prepare(&camera, viewport)?;
+                        if !menu {
+                            world.prepare(&camera, viewport)?;
+                        }
                         Ok((map.directory.clone(), world, camera))
                     };
                     load().map_err(|error| error.to_string())

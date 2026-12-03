@@ -23,6 +23,9 @@ use std::{
 
 const SCHEME_TICK: Duration = Duration::from_millis(250);
 const FADE: Duration = Duration::from_millis(25);
+// gsound_stop_all(25) and gsound_play_music_indefinitely(..., 25).
+// TIG advances the volume envelope once per 100 ms sound update.
+const SLIDE_CROSSFADE: Duration = Duration::from_millis(2500);
 const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EFFECTS: usize = 32;
 const MAX_CACHED_EFFECTS: usize = 48;
@@ -359,6 +362,7 @@ enum Command {
     Pause(bool),
     MainMenu,
     Cinematic,
+    DeathSlides,
     Effect {
         id: i32,
         world: bool,
@@ -442,6 +446,11 @@ impl Audio {
         self.send(Command::Cinematic);
     }
 
+    pub(super) fn death_slides(&mut self) {
+        self.location = None;
+        self.send(Command::DeathSlides);
+    }
+
     pub(super) fn main_menu(&mut self) {
         self.location = None;
         self.send(Command::MainMenu);
@@ -506,6 +515,7 @@ struct Mixer<'a> {
     hour: u8,
     paused: bool,
     clips: Vec<Clip>,
+    fading: Option<(Instant, Vec<Clip>)>,
     failed: BTreeSet<String>,
     cached: VecDeque<(String, String, CachedEffect)>,
     random: Random,
@@ -535,6 +545,7 @@ impl Mixer<'_> {
             hour: 0,
             paused: false,
             clips: Vec::new(),
+            fading: None,
             cached: VecDeque::new(),
             failed: BTreeSet::new(),
             random: Random::fresh(),
@@ -611,10 +622,29 @@ impl Mixer<'_> {
                 self.clips.retain(|clip| !clip.world);
                 self.set_schemes([0; 2], true);
             }
+            Command::DeathSlides => {
+                self.paused = true;
+                self.map.clear();
+                self.fading = Some((Instant::now(), std::mem::take(&mut self.clips)));
+                self.set_schemes([0; 2], true);
+                self.play_faded(
+                    Request {
+                        path: "sound/music/DwarvenMusic.mp3".into(),
+                        channel: Channel::Music,
+                        volume: 100,
+                        balance: 50,
+                        mode: Mode::Loop,
+                        world: true,
+                        id: None,
+                    },
+                    SLIDE_CROSSFADE,
+                );
+            }
             Command::MainMenu => {
                 // CE opens the SHOPPING_MAP while the front end is active. Its
                 // sector supplies both schemes through ordinary map resources.
                 self.paused = true;
+                self.fading = None;
                 match self.menu_location() {
                     Ok((map, schemes, hour)) => {
                         self.clips.retain(|clip| !clip.world || clip.looping);
@@ -759,6 +789,17 @@ impl Mixer<'_> {
     }
 
     fn tick(&mut self) {
+        if let Some((start, clips)) = &self.fading {
+            let remaining = 1. - start.elapsed().as_secs_f32() / SLIDE_CROSSFADE.as_secs_f32();
+            if remaining <= 0. {
+                self.fading = None;
+            } else {
+                for clip in clips {
+                    clip.sink
+                        .set_volume(remaining * clip.gain * clip.key.1.gain(self.levels));
+                }
+            }
+        }
         let mut restore = false;
         self.clips.retain(|clip| {
             let ended = clip.sink.empty();
@@ -823,6 +864,10 @@ impl Mixer<'_> {
     }
 
     fn play(&mut self, request: Request) {
+        self.play_faded(request, FADE)
+    }
+
+    fn play_faded(&mut self, request: Request, fade: Duration) {
         let path = &request.path;
         if self.failed.contains(path)
             || request.channel == Channel::Effects
@@ -836,7 +881,7 @@ impl Mixer<'_> {
         {
             return;
         }
-        if let Err(error) = self.start_clip(request.clone()) {
+        if let Err(error) = self.start_clip(request.clone(), fade) {
             self.failed.insert(path.clone());
             let message = format!("{path}: {error}");
             eprintln!("Audio: {message}");
@@ -847,7 +892,11 @@ impl Mixer<'_> {
         }
     }
 
-    fn start_clip(&mut self, request: Request) -> Result<(), Box<dyn std::error::Error>> {
+    fn start_clip(
+        &mut self,
+        request: Request,
+        fade: Duration,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let Request {
             path,
             channel,
@@ -888,7 +937,7 @@ impl Mixer<'_> {
                 .with_data(Cursor::new(bytes))
                 .with_byte_len(len);
             if mode == Mode::Loop {
-                sink.append(decoder.build_looped()?.fade_in(FADE));
+                sink.append(decoder.build_looped()?.fade_in(fade));
             } else {
                 let decoder = decoder.build()?;
                 if channel == Channel::Effects

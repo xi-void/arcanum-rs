@@ -7,7 +7,7 @@ use arcanum_rs::{
 };
 use infinitier_bik_decoder::{AudioDecoder, VideoDecoder, VideoFrame, parse_header};
 use rodio::{
-    Sink,
+    Sink, Source,
     buffer::SamplesBuffer,
     queue::{self, SourcesQueueInput},
 };
@@ -189,10 +189,90 @@ pub(super) struct Playback {
     ended: bool,
     clock: Option<Instant>,
     audio_progress: Option<(Duration, Instant)>,
-    audio: Option<(Sink, Arc<SourcesQueueInput>)>,
+    audio: Option<Sink>,
+    pcm: Option<Arc<SourcesQueueInput>>,
     rate: u32,
     channels: u16,
     samples: u64,
+}
+
+pub(super) struct Slide {
+    pub(super) asset: Arc<LoadedFrame>,
+    source: String,
+    pub(super) speech: Option<Sink>,
+    pub(super) duration: Duration,
+    progress: Option<(Duration, Instant)>,
+}
+
+impl Slide {
+    pub(super) fn load(vfs: &mut Vfs, id: i32, audio: Option<&Audio>) -> Result<Self, String> {
+        let table = load_mes(vfs, "rules/slide.mes").map_err(|e| e.to_string())?;
+        let mut paths = table
+            .mes
+            .get(id)
+            .ok_or_else(|| format!("Missing slide {id}"))?
+            .split_whitespace();
+        let path = format!("slide/{}", paths.next().ok_or("Missing slide bitmap")?);
+        let speech_path = format!(
+            "sound/speech/slide/{}",
+            paths.next().ok_or("Missing slide speech")?
+        );
+        let (source, data) =
+            read_bounded(vfs, &path, 32 * 1024 * 1024).map_err(|e| e.to_string())?;
+        let bmp = arcanum_rs::content::map_atlas::decode_bmp(&data)
+            .map_err(|e| format!("{source}: {e}"))?;
+        let voice = read_bounded(vfs, &speech_path, 64 * 1024 * 1024)
+            .map_err(|e| e.to_string())
+            .and_then(|(_, bytes)| {
+                rodio::Decoder::builder()
+                    .with_byte_len(bytes.len() as u64)
+                    .with_data(Cursor::new(bytes))
+                    .with_seekable(true)
+                    .build()
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(|e| eprintln!("Slide speech {speech_path}: {e}"))
+            .ok();
+        let duration = voice
+            .as_ref()
+            .and_then(Source::total_duration)
+            .unwrap_or(Duration::from_secs(3));
+        let speech = voice.and_then(|voice| {
+            let sink = audio?.movie_sink()?;
+            sink.append(voice);
+            Some(sink)
+        });
+        Ok(Self {
+            source: source.to_string(),
+            asset: hud::generated_frame(
+                &path,
+                SpriteFrame {
+                    width: bmp.size.0,
+                    height: bmp.size.1,
+                    hotspot: (0, 0),
+                    offset: (0, 0),
+                    pixels: bmp.pixels,
+                },
+            ),
+            duration,
+            speech,
+            progress: None,
+        })
+    }
+
+    pub(super) fn finished(&mut self, start: Instant, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(start);
+        let Some(sink) = &self.speech else {
+            return elapsed >= self.duration;
+        };
+        let position = sink.get_pos();
+        let (previous, changed) = self.progress.get_or_insert((position, now));
+        if *previous != position {
+            (*previous, *changed) = (position, now);
+        }
+        sink.empty()
+            || (elapsed >= self.duration && now.duration_since(*changed) >= Duration::from_secs(2))
+    }
 }
 
 impl Playback {
@@ -217,14 +297,15 @@ impl Playback {
             .audio_tracks
             .first()
             .map_or((0, 0), |t| (u32::from(t.sample_rate), t.flags.channels()));
-        let audio = audio
+        let (audio, pcm) = audio
             .filter(|_| rate > 0)
             .and_then(Audio::movie_sink)
             .map(|sink| {
                 let (queue, samples) = queue::queue(true);
                 sink.append(samples);
                 (sink, queue)
-            });
+            })
+            .unzip();
         let asset = hud::generated_frame(
             &path,
             SpriteFrame {
@@ -262,6 +343,7 @@ impl Playback {
             clock: None,
             audio_progress: None,
             audio,
+            pcm,
             rate,
             channels,
             samples: 0,
@@ -269,62 +351,31 @@ impl Playback {
     }
 
     fn slide(vfs: &mut Vfs, id: i32, audio: Option<&Audio>) -> Result<Self, String> {
-        let table = load_mes(vfs, "rules/slide.mes").map_err(|e| e.to_string())?;
-        let mut paths = table
-            .mes
-            .get(id)
-            .ok_or_else(|| format!("Missing slide {id}"))?
-            .split_whitespace();
-        let path = format!("slide/{}", paths.next().ok_or("Missing slide bitmap")?);
-        let (source, data) =
-            read_bounded(vfs, &path, 32 * 1024 * 1024).map_err(|e| e.to_string())?;
-        let bmp = arcanum_rs::content::map_atlas::decode_bmp(&data)
-            .map_err(|e| format!("{source}: {e}"))?;
-        let audio = audio.and_then(|a| {
-            let path = format!("sound/speech/slide/{}", paths.next()?);
-            let (source, bytes) = read_bounded(vfs, &path, 64 * 1024 * 1024)
-                .map_err(|e| eprintln!("Slide audio: {e}"))
-                .ok()?;
-            let voice = rodio::Decoder::try_from(Cursor::new(bytes))
-                .map_err(|e| eprintln!("Slide audio {source}: {e}"))
-                .ok()?;
-            let sink = a.movie_sink()?;
-            let (queue, output) = queue::queue(false);
-            queue.append(voice);
-            sink.append(output);
-            Some((sink, queue))
-        });
-        let asset = hud::generated_frame(
-            &path,
-            SpriteFrame {
-                width: bmp.size.0,
-                height: bmp.size.1,
-                hotspot: (0, 0),
-                offset: (0, 0),
-                pixels: Vec::new(),
-            },
-        );
-        let (send, packets) = mpsc::sync_channel(1);
-        send.send(Ok(Packet {
-            pixels: bmp.pixels.into_flattened(),
-            samples: Vec::new(),
-        }))
-        .unwrap();
+        let Slide {
+            source,
+            asset,
+            speech,
+            ..
+        } = Slide::load(vfs, id, audio)?;
+        if let Some(sink) = &speech {
+            sink.play();
+        }
         Ok(Self {
-            source: source.to_string(),
+            source,
             id: Clip::Number(id),
             pending: Default::default(),
             after: Destination::Credits,
-            packets,
+            packets: mpsc::channel().1,
             buffer: Default::default(),
             asset,
             period: Duration::from_secs(3),
             count: 1,
-            presented: 0,
-            ended: false,
-            clock: None,
+            presented: 1,
+            ended: true,
+            clock: Some(Instant::now()),
             audio_progress: None,
-            audio,
+            audio: speech,
+            pcm: None,
             rate: 0,
             channels: 0,
             samples: 0,
@@ -334,8 +385,8 @@ impl Playback {
         self.clock.map_or(Duration::ZERO, |start| {
             self.audio
                 .as_ref()
-                .filter(|(sink, _)| !sink.empty())
-                .map_or_else(|| start.elapsed(), |(sink, _)| sink.get_pos())
+                .filter(|sink| !sink.empty())
+                .map_or_else(|| start.elapsed(), |sink| sink.get_pos())
         })
     }
     fn update(&mut self, renderer: &mut gpu::WindowRenderer) -> Result<bool, String> {
@@ -344,7 +395,7 @@ impl Playback {
                 Ok(packet) => {
                     let packet = packet?;
                     self.samples += packet.samples.len() as u64;
-                    if let Some((_, queue)) = &self.audio
+                    if let Some(queue) = &self.pcm
                         && !packet.samples.is_empty()
                     {
                         queue.append(SamplesBuffer::new(
@@ -369,7 +420,7 @@ impl Playback {
             }
         }
         if self.clock.is_some()
-            && let Some((sink, _)) = &self.audio
+            && let Some(sink) = &self.audio
             && !sink.empty()
         {
             let position = sink.get_pos();
@@ -385,6 +436,7 @@ impl Playback {
                     self.id
                 );
                 self.audio = None;
+                self.pcm = None;
                 self.clock = Instant::now().checked_sub(position);
             }
         }
@@ -400,7 +452,7 @@ impl Playback {
             renderer.stream_rgba(&self.asset, &frame)?;
             if self.clock.is_none() {
                 self.clock = Some(Instant::now());
-                if let Some((sink, _)) = &self.audio {
+                if let Some(sink) = &self.audio {
                     sink.play();
                 }
             }
@@ -408,8 +460,7 @@ impl Playback {
         Ok(self.ended
             && self.presented == self.count
             && elapsed >= self.period * self.count
-            && (self.after != Destination::Credits
-                || self.audio.as_ref().is_none_or(|(s, _)| s.empty())))
+            && (self.after != Destination::Credits || self.audio.as_ref().is_none_or(Sink::empty)))
     }
     pub(super) fn next_tick(&self) -> Duration {
         if self.after == Destination::Credits && self.clock.is_some() {

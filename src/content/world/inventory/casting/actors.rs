@@ -450,7 +450,14 @@ impl Session {
                         self.character.recover_at = None;
                     }
                 }
-                _ => self.character.health_damage = *v,
+                _ => {
+                    self.character.health_damage = *v;
+                    if previously_alive && *v >= t.maximum {
+                        self.combat.player_death_anim = Some(if delta > 20 { 18 } else { 7 });
+                    } else if *v < t.maximum {
+                        self.combat.player_death_anim = None;
+                    }
+                }
             },
             Subject::Mobile(id) => {
                 if *v >= t.maximum
@@ -815,6 +822,119 @@ mod tests {
                 .iter()
                 .any(|i| i.id == item.id)
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed actor, spell, and slide scripts"]
+    fn installed_player_death_after_spell_and_poison_preserves_save() {
+        use crate::content::{save, script};
+        let tile = (90226, 84154);
+        let (w, _) = npc::tests::campaign_at(tile, None);
+        let store = save::Store::temporary();
+        let state = save::State {
+            map: w.map.clone(),
+            tile,
+            facing: w.player_facing().unwrap(),
+            camera_offset: None,
+            clock: (12, 0),
+            doors: [(w.map.clone(), w.door_states().for_save())].into(),
+            scripts: w.script_state().clone(),
+            objects: w.save_objects(),
+            explored: Default::default(),
+            discovered: Default::default(),
+            town_notes: Default::default(),
+            interrupted_travel: None,
+        };
+        store
+            .quicksave(
+                save::Metadata {
+                    name: "Before death".into(),
+                    location: w.map.clone(),
+                    hours: 12,
+                    saved_at_ms: 0,
+                },
+                &state,
+                &[],
+            )
+            .unwrap();
+        drop(w);
+        let path = store.directory().join("auto.ars");
+        let original = std::fs::read(&path).unwrap();
+        for poison in [false, true] {
+            let state = store.load("auto").unwrap();
+            let (mut w, camera, mut reader) = npc::tests::prepared_scene(
+                &state.map,
+                Some(state.tile),
+                Some((&state.objects, &state.doors[&state.map], &state.scripts)),
+            );
+            w.start_placed_player().unwrap();
+            w.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+            let start = Duration::from_secs(2);
+            assert_eq!(reader.player_death_frame(&mut w, start).unwrap(), None);
+            let id = npc::tests::actors(&w, script::Event::Dialogue, 1040)[0];
+            if poison {
+                w.cache.scripts.followers.insert(
+                    id.key(),
+                    script::party::Follower {
+                        leader_level: 1,
+                        name: 0,
+                        forced: true,
+                        waiting: false,
+                        dead: false,
+                        orders: Default::default(),
+                    },
+                );
+                assert!(w.cache.scripts.following(&id.key()));
+            }
+            reader.script_kill(&mut w, id, start).unwrap();
+            assert!(w.cache.inventory.magick.down(id));
+            let mut pc = reader.target(&w, Aim::Player).unwrap();
+            let fatigue = pc.stats.as_ref().unwrap().current_fatigue as i32;
+            w.cache
+                .inventory
+                .change_vitals(&mut pc, Channel::Fatigue, fatigue);
+            assert!(w.unconscious());
+            assert_eq!(reader.player_death_frame(&mut w, start).unwrap(), None);
+            w.update_ability_time(80);
+            assert!(!w.unconscious());
+            let injury = pc.maximum - pc.hp - 1;
+            w.cache
+                .inventory
+                .change_vitals(&mut pc, Channel::Normal, injury);
+            if poison {
+                w.cache
+                    .inventory
+                    .change_vitals(&mut pc, Channel::Poison, 50);
+                assert_eq!(reader.player_death_frame(&mut w, start).unwrap(), None);
+                w.update_ability_time(95);
+            } else {
+                let harm = w
+                    .progression_rules()
+                    .spells
+                    .iter()
+                    .position(|s| s.name == "Harm")
+                    .unwrap();
+                reader
+                    .run_program(&mut w, harm, Aim::Player, start, true, Method::Trap(tile))
+                    .unwrap();
+            }
+            let end = reader.player_death_frame(&mut w, start).unwrap().unwrap();
+            assert!(end > start);
+            assert!(!w.cache.inventory.combat.player_corpse(start));
+            assert!(w.cache.inventory.combat.player_corpse(end));
+            assert_eq!(reader.player_death_frame(&mut w, end).unwrap(), Some(end));
+            assert_eq!(
+                script::death_slides(reader.resources(), w.script_state()).unwrap(),
+                [0]
+            );
+            w.cache.scripts.set_global_flag(2632).unwrap();
+            assert_eq!(
+                script::death_slides(reader.resources(), w.script_state()).unwrap(),
+                [2]
+            );
+            assert_eq!(original, std::fs::read(&path).unwrap());
+        }
+        std::fs::remove_dir_all(store.directory()).unwrap();
     }
 
     #[test]

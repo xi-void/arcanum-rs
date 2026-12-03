@@ -445,18 +445,17 @@ impl Session {
                 effects.flags |= critical::DAMAGE_ARMOR;
             }
             self.change_vitals(receiver, Channel::Normal, damage);
-            if damage > 20
-                && receiver.hp >= receiver.maximum
-                && let Some(id) = receiver.mobile()
-            {
-                self.magick.set_death_animation(
-                    id,
-                    match location {
-                        Location::Head => 17,
-                        Location::Leg => 19,
-                        _ => 18,
-                    },
-                );
+            if damage > 20 && receiver.hp >= receiver.maximum {
+                let anim = match location {
+                    Location::Head => 17,
+                    Location::Leg => 19,
+                    _ => 18,
+                };
+                if let Some(id) = receiver.mobile() {
+                    self.magick.set_death_animation(id, anim);
+                } else if receiver.subject == Subject::Player {
+                    self.combat.player_death_anim = Some(anim);
+                }
             }
             if !fumble && w.skill == 2 && t.spell & 16 != 0 && a.spell & 16 == 0 {
                 let mut burn = Channel::Fire.after_resistance(5, &a.resistance);
@@ -868,6 +867,41 @@ mod tests {
         let expected = critical::EXPLODE_WEAPON | critical::DESTROY_WEAPON | critical::DESTROY_AMMO;
         assert_eq!(effects.flags & expected, expected);
         assert_eq!(inv.character.fate_flags, 0);
+    }
+
+    #[test]
+    fn fatal_melee_and_ranged_criticals_select_the_player_death_animation() {
+        for skill in [2, 0] {
+            let mut inv = Session::default();
+            let mut foe = Target::new(
+                Subject::Mobile(OriginalId {
+                    kind: 2,
+                    payload: [1; 16],
+                }),
+                (1, 0),
+                None,
+                Kind::Actor,
+            );
+            let mut pc = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+            pc.actor(&inv.character, &inv.statistics());
+            foe.stats = pc.stats.clone();
+            foe.maximum = 100;
+            let mut weapon = inv.weapon(None, &foe);
+            weapon.skill = skill;
+            weapon.bounds[0] = [200; 2];
+            weapon.fate = Some(CriticalOutcome::Hit);
+            let outcome = inv.strike(&mut foe, &mut pc, &weapon, 0, None).0;
+            assert_eq!(outcome["outcome"], "Critical hit");
+            assert!(inv.statistics().current_health <= 0);
+            assert_eq!(
+                inv.combat.player_death_anim,
+                Some(match outcome["location"].as_str() {
+                    Some("head") => 17,
+                    Some("leg") => 19,
+                    _ => 18,
+                })
+            );
+        }
     }
 
     #[test]

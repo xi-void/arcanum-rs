@@ -8,6 +8,7 @@ pub(crate) use audio::Audio;
 mod cinematic;
 mod classic_menu;
 mod creation;
+mod death;
 pub(crate) use classic_menu::Classic;
 mod console;
 mod development;
@@ -192,6 +193,7 @@ pub type TravelLoader<'a> = Box<
 >;
 
 pub(crate) enum LocationMode<'a> {
+    MainMenu,
     Creation(&'a arcanum_rs::content::world::CreationBuild),
     Start(&'a arcanum_rs::content::world::Objects, Option<i32>),
     Teleport,
@@ -359,6 +361,7 @@ fn run_content(
         title,
         size,
         movie: None,
+        death: None,
         startup_movie: startup.main_menu,
         gameplay_hud: None,
         view: None,
@@ -408,6 +411,7 @@ fn run_content(
 }
 
 struct Viewer<'a> {
+    death: Option<death::Presentation>,
     movie: Option<cinematic::Playback>,
     startup_movie: bool,
     gameplay_hud: Option<Option<Box<Hud>>>,
@@ -561,6 +565,55 @@ struct WindowSurface {
 }
 
 impl Viewer<'_> {
+    fn update_world_audio(&mut self) {
+        let ViewContent::Stream { world, hud, .. } = &mut self.content else {
+            return;
+        };
+        let Some(audio) = &mut self.audio else {
+            world.take_sounds().for_each(drop);
+            return;
+        };
+        let front = self.pause.as_ref().and_then(|(m, _)| m.front);
+        if front.is_none()
+            && let Some((map, sector, hour)) = world.sound_location()
+        {
+            audio.location(map, sector, hour, std::mem::take(&mut self.reset_audio));
+        }
+        for sound in world.take_sounds() {
+            match sound {
+                SoundEvent::Inventory(id) => {
+                    if front.is_none() || front == Some(classic_menu::Screen::Shop) {
+                        audio.effect(id, false);
+                    }
+                }
+                _ if front.is_some() => {}
+                SoundEvent::Effect(id) => audio.effect(id, true),
+                SoundEvent::EffectVariant {
+                    preferred,
+                    fallback,
+                } => audio.variant(preferred, fallback),
+                SoundEvent::Footstep { surface, armor } => audio.footstep(surface, armor),
+            }
+        }
+        if front.is_some() {
+            return;
+        }
+        let container = hud.as_ref().and_then(|hud| hud.container_sound());
+        let previous = self
+            .sounding_container
+            .as_ref()
+            .map(|(id, sound)| (id.as_str(), *sound));
+        if previous != container {
+            if let Some((_, sound)) = previous {
+                audio.effect(sound + 1, false);
+            }
+            if let Some((_, sound)) = container {
+                audio.effect(sound, false);
+            }
+            self.sounding_container = container.map(|(id, sound)| (id.to_owned(), sound));
+        }
+    }
+
     fn schedule_animation(&mut self, event_loop: &ActiveEventLoop, deadline: Option<Instant>) {
         self.animation_deadline = deadline;
         self.update_control_flow(event_loop);
@@ -626,9 +679,14 @@ impl Viewer<'_> {
         facing: u8,
         mode: LocationMode<'_>,
     ) -> Result<(), String> {
-        let fresh = matches!(mode, LocationMode::Creation(_) | LocationMode::Start(..));
+        let fresh = matches!(
+            mode,
+            LocationMode::MainMenu | LocationMode::Creation(_) | LocationMode::Start(..)
+        );
         let (map_hint, hour, bypass) = match &mode {
-            LocationMode::Creation(_) | LocationMode::Start(..) => (None, None, false),
+            LocationMode::MainMenu | LocationMode::Creation(_) | LocationMode::Start(..) => {
+                (None, None, false)
+            }
             LocationMode::Save { state, .. } => (
                 Some(state.map.as_str()),
                 Some((state.clock.0 % 24) as u8),
@@ -1485,6 +1543,9 @@ impl Viewer<'_> {
         else {
             return Err("No active gameplay session".into());
         };
+        if world.player_is_dead() {
+            return Err("Cannot save after player death".into());
+        }
         let (tile, _) = world
             .player_map_position()
             .ok_or("Wait for the current location to finish loading")?;
@@ -2087,6 +2148,12 @@ impl Viewer<'_> {
 
     fn update_control_flow(&self, event_loop: &ActiveEventLoop) {
         let real_now = Instant::now();
+        if let Some(death) = &self.death
+            && !death.world_active()
+        {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(death.next_tick(real_now)));
+            return;
+        }
         if let Some(movie) = &self.movie {
             event_loop.set_control_flow(ControlFlow::WaitUntil(real_now + movie.next_tick()));
             return;
@@ -2154,6 +2221,7 @@ impl Viewer<'_> {
         let next = self
             .animation_deadline
             .into_iter()
+            .chain(self.death.as_ref().map(|d| d.next_tick(real_now)))
             .chain(rest)
             .chain(self.navigation.deadline())
             .chain(self.player_deadline)
@@ -2299,6 +2367,16 @@ impl ApplicationHandler for Viewer<'_> {
             return;
         }
         let now = Instant::now();
+        if self.death.is_some() {
+            self.tick_death(event_loop, now);
+            if !self
+                .death
+                .as_ref()
+                .is_some_and(death::Presentation::world_active)
+            {
+                return;
+            }
+        }
         if self.movie.is_some() {
             if let Some(view) = &self.view {
                 view.window.request_redraw();
@@ -2559,6 +2637,14 @@ impl ApplicationHandler for Viewer<'_> {
                 view.window.request_redraw();
             }
         }
+        if transition.is_some() || open_spell_map {
+            if self.death.is_none() {
+                self.observe_player_death(event_loop);
+            }
+            if self.death.is_some() {
+                return;
+            }
+        }
         if open_spell_map {
             self.open_map(event_loop);
         }
@@ -2612,6 +2698,15 @@ impl ApplicationHandler for Viewer<'_> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.movie.is_some() {
+            return;
+        }
+        if self.death.is_none() {
+            self.observe_player_death(event_loop);
+        }
+        if let Some(death) = &self.death {
+            if death.world_active() {
+                self.update_world_audio();
+            }
             return;
         }
         if let (
@@ -2706,52 +2801,7 @@ impl ApplicationHandler for Viewer<'_> {
             }
             self.update_control_flow(event_loop);
         }
-        let ViewContent::Stream { world, hud, .. } = &mut self.content else {
-            return;
-        };
-        let Some(audio) = &mut self.audio else {
-            world.take_sounds().for_each(drop);
-            return;
-        };
-        let front = self.pause.as_ref().and_then(|(m, _)| m.front);
-        if front.is_none()
-            && let Some((map, sector, hour)) = world.sound_location()
-        {
-            audio.location(map, sector, hour, std::mem::take(&mut self.reset_audio));
-        }
-        for sound in world.take_sounds() {
-            match sound {
-                SoundEvent::Inventory(id) => {
-                    if front.is_none() || front == Some(classic_menu::Screen::Shop) {
-                        audio.effect(id, false);
-                    }
-                }
-                _ if front.is_some() => {}
-                SoundEvent::Effect(id) => audio.effect(id, true),
-                SoundEvent::EffectVariant {
-                    preferred,
-                    fallback,
-                } => audio.variant(preferred, fallback),
-                SoundEvent::Footstep { surface, armor } => audio.footstep(surface, armor),
-            }
-        }
-        if front.is_some() {
-            return;
-        }
-        let container = hud.as_ref().and_then(|hud| hud.container_sound());
-        let previous = self
-            .sounding_container
-            .as_ref()
-            .map(|(id, sound)| (id.as_str(), *sound));
-        if previous != container {
-            if let Some((_, sound)) = previous {
-                audio.effect(sound + 1, false);
-            }
-            if let Some((_, sound)) = container {
-                audio.effect(sound, false);
-            }
-            self.sounding_container = container.map(|(id, sound)| (id.to_owned(), sound));
-        }
+        self.update_world_audio();
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
@@ -2797,6 +2847,10 @@ impl ApplicationHandler for Viewer<'_> {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.view.as_ref().is_none_or(|view| view.window.id() != id) {
+            return;
+        }
+        if self.death.is_some() {
+            self.death_event(event_loop, id, event);
             return;
         }
         if self.movie.is_some() {
@@ -4456,7 +4510,7 @@ impl WindowSurface {
     }
 
     fn redraw<'a>(
-        &mut self,
+        &'a mut self,
         size: PhysicalSize<u32>,
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
     ) -> Result<(), String> {
@@ -4474,7 +4528,7 @@ impl WindowSurface {
     }
 
     fn redraw_map<'a>(
-        &mut self,
+        &'a mut self,
         size: PhysicalSize<u32>,
         zoom: u8,
         scene: impl IntoIterator<Item = arcanum_rs::content::world::WorldDraw<'a>>,
