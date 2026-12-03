@@ -21,6 +21,13 @@ pub enum Hotkey {
 }
 
 impl InteractiveWorld {
+    pub fn selected_scroll_hotkey(&self) -> Option<usize> {
+        let abilities::Method::Scroll(id, _) = self.ability.selected? else {
+            return None;
+        };
+        self.cache.inventory.state.changes.get(&id)?.hotkey()
+    }
+
     fn hotkey_item(&self, index: usize) -> Option<&Change> {
         self.cache
             .inventory

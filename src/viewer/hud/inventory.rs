@@ -603,7 +603,7 @@ impl Hud {
             _ => self.carried_item_at(point).map(str::to_owned),
         };
         if item.is_some_and(|id| world.select_spell_item(&id)) {
-            if !world.selecting_learned_spell() {
+            if world.selecting_skill() || world.selected_scroll_hotkey().is_some() {
                 self.dismiss_inventory(world);
             }
             return true;
@@ -1606,7 +1606,8 @@ mod tests {
         hud.open_inventory(&mut reader, &world, None).unwrap();
         hud.layout((800, 600));
         let scroll = backpack_point(&hud, &scrolls[0]);
-        let item = Some(backpack_point(&hud, &ring));
+        let ring_point = backpack_point(&hud, &ring);
+        let item = Some(ring_point);
         hud.quick_inventory_transfer(&mut reader, &mut world, scroll);
         hud.select_inventory_target(&mut world, item, Left, Released);
         reader.resolve_targeted_action(&mut world, Duration::ZERO);
@@ -1638,12 +1639,39 @@ mod tests {
         );
         hud.quick_inventory_transfer(&mut reader, &mut world, scroll);
         assert!(hud.select_inventory_target(&mut world, item, Left, Pressed));
+        assert!(
+            hud.inventory_open(),
+            "choosing a scroll target closed the backpack"
+        );
         assert!(reader.resolve_targeted_action(&mut world, Duration::ZERO));
         assert!(reader.resolve_targeted_action(&mut world, Duration::from_secs(30)));
         assert!(world.ability_message().contains("Ring of Protection"));
-        let backpack = reader.contents(&world, None).unwrap();
+        hud.refresh_inventory(&mut reader, &mut world);
+        hud.layout((800, 600));
+        assert!(hud.inventory_open());
+        assert_eq!(
+            hud.play_cursor_mode(&world, item, false),
+            CursorMode::Default
+        );
+        let (_, _, revealed) = hud.grid_item(ring_point).unwrap();
+        assert_eq!(revealed.id, ring);
+        assert_eq!(revealed.name, "Ring of Protection");
+        let (_, backpack) = hud.grid(0).unwrap();
         assert!(!backpack.entries.iter().any(|entry| entry.id == scrolls[0]));
         assert!(backpack.entries.iter().any(|entry| entry.id == scrolls[1]));
+
+        reader
+            .assign_hotkey(&mut world, 0, None, Some(&scrolls[1]))
+            .unwrap();
+        reader.activate_hotkey(&mut world, 0, false).unwrap();
+        hud.prepare_ability_inventory(&mut reader, &mut world)
+            .unwrap();
+        hud.layout((800, 600));
+        assert!(hud.select_inventory_target(&mut world, item, Left, Pressed));
+        assert!(
+            !hud.inventory_open(),
+            "the hotbar scroll returns to the world"
+        );
     }
 
     #[test]
