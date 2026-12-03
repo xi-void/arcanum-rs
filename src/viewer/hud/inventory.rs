@@ -1663,12 +1663,21 @@ mod tests {
             )
             .unwrap();
         let ring = grant["items"][0].as_str().unwrap();
+        assert!(!hud.inventory_open());
         world.select_spell(9);
         hud.prepare_ability_inventory(&mut reader, &mut world)
             .unwrap();
         hud.layout((800, 600));
         let item = Some(backpack_point(&hud, ring));
         assert!(hud.inventory_open() && world.selecting_spell_item());
+        assert!(!reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        let (_, contents) = hud.grid(0).unwrap();
+        let target = contents
+            .entries
+            .iter()
+            .find(|entry| entry.id == ring)
+            .unwrap();
+        assert_ne!(target.name, "Ring of Protection");
         assert!(!hud.select_inventory_target(
             &mut world,
             item,
