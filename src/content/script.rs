@@ -16,6 +16,7 @@ use std::{
 mod coverage;
 pub(super) mod party;
 mod timers;
+mod wield;
 
 const STEP_BUDGET: usize = 1000;
 const GLOBAL_FLAGS: i32 = 3200;
@@ -104,6 +105,8 @@ pub struct State {
     pub(super) last_item_event: Option<serde_json::Value>,
     #[serde(skip)]
     pub(super) item_hidden: Option<bool>,
+    #[serde(skip)]
+    pub(super) item_off: Option<bool>,
     #[serde(default)]
     pub(super) story_state: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1953,6 +1956,14 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                56 if action.focus(0) == 1 && view.state().item_off.is_some() => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let off = state.item_off.as_mut().ok_or_else(unresolved)?;
+                    *off = !*off;
+                    None
+                }
                 56 if action.focus(0) == 1 && view.state().heartbeat.is_some() => {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2679,18 +2690,40 @@ impl Code {
     }
 }
 
-/// A reversible equipment SCR loop. Decode both entry points and operands
-/// before representing its Add/Remove multiplicity as a derived modifier.
+/// A checked pair of WieldOn and WieldOff scripts and their worn effects.
 pub(super) struct WieldEffect {
+    pub modifiers: Vec<WieldModifier>,
+    pub sources: [Source; 2],
+    pub condition: Option<WieldCondition>,
+    pub identified_visual: Option<i32>,
+    pub applied: std::cell::Cell<Option<AppliedWield>>,
+}
+
+// Inputs captured by the WieldOn attachment. Rebuilding rules or loading a
+// save must not re-read another item's stat bonus in a different equip order.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct AppliedWield {
+    pub aptitude: i32,
+    pub branch: Option<bool>,
+    pub rewield: [i32; 2],
+}
+
+pub(super) enum WieldCondition {
+    AttributeAtMost(usize, i32),
+    RaceEquals(i32),
+}
+
+pub(super) struct WieldModifier {
     pub id: i32,
     strength: i32,
     scaling: WieldScaling,
-    pub sources: [Source; 2],
+    pub adjustment: Arc<super::character::Adjustments>,
 }
 enum WieldScaling {
     Fixed,
     PowerRatio,
     MagicTech,
+    When(bool),
 }
 /// Original paired insert/remove SCRs store the effective stat in local
 /// counter zero on insert. Removal divides that stored value again.
@@ -2836,182 +2869,6 @@ fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i
         .execute_in(vfs, &invocation, &mut state)
         .map_err(|e| format!("{}: {e}", program.source))?;
     Ok(state.slides.unwrap())
-}
-
-impl WieldEffect {
-    pub fn load(vfs: &mut Vfs, attachments: [(i32, Local); 2]) -> Result<Self, String> {
-        let [(on, initial), (off, _)] = attachments;
-        let wear = Script::load(vfs, on)?;
-        let unwear = Script::load(vfs, off)?;
-        let unsupported = || {
-            format!(
-                "Unsupported wield behavior in {} or {}",
-                wear.source, unwear.source
-            )
-        };
-        let decode = || {
-            wear.code.check_flags().ok()?;
-            unwear.code.check_flags().ok()?;
-            let [call, ret] = unwear.code.statements.as_slice() else {
-                return None;
-            };
-            let op = |s: &Statement, condition: u32, action: u32| {
-                s.condition.opcode == condition && s.action.opcode == action
-            };
-            let var = |op: &Operation, idx: usize, kind: u8, n: i32| {
-                op.types[idx] == kind && op.values[idx] == n
-            };
-            let val = |op: &Operation, idx| match op.operand(idx)? {
-                Operand::Literal(v) => Some(v),
-                Operand::State(Slot::Counter(i)) => initial.counter(i),
-                _ => None,
-            };
-            let copy =
-                |s: &Statement| op(s, 0, 10) && var(&s.action, 0, 2, 0) && var(&s.action, 1, 0, 0);
-            let dec = |s: &Statement| {
-                op(s, 0, 12)
-                    && var(&s.action, 0, 2, 0)
-                    && var(&s.action, 1, 2, 0)
-                    && s.action.literal(2) == Some(1)
-            };
-            let paired_effect = |add: &Statement, remove: &Statement| {
-                let id = val(&add.action, 1)?;
-                (op(add, 0, 77)
-                    && add.action.focus(0) == 0
-                    && add.action.literal(2) == Some(5)
-                    && op(remove, 0, 78)
-                    && remove.action.focus(0) == 0
-                    && val(&remove.action, 1) == Some(id))
-                .then_some(id)
-            };
-            if !op(call, 0, 81)
-                || call.action.focus(0) != 1
-                || call.action.literal(1) != Some(24)
-                || !op(ret, 0, 2)
-                || unwear
-                    .code
-                    .statements
-                    .iter()
-                    .any(|s| s.otherwise.opcode != 0)
-            {
-                return None;
-            }
-            if let [save, add, decrement, stop, restore, remove, reduce, end] =
-                wear.code.statements.as_slice()
-            {
-                // Copy the attachment counter, apply once, then repeat while temp[0] > 0.
-                // WieldOff calls the matching remove loop in the WieldOn script.
-                let until_zero = |s: &Statement, again| {
-                    op(s, 5, 2)
-                        && var(&s.condition, 0, 2, 0)
-                        && s.condition.literal(1) == Some(0)
-                        && s.otherwise.opcode == 3
-                        && s.otherwise.literal(0) == Some(again)
-                };
-                let id = paired_effect(add, remove)?;
-                if call.action.literal(2) == Some(4)
-                    && [save, add, decrement, restore, remove, reduce]
-                        .iter()
-                        .all(|s| s.otherwise.opcode == 0)
-                    && copy(save)
-                    && copy(restore)
-                    && dec(decrement)
-                    && dec(reduce)
-                    && until_zero(stop, 1)
-                    && until_zero(end, 5)
-                {
-                    return Some((id, initial.counter(0)?.max(1), WieldScaling::Fixed));
-                }
-                return None;
-            }
-            let [
-                scale,
-                save,
-                done,
-                add,
-                decrement,
-                jump,
-                restore,
-                empty,
-                remove,
-                reduce,
-                again,
-            ] = wear.code.statements.as_slice()
-            else {
-                return None;
-            };
-            if wear.code.statements.iter().any(|s| s.otherwise.opcode != 0) {
-                return None;
-            }
-            let power_ratio = scale.action.opcode == 91;
-            if !op(scale, 0, if power_ratio { 91 } else { 80 })
-                || scale.action.focus(1) != 1
-                || scale.action.focus(2) != 0
-                || (!power_ratio && scale.action.focus(3) != 0)
-                || !var(&scale.action, if power_ratio { 3 } else { 4 }, 0, 0)
-            {
-                return None;
-            }
-            let strength = val(&scale.action, 0)?;
-            let id = paired_effect(add, remove)?;
-            let stop = |s: &Statement| {
-                op(s, 4, 2) && var(&s.condition, 0, 2, 0) && s.condition.literal(1) == Some(0)
-            };
-            let branch = |s: &Statement, to| op(s, 0, 3) && s.action.literal(0) == Some(to);
-            if !(0..=255).contains(&strength)
-                || !copy(save)
-                || !copy(restore)
-                || !stop(done)
-                || !stop(empty)
-                || !dec(decrement)
-                || !dec(reduce)
-                || !branch(jump, 2)
-                || !branch(again, 7)
-                || call.action.literal(2) != Some(6)
-            {
-                return None;
-            }
-            Some((
-                id,
-                strength,
-                if power_ratio {
-                    WieldScaling::PowerRatio
-                } else {
-                    WieldScaling::MagicTech
-                },
-            ))
-        };
-        let (id, strength, scaling) = decode().ok_or_else(unsupported)?;
-        Ok(Self {
-            id,
-            strength,
-            scaling,
-            sources: [wear.source, unwear.source],
-        })
-    }
-    pub fn count(&self, complexity: i32, aptitude: i32) -> usize {
-        let c = i64::from(complexity);
-        let a = i64::from(aptitude);
-        let power_ratio = match self.scaling {
-            WieldScaling::Fixed => return self.strength as usize,
-            WieldScaling::PowerRatio => true,
-            WieldScaling::MagicTech => false,
-        };
-        let ratio = if power_ratio {
-            if c == 0 {
-                100
-            } else {
-                100 * ((c + a) / 2).clamp(c.min(0), c.max(0)) / c
-            }
-        } else {
-            100 - if c.signum() * a.signum() < 0 {
-                a.abs()
-            } else {
-                0
-            }
-        };
-        ((i64::from(self.strength) * ratio + if power_ratio { 50 } else { 0 }) / 100) as usize
-    }
 }
 
 #[cfg(test)]

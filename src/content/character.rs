@@ -215,7 +215,8 @@ impl Adjustments {
                 .iter()
                 .position(|k| k.eq_ignore_ascii_case(&key))
                 .or_else(|| RESISTANCE.iter().position(|k| *k == key).map(|i| 26 + i))
-                .or_else(|| SKILL_KEYS.iter().position(|k| *k == key).map(|i| 31 + i));
+                .or_else(|| SKILL_KEYS.iter().position(|k| *k == key).map(|i| 31 + i))
+                .or_else(|| SPECIAL.iter().position(|k| *k == key).map(|i| 47 + i));
             if let Some(i) = key_index
                 && let Some(op) = Modifier::parse(value)
                 && !matches!(op, Modifier::Add(_))
@@ -352,7 +353,8 @@ impl Rules {
         let additive = |a: &Adjustments| match index {
             0..26 => a.stats[index],
             26..31 => a.resistance[index - 26],
-            _ => a.skills[index - 31],
+            31..47 => a.skills[index - 31],
+            _ => a.special[index - 47],
         };
         for (a, count) in self
             .modifiers()
@@ -840,12 +842,6 @@ impl Character {
         ] = attributes;
         let carry_capacity = adjusted(i64::from(500 * strength), 8, 300, 10_000);
         let level = adjusted(i64::from(self.base[17]), 17, 0, i64::from(i32::MAX));
-        let special = |index: usize| {
-            rules
-                .modifiers()
-                .map(|effect| i64::from(effect.special[index]))
-                .sum::<i64>()
-        };
         let encumbrance = weight.map(|w| Encumbrance::at(w, carry_capacity));
         let speed = encumbrance.and_then(|tier| {
             let burden = if tier == Encumbrance::None {
@@ -888,16 +884,20 @@ impl Character {
         if incomplete_equipment {
             unresolved.push("equipment results exclude triggered spells or item lighting");
         }
-        let max_health = i64::from(self.hp[0]) * 4
-            + i64::from(self.hp[1])
-            + i64::from(willpower + 2 * strength + 4)
-            + 2 * i64::from(level)
-            + special(0);
-        let max_fatigue = i64::from(self.fatigue[0]) * 4
-            + i64::from(self.fatigue[1])
-            + i64::from(willpower + 2 * constitution + 4)
-            + 2 * i64::from(level)
-            + special(1);
+        let max_health = rules.evaluate(
+            47,
+            i64::from(self.hp[0]) * 4
+                + i64::from(self.hp[1])
+                + i64::from(willpower + 2 * strength + 4)
+                + 2 * i64::from(level),
+        );
+        let max_fatigue = rules.evaluate(
+            48,
+            i64::from(self.fatigue[0]) * 4
+                + i64::from(self.fatigue[1])
+                + i64::from(willpower + 2 * constitution + 4)
+                + 2 * i64::from(level),
+        );
         CharacterStatistics {
             name: self.name.clone(),
             critical_severity: std::array::from_fn(|index| {
@@ -996,7 +996,7 @@ impl Character {
                 dexterity,
                 attributes[4],
             ),
-            reaction_adjustment: special(2),
+            reaction_adjustment: rules.evaluate(49, 0),
             // CE object_get_ac applies the AC effect to armor and again through STAT_AC_ADJUSTMENT.
             armor_class: (i64::from(self.base_ac)
                 + rules.evaluate(10, 0)

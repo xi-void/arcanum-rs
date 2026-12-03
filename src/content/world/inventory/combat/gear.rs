@@ -70,10 +70,11 @@ impl InventoryReader {
                     i64::from(item.worth())
                 };
                 if authored.is_none()
-                    && w.cache
-                        .inventory
-                        .check_wearer(item, slot, &character, Some(id))
-                        .is_err()
+                    && (item.scripted
+                        || w.cache
+                            .inventory
+                            .check_wearer(item, slot, &character, Some(id))
+                            .is_err())
                 {
                     continue;
                 }
@@ -119,6 +120,7 @@ impl InventoryReader {
                 .insert(identity, (cell, item.footprint.cells));
             stock.push((item, Place::Owned(owner.clone()), Some(cell)));
         }
+        let first_wield = effects.first().map(|(item, _)| *item);
         let session = &mut w.cache.inventory;
         session.wielded.extend(effects);
         session.state.next_generated = next;
@@ -126,6 +128,9 @@ impl InventoryReader {
             session.state.put(item, place, cell)
         }
         session.combat.prepared.insert(id);
+        if let Some(item) = first_wield {
+            w.capture_npc_wield(item);
+        }
         Ok(())
     }
     pub(super) fn ammo_plan(

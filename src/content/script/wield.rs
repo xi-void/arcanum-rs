@@ -1,0 +1,444 @@
+//! Decode reversible effect operations from original equipment attachments.
+use super::*;
+use crate::content::{character, load_mes};
+
+impl WieldEffect {
+    // Paired jumps select the equip and removal entries. Each saved attachment
+    // counter drives one loop, which may change several effects per copy.
+    fn counter_loops(
+        code: &[Statement],
+        start: usize,
+        removal: usize,
+        visual: &mut Option<i32>,
+    ) -> Option<Vec<(i32, i32, WieldScaling)>> {
+        let action = |pc: usize, opcode| {
+            let row = code.get(pc)?;
+            (row.condition.opcode == 0 && row.action.opcode == opcode && row.otherwise.opcode == 0)
+                .then_some(&row.action)
+        };
+        let jumps =
+            |pc, target: usize| action(pc, 3).and_then(|op| op.literal(0)) == Some(target as i32);
+        let variable = |op: &Operation, idx: usize, kind, value| {
+            op.types[idx] == kind && op.values[idx] == value
+        };
+        if removal != start + 1 || action(start, 3)?.literal(0)? != (start + 2) as i32 {
+            return None;
+        }
+        let remove_at = usize::try_from(action(removal, 3)?.literal(0)?).ok()?;
+        let mut pc = start + 2;
+        let mut strengths = [0; 4];
+        for (index, strength) in strengths.iter_mut().enumerate() {
+            let set = action(pc, 10)?;
+            if !variable(set, 0, 2, 6 + index as i32) {
+                return None;
+            }
+            *strength = set.literal(1).filter(|n| (0..=255).contains(n))?;
+            pc += 1;
+        }
+        if let Some(eye) = Self::identified_appearance(code, pc) {
+            *visual = Some(eye);
+            pc += 2;
+        }
+        for i in 0..4 {
+            let scale = action(pc, 91)?;
+            if !variable(scale, 0, 2, 6 + i)
+                || scale.focus(1) != 1
+                || scale.focus(2) != 0
+                || !variable(scale, 3, 0, i)
+            {
+                return None;
+            }
+            pc += 1;
+        }
+        let mut modifiers = Vec::new();
+        let mut read_loops = |mut pc, adding| {
+            let mut ids = Vec::new();
+            for (counter, strength) in strengths.into_iter().enumerate() {
+                let copy = action(pc, 10)?;
+                if !variable(copy, 0, 2, 0) || !variable(copy, 1, 0, counter as i32) {
+                    return None;
+                }
+                let check = pc + 1;
+                let test = code.get(check)?;
+                if test.condition.opcode != 4
+                    || !variable(&test.condition, 0, 2, 0)
+                    || test.condition.literal(1) != Some(0)
+                    || test.otherwise.opcode != 0
+                {
+                    return None;
+                }
+                pc += 2;
+                while let Some(op) = action(pc, if adding { 77 } else { 78 }) {
+                    if op.focus(0) != 0 || (adding && op.literal(2) != Some(5)) {
+                        return None;
+                    }
+                    let id = op.literal(1)?;
+                    ids.push((counter, id));
+                    if adding {
+                        modifiers.push((id, strength, WieldScaling::PowerRatio));
+                    }
+                    pc += 1;
+                }
+                let dec = action(pc, 12)?;
+                if !variable(dec, 0, 2, 0)
+                    || !variable(dec, 1, 2, 0)
+                    || dec.literal(2) != Some(1)
+                    || !jumps(pc + 1, check)
+                {
+                    return None;
+                }
+                pc += 2;
+                if counter + 1 == strengths.len() {
+                    if test.action.opcode != 2 {
+                        return None;
+                    }
+                } else if test.action.opcode != 3 || test.action.literal(0) != Some(pc as i32) {
+                    return None;
+                }
+            }
+            Some((pc, ids))
+        };
+        let (end, added) = read_loops(pc, true)?;
+        let (last, removed) = read_loops(remove_at, false)?;
+        (end == remove_at && last == code.len() && added == removed).then_some(modifiers)
+    }
+
+    fn identified_appearance(code: &[Statement], pc: usize) -> Option<i32> {
+        let skip = code.get(pc)?;
+        let show = code.get(pc + 1)?;
+        (skip.condition.opcode == 50
+            && skip.action.opcode == 3
+            && skip.otherwise.opcode == 0
+            && skip.action.literal(0) == Some((pc + 2) as i32)
+            && show.condition.opcode == 47
+            && show.condition.focus(0) == 1
+            && show.action.opcode == 120
+            && show.action.focus(1) == 0
+            && show.otherwise.opcode == 0)
+            .then(|| show.action.literal(0))?
+    }
+
+    pub fn load(vfs: &mut Vfs, attachments: [(i32, Local); 2]) -> Result<Self, String> {
+        let [(on, initial), (off, off_initial)] = attachments;
+        let wear = Script::load(vfs, on)?;
+        let unwear = Script::load(vfs, off)?;
+        let unsupported = || {
+            format!(
+                "Unsupported wield behavior: {} ({}) / {} ({})",
+                wear.source.virtual_path, wear.source, unwear.source.virtual_path, unwear.source
+            )
+        };
+        let mut identified_visual = None;
+        let mut decode = || {
+            wear.code.check_flags().ok()?;
+            unwear.code.check_flags().ok()?;
+            let op = |s: &Statement, condition: u32, action: u32| {
+                s.condition.opcode == condition && s.action.opcode == action
+            };
+            let var = |op: &Operation, idx: usize, kind: u8, n: i32| {
+                op.types[idx] == kind && op.values[idx] == n
+            };
+            let local_value = |op: &Operation, idx, locals: Local| match op.operand(idx)? {
+                Operand::Literal(v) => Some(v),
+                Operand::State(Slot::Counter(i)) => locals.counter(i),
+                _ => None,
+            };
+            let val = |op: &Operation, idx| local_value(op, idx, initial);
+            let copy =
+                |s: &Statement| op(s, 0, 10) && var(&s.action, 0, 2, 0) && var(&s.action, 1, 0, 0);
+            let dec = |s: &Statement| {
+                op(s, 0, 12)
+                    && var(&s.action, 0, 2, 0)
+                    && var(&s.action, 1, 2, 0)
+                    && s.action.literal(2) == Some(1)
+            };
+            let pair = |add: &Operation, remove: &Operation, locals| {
+                let id = val(add, 1)?;
+                (add.opcode == 77
+                    && add.focus(0) == 0
+                    && add.literal(2) == Some(5)
+                    && remove.opcode == 78
+                    && remove.focus(0) == 0
+                    && local_value(remove, 1, locals) == Some(id))
+                .then_some(id)
+            };
+            let paired_effect = |add: &Statement, remove: &Statement| {
+                (add.condition.opcode == 0 && remove.condition.opcode == 0)
+                    .then(|| pair(&add.action, &remove.action, initial))?
+            };
+            let mut rows = wear.code.statements.as_slice();
+            let mut off_rows = unwear.code.statements.as_slice();
+            let mut modifiers = Vec::new();
+            // Some pairs have an unconditional effect preceding either a return or
+            // the usual power-scaled loop. Each attachment has its own counters.
+            while let ([add, rest @ ..], [remove, tail @ ..]) = (rows, off_rows) {
+                if add.condition.opcode != 0
+                    || remove.condition.opcode != 0
+                    || add.otherwise.opcode != 0
+                    || remove.otherwise.opcode != 0
+                {
+                    break;
+                }
+                let Some(id) = pair(&add.action, &remove.action, off_initial) else {
+                    break;
+                };
+                modifiers.push((id, 1, WieldScaling::Fixed));
+                rows = rest;
+                off_rows = tail;
+            }
+            let returns =
+                |rows: &[Statement]| matches!(rows, [r] if op(r, 0, 2) && r.otherwise.opcode == 0);
+            if returns(rows) && returns(off_rows) {
+                return Some((modifiers, None));
+            }
+            if let ([get, test, add, end], [remove, ret]) = (rows, off_rows)
+                && modifiers.is_empty()
+                && op(get, 0, 33)
+                && get.action.literal(0) == Some(27)
+                && get.action.focus(1) == 0
+                && var(&get.action, 2, 2, 0)
+                && op(test, 4, 0)
+                && var(&test.condition, 0, 2, 0)
+                && test.otherwise.opcode == 3
+                && test.otherwise.literal(0) == Some(3)
+                && op(add, 0, 77)
+                && op(remove, 0, 78)
+                && op(end, 0, 2)
+                && op(ret, 0, 2)
+                && [get, add, end, remove, ret]
+                    .iter()
+                    .all(|r| r.otherwise.opcode == 0)
+            {
+                let effect = pair(&add.action, &remove.action, off_initial)?;
+                modifiers.push((effect, 1, WieldScaling::When(true)));
+                return Some((
+                    modifiers,
+                    Some(WieldCondition::RaceEquals(test.condition.literal(1)?)),
+                ));
+            }
+            let [call, ret] = off_rows else { return None };
+            if !op(call, 0, 81)
+                || call.action.focus(0) != 1
+                || call.action.focus(3) != 0
+                || call.action.literal(1) != Some(24)
+                || !op(ret, 0, 2)
+                || unwear
+                    .code
+                    .statements
+                    .iter()
+                    .any(|s| s.otherwise.opcode != 0)
+            {
+                return None;
+            }
+            let start = wear.code.statements.len() - rows.len();
+            if rows.first().is_some_and(|s| op(s, 0, 3)) {
+                modifiers.extend(Self::counter_loops(
+                    &wear.code.statements,
+                    start,
+                    usize::try_from(call.action.literal(2)?).ok()?,
+                    &mut identified_visual,
+                )?);
+                return Some((modifiers, None));
+            }
+            if let Some(eye) = Self::identified_appearance(&wear.code.statements, start) {
+                identified_visual = Some(eye);
+                rows = &rows[2..];
+            }
+            // A stat-dependent pair records its choice in a WieldOn local flag.
+            // WieldOff calls back into that attachment to remove the selected effect.
+            if let [get, test, stop, add, set, end, remove, clear, done] = rows {
+                let stat = get.action.literal(0)?;
+                let flag = set.action.literal(0)?;
+                if !modifiers.is_empty()
+                    || !(0..8).contains(&stat)
+                    || !(0..32).contains(&flag)
+                    || !op(get, 0, 33)
+                    || get.action.focus(1) != 0
+                    || !var(&get.action, 2, 2, 0)
+                    || !op(test, 5, 3)
+                    || !var(&test.condition, 0, 2, 0)
+                    || test.action.literal(0) != Some(3)
+                    || !op(stop, 0, 2)
+                    || !op(add, 0, 77)
+                    || !op(set, 0, 8)
+                    || !op(end, 0, 2)
+                    || !op(remove, 3, 78)
+                    || remove.condition.literal(0) != Some(flag)
+                    || !op(clear, 0, 9)
+                    || clear.action.literal(0) != Some(flag)
+                    || !op(done, 0, 2)
+                    || [get, stop, add, set, end, clear, done]
+                        .iter()
+                        .any(|r| r.otherwise.opcode != 0)
+                    || call.action.literal(2) != Some(6)
+                {
+                    return None;
+                }
+                let yes = pair(&add.action, &remove.action, initial)?;
+                let no = pair(&test.otherwise, &remove.otherwise, initial)?;
+                modifiers.extend([
+                    (yes, 1, WieldScaling::When(true)),
+                    (no, 1, WieldScaling::When(false)),
+                ]);
+                return Some((
+                    modifiers,
+                    Some(WieldCondition::AttributeAtMost(
+                        stat as usize,
+                        test.condition.literal(1)?,
+                    )),
+                ));
+            }
+            if let [save, add, decrement, stop, restore, remove, reduce, end] = rows {
+                // Copy the attachment counter, apply once, then repeat while temp[0] > 0.
+                // WieldOff calls the matching remove loop in the WieldOn script.
+                let until_zero = |s: &Statement, again| {
+                    op(s, 5, 2)
+                        && var(&s.condition, 0, 2, 0)
+                        && s.condition.literal(1) == Some(0)
+                        && s.otherwise.opcode == 3
+                        && s.otherwise.literal(0) == Some(again)
+                };
+                let id = paired_effect(add, remove)?;
+                if rows.len() == wear.code.statements.len()
+                    && call.action.literal(2) == Some(4)
+                    && [save, add, decrement, restore, remove, reduce]
+                        .iter()
+                        .all(|s| s.otherwise.opcode == 0)
+                    && copy(save)
+                    && copy(restore)
+                    && dec(decrement)
+                    && dec(reduce)
+                    && until_zero(stop, 1)
+                    && until_zero(end, 5)
+                {
+                    modifiers.push((id, initial.counter(0)?.max(1), WieldScaling::Fixed));
+                    return Some((modifiers, None));
+                }
+                return None;
+            }
+            let [
+                scale,
+                save,
+                done,
+                add,
+                decrement,
+                jump,
+                restore,
+                empty,
+                remove,
+                reduce,
+                again,
+            ] = rows
+            else {
+                return None;
+            };
+            if wear.code.statements.iter().any(|s| s.otherwise.opcode != 0) {
+                return None;
+            }
+            let (strength, scaling) = match scale.action.opcode {
+                0 if op(scale, 0, 0) => (initial.counter(0)?, WieldScaling::Fixed),
+                code @ (80 | 91)
+                    if scale.condition.opcode == 0
+                        && scale.action.focus(1) == 1
+                        && scale.action.focus(2) == 0
+                        && (code == 91 || scale.action.focus(3) == 0)
+                        && var(&scale.action, if code == 91 { 3 } else { 4 }, 0, 0) =>
+                {
+                    (
+                        val(&scale.action, 0)?,
+                        if code == 91 {
+                            WieldScaling::PowerRatio
+                        } else {
+                            WieldScaling::MagicTech
+                        },
+                    )
+                }
+                _ => return None,
+            };
+            let id = paired_effect(add, remove)?;
+            let stop = |s: &Statement| {
+                op(s, 4, 2) && var(&s.condition, 0, 2, 0) && s.condition.literal(1) == Some(0)
+            };
+            let branch = |s: &Statement, to| op(s, 0, 3) && s.action.literal(0) == Some(to);
+            let offset = i32::try_from(wear.code.statements.len() - rows.len()).ok()?;
+            if !(0..=255).contains(&strength)
+                || !copy(save)
+                || !copy(restore)
+                || !stop(done)
+                || !stop(empty)
+                || !dec(decrement)
+                || !dec(reduce)
+                || !branch(jump, offset + 2)
+                || !branch(again, offset + 7)
+                || call.action.literal(2) != Some(offset + 6)
+            {
+                return None;
+            }
+            modifiers.push((id, strength, scaling));
+            Some((modifiers, None))
+        };
+        let (decoded, condition) = decode().ok_or_else(unsupported)?;
+        let effects = load_mes(vfs, "rules/effect.mes").map_err(|e| e.to_string())?;
+        let mut modifiers = Vec::new();
+        for (id, strength, scaling) in decoded {
+            let text = effects
+                .mes
+                .get(id)
+                .ok_or_else(|| format!("Missing equipment effect {id}"))?;
+            let adjustment = Arc::new(character::Adjustments::parse(text)?);
+            modifiers.push(WieldModifier {
+                id,
+                strength,
+                scaling,
+                adjustment,
+            });
+        }
+        Ok(Self {
+            modifiers,
+            condition,
+            identified_visual,
+            applied: Default::default(),
+            sources: [wear.source, unwear.source],
+        })
+    }
+
+    pub fn extend_worn(
+        &self,
+        item: &crate::sector::objects::ItemStats,
+        rules: &mut character::Rules,
+    ) {
+        if let Some(input) = self.applied.get() {
+            for modifier in &self.modifiers {
+                rules.worn.extend(std::iter::repeat_n(
+                    modifier.adjustment.clone(),
+                    modifier.count(item, input.aptitude, input.branch),
+                ));
+            }
+        }
+    }
+}
+impl WieldModifier {
+    pub fn count(
+        &self,
+        stats: &crate::sector::objects::ItemStats,
+        aptitude: i32,
+        selected: Option<bool>,
+    ) -> usize {
+        let power_ratio = match self.scaling {
+            WieldScaling::Fixed => return self.strength as usize,
+            WieldScaling::When(branch) => return usize::from(Some(branch) == selected),
+            WieldScaling::PowerRatio => true,
+            WieldScaling::MagicTech => false,
+        };
+        let ratio = if power_ratio {
+            i64::from(stats.power_ratio(aptitude))
+        } else {
+            100 - if stats.complexity.unwrap_or_default().signum() * aptitude.signum() < 0 {
+                i64::from(aptitude).abs()
+            } else {
+                0
+            }
+        };
+        ((i64::from(self.strength) * ratio + if power_ratio { 50 } else { 0 }) / 100) as usize
+    }
+}
