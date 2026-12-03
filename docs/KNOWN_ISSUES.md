@@ -41,12 +41,20 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ### PARTY-003 — Classic follower equipment paperdoll
 
-- **M100.1 · Implemented, native acceptance pending.** The follower Inventory order opens the carried-items grid. The two Classic tabs switch between the grid and nine worn slots. Installed-data checks open the follower panel through that order and verify the same weapon identity at two viewport sizes.
-- **Player check.** Right-click Virgil’s party portrait, choose **Inventory**, switch to his equipment, inspect his staff, then switch back. Check the portrait, slot artwork, hover text and alignment at the usual HUD scale.
+- **M100.1 · Equipment inspection confirmed in native play.** The follower Inventory order opens the carried-items grid. The two Classic tabs switch between the grid and nine worn slots. Installed-data checks open the follower panel through that order and verify the same weapon identity at two viewport sizes. In the post-M105 playtest the player used Virgil’s paperdoll to confirm which armour he wore.
+- **Remaining visual checks.** Check the portrait, slot artwork, hover text and alignment at the usual HUD scale.
 
-### PARTY-004 — Virgil leaves transferred Dread Armour unequipped
+### PARTY-004 — Virgil’s world sprite does not reflect equipped Dread Armour
 
-- **P2 · Open.** In the fresh native campaign, the player gave Virgil Dread Armour through follower inventory and saw no change in his equipment. Inspect the transferred item and his worn slot using the follower paperdoll. Compare the armour variant, Virgil's fit, his current gear and CE's follower auto-equipment rules to determine whether he should select it. M91-R verified the armour's size checks and player equip effects. Follower selection remains unverified.
+- **P2 · Open.** In the post-M105 native playtest, Virgil equipped weapons and armour transferred to his inventory. His paperdoll showed the previously transferred Dread Armour in his worn slot. His in-world sprite still looked the same.
+- **Earlier evidence.** The first report recorded no visible change after the transfer and inferred that Virgil had left the armour unequipped. The later worn-slot inspection establishes that he selected it. M91-R separately verified Dread Armour’s size checks and player equip effects.
+- **Investigate appearance.** Compare Virgil’s authoritative worn slot and current actor ART before equip, after equip and after unequip. Repeat in CE with the same armour variant, race and body type to identify the expected appearance and compatible animation resources. Check the sprite after a sector or area transition and after save/load. Compare other armour on Virgil and the same armour on another eligible follower.
+
+### PARTY-005 — Virgil’s dialogue does not open his character sheet
+
+- **P2 · Open.** At Dernholm Castle during King Praetor’s quest interaction, the player selected “I'd like to know a few things about you, Virgil...” while Virgil was an active recruited follower. His character sheet did not open. Other followers remain unverified.
+- **Expected.** The response opens Virgil’s sheet so the player can inspect his attributes, skills, level, experience and progression, and allocate available character points where CE permits.
+- **Investigate.** Trace the installed dialogue response through its CE operation to the sheet-opening call. Compare how the player and follower sheets select their subject. Check how CE handles manual allocation with a follower’s auto-level scheme, then try the equivalent response with another recruited follower. PROG-001 records existing follower auto-level behavior.
 
 ### FAMILIAR-001 — Fluorescent green Familiar
 
@@ -125,9 +133,10 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 - **P2 · Open.** In the fresh native campaign, some closing NPC lines appeared in the lower HUD message box. The player expected the line to float above the speaker. Compare CE's routing for the authored closing line with the order in which Arcanum-RS closes the dialogue panel and dispatches floating speech. Early panel closure is a possible cause.
 
-### DLG-007 — King Praetor cannot be spoken to in Cumbria
+### DLG-007 — King Praetor’s dialogue entry in Dernholm Castle
 
-- **P1 · Entry corrected in M105, pending player acceptance.** The original native failure was action 18 at statement 1 of `scr/01000praetor.scr` from `Arcanum5.dat`. Dialogue lacked the speaker's vicinity list. The placed king now evaluates the named follower and the PC's condition, clothing, quest and reaction. Headless talk reached the authored refusal and greeting on opposite sides of a save/load. Later item and reaction callbacks still have separate dependencies. See the [SCR coverage report](SCR_COVERAGE.md).
+- **Resolved for the tested entry · Native acceptance after M105.** The player reached King Praetor in Dernholm Castle, opened his original dialogue and accepted his quest.
+- **Earlier failure and regression evidence.** Action 18 previously stopped `scr/01000praetor.scr` from `Arcanum5.dat` at statement 1 because dialogue lacked the speaker’s vicinity list. M105 restored the named-follower check and the PC condition, clothing, quest and reaction branches. Headless talk reached the placed king’s authored refusal and greeting across save/load. Other action 18 contexts, later item and reaction callbacks, and completion of Praetor’s quest remain outside this native check. [SCR coverage report](SCR_COVERAGE.md)
 
 ### QUEST-001 — Quest rewards and broader logbook coverage
 
@@ -432,6 +441,12 @@ For each EQUIP-001 observation, trace the winning installed item prototype, orig
 - Original recovery foods consume the selected inventory instance.
 - Gold and ammunition can be split and merged through quantity-aware inventory transactions.
 - Using charges, fuel and other ammunition depends on their associated gameplay mechanics.
+
+### INV-007 — Scripted item handoff loses a quest item when the player’s inventory is full
+
+- **P1 · Open · Confirmed quest-item loss in native play.** The Black Root innkeeper sent the player to the local smith for a strongbox. With the player’s inventory full, the smith attempted the handoff. The strongbox appeared neither in inventory nor on the ground beneath the player’s sprite. The player could not retrieve it. Its final owner, location and persistence are unknown.
+- **Expected vanilla behavior.** When a scripted transfer cannot fit the item in the player’s inventory, it drops at the player’s current tile with its original identity and properties intact and can be picked up.
+- **Investigate the transfer.** Trace the smith’s installed dialogue and transfer script to CE’s inventory-full fallback. Determine whether the script or the shared transfer transaction handles placement. Follow the same item ID through the capacity check, ownership change and ground-object creation to distinguish rejection, destruction and inaccessible placement. Verify stacking, tile collision and pickup, then check ownership and retrievability after save/load and sector reactivation. Check other scripted quest rewards and NPC gifts that use the same path. Preserve the authored dialogue and quest flags.
 
 ### UI-008 — Quick-access hotbar
 
