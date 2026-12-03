@@ -1144,15 +1144,9 @@ impl Viewer<'_> {
                         if let Err(e) = result {
                             world.ability_feedback(e);
                         }
-                        if world.selecting_skill() || world.selected_spell().is_some() {
-                            hud.dismiss_inventory(world);
-                        }
-                        if world.selecting_spell_item()
-                            && let Some(reader) = inventory_reader.as_mut()
-                            && let Err(e) = hud.open_inventory(reader, world, None)
-                        {
+                        if let Err(e) = hud.prepare_ability_inventory(reader, world) {
                             world.cancel_ability();
-                            eprintln!("{e}");
+                            world.ability_feedback(e);
                         }
                         self.player_deadline = Some(Instant::now());
                     }
@@ -2672,26 +2666,11 @@ impl ApplicationHandler for Viewer<'_> {
                 ..
             } = &mut self.content
         {
-            let mode = if self.pause.is_some()
-                || self.map_since.is_some()
-                || hud.inventory_open()
-                || hud.sheet_open()
-                || hud.journal_open()
-                || hud.written_open()
-                || world.conversation().is_some()
-            {
-                hud::CursorMode::Default
-            } else if world.selected_spell().is_some() {
-                hud::CursorMode::Spell
-            } else if world.selecting_skill() {
-                hud::CursorMode::Skill
-            } else if self.cursor.is_some_and(|p| hud.hit(p) == hud::Hit::World)
-                && world.hover_attack_cursor()
-            {
-                hud::CursorMode::Combat
-            } else {
-                hud::CursorMode::Default
-            };
+            let mode = hud.play_cursor_mode(
+                world,
+                self.cursor,
+                self.pause.is_some() || self.map_since.is_some(),
+            );
             hud.update_cursor(&view.window, event_loop, mode, cursor_time);
         }
         // Map changes and native loads can make an existing deadline immediately due.
@@ -3175,27 +3154,7 @@ impl ApplicationHandler for Viewer<'_> {
                     return;
                 }
                 if world.selecting_spell_item() {
-                    if button == MouseButton::Right && !state.is_pressed() {
-                        world.cancel_ability();
-                        hud.dismiss_inventory(world);
-                    }
-                    let bank = world.hotkeys();
-                    if button == MouseButton::Left
-                        && !state.is_pressed()
-                        && let Some(item) = self.cursor.and_then(|p| match hud.hit(p) {
-                            hud::Hit::Button(hud::Action::Hotkey(n)) => {
-                                match bank.get(n)?.as_ref()? {
-                                    arcanum_rs::content::world::Hotkey::Item { id, .. } => {
-                                        Some(id.as_str())
-                                    }
-                                    _ => None,
-                                }
-                            }
-                            _ => hud.carried_item_at(p),
-                        })
-                        && world.select_spell_item(item)
-                    {
-                        hud.dismiss_inventory(world);
+                    if hud.select_inventory_target(world, self.cursor, button, state) {
                         self.player_deadline = Some(Instant::now());
                     }
                     view.window.request_redraw();

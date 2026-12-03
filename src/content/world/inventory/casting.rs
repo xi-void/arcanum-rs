@@ -732,7 +732,10 @@ impl InteractiveWorld {
             })
     }
     pub fn select_spell_item(&mut self, item: &str) -> bool {
-        if !self.selecting_spell_item() {
+        if self.ability.request.is_some()
+            || self.ability.casting.is_some()
+            || !self.selecting_spell_item()
+        {
             return false;
         }
         let Ok(id) = parse_id(item) else { return false };

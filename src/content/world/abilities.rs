@@ -173,6 +173,9 @@ impl InteractiveWorld {
             None
         }
     }
+    pub fn selecting_learned_spell(&self) -> bool {
+        matches!(self.ability.selected, Some(Method::Spell(_)))
+    }
     pub fn reject_selected_spell(&mut self, reason: &str) {
         if let Some(m) = self
             .ability
