@@ -12,6 +12,8 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(test)]
+mod coverage;
 pub(super) mod party;
 mod timers;
 
@@ -242,6 +244,8 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub speaker: Option<Speaker>,
+    pub player_armor: Option<u32>,
     pub containers: Vec<(String, u32)>,
     pub attachee_dead: Option<bool>,
     pub candidate: Option<party::Candidate>,
@@ -262,11 +266,18 @@ pub(super) struct Interaction {
     pub skills: [crate::content::character::SkillRank; 16],
     pub stats: [Option<i32>; 28],
     pub vitals: [[i32; 2]; 2],
-    pub spell_flags: u32,
+    pub spell_flags: Option<u32>,
     pub gold: [i64; 2],
     pub items: Vec<(u8, u32, String)>,
     pub substitute: Option<String>,
     pub operations: Vec<Transfer>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Speaker {
+    pub owner: String,
+    pub vicinity: Vec<Actor>,
+    pub player_controlled: BTreeSet<String>,
 }
 
 /// Staged extra-object context for an item Use attachment.
@@ -481,14 +492,6 @@ impl State {
         initially_off ^ self.switched_off.contains(id)
     }
 
-    fn loop_count(&self, focus: u8) -> Option<usize> {
-        match focus {
-            8 => Some(self.heartbeat.as_ref()?.vicinity.len()),
-            15 => Some(self.scenery.as_ref()?.names.len()),
-            17 => Some(self.interaction.as_ref()?.containers.len()),
-            _ => None,
-        }
-    }
     pub(super) fn set_player_quest(
         &mut self,
         id: i32,
@@ -1052,7 +1055,66 @@ struct Calls<'a> {
     remaining: usize,
     depth: usize,
 }
+
+/// CE snapshots the selected arm's object list when SAT_LOOP_FOR executes.
+struct ObjectLoop {
+    start: usize,
+    index: usize,
+    targets: LoopTargets,
+}
+
+enum LoopTargets {
+    Actors(Vec<Actor>),
+    Scenery(usize),
+    Containers(usize),
+}
+
+impl ObjectLoop {
+    fn new(start: usize, focus: u8, owner: &str, state: &State) -> Option<Self> {
+        let targets = match focus {
+            8 => {
+                let nearby =
+                    if let Some(s) = state.interaction.as_ref().and_then(|i| i.speaker.as_ref()) {
+                        (s.owner == owner).then_some(&s.vicinity)?
+                    } else {
+                        &state.heartbeat.as_ref()?.vicinity
+                    };
+                LoopTargets::Actors(nearby.iter().copied().take(100).collect())
+            }
+            15 => LoopTargets::Scenery(state.scenery.as_ref()?.names.len().min(100)),
+            17 => LoopTargets::Containers(state.interaction.as_ref()?.containers.len().min(100)),
+            _ => return None,
+        };
+        Some(Self {
+            start,
+            index: 0,
+            targets,
+        })
+    }
+
+    fn len(&self) -> usize {
+        match &self.targets {
+            LoopTargets::Actors(actors) => actors.len(),
+            LoopTargets::Scenery(n) | LoopTargets::Containers(n) => *n,
+        }
+    }
+
+    fn actor(&self) -> Option<Actor> {
+        match &self.targets {
+            LoopTargets::Actors(actors) => actors.get(self.index).copied(),
+            _ => None,
+        }
+    }
+}
+
 impl Code {
+    fn loop_end(&self, start: usize) -> Option<usize> {
+        self.statements[start..]
+            .iter()
+            .position(|row| row.condition.opcode == 0 && row.action.opcode == 19)
+            .map(|offset| start + offset)
+    }
+
     fn run(
         &self,
         input: &Invocation<'_>,
@@ -1095,7 +1157,7 @@ impl Code {
         let mut attachee = attachment.owner.clone();
         let mut extra_is_written = false;
         let mut temporaries = [0; 10];
-        let mut loop_state: Option<(usize, usize)> = None;
+        let mut loop_state: Option<ObjectLoop> = None;
         while calls.remaining > 0 {
             calls.remaining -= 1;
             let fault = |reason| Fault {
@@ -1141,6 +1203,7 @@ impl Code {
                         .is_some_and(|i| i.item_use.is_some())
             };
             let cond = &row.condition;
+            let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
             // NPCs and items can be valid focus objects but cannot hold a reputation.
             let reputation_pc = |focus, condition: bool| match focus {
                 21 => Some(true),
@@ -1171,15 +1234,9 @@ impl Code {
                         .as_ref()
                         .is_some_and(|(key, _)| key == "player"),
                 ),
-                10 => loop_state.and_then(|(start, index)| {
-                    match self.statements[start - 1].action.focus(0) {
-                        8 => Some(
-                            *view.state().heartbeat.as_ref()?.vicinity.get(index)? == Actor::Player,
-                        ),
-                        15 | 17 => Some(false),
-                        _ => None,
-                    }
-                }),
+                10 => loop_state
+                    .as_ref()
+                    .map(|_| current_actor == Some(Actor::Player)),
                 _ => None,
             };
             let test = match cond.opcode {
@@ -1193,16 +1250,24 @@ impl Code {
                                 >= i64::from(n),
                         )
                     }),
-                11..=15 if actor(cond.focus(0)) == Some(0) => view
+                11 if actor(cond.focus(0)) == Some(0) => {
+                    view.state().interaction.as_ref().map(|s| s.bad_associates)
+                }
+                12..=16 if actor(cond.focus(0)) == Some(0) => view
                     .state()
                     .interaction
                     .as_ref()
-                    .map(|s| match cond.opcode {
-                        11 => s.bad_associates,
-                        12 => s.spell_flags & 0x20000 != 0,
-                        13 => s.spell_flags & 0x80000 != 0,
-                        14 => s.spell_flags & 0x3c != 0,
-                        _ => s.spell_flags & 1 != 0,
+                    .and_then(|s| s.spell_flags)
+                    .map(|flags| {
+                        flags
+                            & match cond.opcode {
+                                12 => 0x20000,
+                                13 => 0x80000,
+                                14 => 0x3c,
+                                15 => 1,
+                                _ => 0x40000,
+                            }
+                            != 0
                     }),
                 21 => actor(cond.focus(0))
                     .zip(value(cond, 1))
@@ -1283,9 +1348,9 @@ impl Code {
                         .and_then(|i| i.item_use.as_ref()?.extra.as_ref()?.1);
                     value(cond, 1).map(|n| name.is_some_and(|name| i64::from(name) == i64::from(n)))
                 }
-                22 if cond.focus(0) == 10 => loop_state.and_then(|(_, i)| {
+                22 if cond.focus(0) == 10 => current_actor.and_then(|actor| {
                     let state = view.state();
-                    let Actor::Npc(id, _) = state.heartbeat.as_ref()?.vicinity.get(i)? else {
+                    let Actor::Npc(id, _) = actor else {
                         return None;
                     };
                     Some(
@@ -1298,22 +1363,23 @@ impl Code {
                             .contains(&id.key()),
                     )
                 }),
-                20 if cond.focus(0) == 10 => loop_state.and_then(|(start, index)| {
+                20 if cond.focus(0) == 10 => loop_state.as_ref().and_then(|active| {
                     let state = view.state();
-                    let name = match self.statements[start - 1].action.focus(0) {
-                        8 => match state.heartbeat.as_ref()?.vicinity.get(index)? {
-                            Actor::Npc(_, name) => *name,
+                    let name = match active.targets {
+                        LoopTargets::Actors(_) => match current_actor? {
+                            Actor::Npc(_, name) => name,
                             Actor::Player => None,
                             _ => return None,
                         },
-                        15 => state.scenery.as_ref()?.names.get(index).copied(),
-                        17 => state
+                        LoopTargets::Scenery(_) => {
+                            state.scenery.as_ref()?.names.get(active.index).copied()
+                        }
+                        LoopTargets::Containers(_) => state
                             .interaction
                             .as_ref()?
                             .containers
-                            .get(index)
+                            .get(active.index)
                             .map(|c| c.1),
-                        _ => return None,
                     };
                     Some(name == u32::try_from(value(cond, 1)?).ok() && name.is_some())
                 }),
@@ -1328,6 +1394,21 @@ impl Code {
                     view.state().followers.contains_key(&attachment.owner)
                         || input.follows_player.unwrap_or(false),
                 ),
+                18 if cond.focus(0) == 10 && actor(cond.focus(1)) == Some(0) => match current_actor
+                {
+                    Some(Actor::Npc(id, _)) => view
+                        .state()
+                        .interaction
+                        .as_ref()
+                        .and_then(|i| i.speaker.as_ref())
+                        .map(|s| {
+                            let key = id.key();
+                            s.player_controlled.contains(&key)
+                                || view.state().followers.contains_key(&key)
+                        }),
+                    Some(Actor::Player) => Some(false),
+                    _ => None,
+                },
                 23 if actor(cond.focus(0)) == Some(0) => view
                     .state()
                     .interaction
@@ -1394,18 +1475,19 @@ impl Code {
             };
             let outcome = match action.opcode {
                 0 => None,
-                70 => {
+                32 | 70 => {
                     let side = usize::from(actor(action.focus(0)).ok_or_else(unresolved)?);
-                    let weapon = view
-                        .state()
-                        .interaction
-                        .as_ref()
-                        .and_then(|i| i.weapon_types[side])
-                        .ok_or_else(unresolved)?;
+                    let facts = view.state().interaction.as_ref().ok_or_else(unresolved)?;
+                    let appearance = match action.opcode {
+                        32 if side == 0 => facts.player_armor.map(|armor| armor as i32),
+                        70 => facts.weapon_types[side],
+                        _ => None,
+                    }
+                    .ok_or_else(unresolved)?;
                     view.assign(
                         attachment,
                         action.operand(1).ok_or_else(unresolved)?,
-                        weapon,
+                        appearance,
                         &mut temporaries,
                     )
                     .ok_or_else(unresolved)?;
@@ -1472,13 +1554,10 @@ impl Code {
                 }
                 23 if action.focus(1) == 10 => {
                     let line = value(action, 0).ok_or_else(unresolved)?;
-                    let (_, i) = loop_state.ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    let Some(Actor::Npc(id, _)) =
-                        state.heartbeat.as_ref().and_then(|h| h.vicinity.get(i))
-                    else {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
                         return Err(unresolved());
                     };
                     state.speeches.push(Speech {
@@ -1635,15 +1714,15 @@ impl Code {
                     None
                 }
                 71 if action.focus(0) == 10 && actor(action.focus(1)) == Some(0) => {
-                    let (start, index) = loop_state.ok_or_else(unresolved)?;
-                    if self.statements[start - 1].action.focus(0) != 15 {
+                    let active = loop_state.as_ref().ok_or_else(unresolved)?;
+                    if !matches!(active.targets, LoopTargets::Scenery(_)) {
                         return Err(unresolved());
                     }
                     let &(x, y) = view
                         .state()
                         .scenery
                         .as_ref()
-                        .and_then(|s| s.tiles.get(index))
+                        .and_then(|s| s.tiles.get(active.index))
                         .ok_or_else(unresolved)?;
                     let (px, py) = input.locations[0].ok_or_else(unresolved)?;
                     let distance = x.abs_diff(px).max(y.abs_diff(py)) as i32;
@@ -1656,47 +1735,29 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                18 if matches!(action.focus(0), 8 | 15 | 17) && loop_state.is_none() => {
-                    let count = view
-                        .state()
-                        .loop_count(action.focus(0))
+                18 if loop_state.is_none() => {
+                    let active = ObjectLoop::new(pc + 1, action.focus(0), &attachee, view.state())
                         .ok_or_else(unresolved)?;
-                    if count == 0 {
-                        pc = self
-                            .statements
-                            .iter()
-                            .enumerate()
-                            .skip(pc + 1)
-                            .find(|(_, r)| r.condition.opcode == 0 && r.action.opcode == 19)
-                            .map(|(n, _)| n)
-                            .ok_or_else(unresolved)?;
+                    if active.len() == 0 {
+                        pc = self.loop_end(active.start).ok_or_else(unresolved)?;
                     } else {
-                        loop_state = Some((pc + 1, 0));
+                        loop_state = Some(active);
                     }
                     None
                 }
                 19 => {
-                    let (start, index) = loop_state.take().ok_or_else(unresolved)?;
-                    let count = view
-                        .state()
-                        .loop_count(self.statements[start - 1].action.focus(0))
-                        .ok_or_else(unresolved)?;
-                    if index + 1 < count {
-                        loop_state = Some((start, index + 1));
-                        pc = start;
+                    let active = loop_state.as_mut().ok_or_else(unresolved)?;
+                    active.index += 1;
+                    if active.index < active.len() {
+                        pc = active.start;
                         continue;
                     }
+                    loop_state = None;
                     None
                 }
-                20 if loop_state.take().is_some() => {
-                    pc = self
-                        .statements
-                        .iter()
-                        .enumerate()
-                        .skip(pc + 1)
-                        .find(|(_, row)| row.condition.opcode == 0 && row.action.opcode == 19)
-                        .map(|(index, _)| index)
-                        .ok_or_else(unresolved)?;
+                20 => {
+                    let active = loop_state.take().ok_or_else(unresolved)?;
+                    pc = self.loop_end(active.start).ok_or_else(unresolved)?;
                     None
                 }
                 58 if action.focus(0) == 10 => {
@@ -1704,23 +1765,19 @@ impl Code {
                         return Err(unresolved());
                     };
                     let heartbeat = state.heartbeat.as_mut().ok_or_else(unresolved)?;
-                    let (_, index) = loop_state.ok_or_else(unresolved)?;
-                    let Some(Actor::Npc(id, _)) = heartbeat.vicinity.get(index) else {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
                         return Err(unresolved());
                     };
-                    if heartbeat.kill_target.replace(*id).is_some() {
+                    if heartbeat.kill_target.replace(id).is_some() {
                         return Err(unresolved());
                     }
                     None
                 }
                 36 if action.focus(0) == 10 && action.focus(1) == 21 => {
-                    let (_, i) = loop_state.ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    let Some(Actor::Npc(id, _)) =
-                        state.heartbeat.as_ref().and_then(|h| h.vicinity.get(i))
-                    else {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
                         return Err(unresolved());
                     };
                     state
@@ -1729,7 +1786,7 @@ impl Code {
                         .and_then(|i| i.item_use.as_mut())
                         .ok_or_else(unresolved)?
                         .attackers
-                        .insert(*id);
+                        .insert(id);
                     None
                 }
                 44 if actor(action.focus(0)) == Some(0)
@@ -1822,15 +1879,17 @@ impl Code {
                         return Err(unresolved());
                     };
                     let heartbeat = state.heartbeat.as_mut().ok_or_else(unresolved)?;
-                    let (_, index) = loop_state.ok_or_else(unresolved)?;
-                    if heartbeat.vicinity.get(index) != Some(&Actor::Player) {
+                    if current_actor != Some(Actor::Player) {
                         return Err(unresolved());
                     }
                     heartbeat.attack_player = true;
                     None
                 }
                 60 if action.focus(0) == 10 => {
-                    let (_, i) = loop_state.ok_or_else(unresolved)?;
+                    let active = loop_state
+                        .as_ref()
+                        .filter(|l| matches!(l.targets, LoopTargets::Scenery(_)))
+                        .ok_or_else(unresolved)?;
                     let amount = value(action, 1).ok_or_else(unresolved)?;
                     let channel = value(action, 2)
                         .filter(|v| (0..5).contains(v))
@@ -1843,7 +1902,7 @@ impl Code {
                         .as_mut()
                         .ok_or_else(unresolved)?
                         .actions
-                        .push(SceneryAction::Damage(i, channel, amount));
+                        .push(SceneryAction::Damage(active.index, channel, amount));
                     None
                 }
                 104 | 120 if action.focus(1) == 1 && view.state().scenery.is_some() => {
@@ -1880,14 +1939,7 @@ impl Code {
                     None
                 }
                 34 if action.focus(0) == 10 => {
-                    let (_, i) = loop_state.ok_or_else(unresolved)?;
-                    let actor = view
-                        .state()
-                        .heartbeat
-                        .as_ref()
-                        .and_then(|h| h.vicinity.get(i))
-                        .ok_or_else(unresolved)?;
-                    let kind = match actor {
+                    let kind = match current_actor.ok_or_else(unresolved)? {
                         Actor::Player => 15,
                         Actor::Mobile | Actor::Npc(..) => 16,
                         _ => return Err(unresolved()),
@@ -1965,9 +2017,7 @@ impl Code {
                     } else {
                         let trigger = match action.focus(3) {
                             21 => Some(&Actor::Player),
-                            10 => loop_state.and_then(|(_, i)| {
-                                view.state().heartbeat.as_ref()?.vicinity.get(i)
-                            }),
+                            10 => current_actor.as_ref(),
                             _ => None,
                         };
                         if value(action, 1) != Some(9) || trigger != Some(&Actor::Player) {
@@ -2090,9 +2140,7 @@ impl Code {
                     let owner = if action.focus(3) == 1 {
                         attachee.clone()
                     } else {
-                        match loop_state
-                            .and_then(|(_, i)| view.state().heartbeat.as_ref()?.vicinity.get(i))
-                        {
+                        match current_actor {
                             Some(Actor::Npc(id, _)) => id.key(),
                             _ => return Err(unresolved()),
                         }
@@ -2194,6 +2242,39 @@ impl Code {
                         });
                     } else {
                         state.quests.set_global(id, status);
+                    }
+                    None
+                }
+                31 if action.focus(0) == 1 && actor(action.focus(1)) == Some(0) => {
+                    let delta = value(action, 2).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let follower = state.followers.contains_key(&attachee)
+                        || input.follows_player == Some(true);
+                    let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
+                    let speaker = facts
+                        .speaker
+                        .as_ref()
+                        .filter(|s| s.owner == attachee)
+                        .ok_or_else(unresolved)?;
+                    if !speaker.player_controlled.contains(&attachee) && delta != 0 {
+                        if follower && delta < 0 {
+                            // CE suppresses the penalty at extraordinary charisma. Otherwise
+                            // the write also requests AI leader and bad-reaction checks.
+                            if facts.stats[7].ok_or_else(unresolved)? < 20 {
+                                return Err(fault(
+                                    "SAT_ADJUST_REACTION requires follower AI reaction checks"
+                                        .into(),
+                                ));
+                            }
+                        } else {
+                            facts
+                                .react(crate::content::character::progression::Alignment::Add(
+                                    delta,
+                                ))
+                                .map_err(fault)?;
+                        }
                     }
                     None
                 }
@@ -2374,9 +2455,9 @@ impl Code {
                     None
                 }
                 41 if action.focus(2) == 10
-                    && loop_state.is_some_and(|(start, _)| {
-                        self.statements[start - 1].action.focus(0) == 17
-                    }) =>
+                    && loop_state
+                        .as_ref()
+                        .is_some_and(|l| matches!(l.targets, LoopTargets::Containers(_))) =>
                 {
                     let name = value(action, 0)
                         .and_then(|n| u32::try_from(n).ok())
@@ -2392,7 +2473,9 @@ impl Code {
                         .position(|(s, n, _)| *s == from && *n == name)
                     {
                         let (_, _, id) = facts.items.remove(i);
-                        let container = facts.containers[loop_state.unwrap().1].0.clone();
+                        let container = facts.containers[loop_state.as_ref().unwrap().index]
+                            .0
+                            .clone();
                         facts.operations.push(Transfer::StoreItem {
                             id,
                             from,
@@ -3277,6 +3360,204 @@ mod tests {
             locations: [None; 2],
             met: None,
         }
+    }
+
+    #[test]
+    fn else_arm_vicinity_loop_schedules_calls_on_each_original_owner_in_order() {
+        let owner = attachment("speaker", Event::Dialogue);
+        let id = |n| crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [n; 16],
+        };
+        let ids = [id(7), id(4)];
+        let code = Code::decode(&original_rows(
+            4,
+            &[
+                (64, 43),
+                (68, 3),
+                (152, 18),
+                (156, 8), // If flag 0 is clear, loop.
+                (240, 54),
+                (244, 0x0a150303),
+                (248, 3),
+                (252, 1001),
+                (268, 2),
+                (372, 19),
+                (504, 2),
+            ],
+        ))
+        .unwrap();
+        let mut state = State::default();
+        let input = invocation(&owner);
+        assert_eq!(
+            code.run(&input, View::Writable(&mut state), &source())
+                .unwrap_err()
+                .statement,
+            Some(0)
+        );
+        state.interaction = Some(Interaction {
+            speaker: Some(Speaker {
+                owner: owner.owner.clone(),
+                vicinity: ids.map(|id| Actor::Npc(id, None)).to_vec(),
+                player_controlled: BTreeSet::new(),
+            }),
+            ..Default::default()
+        });
+        assert_eq!(
+            code.run(&input, View::Writable(&mut state), &source())
+                .unwrap()
+                .outcome,
+            Outcome::Return { run_default: true }
+        );
+        let restored: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        assert_eq!(
+            restored.calls[&16]
+                .iter()
+                .map(|call| (&call.owner, call.script, call.triggerer))
+                .collect::<Vec<_>>(),
+            ids.map(|id| id.key())
+                .iter()
+                .map(|key| (key, 1001, Actor::Player))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn dialogue_reaction_requires_the_correct_speaker_and_focused_pc() {
+        let owner = attachment("speaker", Event::Dialogue);
+        let mut input = invocation(&owner);
+        let code = Code::decode(&original_rows(
+            2,
+            &[
+                (108, 31),
+                (112, 0x010001),
+                (128, 12), // Delta comes from global variable 12.
+                (240, 2),
+            ],
+        ))
+        .unwrap();
+        let mut state = State::default();
+        state.write(&owner, Slot::GlobalVariable(12), -7).unwrap();
+        state.interaction = Some(Interaction {
+            speaker: Some(Speaker {
+                owner: "other".into(),
+                vicinity: vec![],
+                player_controlled: BTreeSet::new(),
+            }),
+            reaction: Some(53),
+            ..Default::default()
+        });
+        let run = |input: &Invocation, state: &mut State| {
+            code.run(input, View::Writable(state), &source())
+        };
+        assert!(run(&input, &mut state).is_err());
+        state
+            .interaction
+            .as_mut()
+            .unwrap()
+            .speaker
+            .as_mut()
+            .unwrap()
+            .owner = owner.owner.clone();
+        input.triggerer = Actor::Container;
+        assert!(run(&input, &mut state).is_err());
+        assert!(state.interaction.as_ref().unwrap().operations.is_empty());
+        input.triggerer = Actor::Player;
+        run(&input, &mut state).unwrap();
+        let facts = state.interaction.unwrap();
+        assert_eq!(facts.operations, [Transfer::Reaction(-7)]);
+        assert_eq!(facts.reaction, Some(46));
+    }
+
+    #[test]
+    #[ignore = "requires installed Praetor and Gilbert Bates entry scripts"]
+    fn installed_praetor_follower_and_bates_quest_greetings() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let id = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [7; 16],
+        };
+        let mut owner = attachment("king", Event::Dialogue);
+        owner.script = 1000;
+        let mut state = State {
+            interaction: Some(Interaction {
+                speaker: Some(Speaker {
+                    owner: owner.owner.clone(),
+                    player_controlled: BTreeSet::new(),
+                    vicinity: vec![Actor::Player, Actor::Npc(id, Some(6408))],
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let king = Script::load(&mut vfs, owner.script).unwrap();
+        // An identically named non-follower must pass through to the PC checks.
+        assert_eq!(
+            king.execute_in(&mut vfs, &invocation(&owner), &mut state)
+                .unwrap_err()
+                .statement,
+            Some(6)
+        );
+        state.followers.insert(
+            id.key(),
+            party::Follower {
+                leader_level: 1,
+                name: 6408,
+                forced: false,
+                waiting: false,
+                orders: Default::default(),
+                dead: false,
+            },
+        );
+        assert_eq!(
+            king.execute_in(&mut vfs, &invocation(&owner), &mut state)
+                .unwrap()
+                .outcome,
+            Outcome::Dialogue { line: 350 }
+        );
+
+        owner.script = 1047;
+        owner.owner = "bates".into();
+        let mut input = invocation(&owner);
+        input.met = Some(false);
+        let bates = Script::load(&mut vfs, owner.script).unwrap();
+        state.interaction = Some(Interaction {
+            attachee_dead: Some(false),
+            spell_flags: Some(0),
+            ..Default::default()
+        });
+        assert_eq!(
+            bates
+                .execute_in(&mut vfs, &input, &mut state)
+                .unwrap_err()
+                .statement,
+            Some(12)
+        );
+        state.interaction.as_mut().unwrap().player_armor = Some(0);
+        bates.execute_in(&mut vfs, &input, &mut state).unwrap();
+        assert_eq!(state.speeches.last().unwrap().line, 1051);
+        let facts = state.interaction.as_mut().unwrap();
+        facts.player_armor = Some(1);
+        facts.stats[4] = Some(8);
+        state
+            .set_player_quest(1040, Status::Completed, || Origin {
+                resource: "fixture".into(),
+                mount: "fixture".into(),
+                line: 0,
+                object: owner.owner.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            bates
+                .execute_in(&mut vfs, &input, &mut state)
+                .unwrap()
+                .outcome,
+            Outcome::Dialogue { line: 1 }
+        );
     }
 
     #[test]

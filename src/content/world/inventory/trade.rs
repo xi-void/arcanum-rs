@@ -823,6 +823,32 @@ fn unit_price(
 }
 
 impl InteractiveWorld {
+    pub(in crate::content::world) fn dialogue_inventory(
+        &self,
+        vfs: &mut Vfs,
+        npc: &str,
+        reaction: Option<i32>,
+    ) -> Result<crate::content::script::Interaction, String> {
+        let mut facts = self.script_inventory(vfs, npc, reaction)?;
+        let id = parse_id(npc)?;
+        let (_, tile) = self
+            .actor_order(id)
+            .and_then(|key| self.cache.npc(key))
+            .ok_or("Dialogue speaker is unavailable")?;
+        facts.speaker = Some(crate::content::script::Speaker {
+            owner: npc.to_owned(),
+            vicinity: self.script_actor_vicinity(|at| self.in_script_vicinity(tile, at)),
+            player_controlled: self
+                .cache
+                .inventory
+                .magick
+                .controlled_orders()
+                .map(|(actor, _)| actor.key())
+                .collect(),
+        });
+        Ok(facts)
+    }
+
     pub(in crate::content::world) fn script_inventory(
         &self,
         vfs: &mut Vfs,
@@ -856,6 +882,7 @@ impl InteractiveWorld {
             .collect();
         let mut facts = Interaction {
             containers,
+            player_armor: self.player_armor(),
             weapon_types: [Some(1); 2], // TIG_ART_WEAPON_TYPE_UNARMED.
             attachee_dead: actor_tile.map(|_| self.corpse_tile(id).is_some()),
             bad_associates: self.cache.inventory.magick.bad_associates(),
@@ -909,7 +936,7 @@ impl InteractiveWorld {
                 i64::from(self.account(npc).map_or(terms.gold, |a| a.gold)),
             ],
             substitute: terms.substitute.map(|id| id.key()),
-            spell_flags: self.player_flags().0,
+            spell_flags: Some(self.player_flags().0),
             ..Interaction::default()
         };
         let owners = [

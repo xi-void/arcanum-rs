@@ -53,6 +53,15 @@ pub(super) struct Pose {
     palette: u8,
 }
 
+/// TIG's clothing selector in a current critter or monster ART ID.
+pub(super) fn armor_type(art: u32) -> u32 {
+    match art >> 28 {
+        2 => (art >> 20) & 15,
+        12 => (art >> 20) & 7,
+        _ => 0,
+    }
+}
+
 impl Pose {
     pub(super) fn decode(raw: u32, names: Option<&Mes>) -> Result<Self, &'static str> {
         if raw & 0x0008_07cf != 0 {
@@ -70,7 +79,7 @@ impl Pose {
         };
         let path = match raw >> 28 {
             2 => {
-                let armor = (raw >> 20) & 15;
+                let armor = armor_type(raw);
                 let mut body = ((raw >> 24) & 7) as usize;
                 let mut gender = if raw & 0x0800_0000 != 0 { 'm' } else { 'f' };
                 if body == 4 && gender == 'f' {
@@ -92,7 +101,7 @@ impl Pose {
             }
             kind @ (12 | 13) => {
                 let (dir, id, armor) = if kind == 12 {
-                    ("monster", (raw >> 23) & 31, clothing((raw >> 20) & 7)?)
+                    ("monster", (raw >> 23) & 31, clothing(armor_type(raw))?)
                 } else {
                     ("unique_npc", (raw >> 20) & 255, "")
                 };

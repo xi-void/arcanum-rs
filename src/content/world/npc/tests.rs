@@ -483,6 +483,30 @@ fn installed_npc_reaction_tracks_beauty_and_equipment_between_conversations() {
 }
 
 #[test]
+#[ignore = "requires installed Dernholm castle, Praetor SCR and DLG"]
+fn installed_praetor_greeting_and_refusal_use_live_dialogue_state() {
+    let (mut castle, mut reader) = scene_at("5070", None, None);
+    let king = actors(&castle, Event::Dialogue, 1000)[0].key();
+    let key = castle.active_npc(&king).unwrap();
+    let tile = castle.cache.npc(key).unwrap().1;
+    castle.cache.player.as_mut().unwrap().relocate(tile);
+    let before = castle.npc_reaction(&king).unwrap();
+
+    castle.cache.inventory.character.spell_flags |= 0x40000;
+    reader.talk_to_actor(&mut castle, &king).unwrap();
+    assert!(castle.conversation().is_none());
+    assert_eq!(castle.cache.scripts.speeches.last().unwrap().line, 165);
+    assert_eq!(castle.npc_reaction(&king), Some(before - 5));
+    castle.cache.inventory.character.spell_flags &= !0x40000;
+    let (mut castle, mut reader) = scene_at("5070", Some(tile), Some(&castle));
+    assert_eq!(castle.npc_reaction(&king), Some(before - 5));
+    reader.talk_to_actor(&mut castle, &king).unwrap();
+    // At 40 reaction or below the unacquainted greeting is line 244.
+    assert!(before - 5 <= 40);
+    assert_eq!(castle.conversation().unwrap().turn.line, 244);
+}
+
+#[test]
 #[ignore = "requires installed bank teller, revolver and town NPCs"]
 fn installed_bank_teller_reputation_depends_on_weapon_and_changes_local_reaction() {
     use crate::{
