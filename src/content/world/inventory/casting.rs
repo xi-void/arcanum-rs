@@ -384,6 +384,9 @@ impl State {
         self.bindings(target)
             .fold((0, 0), |(s, c), b| (s | b.spell, c | b.critter))
     }
+    pub(in crate::content::world) fn actor_spell_flags(&self, id: OriginalId) -> u32 {
+        self.actors.get(&id.key()).map_or(0, |d| d.spell_on) | self.flags(&Subject::Mobile(id)).0
+    }
     fn effects(
         &self,
         target: &Subject,

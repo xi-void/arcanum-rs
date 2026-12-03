@@ -1,0 +1,246 @@
+# Original SCR interpreter coverage
+
+M105 baseline against master `095ea5a` and Arcanum-CE `fb721982`, using CE's `src/game/script.h` enums and `script_execute_condition`, `script_execute_action` and `script_resolve_focus_obj` in `src/game/script.c`. The installed stock campaign with UAP resolves 2,426 SCR paths comprising 24,376 statements. The census decoded every winning direct `scr/*.scr` resource using the production VFS and SCR decoder.
+
+Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handlers and 60 lack general dispatch. Of 53 conditions, the corresponding counts are 9, 21 and 23. Missing handlers account for 1,224 action sites and 292 condition sites. A restricted operation can block a script even when every opcode in it has a handler.
+
+To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
+
+## M105 results
+
+| Operation | Installed exposure | Change |
+|---|---|---|
+| Action 18, vicinity focus 8 | 373 sites in 220 files out of 528 loop sites | Dialogue supplies the speaker's nearby original actors and PC. The loop retains their identities and the list selected by the executed arm. Conditions 18 and 20 can test the current actor's PC leader and name. |
+| Condition 16, mirror image | Both sites use the triggerer, in Praetor 1000 and Gilbert Bates 1047 | Reads the focused PC's live spell flags and tests CE's `OSF_MIRRORED`. |
+| Action 32, get armor | All 6 sites read the triggerer, including Praetor, Gilbert Bates, the Tarant streaker tile and three railway attendants | Reads the clothing selector from current PC ART and writes the script's numeric destination. The interpreter requires an invocation that supplies the PC's appearance. |
+| Action 31, adjust reaction | 19 sites in 13 files. 16 sites address attachee/triggerer, one addresses attachee/player and two address a looped NPC. | Dialogue resolves the NPC and PC, reads signed operand 2 and commits through the same personal-reaction transaction as DLG. Looped recipients and penalties requiring follower AI reevaluation still fault. |
+
+The headless castle test talks to the placed Praetor. Mirror image produces floating line 165 and a five-point personal reaction loss. Reloading the world and removing the spell allows the first-meeting dialogue selected by the saved reaction (line 244 in the fixture). A separate SCR regression checks line 350 with the named follower present. Gilbert Bates rejects an unclothed PC with floating line 1051 and selects line 1 for a clothed PC with quest 1040 completed. This verifies those entry branches. Praetor's later callbacks still include actions 30 and 81 with unresolved operands, and Bates has additional group-equipment gates.
+
+The vicinity implementation uses the active original NPC list and the existing viewport test. Summons, other focus lists such as the triggerer's group, and exact CE ordering for crowded sectors remain partial. A portable regression queues delayed calls from an else-arm loop and checks owner identity and order after serialization. Native acceptance remains with the player.
+
+## Dependencies in campaign order
+
+- **Cumbria dialogue.** Praetor 1000 starts a vicinity loop (action 18, focus 8) at statement 1. It checks name 6408 and that actor's leader before choosing the special follower greeting. The ordinary entry checks the PC's spell flags including mirror image (condition 16), current ART armor (action 32), intelligence, quest 1002, reaction and meeting history. Refusals can adjust reaction (31) and float a line. All these branches run before the first player response.
+- **Bates Mansion.** Captain 1060 uses daytime, quest 1039, flags, story state and equipment for entry. Later group loops (focus 13) test visibility and worn equipment (conditions 28 and 21). House guard 1160 tests the group's worn item at entry and can simply float speech. Gate Unlock 1151 needs attachment removal in Unlock context or an open-state predicate, toggle and delayed call (5, condition 36, 88, 54). The exact placed guard in the player report is unknown.
+- **Arronax and the late campaign.** With global flag 2085 set, Arronax 1116 counts the triggerer's followers starting at statement 3. This uses action 18 with focus 2. That focus occurs at 14 sites in 12 scripts. Group focus 13 occurs at 31 sites in 22 scripts. Both need an ordered membership list distinct from actors visible near the speaker.
+- **Locks and movement.** Container Use 1346 reads combination flag 2126, then unlocks the same safe (53, 15 sites in 15 scripts), sets flag 2106 and permits ordinary loot. Teller 1279 requests a run near a tile (74, 36 sites in 33 scripts) after the DLG reward. Lock mutation needs a writable container/portal transaction. Run-to needs a movement goal with CE's three-tile tolerance and running gait. Neither can be represented by skipping the action.
+- **Equipment and spells.** Add/remove effect (77/78, 254/253 sites) and affinity/power queries (80/91, 52/420) dominate many equipment scripts. Paired wield/carry decoders handle specific authored shapes. Arbitrary lifetimes, object bindings, stacking and reversal require general effect ownership. Identification (condition 47, 69 scripts), spell predicates and mastery need the focused item or caster's live state.
+- **World and AI.** Teleport (44, 344 files), attachment dispatch (81, 233), switching objects (56, 208), timer calls (54, 186) and changing attachments (99, 116) already execute in limited contexts. NPC versus scenery versus item identity, destination map, triggerer and attachment point determine coverage. Object creation (52/66), destruction (68/126), actor movement and perception require world transactions or navigation. Combat spell casting and game-over/slide playback are separate milestones.
+
+## Interpreting the inventory
+
+`Handler` means the main interpreter dispatches the operation for its normal operand domain. `Partial` denotes restricted object focus, event, effect sink, or behavior. `Gap` means no general dispatch arm on master. Specialized teleport, trap, equipment and slide readers can consume specific shapes independently. All numeric handlers share a limitation: CE's per-PC variable/flag operand types 5/6 are unavailable. A handler classification does not certify every script or CE edge case.
+
+Known semantic differences include single-actor tests where CE aggregates every/any focus, condition 6 selecting global state from the attachee focus, and action 69 storing a walk destination without CE's near-tile goal semantics. The baseline also derived the list type from the true arm even when the else arm started the loop. M105 corrects that lookup. CE action 14 is named DIVIDE but this CE revision adds its operands on the nonzero-divisor path. CE action 30 reads operand type 2 with operand value 1, while Praetor supplies the desired literal or temporary in value 2. Verify these discrepancies against original execution before enabling either general opcode.
+
+<details>
+<summary>142 actions (SAT)</summary>
+
+| ID | CE name | Rust on master | Sites | Files |
+|---:|---|---|---:|---:|
+| 0 | DO_NOTHING | Handler | 23874 | 2388 |
+| 1 | RETURN_AND_SKIP_DEFAULT | Handler | 3510 | 1177 |
+| 2 | RETURN_AND_RUN_DEFAULT | Handler | 2115 | 1414 |
+| 3 | GOTO | Handler | 5655 | 1295 |
+| 4 | DIALOG | Partial | 1739 | 501 |
+| 5 | REMOVE_THIS_SCRIPT | Partial | 291 | 262 |
+| 6 | CHANGE_THIS_SCRIPT_TO_SCRIPT | Partial | 164 | 117 |
+| 7 | CALL_SCRIPT | Partial | 175 | 135 |
+| 8 | SET_LOCAL_FLAG | Handler | 109 | 60 |
+| 9 | CLEAR_LOCAL_FLAG | Handler | 31 | 24 |
+| 10 | ASSIGN_NUM | Handler | 2343 | 677 |
+| 11 | ADD | Handler | 388 | 184 |
+| 12 | SUBTRACT | Handler | 787 | 149 |
+| 13 | MULTIPLY | Handler | 68 | 34 |
+| 14 | DIVIDE | Gap | 25 | 16 |
+| 15 | ASSIGN_OBJ | Partial | 90 | 86 |
+| 16 | SET_PC_QUEST_STATE | Partial | 210 | 173 |
+| 17 | SET_QUEST_GLOBAL_STATE | Handler | 7 | 7 |
+| 18 | LOOP_FOR | Partial | 528 | 335 |
+| 19 | LOOP_END | Partial | 534 | 335 |
+| 20 | LOOP_BREAK | Partial | 35 | 23 |
+| 21 | CRITTER_FOLLOW | Partial | 23 | 22 |
+| 22 | CRITTER_DISBAND | Partial | 54 | 37 |
+| 23 | FLOAT_LINE | Partial | 623 | 310 |
+| 24 | PRINT_LINE | Partial | 189 | 138 |
+| 25 | ADD_BLESSING | Gap | 26 | 17 |
+| 26 | REMOVE_BLESSING | Gap | 30 | 4 |
+| 27 | ADD_CURSE | Gap | 11 | 11 |
+| 28 | REMOVE_CURSE | Gap | 9 | 9 |
+| 29 | GET_REACTION | Partial | 46 | 41 |
+| 30 | SET_REACTION | Gap | 13 | 11 |
+| 31 | ADJUST_REACTION | Gap | 19 | 13 |
+| 32 | GET_ARMOR | Gap | 6 | 6 |
+| 33 | GET_STAT | Partial | 118 | 92 |
+| 34 | GET_OBJECT_TYPE | Partial | 171 | 156 |
+| 35 | ADJUST_GOLD | Partial | 2 | 2 |
+| 36 | ATTACK | Partial | 113 | 81 |
+| 37 | RANDOM | Handler | 300 | 137 |
+| 38 | GET_SOCIAL_CLASS | Gap | 1 | 1 |
+| 39 | GET_ORIGIN | Gap | 2 | 2 |
+| 40 | TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE | Gap | 27 | 27 |
+| 41 | TRANSFER_ITEM | Partial | 11 | 5 |
+| 42 | GET_STORY_STATE | Handler | 39 | 37 |
+| 43 | SET_STORY_STATE | Handler | 19 | 19 |
+| 44 | TELEPORT | Partial | 429 | 344 |
+| 45 | SET_DAY_STANDPOINT | Partial | 97 | 74 |
+| 46 | SET_NIGHT_STANDPOINT | Partial | 87 | 63 |
+| 47 | GET_SKILL | Partial | 33 | 17 |
+| 48 | CAST_SPELL | Gap | 0 | 0 |
+| 49 | MARK_MAP_LOCATION | Partial | 22 | 21 |
+| 50 | SET_RUMOR | Partial | 23 | 23 |
+| 51 | QUELL_RUMOR | Partial | 2 | 2 |
+| 52 | CREATE_OBJECT | Gap | 33 | 14 |
+| 53 | SET_LOCK_STATE | Gap | 15 | 15 |
+| 54 | CALL_SCRIPT_IN | Partial | 307 | 186 |
+| 55 | CALL_SCRIPT_AT | Partial | 1 | 1 |
+| 56 | TOGGLE_STATE | Partial | 231 | 208 |
+| 57 | TOGGLE_INVULNERABILITY | Gap | 4 | 4 |
+| 58 | KILL | Partial | 35 | 34 |
+| 59 | CHANGE_ART_NUM | Partial | 87 | 74 |
+| 60 | DAMAGE | Partial | 77 | 56 |
+| 61 | CAST_SPELL_ON | Gap | 81 | 63 |
+| 62 | ACTION_PERFORM_ANIMATION | Gap | 7 | 5 |
+| 63 | GIVE_QUEST_XP | Partial | 1 | 1 |
+| 64 | WRITTEN_UI_START_BOOK | Partial | 10 | 10 |
+| 65 | WRITTEN_UI_START_IMAGE | Partial | 3 | 3 |
+| 66 | CREATE_ITEM | Gap | 61 | 30 |
+| 67 | ACTION_WAIT_FOR_LEADER | Partial | 0 | 0 |
+| 68 | DESTROY | Partial | 69 | 66 |
+| 69 | ACTION_WALK_TO | Partial | 33 | 19 |
+| 70 | GET_WEAPON_TYPE | Partial | 3 | 3 |
+| 71 | DISTANCE_BETWEEN | Partial | 44 | 43 |
+| 72 | ADD_REPUTATION | Partial | 54 | 36 |
+| 73 | REMOVE_REPUTATION | Partial | 6 | 6 |
+| 74 | ACTION_RUN_TO | Gap | 36 | 33 |
+| 75 | HEAL_HP | Partial | 5 | 5 |
+| 76 | HEAL_FATIGUE | Partial | 7 | 7 |
+| 77 | ADD_EFFECT | Gap | 254 | 121 |
+| 78 | REMOVE_EFFECT | Gap | 253 | 122 |
+| 79 | ACTION_USE_ITEM | Gap | 2 | 2 |
+| 80 | GET_MAGICTECH_ADJUSTMENT | Gap | 52 | 50 |
+| 81 | CALL_SCRIPT_EX | Partial | 352 | 233 |
+| 82 | PLAY_SOUND | Partial | 146 | 131 |
+| 83 | PLAY_SOUND_ON | Gap | 2 | 2 |
+| 84 | GET_AREA | Partial | 19 | 19 |
+| 85 | QUEUE_NEWSPAPER | Gap | 12 | 9 |
+| 86 | FLOAT_NEWSPAPER_HEADLINE | Gap | 1 | 1 |
+| 87 | PLAY_SOUND_SCHEME | Gap | 3 | 2 |
+| 88 | TOGGLE_OPEN_CLOSED | Gap | 20 | 17 |
+| 89 | GET_FACTION | Gap | 2 | 2 |
+| 90 | GET_SCROLL_DISTANCE | Gap | 7 | 7 |
+| 91 | GET_MAGICTECH_ADJUSTMENT_EX | Partial | 420 | 163 |
+| 92 | RENAME | Gap | 1 | 1 |
+| 93 | ACTION_BECOME_PRONE | Gap | 6 | 6 |
+| 94 | SET_WRITTEN_START | Partial | 3 | 2 |
+| 95 | GET_LOCATION | Gap | 2 | 2 |
+| 96 | GET_DAY_SINCE_STARTUP | Handler | 2 | 1 |
+| 97 | GET_CURRENT_HOUR | Handler | 11 | 11 |
+| 98 | GET_CURRENT_MINUTE | Handler | 1 | 1 |
+| 99 | CHANGE_SCRIPT | Partial | 149 | 116 |
+| 100 | SET_GLOBAL_FLAG | Handler | 3 | 3 |
+| 101 | CLEAR_GLOBAL_FLAG | Handler | 4 | 2 |
+| 102 | FADE_AND_TELEPORT | Gap | 29 | 14 |
+| 103 | FADE | Gap | 21 | 13 |
+| 104 | PLAY_SPELL_EYE_CANDY | Partial | 22 | 13 |
+| 105 | GET_HOURS_SINCE_STARTUP | Handler | 15 | 9 |
+| 106 | TOGGLE_SECTOR_BLOCKED | Handler | 34 | 10 |
+| 107 | GET_HIT_POINTS | Partial | 6 | 6 |
+| 108 | GET_FATIGUE_POINTS | Partial | 19 | 18 |
+| 109 | ACTION_STOP_ATTACKING | Gap | 7 | 6 |
+| 110 | TOGGLE_MONSTER_GENERATOR | Gap | 6 | 6 |
+| 111 | GET_ARMOR_COVERAGE | Gap | 1 | 1 |
+| 112 | GIVE_SPELL_MASTERY_IN_COLLEGE | Gap | 33 | 3 |
+| 113 | UNFOG_TOWNMAP | Gap | 13 | 2 |
+| 114 | START_WRITTEN_UI | Partial | 13 | 13 |
+| 115 | ACTION_TRY_TO_STEAL_100_COINS | Gap | 1 | 1 |
+| 116 | STOP_SPELL_EYE_CANDY | Gap | 0 | 0 |
+| 117 | GRANT_ONE_FATE_POINT | Partial | 12 | 11 |
+| 118 | CAST_FREE_SPELL | Gap | 4 | 4 |
+| 119 | SET_PC_QUEST_UNBOTCHED | Gap | 2 | 2 |
+| 120 | PLAY_SCRIPT_EYE_CANDY | Partial | 132 | 98 |
+| 121 | ACTION_CAST_UNRESISTABLE_SPELL | Gap | 0 | 0 |
+| 122 | ACTION_CAST_FREE_UNRESISTABLE_SPELL | Gap | 1 | 1 |
+| 123 | TOUCH_ART | Gap | 8 | 6 |
+| 124 | STOP_SCRIPT_EYE_CANDY | Gap | 0 | 0 |
+| 125 | REMOVE_SCRIPT_CALL | Partial | 5 | 4 |
+| 126 | DESTROY_ITEM_NAMED | Gap | 32 | 18 |
+| 127 | TOGGLE_ITEM_INVENTORY_DISPLAY | Partial | 41 | 17 |
+| 128 | HEAL_POISON | Partial | 1 | 1 |
+| 129 | START_SCHEMATIC_UI | Gap | 0 | 0 |
+| 130 | STOP_SPELL | Gap | 4 | 4 |
+| 131 | QUEUE_SLIDE | Partial | 58 | 13 |
+| 132 | END_GAME_AND_PLAY_SLIDES | Gap | 7 | 5 |
+| 133 | SET_ROTATION | Gap | 2 | 1 |
+| 134 | SET_FACTION | Gap | 4 | 4 |
+| 135 | DRAIN_CHARGES | Gap | 1 | 1 |
+| 136 | CAST_UNRESISTABLE_SPELL | Gap | 7 | 6 |
+| 137 | ADJUST_STAT | Partial | 33 | 7 |
+| 138 | APPLY_UNRESISTABLE_DAMAGE | Gap | 14 | 9 |
+| 139 | SET_AUTOLEVEL_SCHEME | Gap | 2 | 2 |
+| 140 | SET_DAY_STANDPOINT_EX | Gap | 1 | 1 |
+| 141 | SET_NIGHT_STANDPOINT_EX | Gap | 1 | 1 |
+
+</details>
+
+<details>
+<summary>53 conditions (SCT)</summary>
+
+| ID | CE name | Rust on master | Sites | Files |
+|---:|---|---|---:|---:|
+| 0 | TRUE | Handler | 18666 | 2387 |
+| 1 | DAYTIME | Handler | 22 | 21 |
+| 2 | HAS_GOLD | Partial | 1 | 1 |
+| 3 | LOCAL_FLAG | Handler | 506 | 245 |
+| 4 | EQ | Handler | 2440 | 915 |
+| 5 | LE | Handler | 583 | 325 |
+| 6 | PC_QUEST_STATE | Partial | 322 | 186 |
+| 7 | GLOBAL_QUEST_STATE | Handler | 16 | 10 |
+| 8 | OBJ_HAS_BLESS | Gap | 32 | 13 |
+| 9 | OBJ_HAS_CURSE | Gap | 9 | 9 |
+| 10 | OBJ_MET_PC_BEFORE | Partial | 27 | 24 |
+| 11 | OBJ_HAS_BAD_ASSOCIATES | Partial | 22 | 22 |
+| 12 | OBJ_IS_POLYMORPHED | Partial | 23 | 23 |
+| 13 | OBJ_IS_SHRUNK | Partial | 26 | 25 |
+| 14 | OBJ_HAS_BODY_SPELL | Partial | 23 | 23 |
+| 15 | OBJ_IS_INVISIBLE | Partial | 48 | 41 |
+| 16 | OBJ_HAS_MIRROR_IMAGE | Gap | 2 | 2 |
+| 17 | OBJ_HAS_ITEM_NAMED | Partial | 91 | 39 |
+| 18 | OBJ_FOLLOWING_PC | Partial | 131 | 130 |
+| 19 | OBJ_IS_MONSTER_OF_TYPE | Gap | 1 | 1 |
+| 20 | OBJ_IS_NAMED | Partial | 678 | 365 |
+| 21 | OBJ_IS_WIELDING_ITEM | Partial | 101 | 41 |
+| 22 | OBJ_IS_DEAD | Partial | 92 | 79 |
+| 23 | OBJ_HAS_MAX_FOLLOWERS | Partial | 3 | 3 |
+| 24 | OBJ_CAN_OPEN_CONTAINER | Gap | 0 | 0 |
+| 25 | OBJ_HAS_SURRENDERED | Gap | 3 | 3 |
+| 26 | OBJ_IS_IN_DIALOG | Gap | 21 | 16 |
+| 27 | OBJ_IS_SWITCHED_OFF | Partial | 138 | 121 |
+| 28 | OBJ_CAN_SEE_OBJ | Gap | 17 | 16 |
+| 29 | OBJ_CAN_HEAR_OBJ | Gap | 5 | 5 |
+| 30 | OBJ_IS_INVULNERABLE | Gap | 1 | 1 |
+| 31 | OBJ_IS_IN_COMBAT | Partial | 15 | 14 |
+| 32 | OBJ_IS_AT_LOCATION | Gap | 0 | 0 |
+| 33 | OBJ_HAS_REPUTATION | Partial | 36 | 30 |
+| 34 | OBJ_WITHIN_RANGE | Partial | 9 | 9 |
+| 35 | OBJ_IS_INFLUENCED_BY_SPELL | Gap | 9 | 6 |
+| 36 | OBJ_IS_OPEN | Gap | 17 | 14 |
+| 37 | OBJ_IS_ANIMAL | Gap | 9 | 9 |
+| 38 | OBJ_IS_UNDEAD | Gap | 8 | 8 |
+| 39 | OBJ_JILTED | Partial | 22 | 22 |
+| 40 | RUMOR_KNOWN | Partial | 9 | 9 |
+| 41 | RUMOR_QUELLED | Handler | 3 | 3 |
+| 42 | OBJ_IS_BUSTED | Gap | 0 | 0 |
+| 43 | GLOBAL_FLAG | Handler | 18 | 14 |
+| 44 | CAN_OPEN_PORTAL | Gap | 1 | 1 |
+| 45 | SECTOR_IS_BLOCKED | Handler | 12 | 9 |
+| 46 | MONSTERGEN_DISABLED | Gap | 5 | 5 |
+| 47 | IDENTIFIED | Gap | 72 | 69 |
+| 48 | KNOWS_SPELL | Gap | 32 | 16 |
+| 49 | MASTERED_SPELL_COLLEGE | Gap | 16 | 16 |
+| 50 | ITEMS_ARE_BEING_REWIELDED | Gap | 29 | 29 |
+| 51 | PROWLING | Gap | 3 | 3 |
+| 52 | WAITING_FOR_LEADER | Partial | 1 | 1 |
+
+</details>

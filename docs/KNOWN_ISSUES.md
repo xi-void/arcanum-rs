@@ -104,6 +104,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ### DLG-001 — Dialogue requires unimplemented script and game state
 
+- M105 audited all 142 CE actions and 53 conditions across 2,426 installed scripts. The [SCR coverage report](SCR_COVERAGE.md) lists opcode frequencies, runtime restrictions and deferred dependencies, including the bank safe (SH-007) and teller (SH-006).
 - **Priority:** P2 | **Status:** Deferred
 - The initial SCR instruction subset and DLG script-state effects are
   implemented. Unsupported instructions, mixed effects, implicit exit
@@ -118,6 +119,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - The Wise Woman's previously disabled identification response now opens her service through the authored `ii` directive. TRADE-001 tracks verification.
 - **DLG-008 — Cannot speak to the human guard at the Bates Mansion entrance, Tarant · P1 · Open.** In the post-M99 native campaign, the player explored P. Schuyler & Sons, read the telegram recovered from a cabinet, then went to request an audience with Gilbert Bates. Trying to speak to the human guard at the mansion entrance opened no dialogue. The player believes this was the captain. The actor's identity and the prerequisites for an audience remain unverified.
   - Identify the selected placed actor and its effective dialogue attachment. The installed resources include separate captain (`01060captbatesguard.scr`) and house guard (`01160bateshouseguarddialog.scr`) scripts. Compare the campaign's quest flags and talk eligibility with the original conditions in CE and the attached SCR/DLG. Trace the talk request from target selection through dialogue activation, and record any rejected script operation and statement.
+  - M105 verified Gilbert Bates's own clothing, spell and quest-dependent entry checks in SCR 1047. The captain's group loop and visibility checks and the house guard's group-equipment predicate remain dependencies for the entrance.
 
 ### DLG-006 — Conversation-ending line appears in the lower HUD
 
@@ -125,8 +127,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ### DLG-007 — King Praetor cannot be spoken to in Cumbria
 
-- **P1 · Open.** Trying to speak to King Praetor in the fresh native campaign failed before dialogue opened. The diagnostic identified `SCR: scr/01000praetor.scr`, `Source: Arcanum5.dat (mount 7, zlib)`, `Unresolved script action: 18`, `Statement: 1`.
-- Check action 18 in CE's script interpreter, its operands at statement 1 and the context in which Praetor's dialogue attachment executes. Look for other dialogue or quest scripts that rely on the same operation. Track the interpreter dependency at the operation level.
+- **P1 · Entry corrected in M105, pending player acceptance.** The original native failure was action 18 at statement 1 of `scr/01000praetor.scr` from `Arcanum5.dat`. Dialogue lacked the speaker's vicinity list. The placed king now evaluates the named follower and the PC's condition, clothing, quest and reaction. Headless talk reached the authored refusal and greeting on opposite sides of a save/load. Later item and reaction callbacks still have separate dependencies. See the [SCR coverage report](SCR_COVERAGE.md).
 
 ### QUEST-001 — Quest rewards and broader logbook coverage
 

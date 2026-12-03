@@ -86,6 +86,14 @@ impl SectorCache {
 }
 
 impl InteractiveWorld {
+    pub(super) fn player_armor(&self) -> Option<u32> {
+        self.cache
+            .player_form()
+            .map(|form| form.art)
+            .or_else(|| self.player_appearance())
+            .map(mobile::armor_type)
+    }
+
     pub(super) fn actor_order(&self, id: crate::sector::objects::OriginalId) -> Option<WorldOrder> {
         if let Some(key) = self.cache.inventory.magick.placed_key(id) {
             return (self.cache.active_actors.get(&key) == Some(&id)).then_some(key);
@@ -423,7 +431,7 @@ impl super::inventory::InventoryReader {
             npc_intelligence: Some(vitals.attributes[4]),
             npc_race: attribute(27),
             social_class: scalar(144).map(|n| n as i32).or(defaults.social_class),
-            player_armor: world.player_appearance().map(|art| (art >> 20) & 15),
+            player_armor: world.player_armor(),
             met,
             stats,
             gold: world.inventory_counters()[0],
@@ -457,7 +465,7 @@ impl super::inventory::InventoryReader {
         let mut staged = world.cache.scripts.clone();
         staged.written = None;
         staged.interaction =
-            Some(world.script_inventory(&mut self.vfs, &context.target, reaction)?);
+            Some(world.dialogue_inventory(&mut self.vfs, &context.target, reaction)?);
         let invocation = context.entry.invocation(script_start.unwrap_or(0));
         let execution = if let Some((_, line)) = external {
             crate::content::script::Execution {
@@ -593,7 +601,7 @@ impl super::inventory::InventoryReader {
         let mut staged = world.cache.scripts.clone();
         let npc = session.target.clone();
         let result = world
-            .script_inventory(&mut self.vfs, &npc, session.reaction())
+            .dialogue_inventory(&mut self.vfs, &npc, session.reaction())
             .map_err(ResponseRejection::Effect)
             .and_then(|facts| {
                 staged.interaction = Some(facts);

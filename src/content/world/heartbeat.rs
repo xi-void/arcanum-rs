@@ -53,6 +53,31 @@ impl mobile::population::Resident {
         })
     }
 }
+
+impl InteractiveWorld {
+    pub(super) fn script_actor_vicinity(&self, inside: impl Fn(Tile) -> bool) -> Vec<Actor> {
+        self.cache
+            .active_actors
+            .keys()
+            .filter_map(|&key| {
+                let (r, tile) = self.cache.npc(key)?;
+                inside(tile).then(|| {
+                    let flags = self.cache.inventory.magick.actor_spell_flags(r.id);
+                    let name = (flags & 0x08000000 == 0).then(|| r.script_name()).flatten();
+                    Actor::Npc(r.id, name)
+                })
+            })
+            .chain(
+                self.cache
+                    .player
+                    .as_ref()
+                    .filter(|pc| inside(pc.tile()))
+                    .map(|_| Actor::Player),
+            )
+            .take(100)
+            .collect()
+    }
+}
 struct Pending {
     key: WorldOrder,
     scripts: [(i32, Local); 2],
@@ -498,27 +523,16 @@ impl InventoryReader {
     ) -> Result<(bool, bool), String> {
         let (r, tile) = w.cache.npc(key).ok_or("NPC callback owner unavailable")?;
         let id = r.id;
-        let pc = w.cache.player.as_ref().ok_or("Player unavailable")?.tile();
-        let mut vicinity = Vec::new();
-        if program
+        let vicinity = if program
             .code()
             .statements
             .iter()
             .any(|r| r.action.opcode == 18 || r.otherwise.opcode == 18)
         {
-            // CE enumerates the tile-aligned bounding rectangle of the projected window.
-            let inside = |t| in_vicinity(viewport, tile, t);
-            for &key in w.cache.active_actors.keys() {
-                if let Some((actor, at)) = w.cache.npc(key)
-                    && inside(at)
-                {
-                    vicinity.push(Actor::Npc(actor.id, actor.script_name()));
-                }
-            }
-            if inside(pc) {
-                vicinity.push(Actor::Player)
-            }
-        }
+            w.script_actor_vicinity(|at| in_vicinity(viewport, tile, at))
+        } else {
+            Vec::new()
+        };
         let mut staged = w.cache.scripts.clone();
         let needs_party = program.code().statements.iter().any(|r| {
             matches!(r.action.opcode, 21 | 22 | 67)
