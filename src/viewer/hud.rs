@@ -5,13 +5,14 @@ mod hotkeys;
 mod inventory;
 mod journal;
 pub(super) mod sheet;
+pub(super) mod typography;
 mod written;
 use super::{ActiveEventLoop, Duration, ThemeSource, Window};
 use arcanum_rs::{
     art::{DecodedFrame, SpriteFrame},
     content::{
         Source,
-        art::{LoadedFrame, load_frame},
+        art::{ArtResource, LoadedFrame, load_frame, read_art},
         character::EquipmentSlot,
         world::{CombatHud, Examination, InteractiveWorld, NpcExamination},
     },
@@ -21,6 +22,7 @@ use arcanum_rs::{
 use inventory::{InventoryPanel, InventoryView};
 use serde::Deserialize;
 use std::{collections::BTreeMap, error::Error, sync::Arc};
+use typography::{Face, Typography, ui_pixels};
 
 type Color = [u8; 4];
 
@@ -80,7 +82,7 @@ pub(super) enum Action {
     MapTravel,
 }
 
-#[derive(Clone, Copy, Deserialize, Default)]
+#[derive(Clone, Copy, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Anchor {
     #[default]
@@ -107,6 +109,7 @@ enum Align {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Theme {
+    typography: Option<String>,
     combat_text: Option<combat_text::Style>,
     fate: Option<FatePanel>,
     name: String,
@@ -144,15 +147,27 @@ fn default_scale() -> u16 {
     100
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum FontBlend {
+    #[default]
+    SourceAlpha,
+    PaletteTint,
+    BlackKey,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Font {
     source: String,
+    role: Option<String>,
     #[serde(default)]
     size: u32,
     color: Color,
     #[serde(default)]
     bold: bool,
+    #[serde(default)]
+    blend: FontBlend,
     #[serde(default)]
     line_gap: u32,
     fallback: Option<String>,
@@ -429,6 +444,7 @@ struct Element {
     selected_frame: Option<usize>,
     text: Option<String>,
     font: Option<String>,
+    role: Option<String>,
     text_shadow: Option<Color>,
     #[serde(default)]
     align: Align,
@@ -487,6 +503,19 @@ struct Component {
 }
 
 impl Component {
+    fn repaint_label(&mut self, scale: u32) {
+        if !self.text.as_ref().is_some_and(Text::scalable) {
+            self.art = native_art(self, &self.base, None);
+            self.update_text_states(|c| native_art(c, &c.base, None));
+            return;
+        }
+        let scale = scale.max(1);
+        let [w, h] = self.config.size.map(|n| (n * scale / 100).max(1));
+        let rect = Rect { x: 0, y: 0, w, h };
+        self.art = raster(self, &self.base, rect, rect, scale, None);
+        self.update_text_states(|c| raster(c, &c.base, rect, rect, scale, None));
+    }
+
     fn update_text_states(&mut self, rasterize: impl Fn(&Self) -> Arc<LoadedFrame>) {
         let Some(normal) = self.text.as_ref().map(|text| text.font.color) else {
             return;
@@ -507,10 +536,8 @@ impl Component {
         let shadow = u32::from(self.config.text_shadow.is_some());
         self.text
             .as_ref()
-            .filter(|text| !text.glyphs.is_empty())
-            .map_or(0, |text| {
-                text.height(width.saturating_sub(shadow), self.config.wrap, 100) + shadow
-            })
+            .filter(|text| text.glyphs.len() != 0)
+            .map_or(0, |text| text.height(width, self.config.wrap, 100) + shadow)
     }
 }
 
@@ -554,21 +581,68 @@ impl ClockArt {
     }
 }
 
+enum Glyphs {
+    Bitmap(Vec<Option<(Arc<SpriteFrame>, char)>>),
+    Outline(Arc<Face>, Vec<typography::Letter>),
+}
+
+impl Glyphs {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bitmap(g) => g.len(),
+            Self::Outline(_, g) => g.len(),
+        }
+    }
+
+    fn value(&self) -> String {
+        match self {
+            Self::Bitmap(g) => g.iter().map(|g| g.as_ref().map_or('\n', |g| g.1)).collect(),
+            Self::Outline(_, g) => g.iter().map(|g| g.ch).collect(),
+        }
+    }
+}
+
 struct Text {
-    glyphs: Vec<Option<(Arc<SpriteFrame>, char)>>,
+    glyphs: Glyphs,
     font: Font,
     native_height: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 struct TextLine {
+    inset: u32,
     glyphs: std::ops::Range<usize>,
     width: u32,
+    advance: u32,
+    ink_width: u32,
     top: u32,
     height: u32,
 }
 
 impl Text {
+    fn slice(&self, range: std::ops::Range<usize>) -> Self {
+        Self {
+            glyphs: match &self.glyphs {
+                Glyphs::Bitmap(g) => Glyphs::Bitmap(g[range].to_vec()),
+                Glyphs::Outline(face, g) => Glyphs::Outline(face.clone(), g[range].to_vec()),
+            },
+            native_height: self.native_height,
+            font: self.font.clone(),
+        }
+    }
+
+    fn scalable(&self) -> bool {
+        matches!(&self.glyphs, Glyphs::Outline(..))
+    }
+
+    fn strike_height(&self) -> Option<u32> {
+        match &self.glyphs {
+            Glyphs::Bitmap(g) => g.iter().flatten().next_back().map(|(last, _)| {
+                self.pixels((last.hotspot.1.max(0) as u32).min(last.height), 100) / 2
+            }),
+            Glyphs::Outline(face, _) => Some(face.baseline * 2 / 3),
+        }
+    }
     fn size(&self) -> u32 {
         if self.font.size == 0 {
             self.native_height
@@ -599,50 +673,72 @@ impl Text {
     ) -> impl Iterator<Item = TextLine> + '_ {
         let mut top = 0;
         std::iter::from_fn(move || {
-            if start == self.glyphs.len() {
+            let glyphs = match &self.glyphs {
+                Glyphs::Bitmap(glyphs) => glyphs,
+                Glyphs::Outline(face, letters) => {
+                    let line = face.line(letters, &mut start, width, wrap, scale, top)?;
+                    top += face.pitch + self.font.line_gap;
+                    return Some(line);
+                }
+            };
+            if glyphs.is_empty() || start > glyphs.len() {
                 return None;
             }
-            let (mut end, mut advance, mut ink, mut height, mut space) = (start, 0, 0, 0, None);
+            let (mut end, mut advance, mut extent) = (start, 0, 0);
+            let mut ink = 0;
+            let mut last_break = None;
             let bold = if self.font.bold {
                 (scale / 100).max(1)
             } else {
                 0
             };
-            while let Some(Some((glyph, ch))) = self.glyphs.get(end) {
-                let next = ink.max(advance + glyph.width);
-                if wrap && self.pixels(next, scale) + bold > width && end > start {
-                    if *ch != ' '
-                        && let Some((word_end, word_width, word_height)) = space
-                    {
-                        (end, ink, height) = (word_end, word_width, word_height);
+            while let Some(Some((glyph, ch))) = glyphs.get(end) {
+                if *ch == ' ' && end > start {
+                    last_break = Some((end, extent, advance, ink));
+                }
+                // TIG fits intermediate characters by advance, and the final one
+                // by frame width. It centers the resulting line by pen advance.
+                let next_extent = advance + glyph.width;
+                let next_advance = advance + glyph.hotspot.0 as u32;
+                let fit = if end + 1 == self.glyphs.len() {
+                    next_extent
+                } else {
+                    next_advance
+                };
+                if wrap && self.pixels(fit, scale) + bold > width && end > start {
+                    if let Some(point) = last_break {
+                        (end, extent, advance, ink) = point;
                     }
                     break;
                 }
-                if *ch == ' ' && end > start {
-                    space = Some((end, ink, height));
+                advance = next_advance;
+                extent = next_extent;
+                if *ch != '\t' {
+                    ink = ink.max(extent);
                 }
-                advance += glyph.hotspot.0 as u32;
-                ink = next;
-                height = height.max(glyph.height);
                 end += 1;
+                if *ch == '-' {
+                    last_break = Some((end, extent, advance, ink));
+                }
             }
-            let height = height.max(self.native_height) * self.size();
+            let height = self.native_height * self.size();
             let to_pixels = |value| self.scale_units(value, scale);
             let line = TextLine {
+                inset: 0,
                 glyphs: start..end,
-                width: self.pixels(ink, scale) + if ink > 0 { bold } else { 0 },
+                width: self.pixels(extent, scale) + if extent > 0 { bold } else { 0 },
+                advance: self.pixels(advance, scale),
+                ink_width: self.pixels(ink, scale) + if ink > 0 { bold } else { 0 },
                 top: to_pixels(top),
                 height: to_pixels(top + height) - to_pixels(top),
             };
             top += height + self.font.line_gap * self.native_height;
-            start = end;
-            if self
-                .glyphs
-                .get(start)
-                .is_some_and(|g| g.as_ref().is_none_or(|(_, ch)| *ch == ' '))
-            {
-                start += 1;
-            }
+            // Consume a break delimiter (or the final line). A trailing hard
+            // break leaves one empty line, as in tig_font_measure.
+            start = match glyphs.get(end) {
+                None | Some(None | Some((_, ' '))) => end + 1,
+                _ => end,
+            };
             Some(line)
         })
     }
@@ -655,15 +751,65 @@ impl Text {
 }
 
 struct Label {
-    glyphs: BTreeMap<char, Arc<SpriteFrame>>,
+    outline: Option<Arc<Face>>,
+    glyphs: Arc<BTreeMap<char, Arc<SpriteFrame>>>,
     font: Font,
     native_height: u32,
     value: String,
     raster_slice: Option<(u32, u32)>,
+    available_width: Option<u32>,
 }
 
 impl Label {
+    fn fits_line(&self, config: &Element) -> bool {
+        self.outline.is_some()
+            && !config.wrap
+            && !self.value.is_empty()
+            && (config.sheet_value.is_some()
+                || matches!(
+                    config.binding,
+                    Some(
+                        Binding::ItemName
+                            | Binding::ItemMagicName
+                            | Binding::ItemHexedName
+                            | Binding::ItemProperties
+                            | Binding::ItemPower
+                            | Binding::ItemUses
+                            | Binding::ItemWeight
+                            | Binding::ItemSpeed
+                            | Binding::ItemCondition
+                            | Binding::InventoryWeight
+                            | Binding::InventoryBurden
+                            | Binding::InventorySpeed
+                            | Binding::NpcHpText
+                            | Binding::NpcFtText
+                            | Binding::ActionPointsValue
+                    )
+                )
+                || self
+                    .value
+                    .trim_start_matches(['-', '+'])
+                    .bytes()
+                    .all(|b| b.is_ascii_digit()))
+    }
+
+    fn fitted_text(&self, config: &Element, typography: &mut Typography, scale: u32) -> Text {
+        let width = self
+            .available_width
+            .unwrap_or(config.size[0])
+            .saturating_sub(u32::from(config.text_shadow.is_some()));
+        typography.fit_line(self.text(&self.value), width, scale.max(1))
+    }
+
     fn text(&self, value: &str) -> Text {
+        if let Some(face) = &self.outline {
+            let end = value
+                .char_indices()
+                .filter(|(_, ch)| *ch != '\r')
+                .nth(4096)
+                .map_or(value.len(), |(i, _)| i);
+            return face.text(&value[..end], self.font.clone());
+        }
         Text::new(&self.glyphs, self.font.clone(), self.native_height, value)
     }
 }
@@ -683,13 +829,12 @@ impl Text {
                 if ch == '\n' {
                     None
                 } else {
-                    let ch = if ch == '\t' { ' ' } else { ch };
                     Some((Arc::clone(alphabet.get(&ch).unwrap_or(&alphabet[&'?'])), ch))
                 }
             })
             .collect();
         Self {
-            glyphs,
+            glyphs: Glyphs::Bitmap(glyphs),
             font,
             native_height,
         }
@@ -700,6 +845,20 @@ pub(super) struct MenuFont {
     glyphs: BTreeMap<char, Arc<SpriteFrame>>,
     font: Font,
     native_height: u32,
+}
+
+pub(super) struct TextField<'a> {
+    pub role: &'a str,
+    pub heading: bool,
+    pub state_color: Option<Color>,
+    pub fit_width: bool,
+    pub bounds: [u32; 2],
+    pub pixels: [u32; 2],
+    pub scale: u32,
+    pub centered: bool,
+    pub wrap: bool,
+    pub top: bool,
+    pub editor: bool,
 }
 
 impl MenuFont {
@@ -723,9 +882,11 @@ impl MenuFont {
             .collect();
         let font = Font {
             source: source.into(),
+            role: None,
             size,
             color: [255; 4],
             bold: false,
+            blend: FontBlend::SourceAlpha,
             line_gap: 0,
             fallback: None,
         };
@@ -742,6 +903,67 @@ impl MenuFont {
         } else {
             self.font.size
         }
+    }
+
+    pub(super) fn render_field(
+        &self,
+        typography: &mut Typography,
+        face: &Arc<Face>,
+        value: &str,
+        color: Color,
+        field: TextField<'_>,
+    ) -> SpriteFrame {
+        let bounds = field.bounds;
+        let scale = field.scale;
+        let [w, h] = field.pixels;
+        let mut suffix = value;
+        let mut style = self.font.clone();
+        style.color = color;
+        let style = typography.style(Some(field.role), style);
+        let color = field.state_color.unwrap_or(style.color);
+        let mut text = face.text(suffix, style.clone());
+        // The editable name ends in the cursor. Reshape the visible suffix so
+        // kerning and ligatures at its new left edge match what is painted.
+        while field.editor
+            && matches!(&text.glyphs,Glyphs::Outline(face,run) if face.horizontal_span(run,scale).1 > w)
+        {
+            let Some(ch) = suffix.chars().next() else {
+                break;
+            };
+            suffix = &suffix[ch.len_utf8()..];
+            text = face.text(suffix, style.clone());
+        }
+        if field.wrap {
+            text = typography.fit_wrapped(text, bounds);
+        } else if field.fit_width && !field.editor {
+            text = typography.fit_pixels(text, w, scale);
+        }
+        let mut frame = sprite([w, h], [0; 4]);
+        let clip = Rect { x: 0, y: 0, w, h };
+        let y = if field.heading {
+            let (fitted, origin) = typography.fit_heading(text, h, scale);
+            text = fitted;
+            origin
+        } else if field.top {
+            0
+        } else {
+            (h.saturating_sub(ui_pixels(text.height(bounds[0], field.wrap, 100), scale)) / 2) as i32
+        };
+        let align = if field.centered {
+            Align::Center
+        } else {
+            Align::Left
+        };
+        draw_outline(
+            &mut frame,
+            &text,
+            (align, field.wrap, bounds[0]),
+            Rect { y, ..clip },
+            clip,
+            scale,
+            (color, 0),
+        );
+        frame
     }
 
     pub(super) fn visible_suffix<'a>(&self, value: &'a str, width: u32) -> &'a str {
@@ -768,14 +990,26 @@ impl MenuFont {
         color: Color,
         wrap: bool,
     ) -> SpriteFrame {
+        self.render_shadowed(value, bounds, color, wrap, None)
+    }
+
+    fn render_shadowed(
+        &self,
+        value: &str,
+        bounds: [u32; 2],
+        color: Color,
+        wrap: bool,
+        shadow: Option<Color>,
+    ) -> SpriteFrame {
         let text = Text::new(&self.glyphs, self.font.clone(), self.native_height, value);
-        let width = text
-            .lines(bounds[0], wrap, 100)
-            .map(|line| line.width)
-            .max()
-            .unwrap_or(0)
-            .clamp(1, bounds[0].max(1));
-        let height = text.height(bounds[0], wrap, 100).clamp(1, bounds[1].max(1));
+        let edge = u32::from(shadow.is_some());
+        let (mut measured, mut ink) = (0, 0);
+        for line in text.lines(bounds[0], wrap, 100) {
+            measured = measured.max(line.width);
+            ink = ink.max(line.ink_width);
+        }
+        let width = (ink.max(measured) + edge).clamp(1, bounds[0].max(1));
+        let height = (text.height(bounds[0], wrap, 100) + edge).clamp(1, bounds[1].max(1));
         let width = if wrap { bounds[0].max(1) } else { width };
         let rect = Rect {
             x: 0,
@@ -784,15 +1018,23 @@ impl MenuFont {
             h: height,
         };
         let mut frame = sprite([width, height], [0; 4]);
+        // The text anchor follows TIG's measurement even if an earlier swash
+        // extends beyond the last glyph. Keep the extra texels in the sprite.
+        frame.hotspot.0 = if wrap {
+            width
+        } else {
+            (measured + edge).min(width)
+        } as i32
+            / 2;
         let align = if wrap { Align::Center } else { Align::Left };
-        draw_text_colored(
+        draw_text_passes(
             &mut frame,
             &text,
-            (align, wrap, 0),
+            (align, wrap, shadow),
             rect,
             rect,
             100,
-            (color, 0),
+            color,
         );
         frame
     }
@@ -823,6 +1065,7 @@ struct CursorClip {
 }
 
 pub(crate) struct Hud {
+    pub(super) typography: Typography,
     combat_text: Option<combat_text::TextFloats>,
     components: Vec<Component>,
     font_profiles: BTreeMap<String, serde_json::Value>,
@@ -890,12 +1133,32 @@ pub(super) enum Hit {
 }
 
 impl Hud {
+    pub fn load_user(
+        source: &ThemeSource,
+        game: &mut Vfs,
+        scale: Option<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
+        let user = crate::app_config::ConfigFile::directory().map(|p| p.join("typography.toml"));
+        Self::load_with_override(source, game, scale, user.as_deref())
+    }
+
+    #[cfg(test)]
     pub fn load(
         source: &ThemeSource,
         game: &mut Vfs,
         scale: Option<u16>,
     ) -> Result<Self, Box<dyn Error>> {
+        Self::load_with_override(source, game, scale, None)
+    }
+
+    fn load_with_override(
+        source: &ThemeSource,
+        game: &mut Vfs,
+        scale: Option<u16>,
+        user: Option<&std::path::Path>,
+    ) -> Result<Self, Box<dyn Error>> {
         let theme = parse(&source.read(128 * 1024 + 1)?)?;
+        let mut typography = Typography::load(source, theme.typography.as_deref(), user)?;
         let mut files = Vfs::new(Policy::Ordered);
         if let Some(directory) = source.directory() {
             files.mount_directory(directory)?;
@@ -909,6 +1172,8 @@ impl Hud {
         let mut components: Vec<Component> = Vec::new();
         let mut indices = BTreeMap::new();
         let mut glyphs = BTreeMap::new();
+        let mut font_files = FontFiles::default();
+        let mut alphabets = BTreeMap::new();
         let fate_messages = theme
             .fate
             .as_ref()
@@ -1060,17 +1325,29 @@ impl Hud {
                         .fonts
                         .get(id)
                         .ok_or_else(|| format!("{}: unknown font {id}", config.id))?;
+                    let role = config.role.as_deref().or(font.role.as_deref());
+                    let font = typography.style(role, font.clone());
+                    let fallback = font.fallback.as_ref().map(|id| &theme.fonts[id].source);
+                    let outline = typography.label_face(
+                        role,
+                        (!config.wrap).then_some(
+                            config.size[1]
+                                .saturating_sub(u32::from(config.text_shadow.is_some()))
+                                .max(1),
+                        ),
+                    );
                     let mut glyph = |ch| {
-                        let key = (id.to_string(), ch);
+                        let key = (font.source.clone(), fallback.cloned(), ch);
                         if let std::collections::btree_map::Entry::Vacant(entry) =
                             glyphs.entry(key.clone())
                         {
-                            let mask = font_glyph(game, &mut files, font, ch)
+                            let mask = font_files
+                                .glyph(game, &mut files, &font.source, ch, fallback.is_none())
                                 .or_else(|error| {
-                                    let Some(fallback) = &font.fallback else {
+                                    let Some(fallback) = fallback else {
                                         return Err(error);
                                     };
-                                    font_glyph(game, &mut files, &theme.fonts[fallback], ch)
+                                    font_files.glyph(game, &mut files, fallback, ch, true)
                                 })
                                 .map_err(|error| format!("{}: {error}", config.id))?;
                             entry.insert(Arc::new(mask));
@@ -1079,11 +1356,13 @@ impl Hud {
                     };
                     let glyphs: Vec<_> = text
                         .chars()
+                        .filter(|&ch| ch != '\r')
                         .map(|ch| {
                             if ch == '\n' {
                                 Ok(None)
                             } else {
-                                glyph(ch).map(|frame| Some((frame, ch)))
+                                glyph(if font_byte(ch).is_some() { ch } else { '?' })
+                                    .map(|frame| Some((frame, ch)))
                             }
                         })
                         .collect::<Result<_, _>>()?;
@@ -1098,12 +1377,22 @@ impl Hud {
                         |space| space.height,
                     );
                     if dynamic {
-                        let mut alphabet = BTreeMap::new();
-                        for ch in font_characters() {
-                            if let Ok(frame) = glyph(ch) {
-                                alphabet.insert(ch, frame);
+                        let alphabet = match alphabets.entry(id.to_owned()) {
+                            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                            std::collections::btree_map::Entry::Vacant(entry) => {
+                                let mut alphabet = BTreeMap::new();
+                                for ch in font_characters() {
+                                    match glyph(ch) {
+                                        Ok(frame) => {
+                                            alphabet.insert(ch, frame);
+                                        }
+                                        Err(_) if fallback.unwrap_or(&font.source) == "bitmap" => {}
+                                        Err(error) => return Err(error),
+                                    }
+                                }
+                                entry.insert(Arc::new(alphabet))
                             }
-                        }
+                        };
                         if !alphabet.contains_key(&'?') {
                             return Err(format!(
                                 "{}: dynamic label font needs a '?' glyph",
@@ -1112,17 +1401,23 @@ impl Hud {
                             .into());
                         }
                         label = Some(Label {
-                            glyphs: alphabet,
+                            outline: outline.clone(),
+                            glyphs: Arc::clone(alphabet),
                             font: font.clone(),
                             native_height,
                             value: String::new(),
                             raster_slice: None,
+                            available_width: None,
                         });
                     }
-                    prepared_text = Some(Text {
-                        glyphs,
-                        font: font.clone(),
-                        native_height,
+                    prepared_text = Some(if let Some(face) = outline {
+                        face.text(text, font.clone())
+                    } else {
+                        Text {
+                            glyphs: Glyphs::Bitmap(glyphs),
+                            font: font.clone(),
+                            native_height,
+                        }
                     });
                 }
             }
@@ -1234,8 +1529,9 @@ impl Hud {
             cursors,
             combat_text: theme
                 .combat_text
-                .map(|style| combat_text::TextFloats::load(style, source, game))
+                .map(|style| combat_text::TextFloats::load(style, source, game, &typography))
                 .transpose()?,
+            typography,
             cursor_frame: None,
             cursor_hidden: false,
             npc_gauges: None,
@@ -1683,6 +1979,28 @@ impl Hud {
                 .min(size.1.saturating_mul(100) / (top + (bottom + middle).max(turn_bottom)).max(1))
                 .min(fit)
         });
+        if self.effective_scale != scale && scale > 0 {
+            self.effective_scale = scale;
+            for component in &mut self.components {
+                if component.text.as_ref().is_some_and(Text::scalable) {
+                    if let Some(label) = &mut component.label {
+                        label.raster_slice = None;
+                        if label.fits_line(&component.config) {
+                            let mut text =
+                                label.fitted_text(&component.config, &mut self.typography, scale);
+                            text.font.color = component.text.as_ref().unwrap().font.color;
+                            component.text = Some(text);
+                        }
+                    }
+                    if component.text.as_ref().is_some_and(|t| t.glyphs.len() != 0) {
+                        component.repaint_label(scale);
+                    }
+                }
+            }
+            self.rescale_written(scale);
+            self.hotkeys
+                .rescale_badges(&self.components, &mut self.typography, scale);
+        }
         self.effective_scale = scale;
         self.panel_band = Rect {
             w: 0,
@@ -1692,6 +2010,7 @@ impl Hud {
         if scale == 0 {
             return;
         }
+        self.rescale_journal();
         let top = top * scale / 100;
         let bottom = bottom.max(turn_bottom) * scale / 100;
         let band = Rect {
@@ -1883,7 +2202,7 @@ impl Hud {
         serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.spells_open,"journal":self.journal_diagnostic(),"written":self.written.as_ref().map(written::Panel::diagnostic),"context_message":label(Binding::InventoryHover),
             "party":self.party,"party_controls":party_controls,"party_first":self.party_top,"party_hidden":self.party_hidden,"party_menu":self.party_selection,"npc_context":label(Binding::NpcContext),"npc_gauges":self.npc_gauges,"cursor":self.cursor_diagnostic(),"spell_cursor_frame":self.cursor_frame.filter(|(mode,_)| *mode==CursorMode::Spell).map(|(_,i)| i),"dialogue_responses":responses,"dialogue_scroll":self.dialogue_layout.diagnostics(),
             "npc_name":label(Binding::NpcName),"npc_detail":label(Binding::NpcDetail),"npc_dead":label(Binding::NpcDead),"npc_level":label(Binding::NpcLevel),
-            "map_status":label(Binding::MapStatus),"scale_percent":self.scale,"effective_scale_percent":self.effective_scale,"inventory":self.inventory_diagnostics(),"fonts":self.font_profiles,"image_references":images,
+            "map_status":label(Binding::MapStatus),"scale_percent":self.scale,"effective_scale_percent":self.effective_scale,"inventory":self.inventory_diagnostics(),"fonts":self.font_profiles,"typography":self.typography.diagnostic(),"image_references":images,
             "focused":control(self.focus),"hovered":control(self.hover),"pressed":control(self.pressed)})
     }
 
@@ -2103,27 +2422,81 @@ impl Hud {
                 ItemName
             }
         });
+        let active = name.unwrap_or(ItemName);
         for binding in [ItemName, ItemMagicName, ItemHexedName] {
-            self.set_label(
-                binding,
-                item.filter(|_| Some(binding) == name)
-                    .map_or("", |i| &i.name),
-            );
+            if binding != active {
+                self.set_label(binding, "");
+            }
         }
-        for (binding, text) in [
-            (ItemSpeed, item.map(|i| &i.speed)),
-            (ItemProperties, item.map(|i| &i.properties)),
-            (ItemPower, item.map(|i| &i.power)),
-            (ItemUses, item.map(|i| &i.uses)),
-            (ItemWeight, item.map(|i| &i.weight)),
-            (ItemCondition, item.map(|i| &i.condition)),
+        self.set_label(ItemProperties, item.map_or("", |i| &i.properties));
+        for (left, right, values) in [
+            (active, ItemSpeed, item.map(|i| (&i.name, &i.speed))),
+            (ItemPower, ItemUses, item.map(|i| (&i.power, &i.uses))),
+            (
+                ItemWeight,
+                ItemCondition,
+                item.map(|i| (&i.weight, &i.condition)),
+            ),
         ] {
-            self.set_label(binding, text.map_or("", String::as_str));
+            let (a, b) = values.map_or(("", ""), |(a, b)| (a.as_str(), b.as_str()));
+            self.examination_row([(left, a), (right, b)]);
         }
         if let Some(index) = self.placed_bound(ItemPortrait)
             && let Some(place) = &mut self.placed[index]
         {
             place.live_asset = item.and_then(|i| i.icon.clone());
+        }
+    }
+
+    fn examination_row(&mut self, fields: [(Binding, &str); 2]) {
+        let [(left, a), (right, b)] = fields;
+        let mut limits = [None, None];
+        if let (Some(i), Some(j)) = (self.bound(left), self.bound(right)) {
+            let (left, right) = (&self.components[i], &self.components[j]);
+            if let (Some(l), Some(r)) = (&left.label, &right.label) {
+                if l.value == a && r.value == b {
+                    return;
+                }
+                // Classic prints two opposing labels in the same authored rectangle.
+                // External themes may place them independently.
+                if !a.is_empty()
+                    && !b.is_empty()
+                    && (l.outline.is_some() || r.outline.is_some())
+                    && left.config.parent == right.config.parent
+                    && left.config.anchor == right.config.anchor
+                    && left.config.offset == right.config.offset
+                    && left.config.size == right.config.size
+                    && matches!(
+                        (left.config.align, right.config.align),
+                        (Align::Left, Align::Right)
+                    )
+                {
+                    let width = left.config.size[0].saturating_sub(1);
+                    let extent = |label: &Label, value| {
+                        label
+                            .text(value)
+                            .lines(u32::MAX, false, 100)
+                            .next()
+                            .map_or(0, |line| line.width)
+                    };
+                    let (lw, rw) = (extent(l, a), extent(r, b));
+                    if lw + rw > width {
+                        let reserve = if r.outline.is_none() {
+                            rw.min(width)
+                        } else if l.outline.is_none() {
+                            width.saturating_sub(lw)
+                        } else {
+                            width * rw / (lw + rw)
+                        };
+                        limits = [Some(width - reserve), Some(reserve)];
+                    }
+                }
+            }
+        }
+        for ((binding, value), limit) in fields.into_iter().zip(limits) {
+            if let Some(i) = self.bound(binding) {
+                self.write_label_with_width(i, value, None, limit);
+            }
         }
     }
 
@@ -2253,15 +2626,44 @@ impl Hud {
     }
 
     fn write_label(&mut self, index: usize, value: &str) {
-        if let Some(label) = &mut self.components[index].label
-            && label.value != value
+        self.write_label_colored(index, value, None);
+    }
+
+    fn write_label_colored(&mut self, index: usize, value: &str, color: Option<Color>) {
+        self.write_label_with_width(index, value, color, None);
+    }
+
+    fn write_label_with_width(
+        &mut self,
+        index: usize,
+        value: &str,
+        color: Option<Color>,
+        width: Option<u32>,
+    ) {
+        let component = &mut self.components[index];
+        if let Some(label) = &mut component.label
+            && (label.value != value
+                || label.available_width != width
+                || component
+                    .text
+                    .as_ref()
+                    .is_some_and(|t| t.font.color != color.unwrap_or(label.font.color)))
         {
             label.value = value.into();
+            label.available_width = width;
             label.raster_slice = None;
-            self.components[index].text = Some(label.text(value));
-            let component = &mut self.components[index];
-            component.art = native_art(component, &component.base, None);
-            component.update_text_states(|c| native_art(c, &c.base, None));
+            let mut text = if label.fits_line(&component.config) {
+                label.fitted_text(
+                    &component.config,
+                    &mut self.typography,
+                    self.effective_scale,
+                )
+            } else {
+                label.text(value)
+            };
+            text.font.color = color.unwrap_or(label.font.color);
+            component.text = Some(text);
+            component.repaint_label(self.effective_scale);
         }
     }
 
@@ -2318,37 +2720,7 @@ impl Hud {
             return;
         };
         let mut layer = sprite([clip.w, clip.h], [0; 4]);
-        let mut text = label.text(value);
-        if let Some(shadow) = config.text_shadow {
-            let offset = scaled(1).max(1);
-            let shifted = Rect {
-                x: full.x + offset,
-                y: full.y + offset,
-                ..full
-            };
-            // The shared rasterizer assumes the output rectangle is inside the label.
-            if let Some(shadow_clip) = clip.intersect(shifted) {
-                let mut shadow_layer = sprite([shadow_clip.w, shadow_clip.h], [0; 4]);
-                let color = std::mem::replace(&mut text.font.color, shadow);
-                draw_text(
-                    &mut shadow_layer,
-                    &text,
-                    config,
-                    shifted,
-                    shadow_clip,
-                    scale,
-                );
-                text.font.color = color;
-                for y in 0..shadow_clip.h {
-                    let base = (y + (shadow_clip.y - clip.y) as u32) * clip.w
-                        + (shadow_clip.x - clip.x) as u32;
-                    let pixels = &shadow_layer.pixels
-                        [(y * shadow_clip.w) as usize..((y + 1) * shadow_clip.w) as usize];
-                    layer.pixels[base as usize..(base + shadow_clip.w) as usize]
-                        .copy_from_slice(pixels);
-                }
-            }
-        }
+        let text = label.text(value);
         draw_text(&mut layer, &text, config, full, clip, scale);
         for (index, color) in layer.pixels.into_iter().enumerate() {
             let x = index as u32 % clip.w + clip.x as u32;
@@ -2584,7 +2956,7 @@ impl Hud {
                         && component
                             .text
                             .as_ref()
-                            .is_none_or(|text| text.glyphs.is_empty())
+                            .is_none_or(|text| text.glyphs.len() == 0)
                         && !matches!(
                             component.config.binding,
                             Some(
@@ -2801,13 +3173,13 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
     }
     if theme.name.trim().is_empty()
         || theme.hud.len() > 512
-        || theme.fonts.len() > 16
+        || theme.fonts.len() > 32
         || theme
             .fit_viewport
             .is_some_and(|size| size.into_iter().any(|value| !(1..=4096).contains(&value)))
         || !(50..=300).contains(&theme.scale)
     {
-        return Err("invalid theme name, scale or component count".into());
+        return Err("invalid theme name, scale, font or component count".into());
     }
     let mut pixels = 0;
     for e in &theme.hud {
@@ -2888,6 +3260,15 @@ pub(super) fn resource(
     asset: &str,
     frame: usize,
 ) -> Result<LoadedFrame, Box<dyn Error>> {
+    let (vfs, path) = asset_path(game, files, asset)?;
+    Ok(load_frame(vfs, path, frame)?)
+}
+
+fn asset_path<'v, 'p>(
+    game: &'v mut Vfs,
+    files: &'v mut Vfs,
+    asset: &'p str,
+) -> Result<(&'v mut Vfs, &'p str), Box<dyn Error>> {
     let (scope, path) = asset
         .split_once(':')
         .ok_or("asset must start with vfs: or file:")?;
@@ -2896,7 +3277,7 @@ pub(super) fn resource(
         "file" => files,
         _ => return Err("unknown asset scope".into()),
     };
-    Ok(load_frame(vfs, path, frame)?)
+    Ok((vfs, path))
 }
 
 fn layout_rect(e: &Element, parent: Rect, s: u32) -> Rect {
@@ -2960,6 +3341,7 @@ fn overlay(asset: &Arc<LoadedFrame>, rect: Rect, clip: Rect) -> OverlayDraw<'_> 
         asset,
         rect: pixels(rect),
         additive: false,
+        opacity: 255,
         clip: pixels(clip),
     }
 }
@@ -3004,17 +3386,6 @@ fn raster(
         }
     }
     if let Some(text) = &c.text {
-        if let Some(color) = c.config.text_shadow {
-            draw_text_colored(
-                &mut frame,
-                text,
-                (c.config.align, c.config.wrap, 1),
-                full,
-                clip,
-                scale,
-                (color, (scale / 100).max(1)),
-            );
-        }
         draw_text(&mut frame, text, &c.config, full, clip, scale);
     }
     generated_frame(&c.config.id, frame)
@@ -3046,53 +3417,83 @@ pub(super) fn generated_frame(id: &str, frame: SpriteFrame) -> Arc<LoadedFrame> 
 }
 
 fn font_characters() -> impl Iterator<Item = char> {
-    (' '..='~')
+    std::iter::once('\t')
+        .chain(' '..='~')
         .chain((0xa0..=0xff).map(char::from))
         .chain((0x80..0xa0).filter_map(arcanum_rs::mes::windows_1252))
 }
 
-fn font_glyph(
-    game: &mut Vfs,
-    files: &mut Vfs,
-    font: &Font,
-    ch: char,
-) -> Result<SpriteFrame, Box<dyn Error>> {
-    if font.source == "bitmap" {
-        let ch = u8::try_from(ch.to_ascii_uppercase() as u32)
-            .map_err(|_| "bitmap font supports ASCII")?;
-        let rows = super::menu::glyph_rows(ch);
-        if ch != b' ' && rows == [0; 7] {
-            return Err(format!("bitmap font has no glyph for {}", char::from(ch)).into());
-        }
-        let mut frame = sprite([6, 7], [0; 4]);
-        for (y, row) in rows.into_iter().enumerate() {
-            for x in 0..5 {
-                if row & (16 >> x) != 0 {
-                    frame.pixels[y * 6 + x] = [255; 4];
-                }
+/// Keep each archive member inflated once while preparing the package's fonts.
+#[derive(Default)]
+struct FontFiles(BTreeMap<String, (ArtResource, usize)>);
+
+fn font_byte(ch: char) -> Option<u8> {
+    (0x80..0xa0)
+        .find(|&byte| arcanum_rs::mes::windows_1252(byte) == Some(ch))
+        .or_else(|| u8::try_from(ch).ok().filter(|b| !(0x80..0xa0).contains(b)))
+}
+
+fn font_index(byte: u8, count: usize) -> Option<usize> {
+    // tig_art_id_frame_set selects the final frame for a negative index (tab).
+    let index = byte.checked_sub(31).map_or(count - 1, usize::from);
+    (index < count).then_some(index)
+}
+
+impl FontFiles {
+    fn glyph(
+        &mut self,
+        game: &mut Vfs,
+        files: &mut Vfs,
+        source: &str,
+        ch: char,
+        default_frame: bool,
+    ) -> Result<SpriteFrame, Box<dyn Error>> {
+        let mut glyph = if source == "bitmap" {
+            bitmap_glyph(if ch == '\t' { ' ' } else { ch })?
+        } else {
+            let byte = font_byte(ch).ok_or("character is outside the ART font code page")?;
+            if !self.0.contains_key(source) {
+                let (vfs, path) = asset_path(game, files, source)?;
+                let art = read_art(vfs, path)?;
+                let count = art.decode(0)?.decoded.frame_count;
+                self.0.insert(source.into(), (art, count));
             }
+            let (art, count) = &self.0[source];
+            let index = font_index(byte, *count)
+                .or(default_frame.then_some(0))
+                .ok_or("missing font frame")?;
+            checked_glyph(art.decode(index)?.decoded.frame)?
+        };
+        if ch == '\t' {
+            glyph.hotspot.0 += 20;
         }
-        frame.hotspot.0 = 7;
-        Ok(frame)
-    } else {
-        let byte = (0x80..0xa0)
-            .find(|&byte| arcanum_rs::mes::windows_1252(byte) == Some(ch))
-            .or_else(|| u8::try_from(ch).ok())
-            .ok_or("character is outside the ART font code page")?;
-        let frame = usize::from(byte.checked_sub(31).ok_or("invalid font character")?);
-        font_mask(resource(game, files, &font.source, frame)?.decoded.frame).map_err(Into::into)
+        Ok(glyph)
     }
 }
 
-fn font_mask(mut glyph: SpriteFrame) -> Result<SpriteFrame, &'static str> {
+fn bitmap_glyph(ch: char) -> Result<SpriteFrame, Box<dyn Error>> {
+    let ch =
+        u8::try_from(ch.to_ascii_uppercase() as u32).map_err(|_| "bitmap font supports ASCII")?;
+    let rows = super::menu::glyph_rows(ch);
+    if ch != b' ' && rows == [0; 7] {
+        return Err(format!("bitmap font has no glyph for {}", char::from(ch)).into());
+    }
+    let mut frame = sprite([6, 7], [0; 4]);
+    for (y, row) in rows.into_iter().enumerate() {
+        for x in 0..5 {
+            if row & (16 >> x) != 0 {
+                frame.pixels[y * 6 + x] = [255; 4];
+            }
+        }
+    }
+    frame.hotspot.0 = 7;
+    Ok(frame)
+}
+
+fn checked_glyph(glyph: SpriteFrame) -> Result<SpriteFrame, &'static str> {
     // Newspaper clip art is stored as large glyphs in NewsIconsFont.
     if glyph.width > 256 || glyph.height > 256 || !(0..=256).contains(&glyph.hotspot.0) {
         return Err("ART font glyph dimensions or advance exceed bounds");
-    }
-    for [red, _, _, alpha] in &mut glyph.pixels {
-        if *alpha != 0 {
-            *alpha = *red;
-        }
     }
     Ok(glyph)
 }
@@ -3105,63 +3506,151 @@ fn draw_text(
     clip: Rect,
     scale: u32,
 ) {
-    draw_text_colored(
+    if text.scalable() {
+        if let Some(color) = element.text_shadow {
+            draw_outline(
+                frame,
+                text,
+                (element.align, element.wrap, element.size[0]),
+                full,
+                clip,
+                scale,
+                (color, ui_pixels(1, scale).max(1)),
+            );
+        }
+        draw_outline(
+            frame,
+            text,
+            (element.align, element.wrap, element.size[0]),
+            full,
+            clip,
+            scale,
+            (text.font.color, 0),
+        );
+        return;
+    }
+    draw_text_passes(
         frame,
         text,
-        (
-            element.align,
-            element.wrap,
-            u32::from(element.text_shadow.is_some()),
-        ),
+        (element.align, element.wrap, element.text_shadow),
         full,
         clip,
         scale,
-        (text.font.color, 0),
+        text.font.color,
     );
+}
+
+fn draw_text_passes(
+    frame: &mut SpriteFrame,
+    text: &Text,
+    (align, wrap, shadow): (Align, bool, Option<Color>),
+    full: Rect,
+    clip: Rect,
+    scale: u32,
+    color: Color,
+) {
+    let style = (align, wrap);
+    // tc_set_option composes both passes on black, then keys black on blit.
+    let mut scratch = (text.font.blend == FontBlend::BlackKey)
+        .then(|| sprite([frame.width, frame.height], [0, 0, 0, 255]));
+    let target = scratch.as_mut().unwrap_or(frame);
+    if let Some(shadow) = shadow {
+        draw_text_colored(
+            target,
+            text,
+            style,
+            full,
+            clip,
+            scale,
+            (shadow, ((scale + 50) / 100).max(1)),
+        );
+    }
+    draw_text_colored(target, text, style, full, clip, scale, (color, 0));
+    if let Some(scratch) = scratch {
+        for (dst, ink) in frame.pixels.iter_mut().zip(scratch.pixels) {
+            if ink[..3] != [0; 3] {
+                *dst = ink;
+            }
+        }
+    }
 }
 
 fn draw_text_colored(
     frame: &mut SpriteFrame,
     text: &Text,
-    (align, wrap, padding): (Align, bool, u32),
+    (align, wrap): (Align, bool),
     full: Rect,
     clip: Rect,
     scale: u32,
     (color, offset): (Color, u32),
 ) {
-    let Text { glyphs, font, .. } = text;
+    let Glyphs::Bitmap(glyphs) = &text.glyphs else {
+        draw_outline(
+            frame,
+            text,
+            (align, wrap, (full.w * 100).div_ceil(scale)),
+            full,
+            clip,
+            scale,
+            (color, offset),
+        );
+        return;
+    };
+    let font = &text.font;
     let scale_glyph = |units| text.pixels(units, scale);
     let visible_x = (clip.x - full.x) as u32;
     let visible_y = (clip.y - full.y) as u32;
-    for line in text.lines(full.w.saturating_sub(padding), wrap, scale) {
+    for line in text.lines(full.w, wrap, scale) {
         let y = offset + line.top;
         if y >= visible_y + frame.height {
             break;
         }
         let bold = if font.bold { (scale / 100).max(1) } else { 0 };
-        let space_left = full.w.saturating_sub(padding + line.width);
+        let space_left = full
+            .w
+            .saturating_sub(if wrap { line.advance } else { line.width });
         let origin = match align {
             Align::Left => 0,
             Align::Center => space_left / 2,
             Align::Right => space_left,
         };
         let mut pen = 0;
-        for (glyph, _) in glyphs[line.glyphs].iter().flatten() {
+        for (glyph, ch) in glyphs[line.glyphs].iter().flatten() {
+            if *ch == '\t' {
+                pen += glyph.hotspot.0 as u32;
+                continue;
+            }
             let x = offset + origin + scale_glyph(pen);
             let w = (offset + origin + scale_glyph(pen + glyph.width) - x).max(1);
             let h = scale_glyph(glyph.height).max(1);
             for py in y.max(visible_y)..(y + h).min(visible_y + frame.height) {
                 for px in x.max(visible_x)..(x + w + bold).min(visible_x + frame.width) {
                     let u = px - x;
-                    let coverage = |ix| glyph_coverage(glyph, ix, py - y, w, h);
-                    let alpha = if u < w { coverage(u) } else { 0 };
-                    let alpha = if bold > 0 && u >= bold && u - bold < w {
-                        alpha.max(coverage(u - bold))
-                    } else {
-                        alpha
+                    let sample = |ix| {
+                        if offset != 0 || font.blend == FontBlend::PaletteTint {
+                            let texel = glyph_texel(glyph, ix, py - y, w, h);
+                            std::array::from_fn(|i| {
+                                (u16::from(color[i]) * u16::from(texel[i]) / 255) as u8
+                            })
+                        } else {
+                            let a = glyph_coverage(glyph, ix, py - y, w, h);
+                            [
+                                color[0],
+                                color[1],
+                                color[2],
+                                ((u16::from(color[3]) * u16::from(a) + 127) / 255) as u8,
+                            ]
+                        }
                     };
+                    let mut ink = if u < w { sample(u) } else { [0; 4] };
+                    if bold > 0 && u >= bold && u - bold < w {
+                        let stroke = sample(u - bold);
+                        if stroke[3] > ink[3] {
+                            ink = stroke;
+                        }
+                    }
                     let at = ((py - visible_y) * frame.width + px - visible_x) as usize;
-                    blend_glyph(&mut frame.pixels[at], color, alpha);
+                    blend_glyph(&mut frame.pixels[at], ink, 255);
                 }
             }
             pen += glyph.hotspot.0 as u32;
@@ -3169,14 +3658,61 @@ fn draw_text_colored(
     }
 }
 
+// Break in logical HUD coordinates. Pixel rounding at the edge of a scaled
+// panel must not move a word away from the hit/scroll region that measured it.
+fn draw_outline(
+    frame: &mut SpriteFrame,
+    text: &Text,
+    (align, wrap, width): (Align, bool, u32),
+    full: Rect,
+    clip: Rect,
+    scale: u32,
+    (color, offset): (Color, u32),
+) {
+    let Glyphs::Outline(face, letters) = &text.glyphs else {
+        return;
+    };
+    for line in text.lines(width, wrap, 100) {
+        let y = full.y - clip.y + (ui_pixels(line.top, scale) + offset) as i32;
+        if y >= frame.height as i32 {
+            break;
+        }
+        if y + ui_pixels(line.height, scale) as i32 <= 0 {
+            continue;
+        }
+        let run = &letters[line.glyphs];
+        let (inset, extent) = if wrap {
+            (ui_pixels(line.inset, scale), ui_pixels(line.width, scale))
+        } else {
+            face.horizontal_span(run, scale)
+        };
+        let extra = full.w.saturating_sub(extent);
+        let dx = match align {
+            Align::Left => 0,
+            Align::Center => extra / 2,
+            Align::Right => extra,
+        };
+        let x = full.x - clip.x + (offset + dx + inset) as i32;
+        face.draw_line(frame, run, [x, y], scale, color);
+    }
+}
+
 pub(super) fn glyph_coverage(glyph: &SpriteFrame, x: u32, y: u32, w: u32, h: u32) -> u8 {
     if w >= glyph.width && h >= glyph.height {
-        let sx = (2 * x + 1) * glyph.width / (2 * w);
-        let sy = (2 * y + 1) * glyph.height / (2 * h);
-        glyph.pixels[(sy * glyph.width + sx) as usize][3]
+        palette_coverage(glyph_texel(glyph, x, y, w, h))
     } else {
         reduced_coverage(glyph, x, y, w, h)
     }
+}
+
+fn glyph_texel(glyph: &SpriteFrame, x: u32, y: u32, w: u32, h: u32) -> Color {
+    let sx = (2 * x + 1) * glyph.width / (2 * w);
+    let sy = (2 * y + 1) * glyph.height / (2 * h);
+    glyph.pixels[(sy * glyph.width + sx) as usize]
+}
+
+fn palette_coverage([red, _, _, alpha]: Color) -> u8 {
+    (u16::from(red) * u16::from(alpha) / 255) as u8
 }
 
 fn reduced_coverage(glyph: &SpriteFrame, x: u32, y: u32, w: u32, h: u32) -> u8 {
@@ -3187,7 +3723,11 @@ fn reduced_coverage(glyph: &SpriteFrame, x: u32, y: u32, w: u32, h: u32) -> u8 {
         let dy = bottom.min((sy + 1) * h) - top.max(sy * h);
         for sx in left / w..right.div_ceil(w) {
             let dx = right.min((sx + 1) * w) - left.max(sx * w);
-            sum += dx * dy * u32::from(glyph.pixels[(sy * glyph.width + sx) as usize][3]);
+            sum += dx
+                * dy
+                * u32::from(palette_coverage(
+                    glyph.pixels[(sy * glyph.width + sx) as usize],
+                ));
         }
     }
     let area = glyph.width * glyph.height;
@@ -3228,21 +3768,14 @@ pub(super) fn load_glyphs(
     if let Some(directory) = theme.directory() {
         files.mount_directory(directory)?;
     }
-    let font = Font {
-        source: source.into(),
-        size: 16,
-        color: [255; 4],
-        bold: false,
-        line_gap: 0,
-        fallback: None,
-    };
+    let mut font_files = FontFiles::default();
     let mut glyphs = BTreeMap::new();
     for ch in font_characters() {
-        match font_glyph(game, &mut files, &font, ch) {
+        match font_files.glyph(game, &mut files, source, ch, true) {
             Ok(glyph) => {
                 glyphs.insert(ch, glyph);
             }
-            Err(error) if source != "bitmap" && ch.is_ascii_alphanumeric() => return Err(error),
+            Err(error) if source != "bitmap" => return Err(error),
             Err(_) => {}
         }
     }
@@ -3250,7 +3783,7 @@ pub(super) fn load_glyphs(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::{
         fs,
@@ -3291,14 +3824,506 @@ mod tests {
 
     const EXAMPLE: &str = include_str!("../../ui/field-notes/theme.toml");
 
+    pub(in crate::viewer) fn readable_hud(game: &mut Vfs) -> Hud {
+        let package = Package::new();
+        let path = package.0.join("typography.toml");
+        fs::write(&path, "preset = 'readable-classic'").unwrap();
+        Hud::load_with_override(&ThemeSource::hud(), game, Some(175), Some(&path)).unwrap()
+    }
+
+    #[test]
+    fn narrow_classic_counters_fit_complete_values_at_widescreen_scales() {
+        let theme = parse(include_str!("../../ui/classic/theme.toml")).unwrap();
+        let package = Package::new();
+        let path = package.0.join("typography.toml");
+        fs::write(
+            &path,
+            "preset = 'readable-classic'\n[roles.inventory]\nsize = 32",
+        )
+        .unwrap();
+        let mut typography =
+            Typography::load(&ThemeSource::hud(), Some("typography.toml"), Some(&path)).unwrap();
+        for id in [
+            "inventory-gold",
+            "inventory-arrows",
+            "inventory-bullets",
+            "inventory-charges",
+            "inventory-fuel",
+            "merchant-gold",
+            "inventory-defense",
+        ] {
+            let field = theme.hud.iter().find(|c| c.id == id).unwrap();
+            let [w, h] = field.size;
+            let style = &theme.fonts[field.font.as_ref().unwrap()];
+            let role = field.role.as_deref().or(style.role.as_deref());
+            assert_eq!(role, Some("inventory"));
+            let face = typography.label_face(role, Some(h)).unwrap();
+            for value in ["0", "999", "1234567890", "18446744073709551615"] {
+                for scale in [100, 120, 175] {
+                    let text = typography.fit_line(face.text(value, style.clone()), w, scale);
+                    let line = text.lines(w, false, 100).next().unwrap();
+                    assert_eq!(line.glyphs.len(), value.len());
+                    assert!(line.height <= h, "{id} {value}");
+                    let rect = Rect {
+                        x: 0,
+                        y: 0,
+                        w: w * scale / 100,
+                        h: h * scale / 100,
+                    };
+                    let mut frame = sprite([rect.w, rect.h], [0; 4]);
+                    draw_text(&mut frame, &text, field, rect, rect, scale);
+                    assert!(frame.pixels.iter().any(|p| p[3] > 0));
+                    // Repaint in a larger target with the same alignment. Any
+                    // lost end-digit ink would now appear outside the field.
+                    let mut padded = sprite([rect.w + 8, rect.h + 8], [0; 4]);
+                    draw_text(
+                        &mut padded,
+                        &text,
+                        field,
+                        Rect { x: 4, y: 4, ..rect },
+                        rect,
+                        scale,
+                    );
+                    assert_eq!(
+                        frame.pixels.iter().filter(|p| p[3] > 0).count(),
+                        padded.pixels.iter().filter(|p| p[3] > 0).count(),
+                        "{id} {value} at {scale}%"
+                    );
+                }
+            }
+        }
+    }
+
     pub(super) fn render_hud(hud: &Hud, size: (u32, u32)) -> (Vec<u8>, u32) {
+        render_hud_zoom(hud, size, 1)
+    }
+
+    #[test]
+    fn typography_override_resolves_paths_sizes_missing_files_and_original_art() {
+        let package = Package::new();
+        let user = Package::new();
+        let source = ThemeSource::external(package.0.join("theme.toml"));
+        let path = user.0.join("typography.toml");
+        fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/ui/classic/fonts/ebgaramond.ttf"
+            ),
+            package.0.join("package.ttf"),
+        )
+        .unwrap();
+        fs::copy(package.0.join("package.ttf"), user.0.join("personal.ttf")).unwrap();
+        fs::write(
+            package.0.join("typography.toml"),
+            r#"
+preset = "original-classic"
+[roles.book]
+file = "package.ttf"
+size = 18
+[roles.dialogue]
+file = "unused.ttf"
+size = 15
+"#,
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            r#"
+preset = "readable-classic"
+[roles.book]
+size = 24
+[roles.dialogue]
+file = "personal.ttf"
+[roles.hud]
+file = "missing.ttf"
+"#,
+        )
+        .unwrap();
+        let load = || Typography::load(&source, Some("typography.toml"), Some(&path)).unwrap();
+        let mut typefaces = load();
+        let diag = typefaces.diagnostic();
+        assert_eq!(
+            diag["outlines"]["book"]["file"],
+            package.0.join("package.ttf").to_str().unwrap()
+        );
+        assert_eq!(diag["outlines"]["book"]["size"], 24);
+        assert_eq!(
+            diag["outlines"]["dialogue"]["file"],
+            user.0.join("personal.ttf").to_str().unwrap()
+        );
+        assert_eq!(diag["outlines"]["dialogue"]["size"], 15);
+        assert!(typefaces.face(Some("hud")).is_none());
+        let fitted = typefaces.label_face(Some("book"), Some(17)).unwrap();
+        assert!(fitted.pitch <= 17 && fitted.pitch < typefaces.face(Some("book")).unwrap().pitch);
+        assert!(Arc::ptr_eq(
+            typefaces.face(Some("book.title")).unwrap(),
+            typefaces.face(Some("book")).unwrap()
+        ));
+        fs::write(&path, "preset = 'original-classic'").unwrap();
+        assert!(load().face(Some("book")).is_none());
+    }
+
+    #[test]
+    fn semantic_typography_keeps_the_selected_family_and_inherits_each_style() {
+        let package = Package::new();
+        let path = package.0.join("personal.toml");
+        let load = |config| {
+            fs::write(&path, format!("preset='readable-classic'\n{config}")).unwrap();
+            Typography::load(&ThemeSource::hud(), Some("typography.toml"), Some(&path))
+        };
+        let defaults = load("").unwrap();
+        let diag = defaults.diagnostic();
+        for (role, size) in [
+            ("inventory.title", 15),
+            ("inventory.body", 13),
+            ("inventory.meta", 12),
+            ("book.title", 17),
+            ("book.body", 15),
+            ("character.heading", 16),
+            ("character.body", 14),
+            ("character.stats", 13),
+            ("dialogue.speech", 15),
+            ("dialogue.responses", 15),
+        ] {
+            let face = &diag["outlines"][role];
+            assert!(
+                face["file"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("fonts/imfellenglish.ttf"),
+                "{role}"
+            );
+            assert_eq!(face["size"], size);
+            assert_eq!(face["weight"], 400);
+        }
+        let styled = load(
+            r#"
+[roles.inventory]
+size = 19
+weight = 'bold'
+bold_file = 'missing-bold.otf'
+color = [33,44,55,255]
+line_gap = 3
+[roles.inventory.title]
+size = 22
+[roles.inventory.meta]
+file = ''
+[roles.responses]
+size = 21
+[roles.hud]
+size = 12
+[roles.character.stats]
+size = 14
+"#,
+        )
+        .unwrap();
+        let diag = styled.diagnostic();
+        assert_eq!(diag["outlines"]["inventory.title"]["size"], 22);
+        assert_eq!(diag["outlines"]["inventory.body"]["size"], 19);
+        assert_eq!(diag["outlines"]["dialogue.responses"]["size"], 21);
+        assert_eq!(diag["outlines"]["character.body"]["size"], 12);
+        assert_eq!(diag["outlines"]["character.stats"]["size"], 14);
+        assert_eq!(diag["outlines"]["inventory.title"]["weight"], 400);
+        assert!(styled.face(Some("inventory.meta")).is_none());
+        let font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        let style = styled.style(Some("inventory.title"), font);
+        assert_eq!(style.color, [33, 44, 55, 255]);
+        let text = styled
+            .face(Some("inventory.title"))
+            .unwrap()
+            .text("one\ntwo", style);
+        assert_eq!(text.height(200, true, 100), 2 * text.native_height + 3);
+        assert!(load("[roles.book.title]\nweight='heavy'").is_err());
+    }
+
+    #[test]
+    fn creation_description_fits_all_lines_and_keeps_heading_swashes() {
+        let package = Package::new();
+        let path = package.0.join("personal.toml");
+        fs::write(
+            &path,
+            "preset='readable-classic'\n[roles.character]\nsize=40\nline_gap=3",
+        )
+        .unwrap();
+        let mut t =
+            Typography::load(&ThemeSource::hud(), Some("typography.toml"), Some(&path)).unwrap();
+        let font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        let face = t.face(Some("character.body")).unwrap().clone();
+        let text = face.text(
+            &"Background description with long words and modifiers. ".repeat(9),
+            t.style(Some("character.body"), font.clone()),
+        );
+        assert!(text.height(395, true, 100) > 182);
+        let value = text.glyphs.value();
+        let fitted = t.fit_wrapped(text, [395, 182]);
+        assert_eq!(fitted.glyphs.value(), value);
+        assert!(fitted.height(395, true, 100) <= 182);
+        let lines: Vec<_> = fitted.lines(395, true, 100).collect();
+        assert!(lines.len() > 1 && lines.iter().all(|l| l.width <= 395));
+        for scale in [120, 175] {
+            let h = ui_pixels(19, scale);
+            let (heading, y) = t.fit_heading(face.text("Jig", font.clone()), h, scale);
+            let full = Rect { x: 0, y, w: 180, h };
+            let clip = Rect { y: 0, ..full };
+            let mut field = sprite([180, h], [0; 4]);
+            draw_outline(
+                &mut field,
+                &heading,
+                (Align::Center, false, 100),
+                full,
+                clip,
+                scale,
+                ([255; 4], 0),
+            );
+            let mut padded = sprite([180, h + 16], [0; 4]);
+            draw_outline(
+                &mut padded,
+                &heading,
+                (Align::Center, false, 100),
+                Rect { y: y + 8, ..full },
+                clip,
+                scale,
+                ([255; 4], 0),
+            );
+            let count = |s: &SpriteFrame| s.pixels.iter().filter(|p| p[3] > 0).count();
+            assert!(count(&field) > 0 && count(&field) == count(&padded));
+        }
+    }
+
+    #[test]
+    fn explicit_bold_and_variable_weights_shape_measure_and_rasterize_the_selected_face() {
+        let package = Package::new();
+        let path = package.0.join("personal.toml");
+        fs::copy(
+            "ui/classic/fonts/librebaskerville.ttf",
+            package.0.join("my-bold.ttf"),
+        )
+        .unwrap();
+        fs::write(
+            &path,
+            r#"
+preset='readable-classic'
+[roles.book]
+file='bundled:fonts/librebaskerville.ttf'
+size=24
+[roles.book.title]
+weight='bold'
+[roles.inventory]
+file='bundled:fonts/librebaskerville.ttf'
+bold_file='my-bold.ttf'
+weight='bold'
+[roles.inventory.body]
+file='bundled:fonts/imfellenglish.ttf'
+[roles.hud]
+file='bundled:fonts/imfellenglish.ttf'
+size=13
+"#,
+        )
+        .unwrap();
+        let mut typography =
+            Typography::load(&ThemeSource::hud(), Some("typography.toml"), Some(&path)).unwrap();
+        let diag = typography.diagnostic();
+        assert_eq!(diag["outlines"]["book.title"]["weight"], 700);
+        assert_eq!(diag["outlines"]["book.body"]["weight"], 400);
+        assert_eq!(
+            diag["outlines"]["inventory.title"]["file"],
+            package.0.join("my-bold.ttf").to_str().unwrap()
+        );
+        assert_eq!(diag["outlines"]["inventory.body"]["weight"], 400);
+        let regular = typography.face(Some("book.body")).unwrap().clone();
+        let bold = typography.face(Some("book.title")).unwrap().clone();
+        assert!(!Arc::ptr_eq(&regular, &bold));
+        let font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        let shape = |face: &Arc<Face>| {
+            let width = |s| {
+                face.text(s, font.clone())
+                    .lines(200, false, 100)
+                    .next()
+                    .unwrap()
+                    .advance
+            };
+            assert!(width("AV") < width("A") + width("V"));
+            let t = face.text("AVATAR", font.clone());
+            let mut image = sprite([200, 40], [0; 4]);
+            let r = Rect {
+                x: 0,
+                y: 0,
+                w: 200,
+                h: 40,
+            };
+            draw_text_colored(
+                &mut image,
+                &t,
+                (Align::Left, false),
+                r,
+                r,
+                100,
+                ([255; 4], 0),
+            );
+            (width("AVATAR"), image.pixels)
+        };
+        let (w1, ink1) = shape(&regular);
+        let (w2, ink2) = shape(&bold);
+        assert_ne!(w1, w2);
+        assert_ne!(ink1, ink2);
+        for role in ["book.title", "book.body"] {
+            let fitted = typography.label_face(Some(role), Some(18)).unwrap();
+            assert!(Arc::ptr_eq(
+                &fitted,
+                &typography.label_face(Some(role), Some(18)).unwrap()
+            ));
+        }
+        assert!(!Arc::ptr_eq(
+            &typography.label_face(Some("book.title"), Some(18)).unwrap(),
+            &typography.label_face(Some("book.body"), Some(18)).unwrap()
+        ));
+    }
+
+    #[test]
+    fn outline_layout_shapes_kerned_pairs_overhangs_ligatures_and_missing_glyphs() {
+        let user = Package::new();
+        let path = user.0.join("typography.toml");
+        fs::write(
+            &path,
+            "preset = 'readable-classic'\n[roles.dialogue]\nfile = 'bundled:fonts/librebaskerville.ttf'\nsize = 20\n[roles.book]\nsize = 18",
+        )
+        .unwrap();
+        let typography =
+            Typography::load(&ThemeSource::hud(), Some("typography.toml"), Some(&path)).unwrap();
+        let font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        let face = typography.face(Some("dialogue")).unwrap();
+        let measure = |s: &str| {
+            face.text(s, font.clone())
+                .lines(200, false, 100)
+                .next()
+                .unwrap()
+        };
+        assert_eq!(measure("AVATAR").advance, 88); // OpenType GPOS, 87.86 px at 20 ppem
+        let office = face.text("office work\n", font.clone());
+        let mut lines = office.lines(measure("office").width, true, 100);
+        let first = lines.next().unwrap();
+        assert_eq!(office.slice(first.glyphs).glyphs.value(), "office");
+        assert_eq!(lines.last().unwrap().width, 0);
+        let raster = |s: &str, scale| {
+            let face = typography.face(Some("book")).unwrap();
+            let text = face.text(s, font.clone());
+            let line = text.lines(100, false, 100).next().unwrap();
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                w: ui_pixels(line.width, scale),
+                h: ui_pixels(line.height, scale),
+            };
+            let mut ink = sprite([rect.w, rect.h], [0; 4]);
+            draw_text_colored(
+                &mut ink,
+                &text,
+                (Align::Center, false),
+                rect,
+                rect,
+                scale,
+                ([255; 4], 0),
+            );
+            (line, ink)
+        };
+        let (line, one) = raster("J", 100);
+        assert!(line.inset > 0);
+        assert!(
+            one.pixels
+                .chunks_exact(one.width as usize)
+                .any(|row| row[0][3] != 0)
+        );
+        let (_, two) = raster("J", 200);
+        assert_eq!(two.height, one.height * 2);
+        assert!(
+            two.pixels
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|p| p[0][3] != p[1][3])
+        );
+        let (_, missing) = raster("\u{10ffff}", 100);
+        assert!(missing.pixels.iter().any(|p| p[3] > 0));
+    }
+
+    pub(super) fn render_hud_zoom(hud: &Hud, size: (u32, u32), zoom: u8) -> (Vec<u8>, u32) {
+        render_scene(hud, size, zoom, [])
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic HUD data"]
+    fn installed_replacement_combat_font_rasterizes_at_world_zoom_and_reuses_fading_captions() {
+        use arcanum_rs::content::world::{CombatCaption, CombatLabel};
+        let package = Package::new();
+        let personal = std::env::var_os("ARCANUM_TEST_OUTLINE_FONT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/classic/fonts/ebgaramond.ttf")
+            });
+        fs::copy(personal, package.0.join("caption-font")).unwrap();
+        let override_path = package.0.join("typography.toml");
+        fs::write(
+            &override_path,
+            "preset = 'readable-classic'\n[roles.combat]\nfile = 'caption-font'\nsize = 18",
+        )
+        .unwrap();
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let mut hud = Hud::load_with_override(
+            &ThemeSource::hud(),
+            &mut game,
+            Some(175),
+            Some(&override_path),
+        )
+        .unwrap();
+        let line = |opacity| {
+            vec![CombatLabel {
+                caption: CombatCaption::Damage {
+                    health: 17,
+                    fatigue: 0,
+                },
+                color: [255; 3],
+                anchor: (30, 40),
+                opacity,
+            }]
+        };
+        let one = hud.combat_captions(line(255), 1).pop().unwrap().0;
+        let two = hud.combat_captions(line(255), 2).pop().unwrap().0;
+        assert_eq!(two.decoded.frame.height, 2 * one.decoded.frame.height);
+        assert!(
+            two.decoded
+                .frame
+                .pixels
+                .iter()
+                .any(|p| p[0] == 255 && p[3] > 0)
+        );
+        let (faded, _, opacity) = hud.combat_captions(line(128), 2).pop().unwrap();
+        assert!(Arc::ptr_eq(&two, &faded));
+        assert_eq!(opacity, 128);
+    }
+
+    pub(super) fn render_scene<'a>(
+        hud: &'a Hud,
+        size: (u32, u32),
+        zoom: u8,
+        draws: impl IntoIterator<Item = arcanum_rs::content::world::WorldDraw<'a>>,
+    ) -> (Vec<u8>, u32) {
+        render_overlays(size, zoom, draws, hud.draws(false))
+    }
+
+    pub(in crate::viewer) fn render_overlays<'a>(
+        size: (u32, u32),
+        zoom: u8,
+        draws: impl IntoIterator<Item = arcanum_rs::content::world::WorldDraw<'a>>,
+        overlays: impl IntoIterator<Item = OverlayDraw<'a>>,
+    ) -> (Vec<u8>, u32) {
         use arcanum_rs::gpu::{Compositor, hardware_adapter, instance, read_buffer};
         use wgpu::{TextureFormat, TextureUsages};
 
         let adapter = hardware_adapter(&instance(), None).unwrap();
         let format = TextureFormat::Rgba8Unorm;
         let mut gpu = Compositor::new(&adapter, format, false).unwrap();
-        gpu.prepare_with_overlay(size, 1, [], hud.draws(false))
+        gpu.prepare_with_overlay(size, zoom, draws, overlays)
             .unwrap();
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Classic HUD regression"),
@@ -3327,6 +4352,203 @@ mod tests {
             read_buffer(&gpu.device, &buffer, gpu.queue.submit([encoder.finish()])).unwrap(),
             stride,
         )
+    }
+
+    pub(in crate::viewer) fn capture_panel(
+        name: &str,
+        size: (u32, u32),
+        (pixels, stride): (Vec<u8>, u32),
+    ) {
+        if let Some(dir) = std::env::var_os("ARCANUM_TYPOGRAPHY_CAPTURES") {
+            let path = PathBuf::from(dir).join(format!("{name}-{}.png", size.0));
+            crate::viewer::gpu::write_png(
+                fs::File::create(path).unwrap(),
+                &pixels,
+                stride,
+                size,
+                wgpu::TextureFormat::Rgba8Unorm,
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic data and hardware Vulkan"]
+    fn installed_typography_presets_at_widescreen_reading_sizes() {
+        use arcanum_rs::content::{
+            maps,
+            world::{InventoryReader, WorldStream},
+            written::{Kind, Request},
+        };
+        let dir = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let game = || Vfs::from_game(&dir, Policy::Ce).unwrap();
+        let mut vfs = game();
+        let maps = maps::Catalog::load(&mut vfs).unwrap();
+        let map = maps.find("5000").unwrap();
+        let region = map.files(&mut vfs).unwrap().bounds();
+        let tile = (92960, 82595);
+        let mut camera = region.camera(tile).unwrap();
+        let mut stream = WorldStream::new(vfs, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap()
+            .with_lighting(12)
+            .unwrap();
+        stream.prepare(&camera, (1280, 720)).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = InventoryReader::new(game());
+        // Virgil's opening conversation also adds the first quest to the journal.
+        reader
+            .talk_to_actor(&mut world, "2:a09dcd637a15d4118f1d00e02920220c")
+            .unwrap();
+        assert_eq!(world.conversation().unwrap().turn.line, 1);
+        // A populated logbook fixture exercises wrapping and the completed strike.
+        // Reuse the installed entry's save format and the catalog's actual descriptions.
+        let mut state = world.script_state().clone();
+        let mut ledger = serde_json::to_value(&state.quests).unwrap();
+        for (i, id) in [1004, 1005, 1013].into_iter().enumerate() {
+            let mut quest = ledger["player"]["1010"].clone();
+            quest["minute"] = serde_json::json!(1440 + 300 * i);
+            if i == 1 {
+                quest["state"] = serde_json::json!("completed");
+            }
+            ledger["player"][id.to_string()] = quest;
+        }
+        state.quests = serde_json::from_value(ledger).unwrap();
+        world.restore_script_state(state);
+        let package = Package::new();
+        let user = package.0.join("typography.toml");
+        let mut evidence = BTreeMap::new();
+        for preset in ["original-classic", "readable-classic"] {
+            fs::write(&user, format!("preset = \"{preset}\"")).unwrap();
+            let mut hud = Hud::load_with_override(
+                &ThemeSource::hud(),
+                reader.resources(),
+                Some(125),
+                Some(&user),
+            )
+            .unwrap();
+            let readable = preset == "readable-classic";
+            for (size, requested, zoom) in [((1280, 720), 125, 1_u8), ((1920, 1080), 175, 2)] {
+                hud.set_scale(requested);
+                let viewport = (size.0 / u32::from(zoom), size.1 / u32::from(zoom));
+                camera.resize(viewport);
+                hud.refresh_player_hud(&world);
+                hud.layout(size);
+                let at = world.dialogue_anchor().map(|(x, y)| {
+                    let (cx, cy) = camera.position();
+                    (
+                        (x - cx) * i32::from(zoom) + size.0 as i32 / 2,
+                        (y - cy) * i32::from(zoom) + size.1 as i32 / 2,
+                    )
+                });
+                hud.set_dialogue(world.conversation(), at, size);
+                let capture = |world: &InteractiveWorld, hud: &Hud, panel: &str| {
+                    let (pixels, stride) = render_scene(
+                        hud,
+                        size,
+                        zoom,
+                        world.visible_assets_at(&camera, viewport, Duration::ZERO),
+                    );
+                    if let Some(dir) = std::env::var_os("ARCANUM_TYPOGRAPHY_CAPTURES") {
+                        let path =
+                            PathBuf::from(dir).join(format!("{panel}-{}-{preset}.png", size.0));
+                        crate::viewer::gpu::write_png(
+                            fs::File::create(path).unwrap(),
+                            &pixels,
+                            stride,
+                            size,
+                            wgpu::TextureFormat::Rgba8Unorm,
+                        )
+                        .unwrap();
+                    }
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    pixels.hash(&mut hasher);
+                    hasher.finish()
+                };
+                let mut compare = |panel, pixels| {
+                    if readable {
+                        assert_ne!(evidence.get(&(size, panel)), Some(&pixels), "{panel}");
+                    } else {
+                        evidence.insert((size, panel), pixels);
+                    }
+                };
+                compare("virgil", capture(&world, &hud, "virgil"));
+                let index = hud
+                    .components
+                    .iter()
+                    .position(|c| c.config.response == Some(1))
+                    .unwrap();
+                let p = hud.placed[index].as_ref().unwrap();
+                assert_eq!(
+                    hud.dialogue_choice((p.rect.x as u32 + 1, (p.rect.y as u32 + p.rect.h) - 1)),
+                    Some(1)
+                );
+                if readable {
+                    assert_eq!(hud.components[index].art.decoded.frame.height, p.full.h);
+                    assert!(hud.components[index].text_height(388) > 16);
+                }
+                let cached = hud.components[index].art.clone();
+                hud.set_dialogue(world.conversation(), at, size);
+                assert!(Arc::ptr_eq(&cached, &hud.components[index].art));
+                hud.set_dialogue(None, None, size);
+                hud.toggle_journal();
+                hud.refresh_journal(&reader.quest_catalog, &mut world);
+                hud.layout(size);
+                assert!(
+                    hud.journal_diagnostic()["entries"][0]
+                        .as_str()
+                        .is_some_and(|s| s.len() > 40)
+                );
+                let journal = hud.bound(Binding::JournalLeft).unwrap();
+                let page = hud.placed[journal].as_ref().unwrap();
+                if readable {
+                    assert_eq!(hud.components[journal].art.decoded.frame.width, page.full.w);
+                }
+                compare("journal", capture(&world, &hud, "journal"));
+                hud.close_journal();
+                let request = Request {
+                    kind: Kind::Book,
+                    start: 1410,
+                    vendigroth: false,
+                };
+                hud.open_written(&mut reader, &world.progression_rules().interface, request)
+                    .unwrap();
+                hud.layout(size);
+                let ink = hud.bound(Binding::WrittenText).unwrap();
+                if readable {
+                    assert_eq!(
+                        hud.components[ink].art.decoded.frame.width,
+                        hud.placed[ink].as_ref().unwrap().full.w
+                    );
+                }
+                compare("book", capture(&world, &hud, "book"));
+                let mut words = String::new();
+                loop {
+                    let spread = hud.written.as_ref().unwrap().diagnostic();
+                    for line in spread["lines"].as_array().unwrap() {
+                        words.extend(line.as_str().unwrap().split_whitespace());
+                    }
+                    if !hud.written_action_visible(Some(Action::WrittenNext)) {
+                        break;
+                    }
+                    hud.turn_written(Action::WrittenNext);
+                }
+                assert_eq!(
+                    words,
+                    reader
+                        .written_document(request)
+                        .unwrap()
+                        .body
+                        .iter()
+                        .flat_map(|p| p.text.split_whitespace())
+                        .collect::<String>()
+                );
+                hud.close_written();
+            }
+        }
     }
 
     #[test]
@@ -3523,12 +4745,14 @@ mod tests {
         glyph.hotspot.0 = 3;
         let glyph = Arc::new(glyph);
         let text = Text {
-            glyphs: vec![Some((Arc::clone(&glyph), 'A')), Some((glyph, 'A'))],
+            glyphs: Glyphs::Bitmap(vec![Some((Arc::clone(&glyph), 'A')), Some((glyph, 'A'))]),
             font: Font {
                 source: "bitmap".into(),
+                role: None,
                 size: 2,
                 color: [255; 4],
                 bold: false,
+                blend: FontBlend::SourceAlpha,
                 line_gap: 0,
                 fallback: None,
             },
@@ -3570,14 +4794,20 @@ mod tests {
             text.lines(8, true, 100).collect::<Vec<_>>(),
             [
                 TextLine {
+                    inset: 0,
                     glyphs: 0..2,
                     width: 8,
+                    advance: 6,
+                    ink_width: 8,
                     top: 0,
                     height: 7
                 },
                 TextLine {
+                    inset: 0,
                     glyphs: 3..4,
                     width: 5,
+                    advance: 3,
+                    ink_width: 5,
                     top: 9,
                     height: 7
                 },
@@ -3594,7 +4824,7 @@ mod tests {
         draw_text_colored(
             &mut frame,
             &text,
-            (Align::Left, true, 0),
+            (Align::Left, true),
             frame_bounds,
             frame_bounds,
             100,
@@ -3603,6 +4833,149 @@ mod tests {
         assert_eq!(frame.pixels[7][3], 255);
         assert_eq!(frame.pixels[8 * 7][3], 0);
         assert_eq!(frame.pixels[8 * 9][3], 255);
+    }
+
+    #[test]
+    fn palette_tint_shadow_and_black_key_preserve_original_nonkey_pixels() {
+        let mut glyph = sprite([3, 1], [0; 4]);
+        glyph.hotspot.0 = 3;
+        glyph.pixels[..2].copy_from_slice(&[[100, 150, 200, 255], [0, 0, 0, 255]]);
+        let face = BTreeMap::from([('?', Arc::new(glyph))]);
+        let mut font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        font.bold = false;
+        font.size = 0;
+        font.blend = FontBlend::PaletteTint;
+        let mut text = Text::new(&face, font, 1, "🜁");
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 2,
+        };
+        let mut frame = sprite([4, 2], [0; 4]);
+        let paint = |frame: &mut SpriteFrame, text: &Text| {
+            draw_text_passes(
+                frame,
+                text,
+                (Align::Left, false, Some([10, 10, 10, 255])),
+                rect,
+                rect,
+                100,
+                [255, 0, 255, 255],
+            )
+        };
+        paint(&mut frame, &text);
+        assert_eq!(
+            &frame.pixels[..3],
+            &[[100, 0, 200, 255], [0, 0, 0, 255], [0; 4]]
+        );
+        assert_eq!(&frame.pixels[5..7], &[[3, 5, 7, 255], [0, 0, 0, 255]]);
+        let background = [200, 180, 160, 255];
+        frame.pixels.fill(background);
+        text.font.blend = FontBlend::BlackKey;
+        paint(&mut frame, &text);
+        assert_eq!(
+            &frame.pixels[..3],
+            &[[100, 0, 100, 255], background, background]
+        );
+        assert_eq!(&frame.pixels[5..7], &[[3, 5, 7, 255], background]);
+    }
+
+    #[test]
+    fn native_wrapping_keeps_hyphens_blank_lines_and_overhanging_ink() {
+        let mut swash = sprite([6, 2], [255; 4]);
+        swash.hotspot.0 = 2;
+        let mut period = sprite([1, 2], [255; 4]);
+        period.hotspot.0 = 1;
+        let mut tab = period.clone();
+        tab.hotspot.0 += 20;
+        let face = BTreeMap::from([
+            ('?', Arc::new(swash)),
+            ('.', Arc::new(period)),
+            ('\t', Arc::new(tab)),
+        ]);
+        let mut font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        font.bold = false;
+        font.size = 0;
+        font.line_gap = 0;
+        let text = Text::new(&face, font, 2, "R.-R.\n\n.\t.\n");
+        let lines: Vec<_> = text.lines(6, true, 100).collect();
+        assert_eq!(lines[0].glyphs, 0..3);
+        assert_eq!(
+            (lines[1].width, lines[1].advance, lines[1].ink_width),
+            (3, 3, 6)
+        );
+        assert_eq!(lines[2].width, 0);
+        assert_eq!(lines.last().unwrap().width, 0);
+        let menu = MenuFont {
+            glyphs: face,
+            font: text.font,
+            native_height: 2,
+        };
+        let ink = menu.render("R.", [20, 10], [255; 4], false);
+        assert_eq!((ink.width, ink.hotspot.0, ink.pixels[5]), (6, 1, [255; 4]));
+        let tab = menu.render(".\t.", [40, 2], [255; 4], false);
+        assert_eq!(tab.pixels[22], [255; 4]);
+        assert!(tab.pixels[1..22].iter().all(|p| p[3] == 0));
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic glyphs"]
+    fn installed_classic_fonts_match_interface_ids_and_dialogue_reference_metrics() {
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let hud = Hud::load(&ThemeSource::hud(), &mut game, Some(100)).unwrap();
+        let interface =
+            arcanum_rs::content::load_mes(&mut game, "art/interface/interface.mes").unwrap();
+        for (binding, id) in [
+            (Binding::DialogueText, 229),
+            (Binding::DialogueResponse, 229),
+            (Binding::InventoryGold, 171),
+            (Binding::InventoryAttack, 486),
+            (Binding::NpcInventoryAttack, 229),
+            (Binding::ItemName, 27),
+            (Binding::JournalLeftHeader, 27),
+            (Binding::JournalLeft, 229),
+        ] {
+            let component = &hud.components[hud.bound(binding).unwrap()];
+            let source = &component.label.as_ref().unwrap().font.source;
+            assert!(source.eq_ignore_ascii_case(&format!(
+                "vfs:art/interface/{}",
+                interface.mes.get(id).unwrap()
+            )));
+        }
+        let c = &hud.components[hud.bound(Binding::DialogueText).unwrap()];
+        let label = c.label.as_ref().unwrap();
+        let text = label.text("What can I answer for you?");
+        let line = text.lines(c.config.size[0], true, 100).next().unwrap();
+        assert_eq!((line.advance, line.height), (139, 15));
+        let text = label.text("Of course...it's one of the largest cities in Arcanum.  Here, let me show you...[He marks your map.]");
+        let lines: Vec<_> = text
+            .lines(c.config.size[0], true, 100)
+            .map(|line| (line.advance, line.top))
+            .collect();
+        assert_eq!(lines, [(196, 0), (157, 15), (136, 30)]);
+        for (row, value, width) in [
+            (0, "I'd like to know a few things about you, Virgil...", 244),
+            (1, "What should we be doing now?", 157),
+            (2, "What do you know about this place?", 185),
+            (3, "Good day to you.", 91),
+        ] {
+            let c = hud
+                .components
+                .iter()
+                .find(|c| c.config.response == Some(row))
+                .unwrap();
+            let text = c.label.as_ref().unwrap().text(value);
+            assert_eq!(
+                text.lines(c.config.size[0], true, 100)
+                    .next()
+                    .unwrap()
+                    .advance,
+                width
+            );
+            assert_eq!(c.config.offset[1], 3 + 19 * row as i32);
+        }
     }
 
     #[test]
@@ -3620,15 +4993,15 @@ mod tests {
         let mut game = Vfs::from_game(root, Policy::Ce).unwrap();
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/classic/theme.toml");
         let mut files = Vfs::new(Policy::Ordered);
-        let font = Font {
-            source: "vfs:art/interface/morph15font.art".into(),
-            size: 19,
-            color: [255; 4],
-            bold: false,
-            line_gap: 0,
-            fallback: None,
-        };
-        let glyph = font_glyph(&mut game, &mut files, &font, 'A').unwrap();
+        let glyph = FontFiles::default()
+            .glyph(
+                &mut game,
+                &mut files,
+                "vfs:art/interface/morph15font.art",
+                'A',
+                false,
+            )
+            .unwrap();
         assert_eq!(
             (glyph.width, glyph.height, glyph.hotspot),
             (11, 19, (11, 16))
@@ -3637,7 +5010,7 @@ mod tests {
             glyph
                 .pixels
                 .iter()
-                .any(|color| color[3] > 0 && color[3] < 255)
+                .any(|&color| (1..255).contains(&palette_coverage(color)))
         );
 
         let source = ThemeSource::external(path);
@@ -3930,15 +5303,20 @@ mod tests {
             assert_eq!(asset.decoded.frame.pixels, [[red, 0, 0, 255]]);
         }
         assert!(resource(&mut game, &mut files, "file:../image.art", 0).is_err());
-        let font = Font {
-            source: "file:image.art".into(),
-            size: 5,
-            color: [255; 4],
-            bold: false,
-            line_gap: 0,
-            fallback: None,
-        };
-        assert!(font_glyph(&mut game, &mut files, &font, '\u{1f}').is_ok());
-        assert!(font_glyph(&mut game, &mut files, &font, 'A').is_err());
+        let mut fonts = FontFiles::default();
+        assert!(
+            fonts
+                .glyph(&mut game, &mut files, "file:image.art", '\u{1f}', false)
+                .is_ok()
+        );
+        assert!(
+            fonts
+                .glyph(&mut game, &mut files, "file:image.art", 'A', false)
+                .is_err()
+        );
+        let substituted = fonts
+            .glyph(&mut game, &mut files, "file:image.art", 'A', true)
+            .unwrap();
+        assert_eq!(substituted.pixels, [[30, 0, 0, 255]]);
     }
 }

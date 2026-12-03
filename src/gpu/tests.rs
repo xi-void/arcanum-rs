@@ -276,6 +276,7 @@ fn screen_overlay_keeps_screen_coordinates_at_each_world_zoom() {
         [OverlayDraw {
             asset: &hud,
             additive: false,
+            opacity: 255,
             rect: [1., 1., 4., 2.],
             clip: [2., 1., 2., 2.],
         }],
@@ -283,6 +284,19 @@ fn screen_overlay_keeps_screen_coordinates_at_each_world_zoom() {
     assert_eq!(stats.uploaded, 0);
     assert_eq!(&scaled[8..16], &[bg, bg, [40, 80, 160], bg, bg, bg, bg, bg]);
     assert_eq!(&scaled[16..24], &scaled[8..16]);
+    let (faded, stats) = read_frame_with_overlay(
+        &mut gpu,
+        size,
+        3,
+        bg,
+        [],
+        [OverlayDraw {
+            opacity: 128,
+            ..OverlayDraw::at(&hud, (3, 2))
+        }],
+    );
+    assert_eq!(stats.uploaded, 0);
+    assert_eq!(faded[10], [25, 50, 95]);
 }
 
 #[test]

@@ -15,18 +15,18 @@ pub fn load_frame(vfs: &mut Vfs, path: &str, index: usize) -> Result<LoadedFrame
     read_art(vfs, path)?.decode(index)
 }
 
-pub(super) struct ArtResource {
+pub struct ArtResource {
     source: Source,
     bytes: Vec<u8>,
 }
 
-pub(super) fn read_art(vfs: &mut Vfs, path: &str) -> Result<ArtResource, Error> {
+pub fn read_art(vfs: &mut Vfs, path: &str) -> Result<ArtResource, Error> {
     let (source, bytes) = read_bounded(vfs, path, art::MAX_INPUT_BYTES)?;
     Ok(ArtResource { source, bytes })
 }
 
 impl ArtResource {
-    pub(super) fn decode(&self, index: usize) -> Result<LoadedFrame, Error> {
+    pub fn decode(&self, index: usize) -> Result<LoadedFrame, Error> {
         self.decode_with_palette(index, 0)
     }
 

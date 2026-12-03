@@ -9,6 +9,10 @@ archives and campaign data. Launch the executable directly. Ordinary startup ope
 
 ## Settings and precedence
 
+Classic reads an optional `typography.toml` alongside `config.toml` at startup.
+It selects Original Classic or Readable Classic and can override individual
+font files and sizes. [Typography configuration](UI_THEMES.md#classic-typography)
+
 Defaults are applied first, followed by configuration and then explicit CLI
 arguments. `arcanum-rs play` uses the configured installation, and
 `arcanum-rs play /path/to/Arcanum` overrides it for that invocation. The latter

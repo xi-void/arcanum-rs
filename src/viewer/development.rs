@@ -557,7 +557,7 @@ fn load_hud(
     vfs: &mut Vfs,
     scale: u16,
 ) -> Result<Option<Box<Hud>>, String> {
-    path.map(|path| Hud::load(path, vfs, Some(scale)).map(Box::new))
+    path.map(|path| Hud::load_user(path, vfs, Some(scale)).map(Box::new))
         .transpose()
         .map_err(|e| e.to_string())
 }
@@ -1073,7 +1073,8 @@ impl Viewer<'_> {
                         .pause_theme
                         .as_ref()
                         .map(|theme| {
-                            super::Classic::load(&theme.source, &mut dev.vfs).map(Box::new)
+                            super::Classic::load(&theme.source, &mut dev.vfs, next_hud.as_deref())
+                                .map(Box::new)
                         })
                         .transpose()
                         .map_err(|err| err.to_string())?;

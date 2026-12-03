@@ -1,0 +1,67 @@
+# Switch to "readable-classic" here or in the per-user typography.toml.
+preset = "original-classic"
+
+[roles.book]
+file = "fonts/imfellenglish.ttf"
+size = 15
+
+[roles.book.title]
+size = 17
+weight = "regular"
+
+[roles.book.body]
+size = 15
+
+[roles.dialogue]
+file = "fonts/imfellenglish.ttf"
+size = 15
+
+[roles.dialogue.speech]
+size = 15
+
+[roles.dialogue.responses]
+size = 15
+
+[roles.journal]
+file = "fonts/ebgaramond.ttf"
+size = 19
+
+[roles.inventory]
+file = "fonts/imfellenglish.ttf"
+size = 13
+
+[roles.inventory.title]
+size = 15
+weight = "regular"
+
+[roles.inventory.body]
+size = 13
+
+[roles.inventory.meta]
+size = 12
+
+[roles.character]
+file = "fonts/imfellenglish.ttf"
+
+[roles.character.heading]
+size = 16
+weight = "regular"
+
+[roles.character.body]
+size = 14
+
+[roles.character.stats]
+size = 13
+
+[roles.hud]
+file = "fonts/librebaskerville.ttf"
+size = 13
+
+# An empty file uses the original ART selected by the theme.
+[roles.combat]
+file = ""
+size = 13
+
+[roles.heading]
+file = "fonts/imfellenglish.ttf"
+size = 16

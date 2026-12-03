@@ -1,10 +1,12 @@
 name = "Classic"
+typography = "typography.toml"
 spell_cursor = "vfs:art/interface/spellcur.art"
 scale = 125
 rest_messages = "mes/sleepui.mes"
 party_messages = "mes/follower_ui.mes"
 
 [combat_text]
+role = "combat"
 font = "vfs:art/interface/flare12font.art"
 messages = "mes/combat.mes"
 
@@ -31,11 +33,15 @@ selected_frame = 1
 # Coordinates are relative to the written window. Each label names a MES entry,
 # interface font, rectangle (zero width for anchored text), and alignment.
 [written.book]
+role = "book.body"
+title_role = "book.title"
+illustration_fonts = [744] # BookImagesFont.ART contains illustrations indexed by letters/digits.
 background = 477
 color = [0, 0, 0, 255]
 areas = [[227, 57, 200, 290], [476, 57, 200, 290]]
 
 [written.note]
+role = "book.body"
 background = 489
 font = 497
 color = [0, 0, 0, 255]
@@ -89,18 +95,22 @@ combat = "vfs:art/interface/battlecur.art"
 skill = "vfs:art/interface/skillcur.art"
 
 [fonts.body]
+role = "hud"
 source = "vfs:art/interface/flare12font.art"
 color = [255, 255, 255, 255]
 
 [fonts.health]
+role = "hud"
 source = "vfs:art/interface/flare12font.art"
 color = [255, 0, 0, 255]
 
 [fonts.object-name]
+role = "hud"
 source = "vfs:art/interface/morph15font.art"
 color = [255, 255, 255, 255]
 
 [fonts.object-detail]
+role = "hud"
 source = "vfs:art/interface/flare12font.art"
 color = [255, 0, 0, 255]
 
@@ -113,22 +123,31 @@ source = "vfs:art/interface/morph15font.art"
 color = [255, 114, 0, 255]
 
 [fonts.fatigue]
+role = "hud"
 source = "vfs:art/interface/flare12font.art"
 color = [0, 0, 255, 255]
 
 [fonts.counters]
+role = "inventory"
 source = "vfs:art/interface/cloister18font.art"
 color = [255, 255, 255, 255]
 
-[fonts.speech]
-source = "vfs:art/interface/flare14font.art"
+[fonts.inventory-total]
+role = "inventory"
+source = "vfs:art/interface/latinxcn30font.art"
 color = [255, 255, 255, 255]
-line_gap = 2
+
+[fonts.speech]
+role = "dialogue.speech"
+source = "vfs:art/interface/flare12font.art"
+color = [255, 255, 255, 255]
+blend = "palette-tint"
 
 [fonts.responses]
-source = "vfs:art/interface/flare14font.art"
+role = "dialogue.responses"
+source = "vfs:art/interface/flare12font.art"
 color = [255, 255, 255, 255]
-line_gap = 2
+blend = "black-key"
 
 [journal]
 active = [0, 0, 150, 255]
@@ -136,10 +155,12 @@ completed = [0, 120, 0, 255]
 failed = [150, 0, 0, 255]
 
 [fonts.journal]
+role = "journal"
 source = "vfs:art/interface/flare12font.art"
 color = [0, 0, 0, 255]
 
 [fonts.journal-heading]
+role = "heading"
 source = "vfs:art/interface/morph15font.art"
 color = [0, 0, 0, 255]
 
@@ -228,6 +249,7 @@ size = [24, 16]
 font = "counters"
 align = "center"
 binding = "fate-value"
+role = "hud"
 
 [[hud]]
 id = "fate-options"
@@ -614,6 +636,7 @@ parent = "bottom"
 offset = [755,137]
 size = [27,15]
 binding = "fatigue-value"
+role = "hud"
 font = "counters"
 align = "center"
 
@@ -1004,6 +1027,7 @@ inventory_views = ["identify"]
 offset = [180, 29]
 size = [155, 65]
 binding = "identification-offer"
+role = "inventory"
 font = "body"
 wrap = true
 
@@ -1115,7 +1139,8 @@ parent = "npc-paperdoll"
 offset = [105, 220]
 size = [22, 16]
 binding = "npc-inventory-attack"
-font = "counters"
+role = "inventory"
+font = "body"
 align = "right"
 
 [[hud]]
@@ -1124,7 +1149,8 @@ parent = "npc-paperdoll"
 offset = [227, 220]
 size = [22, 16]
 binding = "npc-inventory-defense"
-font = "counters"
+role = "inventory"
+font = "body"
 
 [[hud]]
 id = "npc-helmet"
@@ -1256,6 +1282,7 @@ parent = "equipment-weapon"
 anchor = "bottom"
 size = [96, 15]
 binding = "inventory-weapon-msr"
+role = "inventory"
 font = "body"
 align = "center"
 
@@ -1448,6 +1475,7 @@ offset = [729, 70]
 size = [58, 20]
 binding = "inventory-gold"
 font = "counters"
+align = "center"
 
 [[hud]]
 id = "inventory-arrows"
@@ -1456,6 +1484,7 @@ offset = [729, 93]
 size = [58, 20]
 binding = "inventory-arrows"
 font = "counters"
+align = "center"
 
 [[hud]]
 id = "inventory-bullets"
@@ -1464,6 +1493,7 @@ offset = [729, 116]
 size = [58, 20]
 binding = "inventory-bullets"
 font = "counters"
+align = "center"
 
 [[hud]]
 id = "inventory-charges"
@@ -1472,6 +1502,7 @@ offset = [729, 139]
 size = [58, 20]
 binding = "inventory-charges"
 font = "counters"
+align = "center"
 
 [[hud]]
 id = "inventory-fuel"
@@ -1480,6 +1511,7 @@ offset = [729, 162]
 size = [58, 20]
 binding = "inventory-fuel"
 font = "counters"
+align = "center"
 
 [[hud]]
 id = "inventory-weight"
@@ -1488,6 +1520,7 @@ inventory_views = ["inventory"]
 offset = [145, 29]
 size = [185, 15]
 binding = "inventory-weight"
+role = "inventory.meta"
 font = "body"
 
 [[hud]]
@@ -1497,6 +1530,7 @@ inventory_views = ["inventory"]
 offset = [145, 44]
 size = [185, 15]
 binding = "inventory-burden"
+role = "inventory.meta"
 font = "body"
 
 [[hud]]
@@ -1506,6 +1540,7 @@ inventory_views = ["inventory"]
 offset = [145, 59]
 size = [185, 15]
 binding = "inventory-speed"
+role = "inventory.meta"
 font = "body"
 
 [[hud]]
@@ -1515,7 +1550,7 @@ inventory_views = ["inventory", "identify"]
 offset = [80, 358]
 size = [23, 35]
 binding = "inventory-attack"
-font = "counters"
+font = "inventory-total"
 align = "right"
 
 [[hud]]
@@ -1525,7 +1560,7 @@ inventory_views = ["inventory", "identify"]
 offset = [261, 358]
 size = [23, 35]
 binding = "inventory-defense"
-font = "counters"
+font = "inventory-total"
 
 [[hud]]
 id = "dialogue-options"
@@ -1538,11 +1573,11 @@ capture = true
 [[hud]]
 id = "dialogue-speaker"
 anchor = "center"
-size = [280, 200]
+size = [200, 200]
 dialogue_only = true
 binding = "dialogue-text"
 font = "speech"
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 align = "center"
 wrap = true
 
@@ -1568,6 +1603,7 @@ parent = "bottom"
 offset = [290, 63]
 size = [291, 19]
 binding = "item-name"
+role = "inventory.title"
 font = "object-name"
 
 [[hud]]
@@ -1576,6 +1612,7 @@ parent = "bottom"
 offset = [290, 63]
 size = [291, 19]
 binding = "item-magic-name"
+role = "inventory.title"
 font = "magick-name"
 
 [[hud]]
@@ -1584,6 +1621,7 @@ parent = "bottom"
 offset = [290, 63]
 size = [291, 19]
 binding = "item-hexed-name"
+role = "inventory.title"
 font = "hexed-name"
 
 [[hud]]
@@ -1592,6 +1630,7 @@ parent = "bottom"
 offset = [290, 63]
 size = [291, 19]
 binding = "item-speed"
+role = "inventory.meta"
 font = "object-detail"
 align = "right"
 
@@ -1601,6 +1640,7 @@ parent = "bottom"
 offset = [290, 87]
 size = [291, 18]
 binding = "item-properties"
+role = "inventory.body"
 font = "body"
 
 [[hud]]
@@ -1609,6 +1649,7 @@ parent = "bottom"
 offset = [290, 105]
 size = [291, 18]
 binding = "item-power"
+role = "inventory.body"
 font = "body"
 
 [[hud]]
@@ -1617,6 +1658,7 @@ parent = "bottom"
 offset = [290, 105]
 size = [291, 18]
 binding = "item-uses"
+role = "inventory.meta"
 font = "body"
 align = "right"
 
@@ -1626,6 +1668,7 @@ parent = "bottom"
 offset = [290, 123]
 size = [291, 18]
 binding = "item-weight"
+role = "inventory.meta"
 font = "object-detail"
 
 [[hud]]
@@ -1634,6 +1677,7 @@ parent = "bottom"
 offset = [290, 123]
 size = [291, 18]
 binding = "item-condition"
+role = "inventory.meta"
 font = "object-detail"
 align = "right"
 
@@ -1783,66 +1827,66 @@ align = "right"
 id = "dialogue-response-1"
 parent = "dialogue-options"
 offset = [6, 3]
-size = [388, 17]
+size = [388, 16]
 binding = "dialogue-response"
 response = 0
 wrap = true
 font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 
 [[hud]]
 id = "dialogue-response-2"
 parent = "dialogue-options"
-offset = [6, 23]
-size = [388, 17]
+offset = [6, 22]
+size = [388, 16]
 binding = "dialogue-response"
 response = 1
 wrap = true
 font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 
 [[hud]]
 id = "dialogue-response-3"
 parent = "dialogue-options"
-offset = [6, 43]
-size = [388, 17]
+offset = [6, 41]
+size = [388, 16]
 binding = "dialogue-response"
 response = 2
 wrap = true
 font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 
 [[hud]]
 id = "dialogue-response-4"
 parent = "dialogue-options"
-offset = [6, 63]
-size = [388, 17]
+offset = [6, 60]
+size = [388, 16]
 binding = "dialogue-response"
 response = 3
 wrap = true
 font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 
 [[hud]]
 id = "dialogue-response-5"
 parent = "dialogue-options"
-offset = [6, 83]
-size = [388, 17]
+offset = [6, 79]
+size = [388, 16]
 binding = "dialogue-response"
 response = 4
 wrap = true
 font = "responses"
 hover_text_color = [255, 255, 0, 255]
 disabled_text_color = [150, 150, 150, 255]
-text_shadow = [0, 0, 0, 255]
+text_shadow = [10, 10, 10, 255]
 
 [[hud]]
 id = "written-panel"
@@ -1962,6 +2006,7 @@ parent = "journal-panel"
 offset = [231, 72]
 size = [206, 270]
 binding = "journal-left"
+role = "journal"
 font = "journal"
 
 [[hud]]
@@ -1988,6 +2033,7 @@ parent = "journal-panel"
 offset = [468, 72]
 size = [206, 270]
 binding = "journal-right"
+role = "journal"
 font = "journal"
 
 [[hud]]
@@ -2239,16 +2285,31 @@ size = [83, 47]
 image = "vfs:art/interface/gamble_box_off.art"
 
 [sheet]
+next_spell_color = [255, 210, 0, 255]
+next_rank_color = [255, 255, 0, 255]
+locked_color = [128, 128, 128, 255]
 spell_icon_bases = [11, 44, 38, 92, 50, 86, 56, 98, 62, 68, 74, 104, 110, 80, 116, 122]
 degree_icons = [653, 649, 650, 651, 652, 654, 655, 656]
 
 [fonts.sheet-heading]
+role = "character.stats"
 source = "vfs:art/interface/morph15font.art"
-color = [238, 222, 157, 255]
+color = [255, 255, 255, 255]
 
 [fonts.sheet-small]
+role = "character.stats"
 source = "vfs:art/interface/garmond9font.art"
-color = [232, 225, 199, 255]
+color = [255, 255, 255, 255]
+
+[fonts.degree-name]
+role = "character.body"
+source = "vfs:art/interface/nick16font.art"
+color = [255, 255, 255, 255]
+
+[fonts.spell-requirement]
+role = "character.stats"
+source = "vfs:art/interface/pork12font.art"
+color = [255, 255, 255, 255]
 
 [[hud]]
 id = "health-fill"
@@ -2263,6 +2324,7 @@ parent = "bottom"
 offset = [14, 137]
 size = [28, 15]
 binding = "health-value"
+role = "hud"
 font = "counters"
 align = "center"
 
@@ -2322,6 +2384,7 @@ offset = [337, 32]
 size = [125, 18]
 binding = "sheet-value"
 sheet_value = "race"
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -2331,6 +2394,7 @@ offset = [337, 51]
 size = [125, 18]
 binding = "sheet-value"
 sheet_value = "gender"
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -2649,6 +2713,7 @@ offset = [48, 279]
 size = [253, 20]
 font = "sheet-heading"
 text = "Derived Stats"
+role = "character.heading"
 align = "center"
 
 [[hud]]
@@ -2658,6 +2723,7 @@ offset = [314, 279]
 size = [150, 20]
 font = "sheet-heading"
 text = "Resistance"
+role = "character.heading"
 align = "center"
 
 [[hud]]
@@ -2667,6 +2733,7 @@ offset = [49, 307]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 0 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2676,6 +2743,7 @@ offset = [49, 325]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 1 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2685,6 +2753,7 @@ offset = [49, 343]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 2 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2694,6 +2763,7 @@ offset = [49, 361]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 3 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2703,6 +2773,7 @@ offset = [178, 307]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 4 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2712,6 +2783,7 @@ offset = [178, 325]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 5 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2721,6 +2793,7 @@ offset = [178, 343]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 6 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2730,6 +2803,7 @@ offset = [178, 361]
 size = [129, 18]
 binding = "sheet-value"
 sheet_value = { derived = 7 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2739,6 +2813,7 @@ offset = [322, 299]
 size = [145, 17]
 binding = "sheet-value"
 sheet_value = { resist = 0 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2748,6 +2823,7 @@ offset = [322, 315]
 size = [145, 17]
 binding = "sheet-value"
 sheet_value = { resist = 1 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2757,6 +2833,7 @@ offset = [322, 331]
 size = [145, 17]
 binding = "sheet-value"
 sheet_value = { resist = 2 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2766,6 +2843,7 @@ offset = [322, 347]
 size = [145, 17]
 binding = "sheet-value"
 sheet_value = { resist = 3 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2775,6 +2853,7 @@ offset = [322, 363]
 size = [145, 17]
 binding = "sheet-value"
 sheet_value = { resist = 4 }
+role = "character.stats"
 font = "body"
 
 [[hud]]
@@ -2784,6 +2863,7 @@ offset = [754, 65]
 size = [32, 15]
 binding = "sheet-value"
 sheet_value = "magic"
+role = "character.stats"
 font = "body"
 align = "center"
 
@@ -2794,6 +2874,7 @@ offset = [754, 365]
 size = [32, 15]
 binding = "sheet-value"
 sheet_value = "tech"
+role = "character.stats"
 font = "body"
 align = "center"
 
@@ -2819,6 +2900,7 @@ offset = [40, 198]
 size = [34, 17]
 binding = "sheet-value"
 sheet_value = "alignment"
+role = "character.stats"
 font = "body"
 align = "center"
 
@@ -2944,6 +3026,7 @@ offset = [17, 61]
 size = [144, 22]
 binding = "sheet-value"
 sheet_value = { skill = 0 }
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -2953,7 +3036,8 @@ offset = [136, 63]
 size = [80, 20]
 binding = "sheet-value"
 sheet_value = { training = 0 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 align = "right"
 
 [[hud]]
@@ -2991,6 +3075,7 @@ offset = [17, 127]
 size = [144, 22]
 binding = "sheet-value"
 sheet_value = { skill = 1 }
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -3000,7 +3085,8 @@ offset = [136, 129]
 size = [80, 20]
 binding = "sheet-value"
 sheet_value = { training = 1 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 align = "right"
 
 [[hud]]
@@ -3038,6 +3124,7 @@ offset = [17, 193]
 size = [144, 22]
 binding = "sheet-value"
 sheet_value = { skill = 2 }
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -3047,7 +3134,8 @@ offset = [136, 195]
 size = [80, 20]
 binding = "sheet-value"
 sheet_value = { training = 2 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 align = "right"
 
 [[hud]]
@@ -3085,6 +3173,7 @@ offset = [17, 259]
 size = [144, 22]
 binding = "sheet-value"
 sheet_value = { skill = 3 }
+role = "character.body"
 font = "sheet-heading"
 
 [[hud]]
@@ -3094,7 +3183,8 @@ offset = [136, 261]
 size = [80, 20]
 binding = "sheet-value"
 sheet_value = { training = 3 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 align = "right"
 
 [[hud]]
@@ -3396,6 +3486,7 @@ offset = [16, 67]
 size = [207, 20]
 binding = "sheet-value"
 sheet_value = "discipline"
+role = "character.heading"
 font = "sheet-heading"
 align = "center"
 
@@ -3433,7 +3524,7 @@ offset = [46, 92]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 0 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-0"
@@ -3478,7 +3569,7 @@ offset = [46, 125]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 1 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-1"
@@ -3523,7 +3614,7 @@ offset = [46, 158]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 2 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-2"
@@ -3568,7 +3659,7 @@ offset = [46, 191]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 3 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-3"
@@ -3613,7 +3704,7 @@ offset = [46, 224]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 4 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-4"
@@ -3658,7 +3749,7 @@ offset = [46, 257]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 5 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-5"
@@ -3703,7 +3794,7 @@ offset = [46, 290]
 size = [186, 19]
 binding = "sheet-value"
 sheet_value = { degree = 6 }
-font = "body"
+font = "degree-name"
 
 [[hud]]
 id = "degree-requirement-6"
@@ -3748,16 +3839,17 @@ offset = [59, 75]
 size = [173, 19]
 binding = "sheet-value"
 sheet_value = { spell = 0 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 
 [[hud]]
 id = "spell-requirement-0"
 parent = "sheet-magick"
 offset = [59, 92]
-size = [173, 15]
+size = [173, 18]
 binding = "sheet-value"
 sheet_value = { requirement = 0 }
-font = "sheet-small"
+font = "spell-requirement"
 
 [[hud]]
 id = "known-spell-1"
@@ -3793,16 +3885,17 @@ offset = [59, 123]
 size = [173, 19]
 binding = "sheet-value"
 sheet_value = { spell = 1 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 
 [[hud]]
 id = "spell-requirement-1"
 parent = "sheet-magick"
 offset = [59, 140]
-size = [173, 15]
+size = [173, 18]
 binding = "sheet-value"
 sheet_value = { requirement = 1 }
-font = "sheet-small"
+font = "spell-requirement"
 
 [[hud]]
 id = "known-spell-2"
@@ -3838,16 +3931,17 @@ offset = [59, 170]
 size = [173, 19]
 binding = "sheet-value"
 sheet_value = { spell = 2 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 
 [[hud]]
 id = "spell-requirement-2"
 parent = "sheet-magick"
 offset = [59, 187]
-size = [173, 15]
+size = [173, 18]
 binding = "sheet-value"
 sheet_value = { requirement = 2 }
-font = "sheet-small"
+font = "spell-requirement"
 
 [[hud]]
 id = "known-spell-3"
@@ -3883,16 +3977,17 @@ offset = [59, 218]
 size = [173, 19]
 binding = "sheet-value"
 sheet_value = { spell = 3 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 
 [[hud]]
 id = "spell-requirement-3"
 parent = "sheet-magick"
 offset = [59, 235]
-size = [173, 15]
+size = [173, 18]
 binding = "sheet-value"
 sheet_value = { requirement = 3 }
-font = "sheet-small"
+font = "spell-requirement"
 
 [[hud]]
 id = "known-spell-4"
@@ -3928,16 +4023,17 @@ offset = [59, 265]
 size = [173, 19]
 binding = "sheet-value"
 sheet_value = { spell = 4 }
-font = "body"
+role = "character.body"
+font = "sheet-heading"
 
 [[hud]]
 id = "spell-requirement-4"
 parent = "sheet-magick"
 offset = [59, 282]
-size = [173, 15]
+size = [173, 18]
 binding = "sheet-value"
 sheet_value = { requirement = 4 }
-font = "sheet-small"
+font = "spell-requirement"
 
 [[hud]]
 id = "schematic-book"

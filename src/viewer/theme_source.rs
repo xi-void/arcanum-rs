@@ -20,14 +20,29 @@ impl ThemeSource {
     }
 
     pub(crate) fn hud() -> Self {
-        Self::builtin(
+        Self::checkout_package(
             "classic/theme.toml",
             include_str!("../../ui/classic/theme.toml"),
         )
     }
 
+    fn checkout_package(name: &str, embedded: &'static str) -> Self {
+        let package = Self::builtin(name, embedded);
+        // A checkout build can edit the shipped typography package in place.
+        // Installed standalone binaries use their embedded copy.
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest = checkout.join(&package.path);
+        if package.embedded.is_some()
+            && manifest.is_file()
+            && std::env::current_exe().is_ok_and(|exe| exe.starts_with(checkout.join("target")))
+        {
+            return Self::external(manifest);
+        }
+        package
+    }
+
     pub(crate) fn map() -> Self {
-        Self::builtin(
+        Self::checkout_package(
             "classic-map/theme.toml",
             include_str!("../../ui/classic-map/theme.toml"),
         )

@@ -329,6 +329,7 @@ impl Viewer<'_> {
                         rect,
                         clip: rect,
                         additive: false,
+                        opacity: 255,
                     };
                     if let Err(error) = view.renderer.redraw(
                         ((size.width, size.height), 1),
