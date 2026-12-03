@@ -343,17 +343,8 @@ impl Session {
                 ));
             }
         }
-        let aptitude = pc.aptitude(&rules);
-        for (item, (program, effect)) in &self.wielded {
-            if let Some(c) = self.state.changes.get(item)
-                && matches!(c.place,Place::WornBy(_,who,_) if who==id)
-                && pc.spell_flags & 0x2003c == 0
-            {
-                rules.worn.extend(std::iter::repeat_n(
-                    effect.clone(),
-                    program.count(c.item.stats.complexity.unwrap_or(0), aptitude),
-                ));
-            }
+        if pc.spell_flags & 0x2003c == 0 {
+            Self::apply_wielded(&self.wielded, &self.state, Some(id), pc, &mut rules);
         }
         self.equipment_statistics(pc, &rules, Some(id), 0)
     }

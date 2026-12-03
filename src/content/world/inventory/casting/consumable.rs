@@ -800,21 +800,26 @@ impl InventoryReader {
         key: Option<WorldOrder>,
         now: Duration,
     ) -> Value {
-        let visual =
-            spell_fx::Definition::from_table(&mut self.vfs, "rules/scripteyecandy.mes", eye)
-                .and_then(|def| match def {
-                    Some(def) => w
-                        .play_spell_effect(
-                            &mut self.vfs,
-                            &mut self.frames,
-                            &def,
-                            key,
-                            now,
-                            Cue::Forward,
-                        )
-                        .map(|(_, fx)| fx),
-                    None => Ok(Value::Null),
-                });
+        w.play_script_eye(&mut self.vfs, &mut self.frames, eye, key, now)
+    }
+}
+
+impl InteractiveWorld {
+    pub(in crate::content::world::inventory) fn play_script_eye(
+        &mut self,
+        vfs: &mut Vfs,
+        frames: &mut FrameCache,
+        eye: i32,
+        key: Option<WorldOrder>,
+        now: Duration,
+    ) -> Value {
+        let visual = spell_fx::Definition::from_table(vfs, "rules/scripteyecandy.mes", eye)
+            .and_then(|def| match def {
+                Some(def) => self
+                    .play_spell_effect(vfs, frames, &def, key, now, Cue::Forward)
+                    .map(|(_, fx)| fx),
+                None => Ok(Value::Null),
+            });
         visual.unwrap_or_else(|e| json!({"error":e.to_string()}))
     }
 }

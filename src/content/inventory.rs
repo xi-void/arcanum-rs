@@ -171,6 +171,15 @@ pub(super) struct Item {
 }
 
 impl Item {
+    pub fn set_off(&mut self, off: bool) {
+        if let Some(flags) = self.effective.flags.value()
+            && (flags & 2 != 0) != off
+        {
+            self.effective.flags =
+                super::mobile::population::Property::Instance((flags & !2) | (u32::from(off) << 1));
+        }
+    }
+
     pub fn identified(&self) -> bool {
         self.stats.complexity.unwrap_or_default() <= 0 || self.flags & 1 != 0
     }

@@ -79,27 +79,74 @@ impl Session {
         &self,
         vfs: &mut Vfs,
         item: &Item,
-    ) -> Result<
-        Option<(
-            crate::content::script::WieldEffect,
-            Arc<crate::content::character::Adjustments>,
-        )>,
-        String,
-    > {
+    ) -> Result<Option<crate::content::script::WieldEffect>, String> {
         if item.stats.wield_scripts.iter().all(|(id, _)| *id == 0) {
             return Ok(None);
         }
-        let program = crate::content::script::WieldEffect::load(vfs, item.stats.wield_scripts)?;
-        let effects = load_mes(vfs, "rules/effect.mes").map_err(|e| e.to_string())?;
-        let effect = effects
-            .mes
-            .get(program.id)
-            .ok_or_else(|| format!("Missing equipment effect {}", program.id))?;
-        Ok(Some((
-            program,
-            Arc::new(crate::content::character::Adjustments::parse(effect)?),
-        )))
+        crate::content::script::WieldEffect::load(vfs, item.stats.wield_scripts).map(Some)
     }
+
+    pub(super) fn apply_wielded(
+        wielded: &BTreeMap<OriginalId, crate::content::script::WieldEffect>,
+        state: &State,
+        wearer: Option<OriginalId>,
+        character: &Character,
+        rules: &mut Rules,
+    ) {
+        use crate::content::script::{AppliedWield, WieldCondition};
+        if wielded.is_empty() {
+            return;
+        }
+        let mut slots = [None; EquipmentSlot::ALL.len()];
+        for (id, program) in wielded {
+            let Some(change) = state.changes.get(id) else {
+                continue;
+            };
+            let slot = match change.place {
+                Place::Equipped(slot) if wearer.is_none() => slot,
+                Place::WornBy(_, who, slot) if wearer == Some(who) => slot,
+                _ => continue,
+            };
+            slots[slot as usize] = Some((program, &change.item.stats));
+        }
+        let rewield = [character.base[22], character.base[23]];
+        let base_len = rules.worn.len();
+        for (slot, entry) in slots.iter().enumerate() {
+            let Some((program, _)) = entry else { continue };
+            if program.applied.get().is_some_and(|s| s.rewield == rewield) {
+                continue;
+            }
+            // CE item_rewield removes and reapplies one slot at a time, in
+            // inventory-location order. Other items keep their applied copies.
+            rules.worn.truncate(base_len);
+            for (other, entry) in slots.iter().enumerate() {
+                if other != slot
+                    && let Some((script, item)) = entry
+                {
+                    script.extend_worn(item, rules);
+                }
+            }
+            let branch = program.condition.as_ref().map(|test| match *test {
+                WieldCondition::AttributeAtMost(attribute, maximum) => {
+                    character
+                        .statistics(rules, None, 0, [0; 5], false)
+                        .attributes[attribute]
+                        <= maximum
+                }
+                WieldCondition::RaceEquals(race) => character.race() == race,
+            });
+            program.applied.set(Some(AppliedWield {
+                aptitude: character.aptitude(rules),
+                branch,
+                rewield,
+            }));
+        }
+        rules.worn.truncate(base_len);
+        for (program, item) in slots.into_iter().flatten() {
+            program.extend_worn(item, rules);
+        }
+    }
+
     pub(super) fn refresh_worn(&mut self) {
         self.rules.worn = self
             .state
@@ -118,17 +165,13 @@ impl Session {
             .flatten()
             .cloned()
             .collect();
-        let aptitude = self.aptitude();
-        for (id, (program, effect)) in &self.wielded {
-            if let Some(c) = self.state.changes.get(id)
-                && matches!(c.place, Place::Equipped(_))
-            {
-                let count = program.count(c.item.stats.complexity.unwrap_or(0), aptitude);
-                self.rules
-                    .worn
-                    .extend(std::iter::repeat_n(effect.clone(), count));
-            }
-        }
+        Self::apply_wielded(
+            &self.wielded,
+            &self.state,
+            None,
+            &self.character,
+            &mut self.rules,
+        );
         if self
             .state
             .changes
@@ -287,7 +330,7 @@ impl Session {
             return Err("Item is broken".into());
         }
         let equipped = |s| self.equipment_change(actor, s);
-        check_item(item, &self.state)?;
+        check_move(item, &self.state)?;
         check_removal(item)?;
         let stats = &item.stats;
         let flags = stats.equipment_flags.unwrap_or_default();
@@ -666,9 +709,10 @@ impl SectorCache {
             })
             .map(|c| c.item.clone())
         {
-            let fits = inventory
-                .check_equipment(&gift, EquipmentSlot::Armor)
-                .is_ok();
+            let fits = !gift.scripted
+                && inventory
+                    .check_equipment(&gift, EquipmentSlot::Armor)
+                    .is_ok();
             let art = inventory.body_art(fits.then_some(&gift))?;
             let appearance = Appearance::load(vfs, frames, art)?;
             if fits {
@@ -700,6 +744,7 @@ impl SectorCache {
         let prepare =
             |inventory: &mut Session, vfs: &mut Vfs, frames: &mut FrameCache, description: u32| {
                 let item = inventory.create_starting_item(vfs, frames, description + 20, 7)?;
+                check_item(&item, &inventory.state)?;
                 inventory.check_equipment(&item, EquipmentSlot::Armor)?;
                 let art = inventory.body_art(Some(&item))?;
                 let appearance =
@@ -726,6 +771,48 @@ impl SectorCache {
 }
 
 impl InteractiveWorld {
+    pub(super) fn present_wield(&mut self, vfs: &mut Vfs, id: OriginalId) {
+        let inventory = &self.cache.inventory;
+        if let Some(eye) = inventory.wielded.get(&id).and_then(|p| p.identified_visual)
+            && let Some(change) = inventory.state.changes.get(&id)
+            && change.item.identified()
+        {
+            let key = match change.place {
+                Place::Equipped(_) => None,
+                Place::WornBy(_, actor, _) => {
+                    let Some(key) = self.actor_order(actor) else {
+                        return;
+                    };
+                    Some(key)
+                }
+                _ => return,
+            };
+            self.play_script_eye(
+                vfs,
+                &mut FrameCache::default(),
+                eye,
+                key,
+                self.cache.effect_time,
+            );
+        }
+    }
+
+    pub(super) fn capture_npc_wield(&self, item: OriginalId) {
+        let inventory = &self.cache.inventory;
+        if inventory
+            .wielded
+            .get(&item)
+            .is_some_and(|p| p.applied.get().is_none())
+            && let Place::WornBy(_, actor, _) = inventory.state.changes[&item].place
+            && let Some(crate::content::world::abilities::Aim::Object(key)) =
+                InventoryReader::subject_aim(self, &casting::Subject::Mobile(actor))
+            && let Some((resident, _)) = self.cache.npc(key)
+            && let Some(proto) = &resident.prototype
+        {
+            inventory.npc_vitals(actor, &proto.defaults, &resident.instance());
+        }
+    }
+
     pub fn player_appearance(&self) -> Option<u32> {
         self.cache
             .player
@@ -776,7 +863,7 @@ impl InteractiveWorld {
             return Err("Cannot equip an item while transformed".into());
         }
         let worn = inventory.equipped(slot).map(|change| change.item.clone());
-        let incoming = incoming
+        let mut incoming = incoming
             .map(|key| {
                 let id = parse_id(key)?;
                 let item = &inventory
@@ -842,7 +929,7 @@ impl InteractiveWorld {
             return Err("Equipment slot is empty".into());
         }
         let backpack = Place::Owned(Owner::Player);
-        let displaced = if let Some(item) = worn {
+        let mut displaced = if let Some(item) = worn {
             check_removal(&item)?;
             let mut records = self.records(vfs);
             let layout = records.layout(&inventory.state, &Owner::Player, None)?;
@@ -883,10 +970,22 @@ impl InteractiveWorld {
             .as_ref()
             .or(displaced.as_ref().map(|(item, _)| item))
             .map(|item| item.handling_sound(false, inventory.aptitude()));
-        let equipped = incoming.as_ref().map(|item| item.id.key());
+        let equipped = incoming.as_ref().map(|item| item.id);
         let unequipped = displaced
             .as_ref()
             .map(|(item, cell)| (item.id.key(), *cell));
+        use crate::content::script::Event::{InsertItem, RemoveItem};
+        let mut callbacks = None;
+        if let Some(item) = &mut incoming {
+            self.stage_inventory_event(vfs, &mut callbacks, item, &backpack, RemoveItem)?;
+        }
+        if let Some((old, _)) = &mut displaced {
+            self.stage_inventory_event(vfs, &mut callbacks, old, &backpack, RemoveItem)?;
+            self.stage_inventory_event(vfs, &mut callbacks, old, &backpack, InsertItem)?;
+        }
+        if let Some(item) = &mut incoming {
+            self.stage_inventory_event(vfs, &mut callbacks, item, &backpack, InsertItem)?;
+        }
         let inventory = &mut self.cache.inventory;
         if let Some(item) = incoming {
             if let Some(program) = program {
@@ -906,12 +1005,18 @@ impl InteractiveWorld {
                 .appearance = appearance;
         }
         inventory.revision += 1;
+        if let Some(staged) = callbacks {
+            self.cache.scripts = staged;
+        }
         self.cache.update_character_movement();
+        if let Some(id) = equipped {
+            self.present_wield(vfs, id);
+        }
         if let Some(id) = sound {
             self.queue_sound(super::super::SoundEvent::Inventory(id));
         }
         Ok(
-            json!({"slot":slot,"equipped":equipped,"unequipped":unequipped,"statistics":self.character_statistics()}),
+            json!({"slot":slot,"equipped":equipped.map(|id| id.key()),"unequipped":unequipped,"statistics":self.character_statistics()}),
         )
     }
 }
@@ -970,9 +1075,18 @@ impl InteractiveWorld {
                 }));
             }
         }
-        let wield_effects = self.cache.inventory.wielded.iter().map(|(id, (program, _))| {
-            json!({"item": id.key(), "effect": program.id, "scripts": program.sources.each_ref().map(ToString::to_string)})
-        }).collect::<Vec<_>>();
+        let wield_effects = self
+            .cache
+            .inventory
+            .wielded
+            .iter()
+            .flat_map(|(id, program)| {
+                program.modifiers.iter().map(move |modifier| {
+                    json!({"item": id.key(), "effect": modifier.id,
+                "scripts": program.sources.each_ref().map(ToString::to_string)})
+                })
+            })
+            .collect::<Vec<_>>();
         json!({
             "statistics": stats, "skills": rules.skills, "colleges": rules.colleges,
             "reputations": self.reputation_entries().map(|(id, minute, description)| json!({ "id": id, "minute": minute, "description": description })).collect::<Vec<_>>(),
@@ -1024,9 +1138,11 @@ impl InteractiveWorld {
 }
 
 #[cfg(test)]
+mod wearables;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     #[ignore = "requires installed Dread Armour variants and reversible wield scripts"]
     fn installed_dread_armour_fit_and_reaction_survive_reload() {

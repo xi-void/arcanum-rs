@@ -51,13 +51,7 @@ pub(super) struct Session {
     origin_indices: BTreeMap<String, Arc<std::sync::OnceLock<Index>>>,
     pub(super) combat: combat::Combat,
     difficulty: crate::content::Difficulty,
-    wielded: BTreeMap<
-        OriginalId,
-        (
-            crate::content::script::WieldEffect,
-            Arc<crate::content::character::Adjustments>,
-        ),
-    >,
+    wielded: BTreeMap<OriginalId, crate::content::script::WieldEffect>,
     purchases: Vec<crate::content::character::progression::Investment>,
     game_second: u64,
     skill_random: crate::random::Random,
@@ -1417,7 +1411,7 @@ impl InteractiveWorld {
                         }
                     }
                 }
-                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && (matches!(access,Access::Theft) || self.follower_orders(*id).is_some()));
+                let worn = matches!((&current,&from), (Place::WornBy(_, id, _),Owner::OriginalObject(_,actor)) if id == actor && (matches!(access,Access::Theft | Access::Script) || self.follower_orders(*id).is_some()));
                 if worn {
                     check_removal(&item)?;
                 }
@@ -1671,85 +1665,25 @@ impl InteractiveWorld {
         } else {
             None
         };
-        let callbacks = if item.scripted && (incoming || current != destination) {
-            let mut staged = self.cache.scripts.clone();
-            for (place, event, (script, initial)) in [
-                (
-                    &current,
-                    super::super::script::Event::RemoveItem,
-                    item.stats.carry_scripts[1],
-                ),
-                (
-                    &destination,
-                    super::super::script::Event::InsertItem,
-                    item.stats.carry_scripts[0],
-                ),
-            ] {
-                let owner = match place {
-                    Place::Owned(owner) => owner,
-                    Place::WornBy(map, id, _) => &Owner::OriginalObject(map.clone(), *id),
-                    _ => continue,
-                };
-                if (incoming && event == super::super::script::Event::RemoveItem)
-                    || script == 0
-                    || staged
-                        .detached
-                        .get(&item.id.key())
-                        .is_some_and(|s| s.contains(&event))
-                {
-                    continue;
-                }
-                use super::super::script::{Actor, Attachment, Invocation, Script};
-                let program = Script::load(vfs, script)?;
-                let triggerer = match owner {
-                    Owner::Player => Actor::Player,
-                    Owner::OriginalObject(..) => Actor::Mobile,
-                    Owner::Container(..) => Actor::Container,
-                };
-                let attachment = Attachment {
-                    owner: item.id.key(),
-                    event,
-                    script,
-                    initial,
-                };
-                let pc = self.cache.player.as_ref().map(Player::tile);
-                let invocation = Invocation {
-                    attachment: &attachment,
-                    triggerer,
-                    position: 0,
-                    hour: self.cache.hour,
-                    follows_player: None,
-                    npc_flags: None,
-                    locations: [(triggerer == Actor::Player).then_some(pc).flatten(), None],
-                    met: None,
-                };
-                staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
-                staged.item_written_start =
-                    (item.category == 13).then_some(item.stats.written_start);
-                let execution = program
-                    .execute_in(vfs, &invocation, &mut staged)
-                    .map_err(|e| format!("{}: {e}", program.source))?;
-                if staged.item_hidden.take() == Some(true) {
-                    item.flags |= ITEM_NO_DISPLAY;
-                } else {
-                    item.flags &= !ITEM_NO_DISPLAY;
-                }
-                if let Some(start) = staged.item_written_start.take() {
-                    item.stats.written_start = start;
-                }
-                staged.last_item_event = Some(
-                    json!({"attachment":attachment,"triggerer":triggerer,"source":super::super::diagnostics::source(&program.source),"execution":execution}),
-                );
-            }
-            Some(staged)
-        } else {
-            None
-        };
+        use crate::content::script::Event::{InsertItem, RemoveItem};
+        let mut callbacks = None;
+        if !incoming && current != destination {
+            self.stage_inventory_event(vfs, &mut callbacks, &mut item, &current, RemoveItem)?;
+        }
+        if let Some((_, Some((old, owner, _)))) = &mut wear {
+            let place = Place::Owned(owner.clone());
+            self.stage_inventory_event(vfs, &mut callbacks, old, &place, RemoveItem)?;
+            self.stage_inventory_event(vfs, &mut callbacks, old, &place, InsertItem)?;
+        }
+        if incoming || current != destination {
+            self.stage_inventory_event(vfs, &mut callbacks, &mut item, &destination, InsertItem)?;
+        }
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
         let mut result = if let Some((worn, old)) = wear {
             if let Some((old, owner, cell)) = old {
+                session.wielded.remove(&old.id);
                 session.state.put(old, Place::Owned(owner), Some(cell));
             }
             let result = json!({"id":item.id.key(),"from":current.report(),"to":worn.report(),"slot":null,"auto_equipped":true});
@@ -1784,6 +1718,12 @@ impl InteractiveWorld {
                 layout.as_ref().map(|l| (&l.grid, requested)),
             )?
         };
+        if !matches!(
+            session.state.changes[&moved_id].place,
+            Place::WornBy(..) | Place::Equipped(_)
+        ) {
+            session.wielded.remove(&moved_id);
+        }
         if let Some(rest) = remainder {
             result["from"] = current.report();
             result["source_id"] = json!(id.key());
@@ -1808,6 +1748,8 @@ impl InteractiveWorld {
             self.cache.scripts = scripts;
         }
         self.cache.update_character_movement();
+        self.capture_npc_wield(moved_id);
+        self.present_wield(vfs, moved_id);
         if let Some(collapse) = collapse {
             collapse.commit(self);
         } else if world_changed {
@@ -1815,6 +1757,80 @@ impl InteractiveWorld {
         }
         self.queue_sound(super::SoundEvent::Inventory(sound));
         Ok(result)
+    }
+
+    fn stage_inventory_event(
+        &self,
+        vfs: &mut Vfs,
+        staged: &mut Option<crate::content::script::State>,
+        item: &mut Item,
+        place: &Place,
+        event: crate::content::script::Event,
+    ) -> Result<(), String> {
+        use crate::content::script::{Actor, Attachment, Event, Invocation, Script};
+        let (script, initial) = match event {
+            Event::InsertItem => item.stats.carry_scripts[0],
+            Event::RemoveItem => item.stats.carry_scripts[1],
+            _ => return Err("Invalid inventory attachment".into()),
+        };
+        if !item.scripted || script == 0 {
+            return Ok(());
+        }
+        let triggerer = match place {
+            Place::Equipped(_) | Place::Owned(Owner::Player) => Actor::Player,
+            Place::WornBy(..) | Place::Owned(Owner::OriginalObject(..)) => Actor::Mobile,
+            Place::Owned(Owner::Container(..)) => Actor::Container,
+            _ => return Ok(()),
+        };
+        let owner = item.id.key();
+        if staged
+            .as_ref()
+            .unwrap_or(&self.cache.scripts)
+            .detached
+            .get(&owner)
+            .is_some_and(|s| s.contains(&event))
+        {
+            return Ok(());
+        }
+        let staged = staged.get_or_insert_with(|| self.cache.scripts.clone());
+        let program = Script::load(vfs, script)?;
+        let attachment = Attachment {
+            owner,
+            event,
+            script,
+            initial,
+        };
+        let pc = self.cache.player.as_ref().map(Player::tile);
+        let invocation = Invocation {
+            attachment: &attachment,
+            triggerer,
+            position: 0,
+            hour: self.cache.hour,
+            follows_player: None,
+            npc_flags: None,
+            locations: [(triggerer == Actor::Player).then_some(pc).flatten(), None],
+            met: None,
+        };
+        staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
+        staged.item_off = item.effective.flags.value().map(|flags| flags & 2 != 0);
+        staged.item_written_start = (item.category == 13).then_some(item.stats.written_start);
+        let execution = program
+            .execute_in(vfs, &invocation, staged)
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        if staged.item_hidden.take() == Some(true) {
+            item.flags |= ITEM_NO_DISPLAY;
+        } else {
+            item.flags &= !ITEM_NO_DISPLAY;
+        }
+        if let Some(off) = staged.item_off.take() {
+            item.set_off(off);
+        }
+        if let Some(start) = staged.item_written_start.take() {
+            item.stats.written_start = start;
+        }
+        staged.last_item_event = Some(json!({"attachment":attachment,"triggerer":triggerer,
+            "source":crate::content::diagnostics::source(&program.source),"execution":execution}));
+        Ok(())
     }
 
     fn take_all(&mut self, vfs: &mut Vfs, target: &str) -> Result<(), String> {
@@ -2029,13 +2045,20 @@ fn check_move_access(item: &Item, state: &State, scripted_transfer: bool) -> Res
         .flags
         .value()
         .ok_or("Unresolved item visibility flags")?;
-    if flags & UNAVAILABLE != 0
+    // Named script transfers can address an OFF item, including one still
+    // in the original wearer's slot. Its InsertItem can make it visible.
+    let unavailable = if scripted_transfer {
+        UNAVAILABLE & !2
+    } else {
+        UNAVAILABLE
+    };
+    if flags & unavailable != 0
         || (!scripted_transfer && item.flags & ITEM_NO_DISPLAY != 0)
         || item.scripted && item.stats.other_inventory_events
         || !state.changes.contains_key(&item.id)
-            && item
-                .authored_slot
-                .is_some_and(|slot| matches!(slot, 1000..=1008 | 2000..=2009))
+            && item.authored_slot.is_some_and(|slot| {
+                (2000..=2009).contains(&slot) || !scripted_transfer && (1000..=1008).contains(&slot)
+            })
     {
         return Err(
             "Item is unavailable or requires an unsupported scripted or equipment transaction"

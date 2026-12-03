@@ -52,6 +52,8 @@ struct SavedItem {
     identified: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     no_display: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    off: Option<bool>,
     #[serde(default)]
     structural_damage: Option<i32>,
     #[serde(default)]
@@ -60,6 +62,8 @@ struct SavedItem {
     broken: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     insert_stat: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wield: Option<crate::content::script::AppliedWield>,
     quantity: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     written_start: Option<i32>,
@@ -140,7 +144,12 @@ impl InteractiveWorld {
                         instance: item.instance_source.virtual_path.clone(),
                         identified: item.flags & 1 != 0,
                         no_display: Some(item.flags & ITEM_NO_DISPLAY != 0),
+                        off: item
+                            .scripted
+                            .then(|| item.effective.flags.value().map(|f| f & 2 != 0))
+                            .flatten(),
                         insert_stat: item.insert_stat,
+                        wield: session.wielded.get(&item.id).and_then(|p| p.applied.get()),
                         broken: item.broken(),
                         structural_damage: Some(item.stats.hp[2]),
                         durability_adjustment: Some(item.stats.hp[1]),
@@ -302,6 +311,9 @@ impl Objects {
                 item.flags =
                     (item.flags & !ITEM_NO_DISPLAY) | (u32::from(hidden) * ITEM_NO_DISPLAY);
             }
+            if let Some(off) = saved.off {
+                item.set_off(off);
+            }
             if saved.broken {
                 item.set_broken();
             }
@@ -425,13 +437,21 @@ impl Objects {
         }
         session.restore_fuses(vfs, catalog)?;
         session.restore_magick(vfs)?;
-        for c in session
-            .state
-            .changes
-            .values()
+        for saved in self
+            .items
+            .iter()
             .filter(|c| matches!(c.place, Place::Equipped(_) | Place::WornBy(..)))
         {
+            let c = &session.state.changes[&saved.id];
             if let Some(entry) = session.prepare_wield(vfs, &c.item)? {
+                if let Some(applied) = saved.wield {
+                    if !(-100..=100).contains(&applied.aptitude)
+                        || applied.branch.is_some() != entry.condition.is_some()
+                    {
+                        return Err("Invalid saved wield attachment state".into());
+                    }
+                    entry.applied.set(Some(applied));
+                }
                 session.wielded.insert(c.item.id, entry);
             }
         }
