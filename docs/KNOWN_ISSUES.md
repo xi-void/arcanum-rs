@@ -273,6 +273,9 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 #### Classic HUD
 
+- **UI-023 — Geoffrey Tarellond-Ashe’s name displays as “NPC” during dialogue · P2 · Visual/UI parity · Open.** During native play at the Ashbury cemetery, the Classic HUD labelled Geoffrey “NPC”. His portrait, reaction of 57 (Neutral), level 12, health (53/53) and fatigue (53/57) displayed correctly. A dialogue response addressed him as Geoffrey. The HUD should show his proper name according to vanilla name-resolution behaviour.
+  - **Possible cause.** The HUD or dialogue speaker path may resolve the actor’s name inconsistently. The cause and any impact on other named NPCs remain unverified. This finding is outside M104-R.
+  - **Native evidence.** `Screenshot_2026-12-02_22-23-21.webp`
 - **UI-022 — NPC disposition on ordinary hover · Accepted in native play in M102-R.** The previous HUD showed only the NPC's name. In the player's 800×600 original-game capture, Virgil shows `Reaction: 197 (Love)` and `Level: 100`. In the 1280×720 Arcanum-RS capture he shows `Reaction: 61 (Courteous)` and `Level: 1`. Both place the portrait on the left, the white reaction beneath the name, the level on the right and the gauges below. The player confirmed the presentation and clearing on pointer exit. Installed-data checks cover live score changes from Beauty, equipment, reputation and dialogue.
   - **P2 · Prowling awareness.** Prowling suppresses disposition and Detect Alignment. The HUD shows the installed prowling label. CE also grades the examined NPC's ability to see and hear the PC. The engine lacks that combined awareness query.
   - **P2 · Personal hostility.** CE's `reaction_get` returns zero when the NPC has placed the PC on its personal hostility list. Arcanum-RS tracks encounter participants and numeric reaction but lacks this distinct AI memory.
