@@ -305,6 +305,7 @@ impl InventoryReader {
                     }
                     if let Some((due, left)) = callback {
                         w.cache.inventory.magick.active.push(Active {
+                            scroll: None,
                             trap_origin: None,
                             caster: Some(id),
                             spell: *spell,

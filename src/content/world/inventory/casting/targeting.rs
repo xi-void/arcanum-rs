@@ -29,7 +29,7 @@ impl InventoryReader {
         let at = w.cache.player.as_ref().ok_or("Caster unavailable")?.tile();
         let inv = &w.cache.inventory;
         match aim {
-            Aim::Player | Aim::Destination(_) => {
+            Aim::Player => {
                 let mut t = Target::new(Subject::Player, at, None, Kind::Actor);
                 t.actor(&inv.character, &inv.statistics());
                 // CE object_set_gender_and_race initializes the player voice bank.

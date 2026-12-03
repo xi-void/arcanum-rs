@@ -665,6 +665,161 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed UAP scrolls, SpellList and ring"]
+    fn installed_scroll_identification_maintenance_and_aptitude_survive_reload() {
+        let scene =
+            |save: Option<&InteractiveWorld>| npc::tests::scene_at("5011", Some((80, 102)), save);
+        let (mut w, mut r) = scene(None);
+        let divine = grant(&mut r, &mut w, 11088, 2);
+        let ring = grant(&mut r, &mut w, 8184, 1);
+        let sense = grant(&mut r, &mut w, 11087, 2);
+        let place = |w: &InteractiveWorld, key: &str| {
+            w.cache.inventory.state.changes[&parse_id(key).unwrap()]
+                .place
+                .clone()
+        };
+        let carried = Place::Owned(Owner::Player);
+        let fatigue = w.cache.inventory.character.fatigue_damage;
+        w.cache.inventory.character.base[4] = 4;
+        assert!(r.use_backpack_item(&mut w, &divine[0], false).is_err());
+        assert_eq!(place(&w, &divine[0]), carried);
+        w.cache.inventory.character.base[4] = 8;
+        r.use_backpack_item(&mut w, &divine[0], false).unwrap();
+        assert!(w.select_spell_item(&ring[0]));
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        assert!(
+            w.ability_message().contains("Ring of Protection"),
+            "{}",
+            w.ability_message()
+        );
+        assert_eq!(place(&w, &divine[0]), Place::Consumed);
+        assert_eq!(place(&w, &divine[1]), carried);
+        r.use_backpack_item(&mut w, &sense[0], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        assert_eq!(w.player_flags().0 & 0x300, 0x300);
+        let (mut w, mut r) = scene(Some(&w));
+        assert_eq!(
+            r.hotkey_item_art(&w, &ring[0]).unwrap().0,
+            "Ring of Protection"
+        );
+        assert_eq!(place(&w, &divine[1]), carried);
+        assert_eq!(place(&w, &sense[0]), Place::Consumed);
+        assert_eq!(place(&w, &sense[1]), carried);
+        let due = w.cache.inventory.spell_deadline().unwrap();
+        assert!(r.tick_magick(&mut w, due, Duration::from_secs(40)));
+        assert_eq!(w.player_flags().0 & 0x300, 0x300);
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
+        r.dismiss_spell(&mut w, 0, Duration::from_secs(41));
+        assert_eq!(w.player_flags().0 & 0x300, 0);
+        w.cache.inventory.character.base[23] = 20;
+        assert_eq!(w.character_statistics().aptitude, -100);
+        r.use_backpack_item(&mut w, &sense[1], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert_eq!(w.ability.last.as_ref().unwrap()["reason"], "item-power");
+        assert_eq!(place(&w, &sense[1]), Place::Consumed);
+        assert_eq!(w.player_flags().0 & 0x300, 0);
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
+    }
+
+    #[test]
+    #[ignore = "requires installed UAP movement scrolls and area data"]
+    fn installed_scroll_exiting_and_teleportation_use_authored_destinations() {
+        let (mut w, mut r) = npc::tests::scene_at("5011", Some((80, 102)), None);
+        let mut atlas = crate::content::map_atlas::Atlas::load(&mut r.vfs).unwrap();
+        let exit = grant(&mut r, &mut w, 11161, 1);
+        r.use_backpack_item(&mut w, &exit[0], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        let (dest, _) = w
+            .take_transition()
+            .expect("Bates Mansion exits to its area");
+        assert_eq!(
+            (dest.map, dest.tile),
+            (Some(atlas.start_map), atlas.areas[&21].tile)
+        );
+        let (mut w, mut r) =
+            npc::tests::scene_at(&atlas.start_map.to_string(), Some(dest.tile), Some(&w));
+        let scroll = grant(&mut r, &mut w, 11083, 2);
+        for (n, key) in scroll.iter().enumerate() {
+            r.use_backpack_item(&mut w, key, false).unwrap();
+            assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+            let fx = &w.ability.last.as_ref().unwrap()["casting_effect"];
+            assert!(w.cache.effects.contains_key(&(None, 40)), "{fx}");
+            assert!(fx["duration_ms"].as_u64().unwrap() > 0);
+            assert!(!w.selecting_spell_destination());
+            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+            assert!(w.selecting_spell_destination());
+            assert!(w.cache.effects.contains_key(&(None, 42)));
+            assert_eq!(
+                w.cache.inventory.state.changes[&parse_id(key).unwrap()].place,
+                Place::Consumed
+            );
+            assert!(w.take_transition().is_none());
+            if n == 0 {
+                assert!(w.cancel_ability());
+                assert!(!w.selecting_spell_destination());
+                assert!(w.take_transition().is_none());
+            } else {
+                let area = *atlas.discovered.first().unwrap();
+                atlas.select(area, &r.vfs).unwrap();
+                let site = atlas.destination.as_ref().unwrap();
+                assert_ne!(site.tile, dest.tile);
+                let selected = crate::content::jumps::Destination {
+                    map: Some(site.map),
+                    tile: site.tile,
+                };
+                w.select_spell_destination(selected);
+                assert!(!w.selecting_spell_destination());
+                assert_eq!(w.take_transition().unwrap().0, selected);
+                assert!(w.take_transition().is_none());
+                let (arrived, _) =
+                    npc::tests::scene_at(&site.map.to_string(), Some(site.tile), Some(&w));
+                assert_eq!(arrived.player_map_position().unwrap().0, site.tile);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed UAP Harm scroll and Shrouded Hills guard"]
+    fn installed_scroll_harm_rejects_self_and_damages_the_selected_actor() {
+        let (mut w, mut r) = npc::tests::campaign_at((90219, 84158), None);
+        let guard = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1934)[0];
+        let target = w.actor_order(guard).unwrap();
+        let (_, tile) = w.cache.npc(target).unwrap();
+        w.cache
+            .player
+            .as_mut()
+            .unwrap()
+            .relocate((tile.0 + 1, tile.1));
+        let scroll = grant(&mut r, &mut w, 11134, 1);
+        let id = parse_id(&scroll[0]).unwrap();
+        r.use_backpack_item(&mut w, &scroll[0], false).unwrap();
+        assert!(w.ability.request.is_none());
+        let method = w.ability.selected.unwrap();
+        w.ability.request = Some((abilities::Aim::Player, method));
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "rejected");
+        assert_eq!(
+            w.cache.inventory.state.changes[&id].place,
+            Place::Owned(Owner::Player)
+        );
+        let fatigue = w.cache.inventory.character.fatigue_damage;
+        w.ability.request = Some((abilities::Aim::Object(target), method));
+        assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+        let result = w.ability.last.as_ref().unwrap();
+        assert_eq!(result["outcome"], "success", "{result}");
+        let hit = &result["targets"][0];
+        assert!(
+            hit["health_damage"].as_i64().unwrap() > hit["health_damage_before"].as_i64().unwrap()
+        );
+        assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
+        assert_eq!(w.cache.inventory.state.changes[&id].place, Place::Consumed);
+    }
+
+    #[test]
     #[ignore = "requires installed Shrouded Hills guards, armor, and body ART"]
     fn installed_pickpocket_worn_armor_changes_defense_and_body_on_reload() {
         let (mut w, mut r) = npc::tests::campaign_at((90219, 84158), None);

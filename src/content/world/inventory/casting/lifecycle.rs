@@ -504,15 +504,21 @@ impl InventoryReader {
                 } else {
                     0
                 });
-                if run.trap_origin.is_some() {
+                // CE detaches a destroyed scroll as the spell's energy source.
+                // Maintenance with a null source succeeds without charging the reader.
+                if run.trap_origin.is_some() || run.scroll.is_some() {
                     keep = true;
                 } else if stats.current_fatigue > 0
                     && stats.current_health > 0
                     && stats.attributes[4] >= 5
                     && stats.attributes[6]
-                        >= inv.rules.progression.spells[run.spell]
-                            .willpower
-                            .clone()
+                        >= inv
+                            .rules
+                            .progression
+                            .spells
+                            .get(run.spell)
+                            .and_then(|s| s.willpower.as_ref().ok())
+                            .copied()
                             .unwrap_or(i32::MAX)
                 {
                     keep = inv

@@ -138,6 +138,14 @@ impl Atlas {
         town_id == 0 && map_id == self.start_map && self.keyed_maps.get(&world_id) == Some(&map_id)
     }
 
+    pub fn world_tile(&self, map: &super::maps::Map, tile: Point) -> Option<Point> {
+        if map.id == self.start_map {
+            Some(tile)
+        } else {
+            self.areas.get(&map.area?).map(|area| area.tile)
+        }
+    }
+
     /// CE area_of_object uses the object's own location on the primary map.
     pub(super) fn area_at(
         &self,
@@ -190,6 +198,10 @@ impl Atlas {
     }
 
     pub fn nearby_area(&self, tile: Point) -> Option<&Area> {
+        self.nearest_area(tile, false)
+    }
+
+    fn nearest_area(&self, tile: Point, exiting: bool) -> Option<&Area> {
         self.areas
             .values()
             .filter_map(|area| {
@@ -198,7 +210,13 @@ impl Atlas {
                     .0
                     .abs_diff(tile.0)
                     .max(area.tile.1.abs_diff(tile.1));
-                (distance <= area.radius?).then_some((distance, area))
+                let in_range = if exiting {
+                    // CE area_get_nearest_area_in_range(loc, true).
+                    distance < area.radius.filter(|r| *r > 0).unwrap_or(64)
+                } else {
+                    distance <= area.radius?
+                };
+                in_range.then_some((distance, area))
             })
             .min_by_key(|(distance, area)| (*distance, area.id))
             .map(|(_, area)| area)
@@ -208,6 +226,26 @@ impl Atlas {
         if let Some(area) = self.nearby_area(tile) {
             self.discovered.insert(area.id);
         }
+    }
+
+    pub(super) fn exit_destination(
+        &self,
+        vfs: &mut Vfs,
+        directory: &str,
+        tile: Point,
+    ) -> Result<super::jumps::Destination, Box<dyn Error>> {
+        let map = self.catalog.find(directory)?;
+        let area = if map.id == self.start_map {
+            self.nearest_area(tile, true)
+        } else {
+            map.area.and_then(|id| self.areas.get(&id))
+        }
+        .ok_or("There is no area exit at this location")?;
+        self.check_teleport(vfs, map.id, self.world_tile(map, tile), None)?;
+        Ok(super::jumps::Destination {
+            map: Some(self.start_map),
+            tile: area.tile,
+        })
     }
 
     /// CE AntiTeleport.mes uses map numbers and contiguous sector-radius regions.

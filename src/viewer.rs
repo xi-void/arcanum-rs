@@ -1154,10 +1154,6 @@ impl Viewer<'_> {
                             world.cancel_ability();
                             eprintln!("{e}");
                         }
-                        if world.selecting_spell_destination() {
-                            self.open_map(event_loop);
-                            return;
-                        }
                         self.player_deadline = Some(Instant::now());
                     }
                 }
@@ -1801,7 +1797,7 @@ impl Viewer<'_> {
     fn open_map(&mut self, event_loop: &ActiveEventLoop) {
         let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
-            map_ui: Some(map),
+            map_ui,
             hud,
             shift,
             world,
@@ -1810,8 +1806,18 @@ impl Viewer<'_> {
             ..
         } = &mut self.content
         {
+            let Some(map) = map_ui else {
+                if world.selecting_spell_destination() {
+                    world.reject_selected_spell("The world map is unavailable");
+                }
+                return;
+            };
             if let Some(message) = map.encounter_feedback(elapsed, world.combat_blocks_travel()) {
-                world.ability_feedback(message);
+                if world.selecting_spell_destination() {
+                    world.reject_selected_spell(&message);
+                } else {
+                    world.ability_feedback(message);
+                }
                 if let Some(view) = &self.view {
                     view.window.request_redraw();
                 }
@@ -2358,6 +2364,7 @@ impl ApplicationHandler for Viewer<'_> {
         }
         let elapsed = self.play_elapsed(now);
         let mut transition = None;
+        let mut open_spell_map = false;
         let mut redraw = self
             .animation_deadline
             .is_some_and(|deadline| now >= deadline);
@@ -2466,6 +2473,7 @@ impl ApplicationHandler for Viewer<'_> {
                         }
                         if let Some(reader) = inventory_reader.as_mut() {
                             redraw |= reader.resolve_targeted_action(world, elapsed);
+                            open_spell_map = world.selecting_spell_destination();
                             redraw |= reader.read_scenery(world);
                         }
                         if let Some(reader) = inventory_reader.as_mut()
@@ -2549,6 +2557,9 @@ impl ApplicationHandler for Viewer<'_> {
             if redraw {
                 view.window.request_redraw();
             }
+        }
+        if open_spell_map {
+            self.open_map(event_loop);
         }
         if let Some((target, facing)) = transition
             && let Err(error) = self.enter_location(target, facing, LocationMode::Teleport)
@@ -3185,10 +3196,6 @@ impl ApplicationHandler for Viewer<'_> {
                         match button {
                             MouseButton::Left => {
                                 hud.finish_inventory_drag(reader, world, self.cursor, *shift);
-                                if world.selecting_spell_destination() {
-                                    self.open_map(event_loop);
-                                    return;
-                                }
                                 if world.selecting_spell_item()
                                     && let Err(e) = hud.open_inventory(reader, world, None)
                                 {
@@ -3219,6 +3226,9 @@ impl ApplicationHandler for Viewer<'_> {
                         }
                         (MouseButton::Right, ElementState::Released) => {
                             hud.quick_inventory_transfer(reader, world, point);
+                            if world.player_moving() {
+                                self.player_deadline = Some(Instant::now());
+                            }
                             view.window.request_redraw();
                             return;
                         }

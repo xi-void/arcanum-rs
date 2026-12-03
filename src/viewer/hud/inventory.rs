@@ -937,12 +937,16 @@ impl Hud {
                 };
             }
         } else if self.inventory.view == Some(InventoryView::Inventory) {
-            if let Some((0, _, item)) = self.grid_item(point)
-                && (world.is_food(&item.id) || world.is_readable(&item.id))
-            {
+            if let Some((0, _, item)) = self.grid_item(point) {
+                let scroll = world.can_quick_use_scroll(&item.id);
                 let written = world.is_readable(&item.id);
-                self.inventory.error = reader.use_backpack_item(world, &item.id, true).err();
-                if written && self.inventory.error.is_none() {
+                if !scroll && !written && !world.is_food(&item.id) {
+                    return;
+                }
+                self.inventory.error = reader.use_backpack_item(world, &item.id, !scroll).err();
+                if self.inventory.error.is_none()
+                    && (written || scroll && !world.selecting_spell_item())
+                {
                     self.close_inventory();
                 }
             }
@@ -1451,6 +1455,76 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed UAP scrolls and Classic inventory"]
+    fn installed_scroll_right_click_routes_the_original_backpack_instance() {
+        use arcanum_rs::{
+            content::{maps::Catalog, world::WorldStream},
+            developer::PlayerCommand,
+            prototype::SerializedPrototypeId,
+        };
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut data = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let catalog = Catalog::load(&mut data).unwrap();
+        let map = catalog.find("5011").unwrap();
+        let region = map.files(&mut data).unwrap().bounds();
+        let tile = (80, 102);
+        let size = (800, 600);
+        let mut stream = WorldStream::new(data, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream.prepare(&region.camera(tile).unwrap(), size).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        for (prototype, spell, immediate, item_target) in [
+            (11088, 9, false, true),
+            (11087, 8, true, false),
+            (11161, 218, true, false),
+            (11083, 4, true, false),
+            (11134, 55, false, false),
+        ] {
+            let grant = world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(prototype), 1),
+                )
+                .unwrap();
+            let id = grant["items"][0].as_str().unwrap();
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            hud.layout(size);
+            let (grid, contents) = hud.grid(0).unwrap();
+            let item = contents.entries.iter().find(|i| i.id == id).unwrap();
+            let rect = grid.item_area(item.slot, contents.columns, item.cells);
+            hud.quick_inventory_transfer(
+                &mut reader,
+                &mut world,
+                (rect.x as u32 + 1, rect.y as u32 + 1),
+            );
+            assert_eq!(
+                world.selected_spell(),
+                Some(spell),
+                "{prototype}: {}",
+                hud.inventory_message()
+            );
+            assert_eq!(hud.inventory_open(), item_target);
+            assert_eq!(world.selecting_spell_item(), item_target);
+            assert_eq!(world.player_moving(), immediate);
+            assert!(world.cancel_ability());
+            assert!(!world.player_moving());
+            assert!(
+                reader
+                    .contents(&world, None)
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .any(|i| i.id == id)
+            );
+        }
+    }
 
     #[test]
     #[ignore = "requires installed Shrouded Hills guard and Classic UI"]
