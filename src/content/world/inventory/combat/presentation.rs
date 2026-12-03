@@ -208,6 +208,10 @@ impl Combat {
     }
 }
 impl InteractiveWorld {
+    pub fn player_is_dead(&self) -> bool {
+        self.playing() && self.character_statistics().current_health <= 0
+    }
+
     fn unconceal_motion(
         &self,
         key: WorldOrder,
@@ -277,6 +281,36 @@ impl InteractiveWorld {
     }
 }
 impl InventoryReader {
+    /// Begin (or observe) the local PC's existing dying goal. The returned play
+    /// time is when its directional ART reaches the held final frame.
+    pub fn player_death_frame(
+        &mut self,
+        w: &mut InteractiveWorld,
+        now: Duration,
+    ) -> Result<Option<Duration>, String> {
+        if !w.player_is_dead() {
+            let poses = &mut w.cache.inventory.combat.poses;
+            if poses.get(&None).is_some_and(Motion::dead) {
+                poses.remove(&None);
+            }
+            return Ok(None);
+        }
+        w.cancel_player_route();
+        w.cache.inventory.combat.leave();
+        self.downed_pose(w, None, now, true);
+        let motion = w
+            .cache
+            .inventory
+            .combat
+            .poses
+            .get(&None)
+            .filter(|p| p.dead())
+            .ok_or("Player death animation unavailable (see combat history)")?;
+        Ok(Some(
+            motion.start + motion.clip.period() * (motion.clip.frames.len() - 1) as u32,
+        ))
+    }
+
     fn actor_clip(
         &mut self,
         w: &InteractiveWorld,
@@ -427,9 +461,14 @@ impl InventoryReader {
         } else {
             w.cache.player.as_ref().map_or(4, Player::facing)
         };
-        let anim = id
-            .filter(|_| dead)
-            .map_or(7, |id| w.cache.inventory.magick.death_anim(id));
+        let anim = if dead {
+            id.map_or_else(
+                || w.cache.inventory.combat.player_death_anim.unwrap_or(7),
+                |id| w.cache.inventory.magick.death_anim(id),
+            )
+        } else {
+            7
+        };
         let clip = self.actor_clip(w, id, 0, dir, &[anim, 7]);
         if dead
             && matches!(start, FallStart::New)

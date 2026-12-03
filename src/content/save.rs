@@ -57,6 +57,15 @@ pub struct Slot {
 pub struct Store(PathBuf);
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn temporary() -> Self {
+        Self(env::temp_dir().join(format!(
+            "arcanum-save-test-{}-{}",
+            std::process::id(),
+            now().as_nanos()
+        )))
+    }
+
     pub fn user() -> Result<Self, String> {
         let base = env::var_os("XDG_DATA_HOME")
             .map(PathBuf::from)
@@ -323,11 +332,7 @@ mod tests {
 
     #[test]
     fn slots_keep_complete_versions_and_reject_damaged_files() {
-        let store = Store(env::temp_dir().join(format!(
-            "arcanum-save-test-{}-{}",
-            std::process::id(),
-            now().as_nanos()
-        )));
+        let store = Store::temporary();
         use crate::content::script::{Attachment, Event, Slot};
         let attachment = Attachment {
             owner: "fixture".into(),

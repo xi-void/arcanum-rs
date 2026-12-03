@@ -2077,7 +2077,10 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state.slides.as_mut().ok_or_else(unresolved)?.push(id);
+                    let slides = state.slides.as_mut().ok_or_else(unresolved)?;
+                    if slides.len() < 100 {
+                        slides.push(id);
+                    }
                     None
                 }
                 127 if action.focus(0) == 1
@@ -2798,6 +2801,19 @@ impl CarryEffect {
 
 /// CE slide_ui_prepare invokes a SAP_USE entry with null objects.
 pub fn slide_sequence(vfs: &mut Vfs, script: i32) -> Result<Vec<i32>, String> {
+    campaign_slides(vfs, script, State::default())
+}
+
+/// CE invokes script 998 with the dying campaign's global flags and variables.
+pub fn death_slides(vfs: &mut Vfs, campaign: &State) -> Result<Vec<i32>, String> {
+    let mut slides = campaign_slides(vfs, 998, campaign.clone())?;
+    if slides.is_empty() {
+        slides.push(0);
+    }
+    Ok(slides)
+}
+
+fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i32>, String> {
     let program = Script::load(vfs, script)?;
     let attachment = Attachment {
         owner: String::new(),
@@ -2815,12 +2831,9 @@ pub fn slide_sequence(vfs: &mut Vfs, script: i32) -> Result<Vec<i32>, String> {
         locations: [None, None],
         met: None,
     };
-    let mut state = State {
-        slides: Some(Vec::new()),
-        ..State::default()
-    };
+    state.slides = Some(Vec::new());
     program
-        .execute(&invocation, &mut state)
+        .execute_in(vfs, &invocation, &mut state)
         .map_err(|e| format!("{}: {e}", program.source))?;
     Ok(state.slides.unwrap())
 }

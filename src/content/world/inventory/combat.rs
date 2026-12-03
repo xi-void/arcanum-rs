@@ -134,6 +134,8 @@ pub(in crate::content::world) struct Combat {
     #[serde(skip)]
     poses: BTreeMap<Actor, presentation::Motion>,
     #[serde(skip)]
+    pub(super) player_death_anim: Option<u8>,
+    #[serde(skip)]
     pub(super) falls: BTreeSet<OriginalId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fall_progress: Vec<(OriginalId, u64)>,

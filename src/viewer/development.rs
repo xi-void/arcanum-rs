@@ -579,6 +579,9 @@ impl developer::Runtime for Viewer<'_> {
                 | Request::Events(_)
                 | Request::Operation(_)
         );
+        if mutating && self.death.is_some() {
+            return Err(Failure::new("busy", "Player death presentation is active"));
+        }
         let result = self.execute_developer(request);
         if result.is_ok()
             && mutating

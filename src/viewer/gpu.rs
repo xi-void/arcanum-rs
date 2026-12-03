@@ -18,6 +18,7 @@ pub(super) struct WindowRenderer {
     config: SurfaceConfiguration,
     compositor: Compositor,
     configured: bool,
+    fade: Option<(u8, Arc<LoadedFrame>)>,
     pending: Option<Capture>,
     captures: VecDeque<(u64, Result<Value, String>)>,
     sequence: u64,
@@ -96,6 +97,7 @@ impl WindowRenderer {
             config,
             compositor,
             configured: false,
+            fade: None,
             pending: None,
             captures: VecDeque::new(),
             sequence: 0,
@@ -146,6 +148,26 @@ impl WindowRenderer {
         self.compositor.stream_rgba(asset, pixels)
     }
 
+    pub(super) fn set_fade(&mut self, opacity: u8) {
+        if self.fade.as_ref().map_or(0, |(alpha, _)| *alpha) != opacity {
+            self.fade = (opacity != 0).then(|| {
+                (
+                    opacity,
+                    super::hud::generated_frame(
+                        "fade",
+                        arcanum_rs::art::SpriteFrame {
+                            width: 1,
+                            height: 1,
+                            hotspot: (0, 0),
+                            offset: (0, 0),
+                            pixels: vec![[0, 0, 0, opacity]],
+                        },
+                    ),
+                )
+            });
+        }
+    }
+
     pub fn render_inset<'a>(
         &mut self,
         asset: &Arc<LoadedFrame>,
@@ -192,7 +214,7 @@ impl WindowRenderer {
     }
 
     pub fn redraw<'a>(
-        &mut self,
+        &'a mut self,
         (size, zoom): ((u32, u32), u8),
         background: [u8; 3],
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
@@ -230,9 +252,18 @@ impl WindowRenderer {
             Err(error) => return Err(format!("cannot acquire GPU frame: {error}")),
         };
         let acquire = start.elapsed();
-        let stats = self
-            .compositor
-            .prepare_with_overlay(size, zoom, draws, hud)?;
+        let fade = self.fade.as_ref().map(|(_, asset)| {
+            let rect = [0., 0., size.0 as f32, size.1 as f32];
+            gpu::OverlayDraw {
+                asset,
+                rect,
+                clip: rect,
+                additive: false,
+            }
+        });
+        let stats =
+            self.compositor
+                .prepare_with_overlay(size, zoom, draws, hud.into_iter().chain(fade))?;
         let begin = Instant::now();
         let target = frame.texture.create_view(&TextureViewDescriptor::default());
         let mut encoder = self
