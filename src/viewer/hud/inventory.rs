@@ -1486,6 +1486,7 @@ mod tests {
             (11161, 218, true, false),
             (11083, 4, true, false),
             (11134, 55, false, false),
+            (11106, 27, false, false),
         ] {
             let grant = world
                 .player_command(

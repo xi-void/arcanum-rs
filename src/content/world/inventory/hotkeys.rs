@@ -771,6 +771,69 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed Squall scroll, ground targeting and ice scenery"]
+    fn installed_scroll_squall_waits_for_a_ground_target_from_inventory_and_hotbar() {
+        for hotbar in [false, true] {
+            let (mut w, mut r) = npc::tests::scene_at("5011", Some((80, 102)), None);
+            let keys = grant(&mut r, &mut w, 11106, 2);
+            let id = parse_id(&keys[0]).unwrap();
+            let carried = Place::Owned(Owner::Player);
+            r.assign_hotkey(&mut w, 0, None, Some(&keys[0])).unwrap();
+            let activate = |r: &mut InventoryReader, w: &mut InteractiveWorld| {
+                if hotbar {
+                    r.activate_hotkey(w, 0, false).unwrap();
+                } else {
+                    r.use_backpack_item(w, &keys[0], false).unwrap();
+                }
+            };
+            activate(&mut r, &mut w);
+            assert_eq!(w.selected_spell(), Some(27));
+            assert!(w.aims_at_ground(27));
+            assert!(!r.resolve_targeted_action(&mut w, Duration::ZERO));
+            assert!(w.cancel_ability());
+            assert_eq!(w.cache.inventory.state.changes[&id].place, carried);
+            assert!(w.maintained_spells().next().is_none());
+            activate(&mut r, &mut w);
+            let method = w.ability.selected.unwrap();
+            w.ability.request = Some((abilities::Aim::Tile((500, 500)), method));
+            assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+            assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "rejected");
+            assert_eq!(w.cache.inventory.state.changes[&id].place, carried);
+
+            let origin = w.player_map_position().unwrap().0;
+            let center = (origin.0 + 1, origin.1);
+            let mut camera = w.region.camera(w.reference).unwrap();
+            camera.follow(crate::isometric::project_world_tile(center, w.reference).unwrap());
+            w.set_player_destination((400, 300), (800, 600), &camera, false, Duration::ZERO);
+            assert!(matches!(w.ability.request, Some((abilities::Aim::Tile(t),_)) if t==center));
+            assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+            assert_eq!(w.cache.inventory.state.changes[&id].place, carried);
+            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+            assert_eq!(
+                w.ability.last.as_ref().unwrap()["outcome"],
+                "success",
+                "{}",
+                w.ability_message()
+            );
+            let state = w.cache.inventory.magick.report();
+            let storm = &state["active"][0];
+            assert_eq!(storm["center"][1], serde_json::json!(center));
+            assert!(
+                storm["summons"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["tile"] == serde_json::json!(center))
+            );
+            assert_eq!(w.cache.inventory.state.changes[&id].place, Place::Consumed);
+            assert_eq!(
+                w.cache.inventory.state.changes[&parse_id(&keys[1]).unwrap()].place,
+                carried
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed UAP AntiTeleport and movement scrolls"]
     fn installed_scroll_blocked_travel_consumes_only_the_cast_scroll() {
         let (mut w, mut r) = npc::tests::scene_at("5069", None, None);
