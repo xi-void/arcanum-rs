@@ -369,23 +369,26 @@ impl ItemStats {
             .saturating_add(if trained { 5 } else { 0 })
     }
 
+    pub(crate) fn effective_power(&self, aptitude: i32) -> i64 {
+        let complexity = i64::from(self.complexity.unwrap_or_default());
+        ((complexity + i64::from(aptitude)) / 2).clamp(complexity.min(0), complexity.max(0))
+    }
+
     pub(crate) fn power_ratio(&self, aptitude: i32) -> i32 {
         let complexity = i64::from(self.complexity.unwrap_or_default());
         if complexity == 0 {
             return 100;
         }
-        let power =
-            ((complexity + i64::from(aptitude)) / 2).clamp(complexity.min(0), complexity.max(0));
-        (100 * power / complexity) as i32
+        (100 * self.effective_power(aptitude) / complexity) as i32
     }
 
     pub(crate) fn adjust_magic(&self, value: Option<i32>, aptitude: i32) -> i64 {
         let value = i64::from(value.unwrap_or_default());
         let complexity = i64::from(self.complexity.unwrap_or_default());
-        let power = (complexity + i64::from(aptitude)) / 2;
+        let power = self.effective_power(aptitude);
         match complexity.cmp(&0) {
-            std::cmp::Ordering::Greater => value * power.clamp(0, complexity) / complexity,
-            std::cmp::Ordering::Less => value - value * power.clamp(complexity, 0) / complexity,
+            std::cmp::Ordering::Greater => value * power / complexity,
+            std::cmp::Ordering::Less => value - value * power / complexity,
             std::cmp::Ordering::Equal => value,
         }
     }

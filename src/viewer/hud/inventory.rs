@@ -3,7 +3,7 @@ use arcanum_rs::content::world::{
     InteractiveWorld, InventoryContents, InventoryEntry, InventoryReader,
 };
 use serde_json::{Value, json};
-use winit::event::{MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, serde::Serialize)]
@@ -264,6 +264,22 @@ impl Hud {
     pub(in crate::viewer) fn dismiss_inventory(&mut self, world: &mut InteractiveWorld) -> bool {
         world.close_theft_inventory();
         self.close_inventory()
+    }
+
+    pub(in crate::viewer) fn prepare_ability_inventory(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+    ) -> Result<(), String> {
+        if world.selecting_spell_item() {
+            if self.inventory.view != Some(InventoryView::Inventory) {
+                self.dismiss_inventory(world);
+                self.open_inventory(reader, world, None)?;
+            }
+        } else if world.selecting_skill() || world.selected_spell().is_some() {
+            self.dismiss_inventory(world);
+        }
+        Ok(())
     }
 
     pub(in crate::viewer) fn open_inventory(
@@ -558,6 +574,41 @@ impl Hud {
                     .and_then(|(slot, _)| self.equipped(slot))
             })?;
         Some(&item.id)
+    }
+
+    pub(in crate::viewer) fn select_inventory_target(
+        &mut self,
+        world: &mut InteractiveWorld,
+        point: Option<(u32, u32)>,
+        button: MouseButton,
+        state: ElementState,
+    ) -> bool {
+        if (button, state) == (MouseButton::Right, ElementState::Released) {
+            world.cancel_ability();
+            self.dismiss_inventory(world);
+            return false;
+        }
+        let Some(point) = point else { return false };
+        // CE's inventory picker targets on button-down. The release can belong
+        // to the click that opened the picker from the spellbook.
+        if (button, state) != (MouseButton::Left, ElementState::Pressed) {
+            return false;
+        }
+        let item = match self.hit(point) {
+            Hit::Button(Action::Hotkey(n)) => match &world.hotkeys()[n] {
+                Some(arcanum_rs::content::world::Hotkey::Item { id, .. }) => Some(id.clone()),
+                _ => None,
+            },
+            Hit::Button(_) => None,
+            _ => self.carried_item_at(point).map(str::to_owned),
+        };
+        if item.is_some_and(|id| world.select_spell_item(&id)) {
+            if world.selecting_skill() || world.selected_scroll_hotkey().is_some() {
+                self.dismiss_inventory(world);
+            }
+            return true;
+        }
+        false
     }
 
     pub(in crate::viewer) fn identification_click(
@@ -937,12 +988,16 @@ impl Hud {
                 };
             }
         } else if self.inventory.view == Some(InventoryView::Inventory) {
-            if let Some((0, _, item)) = self.grid_item(point)
-                && (world.is_food(&item.id) || world.is_readable(&item.id))
-            {
+            if let Some((0, _, item)) = self.grid_item(point) {
+                let scroll = world.can_quick_use_scroll(&item.id);
                 let written = world.is_readable(&item.id);
-                self.inventory.error = reader.use_backpack_item(world, &item.id, true).err();
-                if written && self.inventory.error.is_none() {
+                if !scroll && !written && !world.is_food(&item.id) {
+                    return;
+                }
+                self.inventory.error = reader.use_backpack_item(world, &item.id, !scroll).err();
+                if self.inventory.error.is_none()
+                    && (written || scroll && !world.selecting_spell_item())
+                {
                     self.close_inventory();
                 }
             }
@@ -1451,6 +1506,258 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use arcanum_rs::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+
+    fn installed_inventory_hud() -> (InteractiveWorld, InventoryReader, Hud) {
+        use arcanum_rs::content::{maps::Catalog, world::WorldStream};
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut data = Vfs::from_game(&game, Policy::Ce).unwrap();
+        let catalog = Catalog::load(&mut data).unwrap();
+        let map = catalog.find("5011").unwrap();
+        let region = map.files(&mut data).unwrap().bounds();
+        let tile = (80, 102);
+        let size = (800, 600);
+        let mut stream = WorldStream::new(data, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream.prepare(&region.camera(tile).unwrap(), size).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
+        let hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        (world, reader, hud)
+    }
+
+    fn backpack_point(hud: &Hud, id: &str) -> (u32, u32) {
+        let (grid, contents) = hud.grid(0).unwrap();
+        let item = contents.entries.iter().find(|i| i.id == id).unwrap();
+        let rect = grid.item_area(item.slot, contents.columns, item.cells);
+        (rect.x as u32 + 1, rect.y as u32 + 1)
+    }
+
+    #[test]
+    #[ignore = "requires installed UAP scrolls and Classic inventory"]
+    fn installed_scroll_right_click_routes_the_original_backpack_instance() {
+        let (mut world, mut reader, mut hud) = installed_inventory_hud();
+        for (prototype, spell, immediate, item_target) in [
+            (11088, 9, false, true),
+            (11087, 8, true, false),
+            (11161, 218, true, false),
+            (11083, 4, true, false),
+            (11134, 55, false, false),
+            (11106, 27, false, false),
+        ] {
+            let grant = world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(prototype), 1),
+                )
+                .unwrap();
+            let id = grant["items"][0].as_str().unwrap();
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            hud.layout((800, 600));
+            let point = backpack_point(&hud, id);
+            hud.quick_inventory_transfer(&mut reader, &mut world, point);
+            assert_eq!(
+                world.selected_spell(),
+                Some(spell),
+                "{prototype}: {}",
+                hud.inventory_message()
+            );
+            assert_eq!(hud.inventory_open(), item_target);
+            assert_eq!(world.selecting_spell_item(), item_target);
+            assert_eq!(world.player_moving(), immediate);
+            assert!(world.cancel_ability());
+            assert!(!world.player_moving());
+            assert!(
+                reader
+                    .contents(&world, None)
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .any(|i| i.id == id)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Divine Magick scrolls, Ring of Protection and Classic cursor"]
+    fn installed_divine_magick_inventory_cursor_and_target_click() {
+        use ElementState::{Pressed, Released};
+        use MouseButton::{Left, Right};
+
+        let (mut world, mut reader, mut hud) = installed_inventory_hud();
+        let mut grant = |prototype, quantity| {
+            world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(prototype), quantity),
+                )
+                .unwrap()["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let scrolls = grant(11088, 2);
+        let ring = grant(8184, 1).remove(0);
+        hud.open_inventory(&mut reader, &world, None).unwrap();
+        hud.layout((800, 600));
+        let scroll = backpack_point(&hud, &scrolls[0]);
+        let ring_point = backpack_point(&hud, &ring);
+        let item = Some(ring_point);
+        hud.quick_inventory_transfer(&mut reader, &mut world, scroll);
+        hud.select_inventory_target(&mut world, item, Left, Released);
+        reader.resolve_targeted_action(&mut world, Duration::ZERO);
+        reader.resolve_targeted_action(&mut world, Duration::from_secs(30));
+        let backpack = reader.contents(&world, None).unwrap();
+        assert!(
+            backpack.entries.iter().any(|entry| entry.id == scrolls[0]),
+            "releasing over the ring spent the scroll without a target press"
+        );
+        assert!(hud.inventory_open() && world.selecting_spell_item());
+        assert_eq!(hud.play_cursor_mode(&world, item, false), CursorMode::Spell);
+        assert_eq!(
+            hud.play_cursor_mode(&world, item, true),
+            CursorMode::Default
+        );
+        assert!(
+            hud.cursors[&CursorMode::Spell]
+                .path
+                .ends_with("spellcur.art")
+        );
+        assert!(!hud.select_inventory_target(&mut world, Some((0, 0)), Left, Pressed));
+        assert!(!hud.select_inventory_target(&mut world, item, Right, Released));
+        assert!(!world.selecting_spell_item());
+        hud.open_inventory(&mut reader, &world, None).unwrap();
+        hud.layout((800, 600));
+        assert_eq!(
+            hud.play_cursor_mode(&world, item, false),
+            CursorMode::Default
+        );
+        hud.quick_inventory_transfer(&mut reader, &mut world, scroll);
+        assert!(hud.select_inventory_target(&mut world, item, Left, Pressed));
+        assert!(
+            hud.inventory_open(),
+            "choosing a scroll target closed the backpack"
+        );
+        assert!(reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        assert!(reader.resolve_targeted_action(&mut world, Duration::from_secs(30)));
+        assert!(world.ability_message().contains("Ring of Protection"));
+        hud.refresh_inventory(&mut reader, &mut world);
+        hud.layout((800, 600));
+        assert!(hud.inventory_open());
+        assert_eq!(
+            hud.play_cursor_mode(&world, item, false),
+            CursorMode::Default
+        );
+        let (_, _, revealed) = hud.grid_item(ring_point).unwrap();
+        assert_eq!(revealed.id, ring);
+        assert_eq!(revealed.name, "Ring of Protection");
+        let (_, backpack) = hud.grid(0).unwrap();
+        assert!(!backpack.entries.iter().any(|entry| entry.id == scrolls[0]));
+        assert!(backpack.entries.iter().any(|entry| entry.id == scrolls[1]));
+
+        reader
+            .assign_hotkey(&mut world, 0, None, Some(&scrolls[1]))
+            .unwrap();
+        reader.activate_hotkey(&mut world, 0, false).unwrap();
+        hud.prepare_ability_inventory(&mut reader, &mut world)
+            .unwrap();
+        hud.layout((800, 600));
+        assert!(hud.select_inventory_target(&mut world, item, Left, Pressed));
+        assert!(
+            !hud.inventory_open(),
+            "the hotbar scroll returns to the world"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed learned Divine Magick and Classic inventory"]
+    fn installed_divine_magick_learned_spell_waits_in_the_backpack() {
+        let (mut world, mut reader, mut hud) = installed_inventory_hud();
+        for command in [
+            PlayerCommand::LearnSpell("Divine Magick".into()),
+            PlayerCommand::SetStat("WP".into(), 18),
+        ] {
+            world.player_command(reader.resources(), command).unwrap();
+        }
+        let grant = world
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(8184), 1),
+            )
+            .unwrap();
+        let ring = grant["items"][0].as_str().unwrap();
+        assert!(!hud.inventory_open());
+        world.select_spell(9);
+        hud.prepare_ability_inventory(&mut reader, &mut world)
+            .unwrap();
+        hud.layout((800, 600));
+        let item = Some(backpack_point(&hud, ring));
+        assert!(hud.inventory_open() && world.selecting_spell_item());
+        assert!(!reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        let (_, contents) = hud.grid(0).unwrap();
+        let target = contents
+            .entries
+            .iter()
+            .find(|entry| entry.id == ring)
+            .unwrap();
+        assert_ne!(target.name, "Ring of Protection");
+        assert!(!hud.select_inventory_target(
+            &mut world,
+            item,
+            MouseButton::Left,
+            ElementState::Released
+        ));
+        assert!(!reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        assert!(world.cancel_ability());
+        assert!(hud.inventory_open());
+        world.select_spell(9);
+        hud.prepare_ability_inventory(&mut reader, &mut world)
+            .unwrap();
+        assert_eq!(hud.play_cursor_mode(&world, item, false), CursorMode::Spell);
+        assert!(hud.select_inventory_target(
+            &mut world,
+            item,
+            MouseButton::Left,
+            ElementState::Pressed
+        ));
+        assert!(hud.inventory_open());
+        assert!(!hud.select_inventory_target(
+            &mut world,
+            item,
+            MouseButton::Left,
+            ElementState::Pressed
+        ));
+        assert!(reader.resolve_targeted_action(&mut world, Duration::ZERO));
+        assert!(!hud.select_inventory_target(
+            &mut world,
+            item,
+            MouseButton::Left,
+            ElementState::Pressed
+        ));
+        assert!(reader.resolve_targeted_action(&mut world, Duration::from_secs(30)));
+        assert!(
+            world.ability_message().contains("Ring of Protection"),
+            "{}",
+            world.ability_message()
+        );
+        hud.refresh_inventory(&mut reader, &mut world);
+        assert!(hud.inventory_open() && world.selecting_spell_item());
+        assert!(
+            hud.inventory
+                .backpack
+                .as_ref()
+                .unwrap()
+                .entries
+                .iter()
+                .any(|entry| entry.id == ring && entry.name == "Ring of Protection")
+        );
+        assert!(!reader.resolve_targeted_action(&mut world, Duration::from_secs(31)));
+    }
 
     #[test]
     #[ignore = "requires installed Shrouded Hills guard and Classic UI"]

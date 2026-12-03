@@ -77,6 +77,7 @@ pub(crate) struct Program {
     pub aggressive: bool,
     pub ai: std::collections::BTreeMap<String, i32>,
     pub cost: i32,
+    pub skip_begin_cost: bool,
     pub range: u32,
     pub targets: Vec<String>,
     pub radius: u32,
@@ -86,6 +87,8 @@ pub(crate) struct Program {
     pub save: Option<(usize, i32)>,
     pub no_stack: bool,
     pub no_reflect: bool,
+    pub no_resist: bool,
+    pub item_used: bool,
     pub maintain_targets: Vec<String>,
     pub disallowed_caster: u32,
     pub disallowed_target: u32,
@@ -229,7 +232,9 @@ impl Program {
             }
             for (k, v) in clauses(&line) {
                 match k {
-                    "itemtriggers" if matches!(v, "item_used" | "parent_atks_location") => (),
+                    "itemtriggers" if matches!(v, "item_used" | "parent_atks_location") => {
+                        p.item_used = v == "item_used";
+                    }
                     "cost" => p.cost = num::<u32>(v)?.try_into().map_err(|_| "cost overflow")?,
                     "is_tech" => p.technological |= num::<i32>(v)? != 0,
                     "range" => p.range = num(v)?,
@@ -276,8 +281,10 @@ impl Program {
                     "disallowed_tcf" => p.disallowed_critter = mask(v, Field::Critter)?,
                     "cancels_sf" => p.cancels = mask(v, Field::Spell)?,
                     "info" => p.aggressive = v == "aggressive",
-                    "iq" | "chargebegincost" => (),
+                    "iq" => (),
+                    "chargebegincost" => p.skip_begin_cost = num::<i32>(v)? == 0,
                     "no_reflect" => p.no_reflect = num::<u32>(v)? != 0,
+                    "no_resist" => p.no_resist = num::<u32>(v)? != 0,
                     k if k.starts_with("ai_") => {
                         let priority = v.parse().or_else(|_| pair(v).and_then(|(n, _)| num(n)))?;
                         p.ai.insert(k.to_owned(), priority);

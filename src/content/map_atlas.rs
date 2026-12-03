@@ -138,6 +138,14 @@ impl Atlas {
         town_id == 0 && map_id == self.start_map && self.keyed_maps.get(&world_id) == Some(&map_id)
     }
 
+    pub fn world_tile(&self, map: &super::maps::Map, tile: Point) -> Option<Point> {
+        if map.id == self.start_map {
+            Some(tile)
+        } else {
+            self.areas.get(&map.area?).map(|area| area.tile)
+        }
+    }
+
     /// CE area_of_object uses the object's own location on the primary map.
     pub(super) fn area_at(
         &self,
@@ -190,6 +198,10 @@ impl Atlas {
     }
 
     pub fn nearby_area(&self, tile: Point) -> Option<&Area> {
+        self.nearest_area(tile, false)
+    }
+
+    fn nearest_area(&self, tile: Point, exiting: bool) -> Option<&Area> {
         self.areas
             .values()
             .filter_map(|area| {
@@ -198,7 +210,13 @@ impl Atlas {
                     .0
                     .abs_diff(tile.0)
                     .max(area.tile.1.abs_diff(tile.1));
-                (distance <= area.radius?).then_some((distance, area))
+                let in_range = if exiting {
+                    // CE area_get_nearest_area_in_range(loc, true).
+                    distance < area.radius.filter(|r| *r > 0).unwrap_or(64)
+                } else {
+                    distance <= area.radius?
+                };
+                in_range.then_some((distance, area))
             })
             .min_by_key(|(distance, area)| (*distance, area.id))
             .map(|(_, area)| area)
@@ -210,6 +228,22 @@ impl Atlas {
         }
     }
 
+    pub(super) fn exit_destination(
+        &self,
+        map: &super::maps::Map,
+        tile: Point,
+    ) -> Option<super::jumps::Destination> {
+        let area = if map.id == self.start_map {
+            self.nearest_area(tile, true)
+        } else {
+            map.area.and_then(|id| self.areas.get(&id))
+        }?;
+        Some(super::jumps::Destination {
+            map: Some(self.start_map),
+            tile: area.tile,
+        })
+    }
+
     /// CE AntiTeleport.mes uses map numbers and contiguous sector-radius regions.
     pub fn check_teleport(
         &self,
@@ -218,9 +252,22 @@ impl Atlas {
         from: Option<Point>,
         to: Option<Point>,
     ) -> Result<(), Box<dyn Error>> {
+        match self.teleport_blocker(vfs, map, from, to)? {
+            Some(reason) => Err(reason.into()),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn teleport_blocker(
+        &self,
+        vfs: &mut Vfs,
+        map: i32,
+        from: Option<Point>,
+        to: Option<Point>,
+    ) -> Result<Option<&'static str>, Box<dyn Error>> {
         let path = "rules/antiteleport.mes";
         if vfs.resolve(path)?.winner().is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let rules = super::load_mes(vfs, path)?.mes;
         for line in (1000..).map_while(|i| rules.get(i)) {
@@ -232,10 +279,12 @@ impl Atlas {
                     .ok_or("AntiTeleport map number overflow")?
             };
             if id == map {
-                return Err("Teleportation is restricted on this map".into());
+                return Ok(Some("Teleportation is restricted on this map"));
             }
         }
-        let from = from.ok_or("The current map has no teleportable world area")?;
+        let Some(from) = from else {
+            return Ok(Some("The current map has no teleportable world area"));
+        };
         for line in (100..).map_while(|i| rules.get(i)) {
             let mut parts = line.split(',').map(str::trim);
             let x: u32 = parts
@@ -256,10 +305,10 @@ impl Atlas {
                 .flatten()
                 .any(|p| x.abs_diff(p.0).max(y.abs_diff(p.1)) < radius)
             {
-                return Err("Teleportation is restricted in this region".into());
+                return Ok(Some("Teleportation is restricted in this region"));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn select(&mut self, id: i32, vfs: &Vfs) -> Result<(), Box<dyn Error>> {

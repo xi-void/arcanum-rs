@@ -135,6 +135,8 @@ struct Spawn {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Active {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    scroll: Option<OriginalId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     caster: Option<OriginalId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trap_origin: Option<(String, Tile)>,
@@ -353,7 +355,7 @@ impl Target {
                 | "tgt_tile_empty_immobiles"
                 | "tgt_tile_radius_wall"
                 | "tgt_tile_pathable_to" => self.kind == Kind::Tile,
-                "tgt_self" | "tgt_all_party_critters" => true,
+                "tgt_none" | "tgt_self" | "tgt_all_party_critters" => true,
                 "tgt_obj_no_inven" => {
                     self.kind != Kind::Tile && (self.kind != Kind::Item || self.key.is_some())
                 }
@@ -656,6 +658,9 @@ fn summon_proto(prototype: u32, list: Option<usize>, apt: i32) -> Result<u32, St
 }
 
 impl InventoryReader {
+    pub fn present_spell_arrival(&mut self, w: &mut InteractiveWorld, entry: i32, now: Duration) {
+        self.spell_eye(w, entry, None, now, Cue::Silent);
+    }
     pub(super) fn spell_eye(
         &mut self,
         w: &mut InteractiveWorld,
@@ -679,21 +684,37 @@ impl InventoryReader {
 
 impl InteractiveWorld {
     pub fn selecting_spell_destination(&self) -> bool {
-        self.selected_spell().is_some_and(|id| {
-            self.cache.inventory.program(id).is_ok_and(|p| {
-                p.components
-                    .iter()
-                    .any(|c| matches!(&c.operation,Operation::Move(mode) if mode=="teleport_tile"))
-            })
-        })
+        self.ability.destination_picker.is_some()
     }
     pub fn select_spell_destination(&mut self, dest: crate::content::jumps::Destination) {
-        if self.selecting_spell_destination() {
-            self.ability.request = self
-                .ability
-                .selected
-                .map(|method| (Aim::Destination(dest), method))
+        let Some(method) = self.ability.destination_picker.take() else {
+            return;
+        };
+        // wmap_ui charges the player spell on a valid destination release.
+        // The map still teleports if the additional fatigue is unavailable.
+        if let Method::Spell(id) = method
+            && let Ok(program) = self.cache.inventory.program(id)
+        {
+            let current = self.character_statistics().current_fatigue;
+            let charge = self.cache.inventory.charge_spell(
+                (id / 5) as u32,
+                program.cost,
+                current,
+                self.game_second,
+                true,
+            );
+            if let Some(report) = &mut self.ability.last {
+                match charge {
+                    Ok((fatigue, mana)) => {
+                        report["destination_fatigue_cost"] = json!(fatigue);
+                        report["destination_item_mana_cost"] = json!(mana);
+                    }
+                    Err(reason) => report["destination_charge_error"] = json!(reason),
+                }
+            }
+            self.cache.inventory.revision += 1;
         }
+        self.spell_transition(dest, None);
     }
     pub(in crate::content::world) fn aims_at_ground(&self, id: usize) -> bool {
         self.cache
@@ -711,7 +732,10 @@ impl InteractiveWorld {
             })
     }
     pub fn select_spell_item(&mut self, item: &str) -> bool {
-        if !self.selecting_spell_item() {
+        if self.ability.request.is_some()
+            || self.ability.casting.is_some()
+            || !self.selecting_spell_item()
+        {
             return false;
         }
         let Ok(id) = parse_id(item) else { return false };
@@ -737,7 +761,7 @@ fn saving_throw(
     maximized: bool,
     inv: &mut Session,
 ) -> (bool, i32) {
-    if p.technological || self_cast || t.kind != Kind::Actor {
+    if p.technological || p.no_resist || self_cast || t.kind != Kind::Actor {
         return (true, 0);
     }
     let mut resistance = t.resistance[4];
@@ -827,12 +851,15 @@ impl InventoryReader {
             None
         };
         let scroll = if let Method::Scroll(item, _) = method {
-            w.scroll_spell(item)?;
+            if w.scroll_spell(item)? != id {
+                return Err("The scroll's spell has changed".into());
+            }
             Some(item)
         } else {
             None
         };
         let mut stats = w.character_statistics();
+        let caster_aptitude = stats.aptitude;
         let trap = if let Method::Trap(tile) = method {
             Some(tile)
         } else {
@@ -868,17 +895,26 @@ impl InventoryReader {
         } else if device.is_some() {
             format!("Explosion ({id})")
         } else {
-            let study = &w.progression_rules().spells[id];
-            let name = study.name.clone();
-            let wp = study.willpower.clone()?;
-            if scroll.is_none() && stats.colleges[id / 5] as usize <= id % 5 {
-                return Err("Spell has not been learned".into());
-            }
+            let name = if let Some(item) = scroll {
+                self.scroll_name(w, item, id)
+            } else {
+                let study = w
+                    .progression_rules()
+                    .spells
+                    .get(id)
+                    .ok_or("Unknown spell")?;
+                if stats.colleges[id / 5] as usize <= id % 5 {
+                    return Err("Spell has not been learned".into());
+                }
+                if stats.attributes[6] < study.willpower.clone()? {
+                    return Err("You lose your concentration".into());
+                }
+                study.name.clone()
+            };
             if w.unconscious() {
                 return Err("Caster is incapacitated".into());
             }
             if stats.attributes[4] < 5
-                || scroll.is_none() && stats.attributes[6] < wp
                 || caster_flags & (0x1800 | program.disallowed_caster) != 0
                 || (critter | w.cache.inventory.character.critter_flags) & 0x60 != 0
             {
@@ -909,6 +945,7 @@ impl InventoryReader {
             stats.aptitude = 100;
         }
         let mut run = Active {
+            scroll,
             caster: None,
             trap_origin: trap.map(|tile| (w.map.clone(), tile)),
             spell: id,
@@ -932,7 +969,13 @@ impl InventoryReader {
                     }
                 }))
                 .map(|n| w.game_second.saturating_add(n)),
-            ticks: program.triggers,
+            // Vanilla Sense Hidden expires after twelve ten-second upkeeps.
+            // An authored trigger count takes precedence for other scrolls.
+            ticks: if scroll.is_some() && program.maintain.is_some() {
+                Some(program.triggers.filter(|&n| n > 0).unwrap_or(12))
+            } else {
+                program.triggers
+            },
         };
         let active = &w.cache.inventory.magick.active;
         if trap.is_none()
@@ -959,6 +1002,8 @@ impl InventoryReader {
         let mut drops = BTreeMap::new();
         let mut weapons = BTreeMap::new();
         let mut information = None;
+        let mut area_exit = None;
+        let mut travel_blocker = None;
         let mut loadouts = BTreeMap::new();
         let mut source_random = w.cache.inventory.skill_random;
         for t in &targets {
@@ -1100,12 +1145,33 @@ impl InventoryReader {
                     Operation::Goal(goal) if goal != "anim_goal_knockback" => {
                         return Err(format!("Unknown movement goal {goal}"));
                     }
-                    Operation::Move(s)
-                        if s == "teleport_tile" && !matches!(aim, Aim::Destination(_)) =>
-                    {
-                        return Err(
-                            "Teleportation requires a discovered destination selection".into()
-                        );
+                    Operation::Move(s) if s == "teleport_area_portal" || s == "teleport_tile" => {
+                        if t.subject != Subject::Player {
+                            return Err(
+                                "This movement spell requires the player as its target".into()
+                            );
+                        }
+                        if !impact && s == "teleport_area_portal" {
+                            continue;
+                        }
+                        let atlas = crate::content::map_atlas::Atlas::load(&mut self.vfs)
+                            .map_err(|e| e.to_string())?;
+                        let map = atlas.catalog.find(&w.map)?;
+                        travel_blocker = atlas
+                            .teleport_blocker(
+                                &mut self.vfs,
+                                map.id,
+                                atlas.world_tile(map, t.tile),
+                                None,
+                            )
+                            .map_err(|e| e.to_string())?;
+                        if s == "teleport_area_portal" {
+                            area_exit = atlas.exit_destination(map, t.tile);
+                            if area_exit.is_none() {
+                                travel_blocker
+                                    .get_or_insert("There is no area exit at this location");
+                            }
+                        }
                     }
                     Operation::Vital { flags, .. } if has(flags, "weap_dropped") => {
                         if let Subject::Mobile(id) = t.subject {
@@ -1186,9 +1252,37 @@ impl InventoryReader {
                 .combat
                 .check(None, 4, stats.current_fatigue)?;
         }
+        if let Some(item) = scroll
+            && !program.technological
+            && caster_aptitude < 0
+            && w.cache.inventory.state.changes[&item]
+                .item
+                .stats
+                .effective_power(caster_aptitude)
+                <= 0
+        {
+            // CE item_use_on_obj/loc destroys the used scroll even if
+            // magictech_invocation_check rejects the source item's power.
+            w.consume_scroll(item);
+            return Ok((
+                format!("{name} failed: insufficient magickal power"),
+                json!({"method":method,"spell":id,"outcome":"failed","reason":"item-power","aptitude":caster_aptitude,"fatigue_cost":0}),
+            ));
+        }
+        // CE also checks Teleportation's origin at invocation, before the
+        // caster animation and Begin cost. Item Use still destroys the scroll.
+        if !impact && let Some(reason) = travel_blocker {
+            if let Some(item) = scroll {
+                w.consume_scroll(item);
+            }
+            return Ok((
+                reason.to_owned(),
+                json!({"method":method,"spell":id,"outcome":"failed","movement_error":reason,"fatigue_cost":0}),
+            ));
+        }
         let cost = program.cost;
         let ap_spent = if impact && !environmental {
-            if scroll.is_none() {
+            if scroll.is_none() && !program.skip_begin_cost {
                 w.cache.inventory.charge_spell(
                     (id / 5) as u32,
                     cost,
@@ -1217,7 +1311,7 @@ impl InventoryReader {
             0
         };
         let xp_before = w.cache.inventory.character.base[18];
-        let (fatigue, mana) = if environmental || scroll.is_some() {
+        let (fatigue, mana) = if environmental || scroll.is_some() || program.skip_begin_cost {
             (0, 0)
         } else {
             w.cache.inventory.charge_spell(
@@ -1656,10 +1750,22 @@ impl InventoryReader {
                             t.tile = to;
                         }
                     }
+                    Operation::Move(s)
+                        if (s == "teleport_tile" || s == "teleport_area_portal")
+                            && travel_blocker.is_some() =>
+                    {
+                        failed = true;
+                        result["movement_error"] = json!(travel_blocker);
+                    }
                     Operation::Move(s) if s == "teleport_tile" => {
-                        if let Aim::Destination(dest) = aim {
-                            w.spell_transition(dest)
-                        }
+                        w.ability.destination_picker = Some(method);
+                        w.ability.selected = None;
+                    }
+                    Operation::Move(s) if s == "teleport_area_portal" => {
+                        w.spell_transition(
+                            area_exit.expect("area exit validated before impact"),
+                            binding.visuals.last().map(|v| v.entry),
+                        );
                     }
                     Operation::Move(s) if s == "target_tile" => {
                         if let Some(p) = w.cache.player.as_mut() {
@@ -1772,14 +1878,12 @@ impl InventoryReader {
         let message = if all_resisted {
             format!("{name} resisted")
         } else if failed {
-            format!("{name} failed")
+            travel_blocker.map_or_else(|| format!("{name} failed"), str::to_owned)
         } else {
             information.unwrap_or_else(|| format!("{name} succeeded"))
         };
         if let Some(item) = scroll {
-            let state = &mut w.cache.inventory.state;
-            state.put(state.changes[&item].item.clone(), Place::Consumed, None);
-            w.ability.selected = None;
+            w.consume_scroll(item);
         }
         Ok((message, result))
     }

@@ -84,7 +84,6 @@ pub(super) enum Aim {
     Object(WorldOrder),
     Tile((u32, u32)),
     Item(OriginalId),
-    Destination(crate::content::jumps::Destination),
 }
 
 #[derive(Default)]
@@ -95,6 +94,7 @@ pub(super) struct UseState {
     pub finish_at: Option<Duration>,
     pub casting_actor: Option<OriginalId>,
     pub casting: Option<(Aim, Method, Duration)>,
+    pub destination_picker: Option<Method>,
     pub last: Option<Value>,
     pub message: String,
 }
@@ -109,7 +109,8 @@ impl UseState {
             .take()
             .or(self.pending.take())
             .or(self.request.take().map(|r| r.1))
-            .or(self.casting.take().map(|(_, m, _)| m));
+            .or(self.casting.take().map(|(_, m, _)| m))
+            .or(self.destination_picker.take());
         self.finish_at = None;
         self.casting_actor = None;
         if let Some(method) = method {
@@ -173,7 +174,12 @@ impl InteractiveWorld {
         }
     }
     pub fn reject_selected_spell(&mut self, reason: &str) {
-        if let Some(m) = self.ability.selected {
+        if let Some(m) = self
+            .ability
+            .destination_picker
+            .take()
+            .or(self.ability.selected)
+        {
             self.ability.reject(m, reason)
         }
     }
@@ -197,24 +203,22 @@ impl InteractiveWorld {
     pub fn select_spell(&mut self, id: usize) {
         self.cancel_player_route();
         let method = Method::Spell(id);
-        if self.progression_rules().spells.get(id).is_none() {
+        let Some(study) = self.progression_rules().spells.get(id) else {
             self.ability.reject(method, "Unknown spell");
             return;
-        }
+        };
         if self.college_levels()[id / 5] as usize <= id % 5 {
             self.ability.reject(method, "Spell has not been learned");
             return;
         }
-        self.select_magic(method, id);
+        self.select_magic(method, id, study.name.clone());
     }
 
-    pub(super) fn select_magic(&mut self, method: Method, id: usize) {
-        let study = &self.progression_rules().spells[id];
-        let program = match &study.program {
+    pub(super) fn select_magic(&mut self, method: Method, id: usize, name: String) {
+        let program = match self.cache.inventory.program(id) {
             Ok(p) => p,
             Err(e) => {
-                let reason = e.clone();
-                self.ability.reject(method, &reason);
+                self.ability.reject(method, &e);
                 return;
             }
         };
@@ -223,10 +227,9 @@ impl InteractiveWorld {
                 .targets
                 .iter()
                 .any(|s| s.starts_with("tgt_tile") || s == "tgt_cone");
-        let immediate=auto && !program.components.iter().any(|c|matches!(&c.operation,crate::content::magick::Operation::Move(mode) if mode=="teleport_tile"));
-        self.ability.message = format!("{} — select a target", study.name);
+        self.ability.message = format!("{name} — select a target");
         self.ability.selected = Some(method);
-        if immediate {
+        if auto || program.targets == ["tgt_none"] || program.targets == ["tgt_obj_radius"] {
             self.ability.request = Some((Aim::Player, method))
         }
     }

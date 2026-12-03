@@ -5,6 +5,25 @@ use crate::content::script::{self, Interaction, ItemUse, Transfer};
 use crate::content::written::{Document, Request};
 
 impl InteractiveWorld {
+    pub(super) fn consume_scroll(&mut self, id: OriginalId) {
+        let inv = &mut self.cache.inventory;
+        inv.state
+            .put(inv.state.changes[&id].item.clone(), Place::Consumed, None);
+        inv.revision += 1;
+        self.ability.selected = None;
+    }
+
+    pub fn can_quick_use_scroll(&self, key: &str) -> bool {
+        parse_id(key)
+            .ok()
+            .and_then(|id| self.cache.inventory.state.changes.get(&id))
+            .is_some_and(|c| {
+                c.place == Place::Owned(Owner::Player)
+                    && c.item.category == 10
+                    && c.item.flags & 0x180 == 0x180
+            })
+    }
+
     pub(super) fn scroll_spell(&self, id: OriginalId) -> Result<usize, String> {
         let item = &self
             .cache
@@ -22,7 +41,7 @@ impl InteractiveWorld {
             return Err("Insufficient intelligence to read scroll".into());
         }
         let spell = item.stats.spells[0]
-            .filter(|&n| n < 80)
+            .filter(|&n| n != 10000)
             .ok_or("Scroll has no castable spell")? as usize;
         self.cache.inventory.program(spell)?;
         Ok(spell)
@@ -76,6 +95,16 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    pub(super) fn scroll_name(&self, w: &InteractiveWorld, id: OriginalId, spell: usize) -> String {
+        w.progression_rules().spells.get(spell).map_or_else(
+            || {
+                self.item_name(&w.cache.inventory.state.changes[&id].item)
+                    .to_owned()
+            },
+            |study| study.name.clone(),
+        )
+    }
+
     pub fn written_document(&mut self, request: Request) -> Result<Arc<Document>, String> {
         if let Some(doc) = &self.written
             && doc.request == request
@@ -280,12 +309,8 @@ impl InventoryReader {
             let method = Method::Scroll(id, spell);
             w.cancel_ability();
             w.cancel_player_route();
-            w.select_magic(method, spell);
-            if self_target
-                && w.selected_spell().is_some()
-                && !w.selecting_spell_destination()
-                && !w.selecting_spell_item()
-            {
+            w.select_magic(method, spell, self.scroll_name(w, id, spell));
+            if self_target && w.selected_spell().is_some() && !w.selecting_spell_item() {
                 w.ability.request = Some((Aim::Player, method));
             }
             return Ok(());
@@ -544,14 +569,9 @@ impl InventoryReader {
             {
                 let spell = spell as usize;
                 let inv = &w.cache.inventory;
-                let p = inv
-                    .rules
-                    .progression
-                    .item_programs
-                    .get(&spell)
-                    .ok_or_else(|| format!("No supported Item_Used program for spell {spell}"))?
-                    .clone()?;
-                if p.aggressive
+                let p = inv.program(spell)?;
+                if !p.item_used
+                    || p.aggressive
                     || p.maintain.is_some()
                     || p.triggers.is_some()
                     || !target.matches(&p.targets)?
@@ -650,6 +670,7 @@ impl InventoryReader {
                 }
                 if let Some(period) = p.duration {
                     w.cache.inventory.magick.active.push(Active {
+                        scroll: None,
                         trap_origin: None,
                         caster: None,
                         spell,

@@ -341,7 +341,7 @@ impl ObjectScriptEffects {
             world.cache.activate(&world.cache.active.clone());
         }
         if let Some(destination) = self.destination {
-            world.transition = Some((destination, world.player_facing().unwrap_or(4)));
+            world.transition = Some((destination, world.player_facing().unwrap_or(4), None));
         }
     }
 }

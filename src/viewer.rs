@@ -1144,19 +1144,9 @@ impl Viewer<'_> {
                         if let Err(e) = result {
                             world.ability_feedback(e);
                         }
-                        if world.selecting_skill() || world.selected_spell().is_some() {
-                            hud.dismiss_inventory(world);
-                        }
-                        if world.selecting_spell_item()
-                            && let Some(reader) = inventory_reader.as_mut()
-                            && let Err(e) = hud.open_inventory(reader, world, None)
-                        {
+                        if let Err(e) = hud.prepare_ability_inventory(reader, world) {
                             world.cancel_ability();
-                            eprintln!("{e}");
-                        }
-                        if world.selecting_spell_destination() {
-                            self.open_map(event_loop);
-                            return;
+                            world.ability_feedback(e);
                         }
                         self.player_deadline = Some(Instant::now());
                     }
@@ -1801,7 +1791,7 @@ impl Viewer<'_> {
     fn open_map(&mut self, event_loop: &ActiveEventLoop) {
         let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
-            map_ui: Some(map),
+            map_ui,
             hud,
             shift,
             world,
@@ -1810,8 +1800,18 @@ impl Viewer<'_> {
             ..
         } = &mut self.content
         {
+            let Some(map) = map_ui else {
+                if world.selecting_spell_destination() {
+                    world.reject_selected_spell("The world map is unavailable");
+                }
+                return;
+            };
             if let Some(message) = map.encounter_feedback(elapsed, world.combat_blocks_travel()) {
-                world.ability_feedback(message);
+                if world.selecting_spell_destination() {
+                    world.reject_selected_spell(&message);
+                } else {
+                    world.ability_feedback(message);
+                }
                 if let Some(view) = &self.view {
                     view.window.request_redraw();
                 }
@@ -2358,6 +2358,7 @@ impl ApplicationHandler for Viewer<'_> {
         }
         let elapsed = self.play_elapsed(now);
         let mut transition = None;
+        let mut open_spell_map = false;
         let mut redraw = self
             .animation_deadline
             .is_some_and(|deadline| now >= deadline);
@@ -2466,6 +2467,7 @@ impl ApplicationHandler for Viewer<'_> {
                         }
                         if let Some(reader) = inventory_reader.as_mut() {
                             redraw |= reader.resolve_targeted_action(world, elapsed);
+                            open_spell_map = world.selecting_spell_destination();
                             redraw |= reader.read_scenery(world);
                         }
                         if let Some(reader) = inventory_reader.as_mut()
@@ -2533,7 +2535,7 @@ impl ApplicationHandler for Viewer<'_> {
                             }
                             redraw = true;
                         }
-                        transition = world.take_transition();
+                        transition = world.take_transition_with_effect();
                         if transition.is_some() {
                             world.cancel_player_route();
                         }
@@ -2550,13 +2552,26 @@ impl ApplicationHandler for Viewer<'_> {
                 view.window.request_redraw();
             }
         }
-        if let Some((target, facing)) = transition
-            && let Err(error) = self.enter_location(target, facing, LocationMode::Teleport)
-        {
-            eprintln!("Cannot travel to {target:?}: {error}");
-            if let Some(view) = &self.view {
-                view.window
-                    .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
+        if open_spell_map {
+            self.open_map(event_loop);
+        }
+        if let Some((target, facing, arrival_eye)) = transition {
+            if let Err(error) = self.enter_location(target, facing, LocationMode::Teleport) {
+                eprintln!("Cannot travel to {target:?}: {error}");
+                if let Some(view) = &self.view {
+                    view.window
+                        .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
+                }
+            } else if let Some(entry) = arrival_eye {
+                let elapsed = self.play_elapsed(Instant::now());
+                if let ViewContent::Stream {
+                    world,
+                    inventory_reader: Some(reader),
+                    ..
+                } = &mut self.content
+                {
+                    reader.present_spell_arrival(world, entry, elapsed);
+                }
             }
         }
         self.sync_turn_clock(now);
@@ -2651,26 +2666,11 @@ impl ApplicationHandler for Viewer<'_> {
                 ..
             } = &mut self.content
         {
-            let mode = if self.pause.is_some()
-                || self.map_since.is_some()
-                || hud.inventory_open()
-                || hud.sheet_open()
-                || hud.journal_open()
-                || hud.written_open()
-                || world.conversation().is_some()
-            {
-                hud::CursorMode::Default
-            } else if world.selected_spell().is_some() {
-                hud::CursorMode::Spell
-            } else if world.selecting_skill() {
-                hud::CursorMode::Skill
-            } else if self.cursor.is_some_and(|p| hud.hit(p) == hud::Hit::World)
-                && world.hover_attack_cursor()
-            {
-                hud::CursorMode::Combat
-            } else {
-                hud::CursorMode::Default
-            };
+            let mode = hud.play_cursor_mode(
+                world,
+                self.cursor,
+                self.pause.is_some() || self.map_since.is_some(),
+            );
             hud.update_cursor(&view.window, event_loop, mode, cursor_time);
         }
         // Map changes and native loads can make an existing deadline immediately due.
@@ -3154,27 +3154,7 @@ impl ApplicationHandler for Viewer<'_> {
                     return;
                 }
                 if world.selecting_spell_item() {
-                    if button == MouseButton::Right && !state.is_pressed() {
-                        world.cancel_ability();
-                        hud.dismiss_inventory(world);
-                    }
-                    let bank = world.hotkeys();
-                    if button == MouseButton::Left
-                        && !state.is_pressed()
-                        && let Some(item) = self.cursor.and_then(|p| match hud.hit(p) {
-                            hud::Hit::Button(hud::Action::Hotkey(n)) => {
-                                match bank.get(n)?.as_ref()? {
-                                    arcanum_rs::content::world::Hotkey::Item { id, .. } => {
-                                        Some(id.as_str())
-                                    }
-                                    _ => None,
-                                }
-                            }
-                            _ => hud.carried_item_at(p),
-                        })
-                        && world.select_spell_item(item)
-                    {
-                        hud.dismiss_inventory(world);
+                    if hud.select_inventory_target(world, self.cursor, button, state) {
                         self.player_deadline = Some(Instant::now());
                     }
                     view.window.request_redraw();
@@ -3185,10 +3165,6 @@ impl ApplicationHandler for Viewer<'_> {
                         match button {
                             MouseButton::Left => {
                                 hud.finish_inventory_drag(reader, world, self.cursor, *shift);
-                                if world.selecting_spell_destination() {
-                                    self.open_map(event_loop);
-                                    return;
-                                }
                                 if world.selecting_spell_item()
                                     && let Err(e) = hud.open_inventory(reader, world, None)
                                 {
@@ -3219,6 +3195,9 @@ impl ApplicationHandler for Viewer<'_> {
                         }
                         (MouseButton::Right, ElementState::Released) => {
                             hud.quick_inventory_transfer(reader, world, point);
+                            if world.player_moving() {
+                                self.player_deadline = Some(Instant::now());
+                            }
                             view.window.request_redraw();
                             return;
                         }

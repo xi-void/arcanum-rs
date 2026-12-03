@@ -1891,6 +1891,32 @@ impl Hud {
         }
     }
 
+    pub(super) fn play_cursor_mode(
+        &self,
+        world: &InteractiveWorld,
+        point: Option<(u32, u32)>,
+        modal: bool,
+    ) -> CursorMode {
+        if modal
+            || (self.inventory_open()
+                && !(world.selected_spell().is_some() && world.selecting_spell_item()))
+            || self.sheet_open()
+            || self.journal_open()
+            || self.written_open()
+            || world.conversation().is_some()
+        {
+            CursorMode::Default
+        } else if world.selected_spell().is_some() {
+            CursorMode::Spell
+        } else if world.selecting_skill() {
+            CursorMode::Skill
+        } else if point.is_some_and(|p| self.hit(p) == Hit::World) && world.hover_attack_cursor() {
+            CursorMode::Combat
+        } else {
+            CursorMode::Default
+        }
+    }
+
     pub(super) fn update_cursor(
         &mut self,
         window: &Window,

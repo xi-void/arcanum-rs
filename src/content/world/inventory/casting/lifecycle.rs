@@ -423,6 +423,27 @@ impl InventoryReader {
             }
         }
         let mut changed = false;
+        // The reader can lose consciousness between two maintenance intervals.
+        let inv = &w.cache.inventory;
+        if inv
+            .magick
+            .active
+            .iter()
+            .any(|r| r.scroll.is_some() && !r.ending)
+            && inv.statistics().current_fatigue <= 0
+        {
+            for index in (0..inv.magick.active.len()).rev() {
+                let inv = &w.cache.inventory;
+                let r = &inv.magick.active[index];
+                if r.scroll.is_some()
+                    && !r.ending
+                    && inv.program(r.spell).is_ok_and(|p| p.maintain.is_some())
+                {
+                    self.end_spell(w, index, elapsed);
+                    changed = true;
+                }
+            }
+        }
         while let Some((index, due)) = w
             .cache
             .inventory
@@ -508,12 +529,17 @@ impl InventoryReader {
                     keep = true;
                 } else if stats.current_fatigue > 0
                     && stats.current_health > 0
-                    && stats.attributes[4] >= 5
-                    && stats.attributes[6]
-                        >= inv.rules.progression.spells[run.spell]
-                            .willpower
-                            .clone()
-                            .unwrap_or(i32::MAX)
+                    && (run.scroll.is_some()
+                        || stats.attributes[4] >= 5
+                            && stats.attributes[6]
+                                >= inv
+                                    .rules
+                                    .progression
+                                    .spells
+                                    .get(run.spell)
+                                    .and_then(|s| s.willpower.as_ref().ok())
+                                    .copied()
+                                    .unwrap_or(i32::MAX))
                 {
                     keep = inv
                         .charge_spell(
@@ -523,7 +549,13 @@ impl InventoryReader {
                             due,
                             true,
                         )
-                        .is_ok_and(|(energy, _)| i64::from(energy) <= stats.current_fatigue)
+                        .is_ok_and(|(energy, _)| {
+                            if run.scroll.is_some() {
+                                i64::from(energy) < stats.current_fatigue
+                            } else {
+                                i64::from(energy) <= stats.current_fatigue
+                            }
+                        })
                 }
                 if keep {
                     let r = &mut inv.magick.active[index];

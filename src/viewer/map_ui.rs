@@ -355,13 +355,7 @@ impl MapUi {
         self.tile = Some(tile);
         let current = self.atlas.catalog.find(map).ok();
         self.location = current.map_or(map, |meta| &meta.name).into();
-        self.world_tile = current.and_then(|meta| {
-            if meta.id == self.atlas.start_map {
-                Some(tile)
-            } else {
-                self.atlas.areas.get(&meta.area?).map(|area| area.tile)
-            }
-        });
+        self.world_tile = current.and_then(|meta| self.atlas.world_tile(meta, tile));
         if new_area && let Some(meta) = current {
             let world_id = meta.worldmap.unwrap_or(0).max(0);
             if world_id != self.world_id {
@@ -1511,6 +1505,41 @@ fn draw_marker(canvas: &mut SpriteFrame, t: Transform, pixel: Point, frame: Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed UAP atlas and Classic map panel"]
+    fn installed_scroll_teleport_picker_returns_the_discovered_marker_on_release() {
+        let vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            arcanum_rs::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let mut ui = MapUi::load(&ThemeSource::map(), vfs, Some(100), false, false).unwrap();
+        let overworld = ui.atlas.catalog.new_game().unwrap().directory.clone();
+        let site = ui
+            .atlas
+            .areas
+            .values()
+            .find(|a| a.name == "Tarant")
+            .unwrap();
+        let (id, tile, pixel) = (site.id, site.tile, site.pixel(ui.world.size().0).unwrap());
+        ui.observe(&overworld, (90219, 84158), 0, &Default::default(), false);
+        ui.open(None);
+        ui.select_teleport().unwrap();
+        ui.center = (f64::from(pixel.0), f64::from(pixel.1));
+        ui.prepare((800, 600), None, None, None);
+        let (x, y) = ui.transform().unwrap().screen(pixel);
+        let point = (x.try_into().unwrap(), y.try_into().unwrap());
+        ui.mouse_down(point);
+        assert!(ui.mouse_up(point, Duration::ZERO).is_none());
+        ui.atlas.discovered.insert(id);
+        ui.mouse_down(point);
+        assert!(
+            matches!(ui.mouse_up(point, Duration::ZERO), Some(Arrival::Spell(map, at))
+            if map == ui.atlas.start_map && at == tile)
+        );
+        assert!(ui.waypoints.is_empty());
+    }
 
     #[test]
     #[ignore = "requires installed Arcanum world atlas and terrain"]
