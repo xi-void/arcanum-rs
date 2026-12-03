@@ -658,6 +658,9 @@ fn summon_proto(prototype: u32, list: Option<usize>, apt: i32) -> Result<u32, St
 }
 
 impl InventoryReader {
+    pub fn present_spell_arrival(&mut self, w: &mut InteractiveWorld, entry: i32, now: Duration) {
+        self.spell_eye(w, entry, None, now, Cue::Silent);
+    }
     pub(super) fn spell_eye(
         &mut self,
         w: &mut InteractiveWorld,
@@ -684,9 +687,34 @@ impl InteractiveWorld {
         self.ability.destination_picker.is_some()
     }
     pub fn select_spell_destination(&mut self, dest: crate::content::jumps::Destination) {
-        if self.ability.destination_picker.take().is_some() {
-            self.spell_transition(dest);
+        let Some(method) = self.ability.destination_picker.take() else {
+            return;
+        };
+        // wmap_ui charges the player spell on a valid destination release.
+        // The map still teleports if the additional fatigue is unavailable.
+        if let Method::Spell(id) = method
+            && let Ok(program) = self.cache.inventory.program(id)
+        {
+            let current = self.character_statistics().current_fatigue;
+            let charge = self.cache.inventory.charge_spell(
+                (id / 5) as u32,
+                program.cost,
+                current,
+                self.game_second,
+                true,
+            );
+            if let Some(report) = &mut self.ability.last {
+                match charge {
+                    Ok((fatigue, mana)) => {
+                        report["destination_fatigue_cost"] = json!(fatigue);
+                        report["destination_item_mana_cost"] = json!(mana);
+                    }
+                    Err(reason) => report["destination_charge_error"] = json!(reason),
+                }
+            }
+            self.cache.inventory.revision += 1;
         }
+        self.spell_transition(dest, None);
     }
     pub(in crate::content::world) fn aims_at_ground(&self, id: usize) -> bool {
         self.cache
@@ -966,6 +994,7 @@ impl InventoryReader {
         let mut weapons = BTreeMap::new();
         let mut information = None;
         let mut area_exit = None;
+        let mut travel_blocker = None;
         let mut loadouts = BTreeMap::new();
         let mut source_random = w.cache.inventory.skill_random;
         for t in &targets {
@@ -1113,24 +1142,26 @@ impl InventoryReader {
                                 "This movement spell requires the player as its target".into()
                             );
                         }
+                        if !impact {
+                            continue;
+                        }
                         let atlas = crate::content::map_atlas::Atlas::load(&mut self.vfs)
                             .map_err(|e| e.to_string())?;
+                        let map = atlas.catalog.find(&w.map)?;
+                        travel_blocker = atlas
+                            .teleport_blocker(
+                                &mut self.vfs,
+                                map.id,
+                                atlas.world_tile(map, t.tile),
+                                None,
+                            )
+                            .map_err(|e| e.to_string())?;
                         if s == "teleport_area_portal" {
-                            area_exit = Some(
-                                atlas
-                                    .exit_destination(&mut self.vfs, &w.map, t.tile)
-                                    .map_err(|e| e.to_string())?,
-                            );
-                        } else {
-                            let map = atlas.catalog.find(&w.map)?;
-                            atlas
-                                .check_teleport(
-                                    &mut self.vfs,
-                                    map.id,
-                                    atlas.world_tile(map, t.tile),
-                                    None,
-                                )
-                                .map_err(|e| e.to_string())?;
+                            area_exit = atlas.exit_destination(map, t.tile);
+                            if area_exit.is_none() {
+                                travel_blocker
+                                    .get_or_insert("There is no area exit at this location");
+                            }
                         }
                     }
                     Operation::Vital { flags, .. } if has(flags, "weap_dropped") => {
@@ -1231,7 +1262,7 @@ impl InventoryReader {
         }
         let cost = program.cost;
         let ap_spent = if impact && !environmental {
-            if scroll.is_none() {
+            if scroll.is_none() && !program.skip_begin_cost {
                 w.cache.inventory.charge_spell(
                     (id / 5) as u32,
                     cost,
@@ -1260,7 +1291,7 @@ impl InventoryReader {
             0
         };
         let xp_before = w.cache.inventory.character.base[18];
-        let (fatigue, mana) = if environmental || scroll.is_some() {
+        let (fatigue, mana) = if environmental || scroll.is_some() || program.skip_begin_cost {
             (0, 0)
         } else {
             w.cache.inventory.charge_spell(
@@ -1699,12 +1730,22 @@ impl InventoryReader {
                             t.tile = to;
                         }
                     }
+                    Operation::Move(s)
+                        if (s == "teleport_tile" || s == "teleport_area_portal")
+                            && travel_blocker.is_some() =>
+                    {
+                        failed = true;
+                        result["movement_error"] = json!(travel_blocker);
+                    }
                     Operation::Move(s) if s == "teleport_tile" => {
                         w.ability.destination_picker = Some(method);
                         w.ability.selected = None;
                     }
                     Operation::Move(s) if s == "teleport_area_portal" => {
-                        w.spell_transition(area_exit.expect("area exit validated before impact"));
+                        w.spell_transition(
+                            area_exit.expect("area exit validated before impact"),
+                            binding.visuals.last().map(|v| v.entry),
+                        );
                     }
                     Operation::Move(s) if s == "target_tile" => {
                         if let Some(p) = w.cache.player.as_mut() {
@@ -1817,7 +1858,7 @@ impl InventoryReader {
         let message = if all_resisted {
             format!("{name} resisted")
         } else if failed {
-            format!("{name} failed")
+            travel_blocker.map_or_else(|| format!("{name} failed"), str::to_owned)
         } else {
             information.unwrap_or_else(|| format!("{name} succeeded"))
         };

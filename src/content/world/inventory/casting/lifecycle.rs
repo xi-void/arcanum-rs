@@ -423,6 +423,27 @@ impl InventoryReader {
             }
         }
         let mut changed = false;
+        // The reader can lose consciousness between two maintenance intervals.
+        let inv = &w.cache.inventory;
+        if inv
+            .magick
+            .active
+            .iter()
+            .any(|r| r.scroll.is_some() && !r.ending)
+            && inv.statistics().current_fatigue <= 0
+        {
+            for index in (0..inv.magick.active.len()).rev() {
+                let inv = &w.cache.inventory;
+                let r = &inv.magick.active[index];
+                if r.scroll.is_some()
+                    && !r.ending
+                    && inv.program(r.spell).is_ok_and(|p| p.maintain.is_some())
+                {
+                    self.end_spell(w, index, elapsed);
+                    changed = true;
+                }
+            }
+        }
         while let Some((index, due)) = w
             .cache
             .inventory

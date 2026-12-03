@@ -77,6 +77,7 @@ pub(crate) struct Program {
     pub aggressive: bool,
     pub ai: std::collections::BTreeMap<String, i32>,
     pub cost: i32,
+    pub skip_begin_cost: bool,
     pub range: u32,
     pub targets: Vec<String>,
     pub radius: u32,
@@ -280,7 +281,8 @@ impl Program {
                     "disallowed_tcf" => p.disallowed_critter = mask(v, Field::Critter)?,
                     "cancels_sf" => p.cancels = mask(v, Field::Spell)?,
                     "info" => p.aggressive = v == "aggressive",
-                    "iq" | "chargebegincost" => (),
+                    "iq" => (),
+                    "chargebegincost" => p.skip_begin_cost = num::<i32>(v)? == 0,
                     "no_reflect" => p.no_reflect = num::<u32>(v)? != 0,
                     "no_resist" => p.no_resist = num::<u32>(v)? != 0,
                     k if k.starts_with("ai_") => {

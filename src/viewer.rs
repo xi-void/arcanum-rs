@@ -2541,7 +2541,7 @@ impl ApplicationHandler for Viewer<'_> {
                             }
                             redraw = true;
                         }
-                        transition = world.take_transition();
+                        transition = world.take_transition_with_effect();
                         if transition.is_some() {
                             world.cancel_player_route();
                         }
@@ -2561,13 +2561,23 @@ impl ApplicationHandler for Viewer<'_> {
         if open_spell_map {
             self.open_map(event_loop);
         }
-        if let Some((target, facing)) = transition
-            && let Err(error) = self.enter_location(target, facing, LocationMode::Teleport)
-        {
-            eprintln!("Cannot travel to {target:?}: {error}");
-            if let Some(view) = &self.view {
-                view.window
-                    .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
+        if let Some((target, facing, arrival_eye)) = transition {
+            if let Err(error) = self.enter_location(target, facing, LocationMode::Teleport) {
+                eprintln!("Cannot travel to {target:?}: {error}");
+                if let Some(view) = &self.view {
+                    view.window
+                        .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
+                }
+            } else if let Some(entry) = arrival_eye {
+                let elapsed = self.play_elapsed(Instant::now());
+                if let ViewContent::Stream {
+                    world,
+                    inventory_reader: Some(reader),
+                    ..
+                } = &mut self.content
+                {
+                    reader.present_spell_arrival(world, entry, elapsed);
+                }
             }
         }
         self.sync_turn_clock(now);

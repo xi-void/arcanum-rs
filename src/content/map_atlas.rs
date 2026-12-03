@@ -230,19 +230,15 @@ impl Atlas {
 
     pub(super) fn exit_destination(
         &self,
-        vfs: &mut Vfs,
-        directory: &str,
+        map: &super::maps::Map,
         tile: Point,
-    ) -> Result<super::jumps::Destination, Box<dyn Error>> {
-        let map = self.catalog.find(directory)?;
+    ) -> Option<super::jumps::Destination> {
         let area = if map.id == self.start_map {
             self.nearest_area(tile, true)
         } else {
             map.area.and_then(|id| self.areas.get(&id))
-        }
-        .ok_or("There is no area exit at this location")?;
-        self.check_teleport(vfs, map.id, self.world_tile(map, tile), None)?;
-        Ok(super::jumps::Destination {
+        }?;
+        Some(super::jumps::Destination {
             map: Some(self.start_map),
             tile: area.tile,
         })
@@ -256,9 +252,22 @@ impl Atlas {
         from: Option<Point>,
         to: Option<Point>,
     ) -> Result<(), Box<dyn Error>> {
+        match self.teleport_blocker(vfs, map, from, to)? {
+            Some(reason) => Err(reason.into()),
+            None => Ok(()),
+        }
+    }
+
+    pub(super) fn teleport_blocker(
+        &self,
+        vfs: &mut Vfs,
+        map: i32,
+        from: Option<Point>,
+        to: Option<Point>,
+    ) -> Result<Option<&'static str>, Box<dyn Error>> {
         let path = "rules/antiteleport.mes";
         if vfs.resolve(path)?.winner().is_none() {
-            return Ok(());
+            return Ok(None);
         }
         let rules = super::load_mes(vfs, path)?.mes;
         for line in (1000..).map_while(|i| rules.get(i)) {
@@ -270,10 +279,12 @@ impl Atlas {
                     .ok_or("AntiTeleport map number overflow")?
             };
             if id == map {
-                return Err("Teleportation is restricted on this map".into());
+                return Ok(Some("Teleportation is restricted on this map"));
             }
         }
-        let from = from.ok_or("The current map has no teleportable world area")?;
+        let Some(from) = from else {
+            return Ok(Some("The current map has no teleportable world area"));
+        };
         for line in (100..).map_while(|i| rules.get(i)) {
             let mut parts = line.split(',').map(str::trim);
             let x: u32 = parts
@@ -294,10 +305,10 @@ impl Atlas {
                 .flatten()
                 .any(|p| x.abs_diff(p.0).max(y.abs_diff(p.1)) < radius)
             {
-                return Err("Teleportation is restricted in this region".into());
+                return Ok(Some("Teleportation is restricted in this region"));
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     pub fn select(&mut self, id: i32, vfs: &Vfs) -> Result<(), Box<dyn Error>> {

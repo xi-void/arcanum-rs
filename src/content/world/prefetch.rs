@@ -284,7 +284,7 @@ pub struct InteractiveWorld {
     player_started: bool,
     gait_frame: Option<usize>,
     pub(super) sounds: std::collections::VecDeque<SoundEvent>,
-    pub(super) transition: Option<(Destination, u8)>,
+    pub(super) transition: Option<(Destination, u8, Option<i32>)>,
     pub(super) pending_use: Option<WorldOrder>,
     pub(super) ability: abilities::UseState,
     pub(super) rest: Option<super::inventory::rest::Rest>,
@@ -1148,10 +1148,13 @@ impl InteractiveWorld {
         }
     }
 
-    pub(super) fn spell_transition(&mut self, dest: Destination) {
-        self.transition = Some((dest, self.player_facing().unwrap_or(4)))
+    pub(super) fn spell_transition(&mut self, dest: Destination, arrival_eye: Option<i32>) {
+        self.transition = Some((dest, self.player_facing().unwrap_or(4), arrival_eye))
     }
     pub fn take_transition(&mut self) -> Option<(Destination, u8)> {
+        self.take_transition_with_effect().map(|(d, f, _)| (d, f))
+    }
+    pub fn take_transition_with_effect(&mut self) -> Option<(Destination, u8, Option<i32>)> {
         self.transition.take()
     }
 
@@ -1172,7 +1175,7 @@ impl InteractiveWorld {
             "moving":self.player_moving(),
             "destination":self.route_goal.map(|goal|goal.0).or_else(||self.cache.player.as_ref()?.route_destination()),
             "pending_interaction":self.pending_use.map(|key|key.1.6.unwrap_or(key.1.5)),
-            "pending_transition":self.transition,
+            "pending_transition":self.transition.map(|(dst,facing,_)| (dst,facing)),
         })
     }
 
@@ -1298,7 +1301,7 @@ impl InteractiveWorld {
                     .jumps
                     .get(&player.tile())
                     .copied()
-                    .map(|dst| (dst, facing));
+                    .map(|dst| (dst, facing, None));
             }
             if self.trace {
                 eprintln!(
@@ -1381,7 +1384,7 @@ impl InteractiveWorld {
                 self.queue_sound(SoundEvent::Effect(id));
             }
             match result {
-                Some(Ok(Some(dst))) => self.transition = Some((dst, facing)),
+                Some(Ok(Some(dst))) => self.transition = Some((dst, facing, None)),
                 Some(Err(error)) => {
                     self.notice = Some(error);
                     self.route_goal = None;

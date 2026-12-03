@@ -672,7 +672,7 @@ mod tests {
         let (mut w, mut r) = scene(None);
         let divine = grant(&mut r, &mut w, 11088, 2);
         let ring = grant(&mut r, &mut w, 8184, 1);
-        let sense = grant(&mut r, &mut w, 11087, 2);
+        let sense = grant(&mut r, &mut w, 11087, 3);
         let place = |w: &InteractiveWorld, key: &str| {
             w.cache.inventory.state.changes[&parse_id(key).unwrap()]
                 .place
@@ -713,6 +713,15 @@ mod tests {
         assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
         r.dismiss_spell(&mut w, 0, Duration::from_secs(41));
         assert_eq!(w.player_flags().0 & 0x300, 0);
+        r.use_backpack_item(&mut w, &sense[2], false).unwrap();
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(42)));
+        assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(72)));
+        assert_eq!(w.maintained_spells().collect::<Vec<_>>(), [8]);
+        w.cache.inventory.character.fatigue_damage = w.character_statistics().max_fatigue as i32;
+        assert!(r.tick_magick(&mut w, due, Duration::from_secs(73)));
+        assert_eq!(w.player_flags().0 & 0x300, 0);
+        assert!(w.maintained_spells().next().is_none());
+        w.cache.inventory.character.fatigue_damage = fatigue;
         w.cache.inventory.character.base[23] = 20;
         assert_eq!(w.character_statistics().aptitude, -100);
         r.use_backpack_item(&mut w, &sense[1], false).unwrap();
@@ -724,6 +733,31 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed UAP AntiTeleport and movement scrolls"]
+    fn installed_scroll_blocked_travel_consumes_only_the_cast_scroll() {
+        let (mut w, mut r) = npc::tests::scene_at("5069", None, None);
+        for prototype in [11083, 11161] {
+            let scrolls = grant(&mut r, &mut w, prototype, 2);
+            r.use_backpack_item(&mut w, &scrolls[0], false).unwrap();
+            assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+            assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "failed");
+            assert!(w.ability_message().contains("restricted"));
+            assert!(!w.selecting_spell_destination());
+            assert!(w.take_transition().is_none());
+            let changes = &w.cache.inventory.state.changes;
+            assert_eq!(
+                changes[&parse_id(&scrolls[0]).unwrap()].place,
+                Place::Consumed
+            );
+            assert_eq!(
+                changes[&parse_id(&scrolls[1]).unwrap()].place,
+                Place::Owned(Owner::Player)
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed UAP movement scrolls and area data"]
     fn installed_scroll_exiting_and_teleportation_use_authored_destinations() {
         let (mut w, mut r) = npc::tests::scene_at("5011", Some((80, 102)), None);
@@ -732,8 +766,8 @@ mod tests {
         r.use_backpack_item(&mut w, &exit[0], false).unwrap();
         assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
         assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
-        let (dest, _) = w
-            .take_transition()
+        let (dest, _, arrival_eye) = w
+            .take_transition_with_effect()
             .expect("Bates Mansion exits to its area");
         assert_eq!(
             (dest.map, dest.tile),
@@ -741,7 +775,11 @@ mod tests {
         );
         let (mut w, mut r) =
             npc::tests::scene_at(&atlas.start_map.to_string(), Some(dest.tile), Some(&w));
+        assert_eq!(arrival_eye, Some(2182));
+        r.present_spell_arrival(&mut w, arrival_eye.unwrap(), Duration::from_secs(31));
+        assert_eq!(w.cache.effects[&(None, 2182)].tile, dest.tile);
         let scroll = grant(&mut r, &mut w, 11083, 2);
+        let fatigue = w.cache.inventory.character.fatigue_damage;
         for (n, key) in scroll.iter().enumerate() {
             r.use_backpack_item(&mut w, key, false).unwrap();
             assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
@@ -771,12 +809,41 @@ mod tests {
                     tile: site.tile,
                 };
                 w.select_spell_destination(selected);
+                assert_eq!(w.cache.inventory.character.fatigue_damage, fatigue);
                 assert!(!w.selecting_spell_destination());
                 assert_eq!(w.take_transition().unwrap().0, selected);
                 assert!(w.take_transition().is_none());
                 let (arrived, _) =
                     npc::tests::scene_at(&site.map.to_string(), Some(site.tile), Some(&w));
                 assert_eq!(arrived.player_map_position().unwrap().0, site.tile);
+            }
+        }
+        // Vanilla captures 0016–0017 show the learned spell charging again
+        // at the accepted marker. A cancelled picker only pays the Begin cost.
+        w.cache.inventory.character.base[6] = 18;
+        w.cache.inventory.character.base[2] = 20;
+        w.cache.inventory.character.colleges[0] = 5;
+        let area = atlas.destination.as_ref().unwrap();
+        let selected = crate::content::jumps::Destination {
+            map: Some(area.map),
+            tile: area.tile,
+        };
+        for cancel in [true, false] {
+            w.cache.inventory.character.fatigue_damage = 0;
+            w.select_spell(4);
+            assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
+            assert!(r.resolve_targeted_action(&mut w, Duration::from_secs(30)));
+            assert!(w.selecting_spell_destination(), "{}", w.ability_message());
+            assert_eq!(w.cache.inventory.character.fatigue_damage, 25);
+            if cancel {
+                w.cancel_ability();
+                assert!(w.take_transition().is_none());
+                assert_eq!(w.cache.inventory.character.fatigue_damage, 25);
+            } else {
+                w.select_spell_destination(selected);
+                w.select_spell_destination(selected);
+                assert_eq!(w.take_transition().unwrap().0, selected);
+                assert_eq!(w.cache.inventory.character.fatigue_damage, 50);
             }
         }
     }
