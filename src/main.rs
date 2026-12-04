@@ -1460,7 +1460,7 @@ fn show_world(
         let hud = theme
             .as_ref()
             .map(|theme| {
-                viewer::Hud::load(theme, &mut vfs, ui_scale)
+                viewer::Hud::load_user(theme, &mut vfs, ui_scale)
                     .map(Box::new)
                     .map_err(|error| format!("UI theme {}: {error}", theme.path().display()))
             })
@@ -1547,9 +1547,10 @@ fn show_world(
                     theme_package(resolve(path))
                 });
             let mut vfs = inspection_vfs(game, mount_options, policy)?;
-            Some(Box::new(viewer::Classic::load(&source, &mut vfs).map_err(
-                |error| format!("Pause UI {}: {error}", source.path().display()),
-            )?))
+            Some(Box::new(
+                viewer::Classic::load(&source, &mut vfs, hud.as_deref())
+                    .map_err(|error| format!("Pause UI {}: {error}", source.path().display()))?,
+            ))
         } else {
             None
         };

@@ -16,7 +16,7 @@ impl Viewer<'_> {
                 .as_ref()
                 .is_none_or(|h| !h.has_sheet() || !h.has_inventory())
         {
-            let panels = Hud::load(&ThemeSource::hud(), reader.resources(), Some(scale))
+            let panels = Hud::load_user(&ThemeSource::hud(), reader.resources(), Some(scale))
                 .map_err(|e| e.to_string())?;
             self.gameplay_hud = Some(hud.replace(Box::new(panels)));
         }

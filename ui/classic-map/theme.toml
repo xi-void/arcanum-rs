@@ -1,10 +1,12 @@
 name = "Classic Atlas"
+typography = "../classic/typography.toml"
 scale = 125
 route_color = [160, 50, 50, 255]
 selected_route_color = [50, 50, 110, 255]
 fit_viewport = [800, 600]
 
 [fonts.map]
+role = "hud"
 source = "vfs:art/interface/newtimes16font.art"
 color = [250, 250, 250, 255]
 

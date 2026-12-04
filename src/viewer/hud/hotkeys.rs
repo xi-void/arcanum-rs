@@ -16,6 +16,39 @@ struct Slot {
     badge: Option<Arc<LoadedFrame>>,
 }
 
+fn count_badge(
+    c: &Component,
+    count: Option<usize>,
+    typography: &mut Typography,
+    scale: u32,
+) -> Option<Arc<LoadedFrame>> {
+    let value = count.filter(|n| *n < 10_000)?.to_string();
+    let label = c.label.as_ref()?;
+    let text = typography.fit_line(label.text(&value), c.config.size[0], scale.max(1));
+    let scale = if text.scalable() { scale.max(1) } else { 100 };
+    let [w, h] = c.config.size.map(|n| (n * scale / 100).max(1));
+    let mut frame = sprite([w, h], [0; 4]);
+    let rect = Rect { x: 0, y: 0, w, h };
+    draw_text(&mut frame, &text, &c.config, rect, rect, scale);
+    Some(generated_frame("hotkey-count", frame))
+}
+
+impl Bank {
+    pub(super) fn rescale_badges(
+        &mut self,
+        components: &[Component],
+        typography: &mut Typography,
+        scale: u32,
+    ) {
+        for slot in self.slots.iter_mut().flatten() {
+            let c = &components[slot.component];
+            if slot.badge.is_some() && c.label.as_ref().is_some_and(|l| l.outline.is_some()) {
+                slot.badge = count_badge(c, slot.count, typography, scale);
+            }
+        }
+    }
+}
+
 // CE clamps width and height independently before centering in the slot.
 fn icon_rect(slot: Rect, scale: u32, frame: &SpriteFrame) -> Rect {
     let w = (frame.width * scale / 100).clamp(1, slot.w.max(1));
@@ -96,17 +129,7 @@ impl Hud {
                 let badge = if let Some(slot) = previous.filter(|s| s.count == quantity) {
                     slot.badge
                 } else {
-                    quantity
-                        .filter(|n| *n < 10_000)
-                        .zip(c.label.as_ref())
-                        .map(|(count, label)| {
-                            let text = label.text(&count.to_string());
-                            let [w, h] = c.config.size;
-                            let mut frame = sprite([w, h], [0; 4]);
-                            let rect = Rect { x: 0, y: 0, w, h };
-                            draw_text(&mut frame, &text, &c.config, rect, rect, 100);
-                            generated_frame("hotkey-count", frame)
-                        })
+                    count_badge(c, quantity, &mut self.typography, self.effective_scale)
                 };
                 self.hotkeys.slots[index] = Some(Slot {
                     component: i,
@@ -241,6 +264,45 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Classic HUD"]
+    fn installed_readable_quick_slot_badge_tracks_hud_scale() {
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let mut hud = super::super::tests::readable_hud(&mut game);
+        let i = hud
+            .components
+            .iter()
+            .position(|c| c.config.action == Some(Action::Hotkey(0)))
+            .unwrap();
+        let c = &hud.components[i];
+        let badge = count_badge(c, Some(9876), &mut hud.typography, 100).unwrap();
+        hud.hotkeys.slots[0] = Some(Slot {
+            component: i,
+            icon: c.art.clone(),
+            count: Some(9876),
+            badge: Some(badge),
+        });
+        for (size, scale) in [((1280, 720), 125), ((1920, 1080), 175)] {
+            hud.set_scale(scale);
+            hud.layout(size);
+            let art = || {
+                hud.hotkeys.slots[0]
+                    .as_ref()
+                    .unwrap()
+                    .badge
+                    .clone()
+                    .unwrap()
+            };
+            let cached = art();
+            let f = &cached.decoded.frame;
+            assert_eq!(f.width, 32 * hud.effective_scale / 100);
+            assert!(f.pixels.iter().any(|p| p[3] > 0));
+            hud.layout(size);
+            assert!(hud.hotkey_draws().any(|d| Arc::ptr_eq(d.asset, &cached)));
+        }
+    }
 
     #[test]
     fn hotkey_icons_center_small_items_and_fit_original_interface_art() {

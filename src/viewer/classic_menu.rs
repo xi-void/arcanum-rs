@@ -38,6 +38,7 @@ struct Layout {
     cover: String,
     dialog: String,
     font: String,
+    slot_role: Option<String>,
     menu_font: String,
     #[serde(default)]
     font_size: u32,
@@ -135,16 +136,23 @@ pub(crate) struct Classic {
     buttons: BTreeMap<Control, Vec<Asset>>,
     font: hud::MenuFont,
     menu_font: hud::MenuFont,
+    slot_typography: hud::typography::Typography,
+    slot_text: BTreeMap<(String, Point, Style, bool), Asset>,
+    field_view: Option<(bool, f32)>,
     text: BTreeMap<(String, [u32; 2], Style), Asset>,
     black: Asset,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Style {
+    CharacterHeading,
+    CharacterStats,
+    CharacterEditor,
     Normal,
     Message,
     Wrapped,
     Selected,
+    Editor,
     Pause,
     PauseHover,
     PauseDisabled,
@@ -161,7 +169,11 @@ enum Style {
 }
 
 impl Classic {
-    pub(crate) fn load(source: &ThemeSource, vfs: &mut Vfs) -> Result<Self, Box<dyn Error>> {
+    pub(crate) fn load(
+        source: &ThemeSource,
+        vfs: &mut Vfs,
+        hud: Option<&hud::Hud>,
+    ) -> Result<Self, Box<dyn Error>> {
         let mut layout: Layout = toml::from_str(&source.read(64 * 1024)?)?;
         if layout.canvas.iter().any(|&d| !(1..=4096).contains(&d))
             || !(1..=256).contains(&layout.row_height)
@@ -218,6 +230,17 @@ impl Classic {
         let strings = load_mes(vfs, &layout.strings)?.mes;
         let font = hud::MenuFont::load(vfs, source, &layout.font, layout.font_size)?;
         let menu_font = hud::MenuFont::load(vfs, source, &layout.menu_font, layout.menu_font_size)?;
+        let slot_typography = if let Some(hud) = hud {
+            hud.typography.clone()
+        } else {
+            let user =
+                crate::app_config::ConfigFile::directory().map(|p| p.join("typography.toml"));
+            hud::typography::Typography::load(
+                &ThemeSource::hud(),
+                Some("typography.toml"),
+                user.as_deref(),
+            )?
+        };
         let layout_font = &layout.font;
         let options = match layout.options.take() {
             Some(layout) => options::Theme::load(layout, source, vfs, &mut files, layout_font)?,
@@ -253,6 +276,9 @@ impl Classic {
             buttons,
             font,
             menu_font,
+            slot_typography,
+            slot_text: BTreeMap::new(),
+            field_view: None,
             text: BTreeMap::new(),
             black: frame("pause/black", (1, 1), vec![[0, 0, 0, 255]]),
         })
@@ -312,6 +338,61 @@ impl Classic {
         if text.is_empty() {
             return;
         }
+        let role = if out.slots {
+            self.layout.slot_role.as_deref()
+        } else if out.character {
+            let creation = &self.creation.layout;
+            match style {
+                Style::CharacterHeading => creation.heading_role.as_deref(),
+                Style::CharacterStats => creation.stats_role.as_deref(),
+                _ => creation.body_role.as_deref(),
+            }
+        } else {
+            None
+        };
+        if let Some(role) = role
+            && let Some(face) = self.slot_typography.label_face(
+                Some(role),
+                (style != Style::CharacterHeading).then_some(rect[3]),
+            )
+        {
+            let bounds = [rect[2], rect[3]];
+            if self.slot_text.len() >= 256 {
+                self.slot_text.clear();
+            }
+            let asset = self
+                .slot_text
+                .entry((text, bounds, style, centered))
+                .or_insert_with_key(|(text, _, _, _)| {
+                    let selected = matches!(style, Style::Selected | Style::Editor);
+                    let field = hud::TextField {
+                        role,
+                        heading: style == Style::CharacterHeading,
+                        state_color: selected.then_some(self.layout.selected_color),
+                        fit_width: out.character,
+                        bounds,
+                        pixels: bounds
+                            .map(|n| (n as f32 * out.transform.factor).round().max(1.) as u32),
+                        scale: (out.transform.factor * 100.).round().max(1.) as u32,
+                        centered,
+                        wrap: matches!(style, Style::Message | Style::Wrapped),
+                        top: style == Style::Message,
+                        editor: matches!(style, Style::Editor | Style::CharacterEditor),
+                    };
+                    hud::generated_frame(
+                        "slots/text",
+                        self.font.render_field(
+                            &mut self.slot_typography,
+                            &face,
+                            text,
+                            self.layout.text_color,
+                            field,
+                        ),
+                    )
+                });
+            out.push(asset, rect);
+            return;
+        }
         if self.text.len() >= 256 {
             self.text.clear();
         }
@@ -324,7 +405,12 @@ impl Classic {
                 | Style::PauseHighlight
                 | Style::PauseDisabled
                 | Style::PauseHover
+                | Style::OptionNav
+                | Style::OptionNavShadow
+                | Style::OptionNavHighlight
+                | Style::OptionNavHover
         );
+        let additive = matches!(style, Style::PauseHighlight | Style::OptionNavHighlight);
         let bounds = if title {
             self.layout.canvas
         } else {
@@ -336,10 +422,13 @@ impl Classic {
             .entry(key)
             .or_insert_with_key(|(text, bounds, style)| {
                 let (font, color) = match style {
-                    Style::Normal | Style::Message | Style::Wrapped => {
-                        (&self.font, self.layout.text_color)
-                    }
-                    Style::Selected => (&self.font, self.layout.selected_color),
+                    Style::Normal
+                    | Style::CharacterHeading
+                    | Style::CharacterStats
+                    | Style::CharacterEditor
+                    | Style::Message
+                    | Style::Wrapped => (&self.font, self.layout.text_color),
+                    Style::Selected | Style::Editor => (&self.font, self.layout.selected_color),
                     Style::Pause => (&self.menu_font, self.layout.menu_color),
                     Style::PauseShadow => (
                         &self.menu_font,
@@ -383,27 +472,27 @@ impl Classic {
                         (&self.menu_font, self.options.layout.nav_highlight_color)
                     }
                 };
+                let text = if *style == Style::Editor {
+                    font.visible_suffix(text, bounds[0])
+                } else {
+                    text
+                };
                 let mut frame = font.render(
                     text,
                     *bounds,
                     color,
                     matches!(style, Style::Message | Style::Wrapped),
                 );
-                if matches!(style, Style::PauseHighlight) {
+                if additive {
                     hud::additive_glyph_coverage(&mut frame);
                 }
                 hud::generated_frame("pause/text", frame)
             });
         let sprite = &asset.decoded.frame;
-        let x = if title {
-            (rect[0] + rect[2] / 2).saturating_sub(sprite.width / 2)
+        let x = if title || centered {
+            (rect[0] + rect[2] / 2).saturating_sub(sprite.hotspot.0 as u32)
         } else {
             rect[0]
-                + if centered {
-                    rect[2].saturating_sub(sprite.width) / 2
-                } else {
-                    0
-                }
         };
         let y = if title || matches!(style, Style::Message) {
             rect[1]
@@ -418,7 +507,7 @@ impl Classic {
             } else {
                 rect
             },
-            matches!(style, Style::PauseHighlight),
+            additive,
         ));
     }
 
@@ -471,6 +560,8 @@ impl Classic {
     ) -> Frame {
         let mut out = Frame {
             transform: self.transform(size, scale),
+            slots: menu.slots_screen.is_some(),
+            character: menu.slots_screen.is_none() && menu.front.is_some_and(Screen::character),
             parts: Vec::new(),
             options_lens: None,
             backdrop: None,
@@ -483,6 +574,11 @@ impl Classic {
             ));
             self.render_options(&mut out, options, settings);
             return out;
+        }
+        let field_view = (out.character, out.transform.factor);
+        if (out.character || out.slots) && self.field_view != Some(field_view) {
+            self.slot_text.clear();
+            self.field_view = Some(field_view);
         }
         if let Some(screen) = menu.slots_screen {
             self.render_slots(&mut out, menu, screen);
@@ -626,17 +722,18 @@ impl Classic {
                 break;
             }
             let selected = Some(index) == menu.selected;
-            let style = if selected {
+            let editing_row =
+                screen == SlotScreen::Save && index == 0 && selected && !menu.name.is_empty();
+            let style = if editing_row {
+                Style::Editor
+            } else if selected {
                 Style::Selected
             } else {
                 Style::Normal
             };
             let name = if screen == SlotScreen::Save && index == 0 {
-                if selected && !menu.name.is_empty() {
-                    let editor = format!("{}_", menu.name);
-                    self.font
-                        .visible_suffix(&editor, self.layout.list[2])
-                        .to_owned()
+                if editing_row {
+                    format!("{}_", menu.name)
                 } else {
                     self.label(5055, "New")
                 }
@@ -737,6 +834,8 @@ impl Transform {
 
 pub(super) struct Frame {
     transform: Transform,
+    slots: bool,
+    character: bool,
     parts: Vec<(Asset, Rect, Rect, bool)>,
     options_lens: Option<(Rect, Asset)>,
     backdrop: Option<(Asset, [f32; 4])>,
@@ -768,6 +867,7 @@ impl Frame {
                     rect: self.transform.rect(*rect),
                     clip: self.transform.rect(*rect),
                     additive: false,
+                    opacity: 255,
                 })
         })
     }
@@ -780,6 +880,7 @@ impl Frame {
                 rect: *rect,
                 clip: *rect,
                 additive: false,
+                opacity: 255,
             })
             .chain(
                 self.parts
@@ -789,6 +890,7 @@ impl Frame {
                         rect: self.transform.rect(*rect),
                         clip: self.transform.rect(*clip),
                         additive: *additive,
+                        opacity: 255,
                     }),
             )
     }
@@ -1355,6 +1457,231 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Classic panels and hardware Vulkan"]
+    fn installed_readable_creation_uses_semantic_fields_and_keeps_morph_navigation() {
+        let dir = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut game = Vfs::from_game(&dir, Policy::Ce).unwrap();
+        let mut reader = arcanum_rs::content::world::InventoryReader::new(
+            Vfs::from_game(&dir, Policy::Ce).unwrap(),
+        );
+        let mut baseline_menu = None;
+        for readable in [false, true] {
+            let hud = if readable {
+                hud::tests::readable_hud(&mut game)
+            } else {
+                hud::Hud::load(&ThemeSource::hud(), &mut game, Some(175)).unwrap()
+            };
+            let mut theme =
+                Classic::load(&ThemeSource::embedded_pause(), &mut game, Some(&hud)).unwrap();
+            let mut menu = Menu::main();
+            let front = theme.render(&menu, [1280, 720], 125, Default::default());
+            let (pixels, _) = hud::tests::render_overlays((1280, 720), 1, [], front.draws());
+            if let Some(original) = &baseline_menu {
+                assert!(original == &pixels);
+            } else {
+                baseline_menu = Some(pixels);
+            }
+            assert!(theme.slot_text.is_empty());
+            menu.goto(Screen::Identity);
+            menu.activate_front(Control::Arrow(5), &theme, Err("no save store"));
+            menu.identity.name = "Alexandria".into();
+            menu.prepare_preview(&theme, &mut reader).unwrap();
+            for (size, scale) in [([1280, 720], 125), ([1920, 1080], 175)] {
+                let mut frame = theme.render(&menu, size, scale, Default::default());
+                let [x, y, w, h] = frame.transform.rect(theme.creation.layout.name);
+                assert_eq!(
+                    menu.hit(
+                        Some(((x + w / 2.) as u32, (y + h / 2.) as u32)),
+                        frame.transform,
+                        &theme
+                    ),
+                    Some(Control::Name)
+                );
+                frame.backdrop = Some((
+                    theme.black.clone(),
+                    [0., 0., size[0] as f32, size[1] as f32],
+                ));
+                let viewport = (size[0], size[1]);
+                let preset = if readable { "readable" } else { "original" };
+                hud::tests::capture_panel(
+                    &format!("character-creation-{preset}"),
+                    viewport,
+                    hud::tests::render_overlays(viewport, 1, [], frame.draws()),
+                );
+                if readable {
+                    for (style, minimum) in [
+                        (Style::CharacterStats, 15),
+                        (Style::CharacterHeading, 2),
+                        (Style::Wrapped, 1),
+                        (Style::Normal, 3),
+                    ] {
+                        assert!(
+                            theme
+                                .slot_text
+                                .iter()
+                                .filter(|((_, _, s, _), art)| *s == style
+                                    && art.decoded.frame.pixels.iter().any(|p| p[3] > 0))
+                                .count()
+                                >= minimum
+                        );
+                    }
+                    let description = theme
+                        .slot_text
+                        .iter()
+                        .find(|((_, _, s, _), _)| *s == Style::Wrapped)
+                        .unwrap();
+                    assert!(description.0.0.len() > 80);
+                    let cached = description.1.clone();
+                    assert!(
+                        theme
+                            .render(&menu, size, scale, Default::default())
+                            .draws()
+                            .any(|d| Arc::ptr_eq(d.asset, &cached))
+                    );
+                    // Same letters and rectangle isolate the configured hierarchy from content.
+                    let rect = theme.creation.layout.stats_title;
+                    let value = "Initial Stats".to_owned();
+                    let mut probe = frame;
+                    for style in [Style::CharacterHeading, Style::Normal] {
+                        theme.draw_text(&mut probe, rect, value.clone(), style, true);
+                    }
+                    let width = |style| {
+                        let f = &theme.slot_text[&(value.clone(), [rect[2], rect[3]], style, true)]
+                            .decoded
+                            .frame;
+                        let xs = f
+                            .pixels
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| p[3] > 0)
+                            .map(|(i, _)| i % f.width as usize);
+                        xs.clone().max().unwrap() - xs.min().unwrap()
+                    };
+                    assert!(width(Style::CharacterHeading) > width(Style::Normal));
+                } else {
+                    assert!(theme.slot_text.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic panels and hardware Vulkan"]
+    fn installed_readable_slots_keep_row_hits_and_render_metadata_at_target_scale() {
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let hud = hud::tests::readable_hud(&mut game);
+        let mut theme =
+            Classic::load(&ThemeSource::embedded_pause(), &mut game, Some(&hud)).unwrap();
+        let mut menu = Menu {
+            slots_screen: Some(SlotScreen::Load),
+            selected: Some(0),
+            info: true,
+            slots: vec![Slot {
+                id: "fixture".into(),
+                metadata: Ok(save::Metadata {
+                    name: "Virgil at the crash site".into(),
+                    location: "Crash Site".into(),
+                    hours: 49,
+                    saved_at_ms: 0,
+                }),
+            }],
+            ..Default::default()
+        };
+        assert_eq!(theme.row_height(), 20);
+        for (size, scale) in [([1280, 720], 125), ([1920, 1080], 175)] {
+            let frame = theme.render(&menu, size, scale, Default::default());
+            let row = theme.rect(Control::Row(0));
+            let [x, y, w, h] = frame.transform.rect(row);
+            assert_eq!(
+                menu.hit(
+                    Some(((x + w / 2.) as u32, (y + h - 1.) as u32)),
+                    frame.transform,
+                    &theme
+                ),
+                Some(Control::Row(0))
+            );
+            let field = |value: &str| {
+                theme
+                    .slot_text
+                    .iter()
+                    .find(|((v, _, _, _), _)| v == value)
+                    .unwrap()
+                    .1
+            };
+            for value in ["Day 3", "01:00", "Crash Site", "Virgil at the crash site"] {
+                assert!(
+                    field(value).decoded.frame.pixels.iter().any(|p| p[3] > 0),
+                    "{value}"
+                );
+            }
+            let label = theme.slot_text[&(
+                "Virgil at the crash site".to_owned(),
+                [row[2], row[3]],
+                Style::Selected,
+                false,
+            )]
+                .clone();
+            assert_eq!(
+                (label.decoded.frame.width, label.decoded.frame.height),
+                (w.round() as u32, h.round() as u32)
+            );
+            assert!(
+                label
+                    .decoded
+                    .frame
+                    .pixels
+                    .iter()
+                    .any(|p| p[..3] == theme.layout.selected_color[..3] && p[3] > 0)
+            );
+            hud::tests::capture_panel(
+                "load-readable",
+                (size[0], size[1]),
+                hud::tests::render_overlays((size[0], size[1]), 1, [], frame.draws()),
+            );
+            let next = theme.render(&menu, size, scale, Default::default());
+            assert!(next.draws().any(|d| Arc::ptr_eq(d.asset, &label)));
+        }
+        menu.slots_screen = Some(SlotScreen::Save);
+        menu.name = "W".repeat(79);
+        let mut editor = |tail| {
+            menu.name.truncate(79);
+            menu.name.push(tail);
+            let frame = theme.render(&menu, [1280, 741], 125, Default::default());
+            let [_, _, w, h] = theme.layout.name;
+            let preview = &theme.slot_text[&(menu.name.clone(), [w, h], Style::Wrapped, true)];
+            let pixels = &preview.decoded.frame;
+            let dims = frame.transform.rect(theme.layout.name);
+            assert_eq!(
+                (pixels.width, pixels.height),
+                (dims[2].round() as u32, dims[3].round() as u32)
+            );
+            let row = &theme.slot_text[&(
+                format!("{}_", menu.name),
+                [theme.layout.list[2], theme.row_height()],
+                Style::Editor,
+                false,
+            )];
+            (row.clone(), preview.clone())
+        };
+        let (row_i, preview_i) = editor('i');
+        let (row_w, preview_w) = editor('W');
+        assert_ne!(row_i.decoded.frame.pixels, row_w.decoded.frame.pixels);
+        fn end(asset: &Asset) -> &[[u8; 4]] {
+            let f = &asset.decoded.frame;
+            &f.pixels[(f.height / 2 * f.width) as usize..]
+        }
+        assert_ne!(end(&preview_i), end(&preview_w));
+        let main = theme.render(&Menu::main(), [1280, 720], 125, Default::default());
+        assert!(main.draws().all(|d| {
+            !theme
+                .slot_text
+                .values()
+                .any(|asset| Arc::ptr_eq(d.asset, asset))
+        }));
+    }
+
+    #[test]
     #[ignore = "requires installed Arcanum data"]
     fn morph_label_keeps_its_final_glyph_outside_a_narrow_button() {
         let mut game = Vfs::from_game(
@@ -1362,7 +1689,7 @@ mod tests {
             Policy::Ce,
         )
         .unwrap();
-        let mut theme = Classic::load(&ThemeSource::embedded_pause(), &mut game).unwrap();
+        let mut theme = Classic::load(&ThemeSource::embedded_pause(), &mut game, None).unwrap();
         theme.layout.pause_hit_width = 100;
         let menu = Menu::main();
         let hit = theme.rect(Control::Pause(0));

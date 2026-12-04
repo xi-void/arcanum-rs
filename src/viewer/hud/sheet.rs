@@ -89,6 +89,27 @@ pub(super) enum Image {
 pub(super) struct Style {
     pub spell_icon_bases: [i32; 16],
     pub degree_icons: [i32; 8],
+    next_spell_color: Option<Color>,
+    next_rank_color: Option<Color>,
+    locked_color: Option<Color>,
+}
+
+impl Style {
+    fn rank_color(&self, field: Value, sheet: &Sheet) -> Option<Color> {
+        let (row, known, next) = match field {
+            Value::Spell(i) => (i, sheet.known, self.next_spell_color),
+            Value::Requirement(i) => (i, sheet.known, self.next_rank_color),
+            Value::Degree(i) | Value::DegreeRequirement(i) => {
+                (i, sheet.degree, self.next_rank_color)
+            }
+            _ => return None,
+        };
+        match row.cmp(&(known as usize)) {
+            std::cmp::Ordering::Less => None,
+            std::cmp::Ordering::Equal if sheet.follower.is_none() => next,
+            _ => self.locked_color,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -485,7 +506,11 @@ impl Hud {
                 let text = self
                     .sheet
                     .text(field, &s, r, recipe.as_deref(), &components);
-                self.write_label(i, &text);
+                let color = self
+                    .sheet_style
+                    .as_ref()
+                    .and_then(|style| style.rank_color(field, &self.sheet));
+                self.write_label_colored(i, &text, color);
             } else if let Some(image) = c.sheet_image {
                 if matches!(image, Image::Portrait) {
                     self.components[i].art = reader.portrait(s.portrait).unwrap_or_else(|e| {

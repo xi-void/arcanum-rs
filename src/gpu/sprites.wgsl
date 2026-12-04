@@ -58,7 +58,9 @@ fn node(input: Output, index: u32) -> vec3<u32> {
 fn fs(input: Output) -> @location(0) vec4<f32> {
     var local = input.position.xy / input.scale - input.origin;
     if input.overlay_extent.x > 0. {
-        local *= vec2<f32>(textureDimensions(sprite)) / input.overlay_extent;
+        // Multiply before dividing so fractional HUD scales do not round a
+        // destination pixel center to the wrong side of a source texel edge.
+        local = (local * vec2<f32>(textureDimensions(sprite))) / input.overlay_extent;
     } else if input.object_scale > 0. && input.object_scale != 100. {
         local = floor(local) * 100. / input.object_scale;
     }

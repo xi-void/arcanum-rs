@@ -30,6 +30,7 @@ pub(super) struct Journal {
     tab: Option<Action>,
     spread: usize,
     pages: Vec<Vec<Row>>,
+    ink_scale: u32,
     entries: Vec<(Status, String)>,
 }
 
@@ -175,21 +176,49 @@ impl Hud {
         self.paint_journal();
     }
 
+    fn journal_scale(&self) -> u32 {
+        if self.bound(Binding::JournalLeft).is_some_and(|i| {
+            self.components[i]
+                .label
+                .as_ref()
+                .is_some_and(|l| l.outline.is_some())
+        }) {
+            self.effective_scale.max(1)
+        } else {
+            100
+        }
+    }
+
+    pub(super) fn rescale_journal(&mut self) {
+        if self.journal.open
+            && !self.journal.pages.is_empty()
+            && self.journal.ink_scale != self.journal_scale()
+        {
+            self.paint_journal();
+        }
+    }
+
     fn paint_journal(&mut self) {
+        let scale = self.journal_scale();
+        self.journal.ink_scale = scale;
         for (side, binding) in PAGES.into_iter().enumerate() {
             let page = self.journal.spread * 2 + side;
             let Some(index) = self.bound(binding) else {
                 continue;
             };
             let component = &mut self.components[index];
-            let [w, h] = component.config.size;
+            let [w, h] = component.config.size.map(|n| (n * scale / 100).max(1));
             let mut frame = sprite([w, h], [0; 4]);
             if let Some(rows) = self.journal.pages.get(page) {
                 for row in rows {
                     let Some(line) = row.text.lines(w, false, 100).next() else {
                         continue;
                     };
-                    let height = line.height.min(h - row.top);
+                    let top = ui_pixels(row.top, scale).min(h);
+                    let height = ui_pixels(row.top + line.height, scale).min(h) - top;
+                    if height == 0 {
+                        continue;
+                    }
                     let bounds = Rect {
                         x: 0,
                         y: 0,
@@ -201,17 +230,24 @@ impl Hud {
                     draw_text_colored(
                         &mut raster,
                         &row.text,
-                        (Align::Left, false, 0),
+                        (Align::Left, false),
                         bounds,
                         bounds,
-                        100,
+                        scale,
                         (color, 0),
                     );
-                    if row.strike {
-                        let from = ((height / 2) * w) as usize;
-                        raster.pixels[from..from + line.width.min(w) as usize].fill(color);
+                    if row.strike
+                        && let Some(strike) = row.text.strike_height()
+                    {
+                        let y = ui_pixels(strike, scale);
+                        if y < height {
+                            let from = (y * w) as usize;
+                            raster.pixels
+                                [from..from + ui_pixels(line.advance, scale).min(w) as usize]
+                                .fill(color);
+                        }
                     }
-                    let from = (row.top * w) as usize;
+                    let from = (top * w) as usize;
                     frame.pixels[from..from + raster.pixels.len()].copy_from_slice(&raster.pixels);
                 }
             }
@@ -347,14 +383,10 @@ fn paginate(
                 pages.push(Vec::new());
                 top = 0;
             }
-            let mut font = text.font.clone();
-            font.color = color;
+            let mut row_text = text.slice(line.glyphs);
+            row_text.font.color = color;
             pages.last_mut().unwrap().push(Row {
-                text: Text {
-                    glyphs: text.glyphs[line.glyphs].to_vec(),
-                    font,
-                    native_height: text.native_height,
-                },
+                text: row_text,
                 top,
                 strike,
             });
@@ -426,18 +458,22 @@ mod tests {
         let mut glyph = sprite([5, 10], [255; 4]);
         glyph.hotspot.0 = 5;
         let label = Label {
-            glyphs: BTreeMap::from([('?', Arc::new(glyph))]),
+            outline: None,
+            glyphs: Arc::new(BTreeMap::from([('?', Arc::new(glyph))])),
             font: Font {
                 source: "fixture".into(),
+                role: None,
                 size: 0,
                 color: [0, 0, 0, 255],
                 bold: false,
+                blend: FontBlend::SourceAlpha,
                 line_gap: 0,
                 fallback: None,
             },
             native_height: 10,
             value: String::new(),
             raster_slice: None,
+            available_width: None,
         };
         let style = Style {
             active: [0, 0, 150, 255],

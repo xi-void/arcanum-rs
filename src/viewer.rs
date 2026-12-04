@@ -4419,7 +4419,7 @@ impl WindowSurface {
             .as_deref_mut()
             .and_then(|hud| {
                 let labels = world.combat_labels(elapsed, hud.combat_font_height()?);
-                Some(hud.combat_captions(labels))
+                Some(hud.combat_captions(labels, zoom))
             })
             .unwrap_or_default();
         let hud = hud.as_deref();
@@ -4439,23 +4439,29 @@ impl WindowSurface {
             )
         });
         let developer = developer.as_deref();
+        let scalable_captions = hud.is_some_and(Hud::scalable_captions);
+        let caption_anchor = |(x, y): (i32, i32)| {
+            let (cx, cy) = camera.position();
+            (
+                x - cx + (viewport.0 / 2) as i32,
+                y - cy + (viewport.1 / 2) as i32,
+            )
+        };
         let draws = scene_draws(world, camera, viewport, elapsed, settings)
-            .chain(captions.iter().map(|(asset, (x, y), alpha)| {
-                let (cx, cy) = camera.position();
-                let mut draw = unlit(
-                    asset,
-                    (
-                        x - cx + (viewport.0 / 2) as i32,
-                        y - cy + (viewport.1 / 2) as i32,
-                    ),
-                );
-                draw.modulation = Modulation::Fade {
-                    color: [255; 3],
-                    corners: [*alpha; 4],
-                    columns: &[],
-                };
-                draw
-            }))
+            .chain(
+                captions
+                    .iter()
+                    .filter(|_| !scalable_captions)
+                    .map(|(asset, at, alpha)| {
+                        let mut draw = unlit(asset, caption_anchor(*at));
+                        draw.modulation = Modulation::Fade {
+                            color: [255; 3],
+                            corners: [*alpha; 4],
+                            columns: &[],
+                        };
+                        draw
+                    }),
+            )
             .chain(
                 developer
                     .into_iter()
@@ -4475,8 +4481,17 @@ impl WindowSurface {
             ((size.width, size.height), zoom),
             background,
             draws,
-            hud.into_iter()
-                .flat_map(|hud| hud.draws(settings.run))
+            captions
+                .iter()
+                .filter(|_| scalable_captions)
+                .map(|(asset, at, alpha)| {
+                    let (x, y) = caption_anchor(*at);
+                    let mut draw =
+                        OverlayDraw::at(asset, (x * i32::from(zoom), y * i32::from(zoom)));
+                    draw.opacity = *alpha;
+                    draw
+                })
+                .chain(hud.into_iter().flat_map(|hud| hud.draws(settings.run)))
                 .chain(menu.into_iter().flat_map(classic_menu::Frame::draws))
                 .chain(
                     menu.into_iter()

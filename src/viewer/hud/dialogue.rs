@@ -262,8 +262,27 @@ impl Hud {
             && label.raster_slice != Some((from, to))
         {
             label.raster_slice = Some((from, to));
-            c.art = raster(c, &c.base, native, slice, 100, None);
-            c.update_text_states(|c| raster(c, &c.base, native, slice, 100, None));
+            let (native, slice, raster_scale) = if label.outline.is_some() {
+                let area = Rect {
+                    x: 0,
+                    y: 0,
+                    w: full.w,
+                    h: full.h,
+                };
+                (
+                    area,
+                    Rect {
+                        y: top as i32,
+                        h: drawn.h,
+                        ..area
+                    },
+                    scale,
+                )
+            } else {
+                (native, slice, 100)
+            };
+            c.art = raster(c, &c.base, native, slice, raster_scale, None);
+            c.update_text_states(|c| raster(c, &c.base, native, slice, raster_scale, None));
         }
         self.placed[index] = Some(Placement {
             full: drawn,

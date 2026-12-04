@@ -259,6 +259,7 @@ impl WindowRenderer {
                 rect,
                 clip: rect,
                 additive: false,
+                opacity: 255,
             }
         });
         let stats =
@@ -384,7 +385,6 @@ fn write_capture(
     size: (u32, u32),
     format: TextureFormat,
 ) -> Result<Value, String> {
-    let rgb = rgb_pixels(bytes, stride, size, format);
     let file = request
         .directory
         .open_with(
@@ -392,21 +392,28 @@ fn write_capture(
             cap_std::fs::OpenOptions::new().create_new(true).write(true),
         )
         .map_err(|error| error.to_string())?;
-    let result = (|| {
-        let mut encoder = png::Encoder::new(file, size.0, size.1);
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&rgb)?;
-        writer.finish()
-    })();
-    if let Err(error) = result {
+    if let Err(error) = write_png(file, bytes, stride, size, format) {
         let _ = request.directory.remove_file(request.file);
         return Err(error.to_string());
     }
     Ok(
         json!({"token":request.token,"path":request.path,"viewport":size,"format":"png","backend":"vulkan"}),
     )
+}
+
+pub(super) fn write_png(
+    file: impl std::io::Write,
+    bytes: &[u8],
+    stride: u32,
+    size: (u32, u32),
+    format: TextureFormat,
+) -> Result<(), png::EncodingError> {
+    let mut encoder = png::Encoder::new(file, size.0, size.1);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&rgb_pixels(bytes, stride, size, format))?;
+    writer.finish()
 }
 
 fn report_allocations(device: &Device, stage: &str) {

@@ -50,6 +50,7 @@ pub struct OverlayDraw<'a> {
     pub rect: [f32; 4],
     pub clip: [f32; 4],
     pub additive: bool,
+    pub opacity: u8,
 }
 
 impl<'a> OverlayDraw<'a> {
@@ -62,6 +63,7 @@ impl<'a> OverlayDraw<'a> {
             rect,
             clip: rect,
             additive: false,
+            opacity: 255,
         }
     }
 }
@@ -442,6 +444,11 @@ impl Compositor {
                 InstanceData {
                     rect: [x, y, w, -h],
                     clip: [cx, cy, cx + cw, cy + ch],
+                    shade: if draw.opacity == 255 {
+                        [0; 4]
+                    } else {
+                        [4, 0xffffff, u32::from_le_bytes([draw.opacity; 4]), 0]
+                    },
                     ..InstanceData::zeroed()
                 }
             } else {

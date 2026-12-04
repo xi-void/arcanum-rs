@@ -27,6 +27,107 @@ Theme and scale choices can be specified at each launch. The configured pause pa
 
 The HUD’s `[cursors]` table accepts `default`, `combat` and `skill` ART references. The existing `spell_cursor` selects the targeting clip. Frames, hot spots and animation cadence come from the resolved ART. The native pointer remains in window coordinates when the world zoom or shared panel scale changes.
 
+## Classic typography
+
+Classic starts with **Original Classic**, which uses the installed ART fonts.
+To try **Readable Classic**, create `~/.config/arcanum-rs/typography.toml`
+(under `$XDG_CONFIG_HOME/arcanum-rs` if configured), enter the following line,
+and restart the game.
+
+```toml
+preset = "readable-classic"
+```
+
+| Readable Classic role | Shipped face | Size at 100% HUD scale |
+| --- | --- | ---: |
+| `book.title` / `book.body` — book headings / reading text and notes | IM FELL English Regular | 17 / 15 |
+| `inventory.title` / `inventory.body` / `inventory.meta` — item name / attributes / weight, charges, speed, condition and encumbrance | IM FELL English Regular | 15 / 13 / 12 |
+| `inventory` — gold, ammunition, attack, defense and barter counters | IM FELL English Regular | 13 |
+| `character.heading` / `character.body` / `character.stats` — creation and sheet headings / names, selectors and descriptions / statistics | IM FELL English Regular | 16 / 14 / 13 |
+| `dialogue.speech` / `dialogue.responses` — speaker / choices | IM FELL English Regular | 15 / 15 |
+| `journal` — entries and quest descriptions | EB Garamond | 19 px/em |
+| `hud` — HUD labels, quick-slot quantities, atlas labels and Save/Load | Libre Baskerville | 13 |
+| `heading` — journal headings | IM FELL English Regular | 16 |
+| `combat` — floating combat text | Theme ART | Native metrics |
+
+Role tables can set the following fields. Changes take effect on restart.
+
+| Key | Accepted values and behavior |
+| --- | --- |
+| `file` | Path to a TTF or OTF. An empty string selects the element's original theme font. Relative paths start at the declaring TOML's directory. Absolute paths and the portable embedded paths `bundled:fonts/imfellenglish.ttf`, `bundled:fonts/librebaskerville.ttf` and `bundled:fonts/ebgaramond.ttf` also work. |
+| `size` | Integer 6–64, in logical pixels per em at 100% scale. |
+| `weight` | `"regular"` (400) or `"bold"` (700). A variable face uses its supported weight range. A static face keeps its own outlines. IM FELL English ships with one regular face, so its headings use size for emphasis. |
+| `bold_file` | Optional path selected only for bold. Supply a real bold face. Changing the primary file clears a previously inherited companion. An unreadable companion falls back to the primary file. No synthetic stroke or automatic family substitution is applied. |
+| `color` | Optional RGBA array of four integers 0–255. Defaults to the element's theme color. Selection, advancement and combat state colors retain priority. |
+| `line_gap` | Integer 0–32, in extra logical pixels between lines in addition to the selected face's line pitch. Defaults to the element's existing gap. |
+
+Within each file a child inherits its parent's settings, then supplies its own
+fields. Personal settings apply after package settings, so a personal family
+size overrides all package child sizes unless the personal child supplies a
+size. Existing `file` and `size` configurations remain valid. The older
+`[roles.responses]` applies before `[roles.dialogue.responses]`. Older personal
+`hud` and `heading` settings provide defaults for character body/stats and
+headings respectively, before personal character settings apply.
+
+```toml
+[roles.book]
+file = "bundled:fonts/imfellenglish.ttf"
+
+[roles.book.title]
+size = 17
+weight = "regular"
+
+[roles.book.body]
+size = 15
+line_gap = 2
+```
+
+Use `preset = "original-classic"` to return to the bitmap renderer.
+A missing or unreadable font falls back to that component's theme font and
+prints its path at startup. An unavailable character uses the selected
+face's replacement character, question mark, or missing-glyph shape.
+
+The package defaults live in [ui/classic/typography.toml](../ui/classic/typography.toml).
+Checkout builds read the package from the checkout. For a standalone install,
+place the Classic package under `ui/classic/` beside the executable or use
+the embedded defaults. Theme authors can set `typography` on their manifest
+and assign a `role` to a font profile, HUD text element, written document
+style or combat caption style. A text element's explicit role takes precedence
+over its font profile. The pause package selects its Save/Load role with
+`slot_role`. The shipped package shares the HUD role. Inscriptions in panel
+artwork, newspaper illustrations and telegram furniture use
+their authored interface resources. Main-menu lettering uses its existing
+Morph ART.
+
+Outline sizes accept 6–64 logical pixels per em. The actual line pitch
+comes from the face. Fixed single-line fields fit the font to their height.
+Numeric counters also fit the complete shaped value to the available width.
+For example, the Classic inventory reserves 58×20 logical pixels each for
+gold, arrows, bullets, charges and fuel. Shorter values return to the
+configured size. Creation headings fit their actual glyph ink. Long selectors
+and statistics shrink to their field width. Descriptions wrap and step down
+in size until the lines fit the fixed rectangle. At the one-pixel minimum,
+excess ink is clipped. Save/Load uses its original row pitch. Its name field
+and the character name editor scroll the visible suffix to keep the cursor in view.
+Dialogue grows or scrolls, and books, notes and journal entries repaginate
+within their existing areas. HUD glyph masks use the effective HUD scale.
+If configured with an outline face, world-space combat captions use world zoom.
+
+Classic books encode alignment, font numbers and hard breaks. Within centered
+text the opening line of the opening entry, standalone captions and uppercase
+headings use the title role. Centered verse and bylines otherwise use the body
+role. The package's `[written.book].illustration_fonts` lists interface font
+numbers whose glyphs are pictures. Illustrated plates retain the original ART.
+
+The three unmodified font files come from Google Fonts revision
+`ea38d571f5afd617cab890d5e86377c75ced3e99`. Each ships under the SIL Open
+Font License 1.1. Preserve the accompanying copyright and license notices
+when distributing the fonts or a binary containing them.
+[IM FELL English license](../ui/classic/fonts/imfellenglish-OFL.txt) ·
+[Libre Baskerville license](../ui/classic/fonts/librebaskerville-OFL.txt) ·
+[EB Garamond license](../ui/classic/fonts/ebgaramond-OFL.txt) ·
+[Upstream files](https://github.com/google/fonts/tree/ea38d571f5afd617cab890d5e86377c75ced3e99/ofl)
+
 ## Package format
 
 A package directory contains `theme.toml` and any optional ART resources.
@@ -36,7 +137,7 @@ interface.
 | Section | Keys |
 | --- | --- |
 | Package | `name` is required. `author` is optional. `scale` is the initial UI percentage, from 50 to 300, and defaults to 100. `--ui-scale` overrides it. |
-| `[fonts.<profile>]` | `source` and `color` as RGBA bytes are required. Omit `size` for the native ART height, or specify a height of 5–64 base pixels. `bold` adds a one-pixel stroke. `line_gap` adds pixels between lines. `fallback` optionally names another profile's glyph source. |
+| `[fonts.<profile>]` | Up to 32 profiles. Each names a `source` and an RGBA `color`. Omit `size` for native ART metrics, or specify 5–64 base pixels. `bold` adds a one-pixel stroke. `line_gap` adds pixels between lines. `fallback` optionally names another profile's glyph source. `blend` accepts `source-alpha` (default), `palette-tint` or `black-key`. |
 | `[[hud]]` layout | `id` must be unique. `size = [width, height]` is required. `offset = [x, y]` defaults to zero. `parent` can name a preceding component. `anchor` is `top-left` (default), `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom` or `bottom-right`. |
 | `[[hud]]` appearance | `fill` and `hover_fill` are RGBA byte arrays. `image` is an ART reference with an optional zero-based `frame`. Use `source_rect = [x, y, width, height]` to crop within that frame before scaling. A label uses `text`, a named `font`, optional `align` of `left`, `center` or `right`, and optional `wrap = true`. |
 | `[[hud]]` behavior | `action` can be `pause`, `toggle-run` or `reset-zoom`. `capture = true` reserves the component bounds for UI clicks and scrolling. An action reserves its own bounds. `disabled = true` makes an action inactive. `hidden = true` removes the component and its children from layout, drawing and input. |
@@ -49,9 +150,9 @@ input through unless configured to capture it. The same rectangle is used
 for scissoring and for pointer hits. Provide `hover_fill` if the action
 should show hover, keyboard focus or active-run feedback.
 
-Vulkan scales native-size component textures, including labels with the
-font's palette coverage. Resizing and adjusting the scale update placement
-and clipping while retaining the component textures. The top HUD, active
+Vulkan scales native-size component artwork and bitmap labels with their
+original palette coverage. A change in the effective HUD scale rebuilds
+outline text at its destination pixel size. The top HUD, active
 panel and bottom HUD share an effective scale in physical window pixels.
 The viewport fits the full layout even while the panel is closed, preserving the requested percentage.
 Camera zoom is independent.
@@ -68,22 +169,9 @@ Camera zoom is independent.
 - `bitmap` uses a distributable engine 5×7 alphabet. Its current glyph
   set is A–Z, 0–9, space and the punctuation `.:-/?`, with lowercase
   folded to uppercase.
-- ART fonts use the Windows-1252 byte minus 31 as the frame index.
-  Source palette red supplies coverage for non-key pixels. Frame width
-  and height determine the drawable rectangle, and `hot_x` advances the
-  pen. The space frame supplies the native line-height minimum. A taller
-  glyph increases the height of its line. `line_gap` adds base pixels
-  between lines. Cumulative advances are rounded only when placing a
-  glyph. Explicit reductions average source coverage so fine strokes
-  survive rasterization. The Vulkan compositor scales the prepared labels
-  with the rest of the interface.
-- Classic uses native Flare12 (15-pixel frames) for item details,
-  inventory summaries, and HUD context, Cloister18 (18 pixels) for
-  counters, and Flare14 (16 pixels) for dialogue. The atlas uses NewTimes16
-  (21 pixels). Asset names identify the faces and their nominal sizes.
-  The developer console uses Courier10 at 17 pixels in fixed-width cells
-  sized for the chosen face. Platform font discovery and OpenType shaping
-  are outside the ART format.
+- ART fonts index frames by Windows-1252 byte minus 31. TIG selects frame zero for a byte beyond the face. A tab uses the final frame's advance plus 20 and draws no pixels. Characters outside the code page use the face's question mark. The bitmap carries its own vertical alignment. `hot_x` advances the pen and `hot_y` locates decorations such as the logbook strike. There is no pair-kerning table in this path.
+- The space frame sets line pitch. Single-line measurement ends at the final glyph's right edge. A cached label also retains earlier overhanging ink. Word wrapping uses advances and accepts spaces, hyphens and explicit newlines. Oversize words can continue on the next line. TIG centers a wrapped line by its advance.
+- With `source-alpha`, palette red supplies coverage. With `palette-tint`, each non-key texel supplies opaque RGB multiplied by the font tint. `black-key` draws a source-alpha face and its shadow on black, then copies the nonblack result. A configured `text_shadow` draws the tinted palette one source pixel down and right. Palette index zero stays transparent. The shared Vulkan compositor uses nearest texel sampling for scaled UI, including clipped text. Explicit reductions of source-alpha glyphs average coverage.
 
 Unknown fields, invalid parents, bounds and missing referenced assets
 produce startup errors. If a font has an explicit fallback, a failed glyph
@@ -178,19 +266,20 @@ bottom panel. CE's bar draw reads `clrvial.art` for the empty region
 and crops its upper-left 28×88 pixels. Classic shows that neutral
 glass with no health or fatigue value assigned.
 The installed `redvial.art`, `bluvial.art`, and `yelovial.art` supply
-state-dependent fills or poison coloration. CE uses `Cloister18Font.ART`
-(entry 171) for numeric counters. These assets are present in the game
-data and await gameplay bindings.
+state-dependent fills or poison coloration. The Classic HUD draws its
+numeric counters with `Cloister18Font.ART` (entry 171).
 
-Installed `interface.mes` maps entries 327, 27, 229, 230 and 171 to
-Morph30, Morph15, Flare12, Flare14 and Cloister18. CE's
-`src/ui/mainmenu_ui.c` initializes the Morph menu fonts, and
-`src/game/tb.c` and `tc.c` use Flare12 for speech and responses. Classic
-uses the slightly larger Flare14 face for those two roles, with shadow
-and separate response colors for normal, hovered and disabled states.
-TIG `font.c` distinguishes the glyph rectangle from the horizontal
-advance. Its source-alpha blit in `art.c` reads palette red through
-`tig_color_alpha` in `color.h`.
+The installed `art/interface/interface.mes` and the CE call sites identify the following Classic roles. Heights refer to native frames in the installed game.
+
+| Interface | Face and role | CE source |
+| --- | --- | --- |
+| Menu and options | Morph30 (327, 33 px) navigation, Morph15 (27, 19 px) option headings, Flare12 (229, 15 px) option values | `mainmenu_ui.c`, `cyclic_ui.c` |
+| Dialogue and combat | Flare12 for NPC speech, responses and floating damage. Speech and damage use palette tint. Responses use a black-keyed text surface. Flare14 (230, 16 px) is used by CE for hit-chance percentages. | `tb.c`, `tc.c`, `tf.c`, `intgame.c` |
+| Inventory and bottom HUD | Morph15 object names, Flare12 details and summary lines, Cloister18 (171, 18 px) centered gold/ammunition, LatinXCN30 (486, 35 px) player attack/defense, Flare12 NPC paperdoll totals | `inven_ui.c`, `intgame.c` |
+| Character sheet | Morph15 attributes, skill and spell names, Flare12 derived stats, Nick16 (301) degree names, Garmond9 (483) components, Pork12 (28) spell requirements. The optional `[sheet]` colors `next_spell_color`, `next_rank_color` and `locked_color` distinguish advancement rows. | `charedit_ui.c` |
+| Logbook, atlas and documents | Morph15 logbook headings and Flare12 entries. The Classic atlas uses NewTimes16 (840, 21 px). Document paragraphs select their own face from the written MES. The Orcish Question selects Casablanca16 (37, 15 px). | `logbook_ui.c`, `written_ui.c`, installed `gamebook.mes` |
+
+TIG's `font.c` supplies the bitmap placement, measurement and wrapping rules. Its source-alpha path in `art.c` reads palette red through `tig_color_alpha`. Original Classic retains native-size label textures across HUD scale and world zoom changes. The developer console uses Courier10 at 17 pixels in fixed-width cells.
 
 Both Classic menus use `menu_color` for ordinary lettering, `menu_hover_color` for mouse or keyboard selection and `menu_disabled_color` for inactive entries. The original Morph relief draws `menu_shadow_color` one source pixel above and left and adds `menu_highlight_color` one source pixel below and right. These RGBA values live in the pause package and apply to both menus. The glyphs start at the configured `pause_y` and center on `pause_center`. The `pause_hit_width` controls pointer input independently of text width.
 

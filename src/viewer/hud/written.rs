@@ -9,6 +9,10 @@ type Area = [u32; 4];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Style {
+    role: Option<String>,
+    title_role: Option<String>,
+    #[serde(default)]
+    illustration_fonts: Vec<i32>,
     background: Option<i32>,
     font: Option<i32>,
     color: Color,
@@ -31,6 +35,7 @@ pub(super) struct Panel {
     spreads: Vec<Vec<Row>>,
     spread: usize,
     paper: Arc<LoadedFrame>,
+    scalable: bool,
 }
 
 impl Panel {
@@ -38,15 +43,17 @@ impl Panel {
         serde_json::json!({"document": self.document.request, "path": self.document.source.virtual_path,
             "source":self.document.source.to_string(), "paper":self.paper.source.virtual_path,
             "spread":self.spread, "spreads":self.spreads.len(),
-            "lines":self.spreads[self.spread].iter().map(|r| r.text.glyphs.iter().flatten().map(|(_,ch)|ch).collect::<String>()).collect::<Vec<_>>()})
+            "lines":self.spreads[self.spread].iter().map(|r| r.text.glyphs.value()).collect::<Vec<_>>()})
     }
 
-    fn ink(&self, size: [u32; 2]) -> Arc<LoadedFrame> {
-        let mut canvas = sprite(size, [0; 4]);
+    fn ink(&self, size: [u32; 2], scale: u32) -> Arc<LoadedFrame> {
+        let scale = if self.scalable { scale.max(1) } else { 100 };
+        let mut canvas = sprite(size.map(|n| (n * scale / 100).max(1)), [0; 4]);
         for row in &self.spreads[self.spread] {
-            let [x, y] = row.at;
-            let w = row.width.min(canvas.width.saturating_sub(x));
-            let h = row.height.min(canvas.height.saturating_sub(y));
+            let [x, y] = row.at.map(|n| ui_pixels(n, scale));
+            let w = ui_pixels(row.width, scale).min(canvas.width.saturating_sub(x));
+            let h =
+                (ui_pixels(row.at[1] + row.height, scale) - y).min(canvas.height.saturating_sub(y));
             if w == 0 || h == 0 {
                 continue;
             }
@@ -55,10 +62,10 @@ impl Panel {
             draw_text_colored(
                 &mut strip,
                 &row.text,
-                (Align::Left, false, 0),
+                (Align::Left, false),
                 rect,
                 rect,
-                100,
+                scale,
                 (row.text.font.color, 0),
             );
             for (dy, pixels) in strip.pixels.chunks_exact(w as usize).enumerate() {
@@ -91,18 +98,10 @@ impl Fonts<'_> {
             .interface
             .get(&font)
             .ok_or_else(|| format!("Missing interface font {font}"))?;
-        let byte = if ch == '\t' {
-            b' '
-        } else {
-            (0x80..0xa0)
-                .find(|&b| arcanum_rs::mes::windows_1252(b) == Some(ch))
-                .or_else(|| u8::try_from(ch).ok())
-                .unwrap_or(b'?')
-        };
-        let art = self
-            .reader
-            .sheet_art(path, usize::from(byte.saturating_sub(31)))?;
-        let mut mask = font_mask(art.decoded.frame.clone())?;
+        let count = self.reader.sheet_art(path, 0)?.decoded.frame_count;
+        let index = font_index(font_byte(ch).unwrap_or(b'?'), count).unwrap_or(0);
+        let art = self.reader.sheet_art(path, index)?;
+        let mut mask = checked_glyph(art.decoded.frame.clone())?;
         if ch == '\t' {
             mask.hotspot.0 += 20;
         }
@@ -123,13 +122,15 @@ impl Fonts<'_> {
             })
             .collect::<Result<_, String>>()?;
         Ok(Text {
-            glyphs,
+            glyphs: Glyphs::Bitmap(glyphs),
             native_height,
             font: Font {
                 source: self.interface[&id].clone(),
+                role: None,
                 size: 0,
                 color,
                 bold: false,
+                blend: FontBlend::SourceAlpha,
                 line_gap: 0,
                 fallback: None,
             },
@@ -161,7 +162,7 @@ impl<'a> Flow<'a> {
         align: Align,
     ) -> Result<bool, String> {
         let mut offset = 0;
-        while offset < text.glyphs.len() {
+        while offset <= text.glyphs.len() && text.glyphs.len() != 0 {
             if !self.repeat && self.column >= self.areas.len() {
                 return Ok(false);
             }
@@ -182,23 +183,28 @@ impl<'a> Flow<'a> {
                 if spreads.len() <= page {
                     spreads.resize_with(page + 1, Vec::new);
                 }
-                let width = line.width.min(w);
                 let dx = match align {
                     Align::Left => 0,
-                    Align::Center => (w - width) / 2,
-                    Align::Right => w - width,
+                    Align::Center => {
+                        w.saturating_sub(if text.scalable() {
+                            line.width
+                        } else {
+                            line.advance
+                        }) / 2
+                    }
+                    Align::Right => w.saturating_sub(line.width),
                 };
                 spreads[page].push(Row {
                     at: [x + dx, y + self.used],
-                    width,
-                    height: line.height,
-                    text: Text {
-                        glyphs: text.glyphs[line.glyphs].to_vec(),
-                        font: text.font.clone(),
-                        native_height: text.native_height,
+                    width: if text.scalable() {
+                        w - dx
+                    } else {
+                        line.ink_width.min(w - dx)
                     },
+                    height: line.height,
+                    text: text.slice(line.glyphs),
                 });
-                self.used += line.height;
+                self.used += line.height + text.font.line_gap;
             }
             let Some(index) = remaining else { break };
             offset = index;
@@ -215,6 +221,7 @@ impl Style {
         doc: &Document,
         fonts: &mut Fonts<'_>,
         size: [u32; 2],
+        typography: &Typography,
     ) -> Result<Vec<Vec<Row>>, String> {
         let mut spreads = vec![vec![]];
         let check = |[x, y, w, h]: Area| {
@@ -256,13 +263,35 @@ impl Style {
         if areas.is_empty() {
             return Err("Written theme has no text area".into());
         }
-        let prepare = |p: &Paragraph, fonts: &mut Fonts<'_>| -> Result<_, String> {
+        let prepare = |p: &Paragraph,
+                       value: &str,
+                       role: Option<&str>,
+                       fonts: &mut Fonts<'_>|
+         -> Result<_, String> {
+            let id = p.font.or(self.font).ok_or("Missing document font")?;
+            let role = role.filter(|_| !self.illustration_fonts.contains(&id));
+            let text = if let Some(face) = typography.face(role) {
+                face.text(
+                    value,
+                    typography.style(
+                        role,
+                        Font {
+                            source: String::new(),
+                            role: role.map(str::to_owned),
+                            color: self.color,
+                            size: 0,
+                            bold: false,
+                            blend: FontBlend::SourceAlpha,
+                            line_gap: 0,
+                            fallback: None,
+                        },
+                    ),
+                )
+            } else {
+                fonts.text(value, id, self.color)?
+            };
             Ok((
-                fonts.text(
-                    &p.text,
-                    p.font.or(self.font).ok_or("Missing document font")?,
-                    self.color,
-                )?,
+                text,
                 if p.centered {
                     Align::Center
                 } else {
@@ -271,23 +300,73 @@ impl Style {
             ))
         };
         let mut body = doc.body.iter();
+        let body_role = self.role.as_deref();
         let mut areas = areas.as_slice();
         if doc.request.kind == Kind::Newspaper {
             let (headline, columns) = areas.split_at(1);
-            let (text, align) = prepare(body.next().unwrap(), fonts)?;
+            let p = body.next().unwrap();
+            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
             Flow::new(headline, false).paragraph(&mut spreads, text, align)?;
             areas = columns;
         }
-        let mut flow = Flow::new(areas, doc.request.kind == Kind::Book);
+        let mut flow = Flow::new(
+            areas,
+            doc.request.kind == Kind::Book
+                || typography.face(self.role.as_deref()).is_some()
+                    && doc.request.kind == Kind::Note,
+        );
         for p in body {
-            let (text, align) = prepare(p, fonts)?;
+            if p.centered
+                && self.title_role.is_some()
+                && (typography.face(self.title_role.as_deref()).is_some()
+                    || typography.face(body_role).is_some())
+                && !p
+                    .font
+                    .is_some_and(|id| self.illustration_fonts.contains(&id))
+            {
+                // MES encodes hard breaks and alignment, without a heading tag.
+                // Treat the opening line, standalone captions and uppercase
+                // section headings as titles. Keep verse and bylines in body type.
+                let standalone = p
+                    .text
+                    .lines()
+                    .filter(|s| !s.trim().is_empty())
+                    .take(2)
+                    .count()
+                    == 1;
+                let opening = std::ptr::eq(p, &doc.body[0]);
+                let mut seen = false;
+                for line in p.text.split('\n') {
+                    let blank = line.trim().is_empty();
+                    let caps = line.chars().any(char::is_uppercase)
+                        && !line.chars().any(char::is_lowercase);
+                    let byline = line
+                        .split_whitespace()
+                        .next()
+                        .is_some_and(|word| word.eq_ignore_ascii_case("by"));
+                    let title = !blank && !byline && ((!seen && (opening || standalone)) || caps);
+                    seen |= !blank;
+                    let role = if title {
+                        self.title_role.as_deref()
+                    } else {
+                        body_role
+                    };
+                    let (text, align) =
+                        prepare(p, if line.is_empty() { " " } else { line }, role, fonts)?;
+                    if !flow.paragraph(&mut spreads, text, align)? {
+                        return Ok(spreads);
+                    }
+                }
+                continue;
+            }
+            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
             if !flow.paragraph(&mut spreads, text, align)? {
                 return Ok(spreads);
             }
         }
         // CE cycles filler stories in a stable order until the last column fills.
         for p in doc.filler.iter().cycle() {
-            let (text, align) = prepare(p, fonts)?;
+            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
             let pos = (flow.column, flow.used);
             if !flow.paragraph(&mut spreads, text, align)? || pos == (flow.column, flow.used) {
                 break;
@@ -330,7 +409,8 @@ impl Hud {
             } else {
                 panel.spread += 1;
             }
-            self.components[index].art = panel.ink(self.components[index].config.size);
+            self.components[index].art =
+                panel.ink(self.components[index].config.size, self.effective_scale);
             self.clear_layout();
         }
     }
@@ -384,15 +464,18 @@ impl Hud {
                 glyphs: BTreeMap::new(),
             },
             size,
+            &self.typography,
         )?;
+        let scalable = spreads.iter().flatten().any(|row| row.text.scalable());
         let panel = Panel {
             document: doc,
             spread: 0,
             spreads,
             paper,
+            scalable,
         };
         self.components[paper_index].art = Arc::clone(&panel.paper);
-        self.components[ink].art = panel.ink(size);
+        self.components[ink].art = panel.ink(size, self.effective_scale.max(1));
         self.close_journal();
         self.close_sheet();
         self.close_inventory();
@@ -403,6 +486,15 @@ impl Hud {
         self.written = Some(panel);
         self.clear_layout();
         Ok(true)
+    }
+
+    pub(super) fn rescale_written(&mut self, scale: u32) {
+        if let Some(panel) = &self.written
+            && panel.scalable
+            && let Some(index) = self.bound(Binding::WrittenText)
+        {
+            self.components[index].art = panel.ink(self.components[index].config.size, scale);
+        }
     }
 }
 
@@ -435,6 +527,56 @@ mod tests {
         assert_eq!(hud.hit(point), Hit::Button(action));
         assert!(hud.press(point));
         assert_eq!(hud.release(point), Some(action));
+    }
+
+    #[test]
+    #[ignore = "requires installed books, illustrations and original font assets"]
+    fn installed_readable_books_preserve_illustrations_and_centered_verse() {
+        let (_, mut reader, interface) = classic(125);
+        let mut hud = super::super::tests::readable_hud(reader.resources());
+        for start in [1410, 1270, 1390] {
+            hud.open_written(
+                &mut reader,
+                &interface,
+                Request {
+                    kind: Kind::Book,
+                    start,
+                    vendigroth: false,
+                },
+            )
+            .unwrap();
+            let rows = hud
+                .written
+                .as_ref()
+                .unwrap()
+                .spreads
+                .iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            if start == 1410 {
+                assert_eq!(rows[0].text.font.role.as_deref(), Some("book.title"));
+                let byline = rows
+                    .iter()
+                    .find(|r| r.text.glyphs.value().contains("Hamilton"))
+                    .unwrap();
+                assert_eq!(byline.text.font.role.as_deref(), Some("book.body"));
+                assert!(rows[0].height > byline.height);
+            } else if start == 1270 {
+                assert_eq!(rows[0].text.glyphs.value(), "D");
+                assert!(!rows[0].text.scalable());
+                assert!(
+                    rows.iter()
+                        .skip(1)
+                        .all(|r| r.text.font.role.as_deref() == Some("book.body"))
+                );
+            } else {
+                let byline = rows
+                    .iter()
+                    .find(|r| r.text.glyphs.value().contains("Elias Thorne"))
+                    .unwrap();
+                assert_eq!(byline.text.font.role.as_deref(), Some("book.body"));
+            }
+        }
     }
 
     #[test]
@@ -508,8 +650,13 @@ mod tests {
                     .spreads
                     .iter()
                     .flatten()
-                    .flat_map(|row| row.text.glyphs.iter().flatten().map(|(_, ch)| ch))
-                    .filter(|ch| !ch.is_whitespace())
+                    .map(|row| {
+                        row.text
+                            .glyphs
+                            .value()
+                            .split_whitespace()
+                            .collect::<String>()
+                    })
                     .collect::<String>();
                 assert_eq!(actual, expected_words);
                 assert!(panel.spreads.len() > 2);
@@ -542,6 +689,86 @@ mod tests {
             assert_eq!(hud.hit(center), Hit::World);
             assert!(hud.bounds(Binding::WrittenPaper).is_none());
             assert_eq!(hud.draws(false).count(), idle_draws);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed original book and hardware Vulkan"]
+    fn installed_orcish_question_matches_vanilla_title_and_widescreen_sampling() {
+        let (mut hud, mut reader, interface) = classic(100);
+        hud.open_written(
+            &mut reader,
+            &interface,
+            Request {
+                kind: Kind::Book,
+                start: 1410,
+                vendigroth: false,
+            },
+        )
+        .unwrap();
+        let ink = hud.bound(Binding::WrittenText).unwrap();
+        let cached = Arc::clone(&hud.components[ink].art);
+        let mut baseline = Vec::new();
+        for (size, scale, zoom) in [
+            ((800, 600), 100, 1),
+            ((1280, 720), 125, 2),
+            ((1920, 1080), 175, 3),
+        ] {
+            hud.adjust_scale(scale - hud.scale() as i16);
+            hud.layout(size);
+            let (page, _) = hud.bounds(Binding::WrittenText).unwrap();
+            let (pixels, stride) = super::super::tests::render_hud_zoom(&hud, size, zoom);
+            if baseline.is_empty() {
+                if let Some(path) = std::env::var_os("ARCANUM_BOOK_CAPTURE") {
+                    let file = std::fs::File::create_new(path).unwrap();
+                    crate::viewer::gpu::write_png(
+                        file,
+                        &pixels,
+                        stride,
+                        size,
+                        wgpu::TextureFormat::Rgba8Unorm,
+                    )
+                    .unwrap();
+                }
+                // Window decoration removed from the player's first-page capture.
+                // Bound the dark strokes on the first two lines against the paper.
+                for (y, expected) in [(57, (244, 408)), (72, (293, 362))] {
+                    let xs = (227..427)
+                        .filter(|&x| {
+                            (y..y + 15).any(|dy| {
+                                let at = ((page.y as u32 + dy) * stride + x * 4) as usize;
+                                pixels[at..at + 3].iter().all(|&c| c < 50)
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!((*xs.first().unwrap(), *xs.last().unwrap()), expected);
+                }
+                for y in 0..400 {
+                    let at = ((page.y as u32 + y) * stride) as usize;
+                    baseline.extend_from_slice(&pixels[at..at + 800 * 4]);
+                }
+            } else {
+                // The GPU samples each prepared source pixel at its destination
+                // center. The same book texture survives both HUD and zoom changes.
+                for y in page.h * 57 / 400..page.h * 87 / 400 {
+                    for x in page.w * 227 / 800..page.w * 427 / 800 {
+                        let sx = (2 * x + 1) * 800 / (2 * page.w);
+                        let sy = (2 * y + 1) * 400 / (2 * page.h);
+                        let src = ((sy * 800 + sx) * 4) as usize;
+                        let dst = ((page.y as u32 + y) * stride + (page.x as u32 + x) * 4) as usize;
+                        // Paper and ink have separately rounded destination bounds.
+                        // Fully black strokes are independent of the paper sample.
+                        if baseline[src..src + 3] == [0, 0, 0] {
+                            assert_eq!(
+                                &pixels[dst..dst + 3],
+                                &[0, 0, 0],
+                                "title pixel {x},{y} at {size:?}"
+                            );
+                        }
+                    }
+                }
+            }
+            assert!(Arc::ptr_eq(&cached, &hud.components[ink].art));
         }
     }
 

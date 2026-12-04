@@ -3,11 +3,14 @@ use arcanum_rs::content::world::{CombatCaption, CombatLabel};
 
 #[derive(Deserialize)]
 pub(super) struct Style {
+    role: Option<String>,
     font: String,
     messages: String,
 }
 
 pub(super) struct TextFloats {
+    outline: Option<Arc<Face>>,
+    raster_scale: u32,
     font: MenuFont,
     messages: arcanum_rs::mes::Mes,
     assets: BTreeMap<(CombatCaption, [u8; 3]), Arc<LoadedFrame>>,
@@ -18,9 +21,14 @@ impl TextFloats {
         style: Style,
         source: &ThemeSource,
         game: &mut Vfs,
+        typography: &Typography,
     ) -> Result<Self, Box<dyn Error>> {
+        let mut font = MenuFont::load(game, source, &style.font, 0)?;
+        font.font.blend = FontBlend::PaletteTint;
         Ok(Self {
-            font: MenuFont::load(game, source, &style.font, 0)?,
+            outline: typography.face(style.role.as_deref()).cloned(),
+            raster_scale: 100,
+            font,
             messages: arcanum_rs::content::load_mes(game, &style.messages)?.mes,
             assets: BTreeMap::new(),
         })
@@ -42,24 +50,40 @@ impl TextFloats {
     }
 
     fn asset(&self, caption: CombatCaption, [r, g, b]: [u8; 3]) -> Arc<LoadedFrame> {
-        let ink = self.font.render(
+        if let Some(face) = &self.outline {
+            let text = face.text(&self.text(caption), self.font.font.clone());
+            let scale = self.raster_scale;
+            let edge = ui_pixels(1, scale);
+            let width = text
+                .lines(200, false, 100)
+                .next()
+                .map_or(0, |line| line.width);
+            let rect = Rect {
+                x: 0,
+                y: 0,
+                w: ui_pixels(width.min(200), scale) + edge,
+                h: ui_pixels(face.pitch, scale) + edge,
+            };
+            let mut frame = sprite([rect.w, rect.h], [0; 4]);
+            frame.hotspot.0 = (rect.w / 2) as i32;
+            draw_text_passes(
+                &mut frame,
+                &text,
+                (Align::Left, false, Some([10, 10, 10, 255])),
+                rect,
+                rect,
+                scale,
+                [r, g, b, 255],
+            );
+            return generated_frame("combat-text", frame);
+        }
+        let frame = self.font.render_shadowed(
             &self.text(caption),
-            [199, self.font.line_height()],
+            [200, self.font.line_height() + 1],
             [r, g, b, 255],
             false,
+            Some([10, 10, 10, 255]),
         );
-        let mut frame = sprite([ink.width + 1, ink.height + 1], [0; 4]);
-        let stride = frame.width as usize;
-        // TIG_FONT_SHADOW offsets the black glyph one pixel down and right.
-        for (i, pixel) in ink.pixels.iter().enumerate() {
-            let at = i / ink.width as usize * stride + i % ink.width as usize;
-            frame.pixels[at + stride + 1] = [0, 0, 0, pixel[3]];
-        }
-        for (i, pixel) in ink.pixels.iter().enumerate().filter(|(_, p)| p[3] != 0) {
-            let at = i / ink.width as usize * stride + i % ink.width as usize;
-            blend_glyph(&mut frame.pixels[at], [r, g, b, 255], pixel[3]);
-        }
-        frame.hotspot.0 = (frame.width / 2) as i32;
         generated_frame("combat-text", frame)
     }
 }
@@ -68,16 +92,39 @@ type CaptionDraw = (Arc<LoadedFrame>, (i32, i32), u8);
 
 impl Hud {
     pub(in crate::viewer) fn combat_font_height(&self) -> Option<u32> {
-        Some(self.combat_text.as_ref()?.font.line_height() + 2)
+        let floats = self.combat_text.as_ref()?;
+        Some(
+            floats
+                .outline
+                .as_ref()
+                .map_or_else(|| floats.font.line_height(), |face| face.pitch)
+                + 2,
+        )
+    }
+
+    pub(in crate::viewer) fn scalable_captions(&self) -> bool {
+        self.combat_text
+            .as_ref()
+            .is_some_and(|floats| floats.outline.is_some())
     }
 
     pub(in crate::viewer) fn combat_captions(
         &mut self,
         labels: Vec<CombatLabel>,
+        zoom: u8,
     ) -> Vec<CaptionDraw> {
         let Some(floats) = &mut self.combat_text else {
             return Vec::new();
         };
+        let scale = if floats.outline.is_some() {
+            u32::from(zoom) * 100
+        } else {
+            100
+        };
+        if floats.raster_scale != scale {
+            floats.assets.clear();
+            floats.raster_scale = scale;
+        }
         // Keep GPU textures resident while lines move, then release them.
         let mut current = BTreeMap::new();
         let draws = labels
@@ -128,8 +175,8 @@ mod tests {
             opacity: 192,
             anchor: (40, 20),
         };
-        let first = hud.combat_captions(vec![line()]);
-        let second = hud.combat_captions(vec![line()]);
+        let first = hud.combat_captions(vec![line()], 1);
+        let second = hud.combat_captions(vec![line()], 2);
         let (art, anchor, opacity) = &second[0];
         assert!(Arc::ptr_eq(&first[0].0, art));
         assert_eq!((*anchor, *opacity), ((40, 20), 192));

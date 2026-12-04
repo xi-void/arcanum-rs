@@ -487,6 +487,7 @@ impl Playback {
         Some(OverlayDraw {
             asset: &self.asset,
             additive: false,
+            opacity: 255,
             rect,
             clip: rect,
         })

@@ -8,6 +8,7 @@ lens = "vfs:art/interface/saveloadpclens.art"
 cover = "vfs:art/interface/saveshotcover.art"
 dialog = "vfs:art/interface/dialoguebox.art"
 font = "vfs:art/interface/flare12font.art"
+slot_role = "hud"
 menu_font = "vfs:art/interface/morph30font.art"
 strings = "mes/mainmenu.mes"
 text_color = [250, 250, 250, 255]
@@ -119,9 +120,12 @@ value_color = [255, 0, 0, 255]
 nav_color = [100, 0, 0, 255]
 nav_hover_color = [240, 15, 15, 255]
 nav_shadow_color = [0, 0, 0, 255]
-nav_highlight_color = [110, 83, 57, 255]
+nav_highlight_color = [97, 61, 42, 255]
 
 [creation]
+heading_role = "character.heading"
+body_role = "character.body"
+stats_role = "character.stats"
 start_prompt = "Begin your adventure?"
 single = "vfs:art/interface/singleplayerback.art"
 identity = "vfs:art/interface/createcharacterbase.art"

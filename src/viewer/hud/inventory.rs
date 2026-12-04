@@ -1537,6 +1537,184 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed helmet, Classic panels and hardware Vulkan"]
+    fn installed_readable_item_examination_has_a_larger_name_and_separate_metadata() {
+        let (mut world, mut reader, original) = installed_inventory_hud();
+        let grant = world
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(8287), 1),
+            )
+            .unwrap();
+        let id = grant["items"][0].as_str().unwrap();
+        let readable = super::super::tests::readable_hud(reader.resources());
+        let maps = arcanum_rs::content::maps::Catalog::load(reader.resources()).unwrap();
+        let region = maps
+            .find("5011")
+            .unwrap()
+            .files(reader.resources())
+            .unwrap()
+            .bounds();
+        let mut camera = region.camera((80, 102)).unwrap();
+        for (preset, mut hud) in [("original", original), ("readable", readable)] {
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            for (size, scale) in [((1280, 720), 125), ((1920, 1080), 175)] {
+                hud.set_scale(scale);
+                hud.layout(size);
+                hud.inventory_hover(Some(backpack_point(&hud, id)));
+                let name = [
+                    Binding::ItemMagicName,
+                    Binding::ItemName,
+                    Binding::ItemHexedName,
+                ]
+                .into_iter()
+                .find_map(|b| {
+                    hud.components[hud.bound(b)?]
+                        .text
+                        .as_ref()
+                        .filter(|t| t.glyphs.len() > 0)
+                })
+                .unwrap();
+                let body = hud.components[hud.bound(Binding::ItemProperties).unwrap()]
+                    .text
+                    .as_ref()
+                    .unwrap();
+                let meta = hud.components[hud.bound(Binding::ItemWeight).unwrap()]
+                    .text
+                    .as_ref()
+                    .unwrap();
+                assert!(
+                    name.glyphs.value().contains("Helm"),
+                    "{}",
+                    name.glyphs.value()
+                );
+                assert!(!body.glyphs.value().is_empty() && !meta.glyphs.value().is_empty());
+                if preset == "readable" {
+                    assert!(
+                        name.native_height > body.native_height
+                            && body.native_height >= meta.native_height
+                    );
+                }
+                camera.resize(size);
+                super::super::tests::capture_panel(
+                    &format!("item-description-{preset}"),
+                    size,
+                    super::super::tests::render_scene(
+                        &hud,
+                        size,
+                        1,
+                        world.visible_assets_at(&camera, size, std::time::Duration::ZERO),
+                    ),
+                );
+                if preset == "readable" {
+                    let row = [
+                        (
+                            Binding::ItemMagicName,
+                            "Arcane Helmet with a very long enchanted name",
+                        ),
+                        (Binding::ItemSpeed, "Speed: +123456"),
+                    ];
+                    hud.examination_row(row);
+                    let ink_columns = |b| {
+                        let f = &hud.components[hud.bound(b).unwrap()].art.decoded.frame;
+                        let cols = f
+                            .pixels
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| p[3] > 0)
+                            .map(|(i, _)| i % f.width as usize);
+                        (cols.clone().min().unwrap(), cols.max().unwrap())
+                    };
+                    assert!(ink_columns(row[0].0).1 < ink_columns(row[1].0).0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic panels and hardware Vulkan"]
+    fn installed_readable_inventory_and_sheet_use_cached_scaled_fields() {
+        let (mut world, mut reader, original) = installed_inventory_hud();
+        let mut hud = super::super::tests::readable_hud(reader.resources());
+        for (size, scale) in [((1280, 720), 125), ((1920, 1080), 175)] {
+            hud.set_scale(scale);
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            hud.layout(size);
+            for binding in [
+                Binding::InventoryGold,
+                Binding::InventoryArrows,
+                Binding::InventoryBullets,
+                Binding::InventoryFuel,
+                Binding::InventoryCharges,
+                Binding::InventoryWeight,
+                Binding::InventoryBurden,
+            ] {
+                let i = hud.bound(binding).unwrap();
+                let c = &hud.components[i];
+                assert!(c.text.as_ref().unwrap().scalable());
+                assert!(
+                    !original.components[original.bound(binding).unwrap()]
+                        .text
+                        .as_ref()
+                        .unwrap()
+                        .scalable()
+                );
+                let p = hud.placed[i].as_ref().unwrap();
+                assert_eq!(
+                    (c.art.decoded.frame.width, c.art.decoded.frame.height),
+                    (p.full.w, p.full.h)
+                );
+                assert!(c.art.decoded.frame.pixels.iter().any(|p| p[3] > 0));
+            }
+            for (binding, value) in [
+                (Binding::InventoryGold, "1234567890"),
+                (Binding::InventoryArrows, "1234567"),
+                (Binding::NpcHpText, "200/200"),
+                (Binding::NpcFtText, "200/200"),
+            ] {
+                hud.set_label(binding, value);
+                let i = hud.bound(binding).unwrap();
+                let c = &hud.components[i];
+                let width = c.config.size[0];
+                let text = c.text.as_ref().unwrap();
+                assert!(text.lines(width, false, 100).next().unwrap().width <= width);
+                let cached = c.art.clone();
+                hud.set_label(binding, value);
+                assert!(Arc::ptr_eq(&cached, &hud.components[i].art));
+            }
+            super::super::tests::capture_panel(
+                "inventory-counters-readable",
+                size,
+                super::super::tests::render_hud(&hud, size),
+            );
+            hud.sheet_action(Action::ToggleCharacter, &mut world, &mut reader);
+            hud.refresh_sheet(&mut reader, &world);
+            hud.layout(size);
+            for c in hud.components.iter().filter(|c| {
+                c.config.sheet_value.is_some() && c.config.parent.as_deref() == Some("sheet")
+            }) {
+                assert!(c.text.as_ref().unwrap().scalable(), "{}", c.config.id);
+            }
+            super::super::tests::capture_panel(
+                "character-sheet-readable",
+                size,
+                super::super::tests::render_hud(&hud, size),
+            );
+            hud.close_sheet();
+        }
+        hud.set_label(Binding::InventoryGold, &"1".repeat(4097));
+        assert_eq!(
+            hud.components[hud.bound(Binding::InventoryGold).unwrap()]
+                .text
+                .as_ref()
+                .unwrap()
+                .glyphs
+                .len(),
+            4096
+        );
+    }
+
+    #[test]
     #[ignore = "requires installed UAP scrolls and Classic inventory"]
     fn installed_scroll_right_click_routes_the_original_backpack_instance() {
         let (mut world, mut reader, mut hud) = installed_inventory_hud();

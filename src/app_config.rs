@@ -165,8 +165,8 @@ pub(crate) struct ConfigFile {
 }
 
 impl ConfigFile {
-    pub(crate) fn open() -> Result<(Self, Config), Box<dyn std::error::Error>> {
-        let base = env::var_os("XDG_CONFIG_HOME")
+    pub(crate) fn directory() -> Option<PathBuf> {
+        env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
             .or_else(|| {
@@ -175,8 +175,13 @@ impl ConfigFile {
                     .filter(|p| p.is_absolute())
                     .map(|home| home.join(".config"))
             })
+            .map(|base| base.join("arcanum-rs"))
+    }
+
+    pub(crate) fn open() -> Result<(Self, Config), Box<dyn std::error::Error>> {
+        let directory = Self::directory()
             .ok_or("Set XDG_CONFIG_HOME or HOME to an absolute directory to locate config.toml")?;
-        Self::load(base.join("arcanum-rs/config.toml"))
+        Self::load(directory.join("config.toml"))
     }
 
     fn load(path: PathBuf) -> Result<(Self, Config), Box<dyn std::error::Error>> {

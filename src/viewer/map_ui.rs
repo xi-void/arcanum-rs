@@ -126,7 +126,7 @@ impl MapUi {
         let travel_map = TravelMap::load(&mut vfs, &atlas.catalog.new_game()?.directory)
             .map_err(|err| err.to_string());
         let world = atlas.world(&mut vfs, 0)?;
-        let hud = Hud::load(path, &mut vfs, scale)?;
+        let hud = Hud::load_user(path, &mut vfs, scale)?;
         let town_note_radius = TownNote::hit_radius(&mut vfs).unwrap_or_else(|error| {
             eprintln!("Town-map note hit bounds: {error}");
             hud.marker(Binding::TownNoteMarker)
@@ -283,7 +283,7 @@ impl MapUi {
     }
 
     pub(super) fn prepare_theme(&mut self, path: &ThemeSource, scale: u16) -> Result<Hud, String> {
-        let hud = Hud::load(path, &mut self.vfs, Some(scale)).map_err(|e| e.to_string())?;
+        let hud = Hud::load_user(path, &mut self.vfs, Some(scale)).map_err(|e| e.to_string())?;
         if !hud.has_canvas() {
             return Err("map theme needs a visible map-canvas binding".into());
         }

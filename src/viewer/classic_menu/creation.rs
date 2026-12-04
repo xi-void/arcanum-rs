@@ -38,6 +38,9 @@ impl Screen {
 
 #[derive(Deserialize)]
 pub(super) struct Layout {
+    pub(super) heading_role: Option<String>,
+    pub(super) body_role: Option<String>,
+    pub(super) stats_role: Option<String>,
     pub(super) start_prompt: String,
     single: String,
     identity: String,
@@ -49,7 +52,7 @@ pub(super) struct Layout {
     pub(super) gender: Rect,
     pub(super) race: Rect,
     pub(super) background: Rect,
-    stats_title: Rect,
+    pub(super) stats_title: Rect,
     stats_columns: [Rect; 4],
     stats_spacing: u32,
     description_title: Rect,
@@ -426,15 +429,24 @@ impl Classic {
                         } else {
                             d.name.clone()
                         },
+                        if d.editing {
+                            Style::CharacterEditor
+                        } else {
+                            Style::Normal
+                        },
                     ),
-                    (l.gender, self.label(740 + stats.gender, "")),
-                    (l.race, self.label(720 + stats.race, "")),
-                    (l.background, bg_title),
-                    (l.stats_title, self.label(739, "Initial Stats")),
-                    (l.description_title, title),
+                    (l.gender, self.label(740 + stats.gender, ""), Style::Normal),
+                    (l.race, self.label(720 + stats.race, ""), Style::Normal),
+                    (l.background, bg_title, Style::Normal),
+                    (
+                        l.stats_title,
+                        self.label(739, "Initial Stats"),
+                        Style::CharacterHeading,
+                    ),
+                    (l.description_title, title, Style::CharacterHeading),
                 ];
-                for (rect, text) in fields {
-                    self.draw_text(out, rect, text, Style::Normal, true);
+                for (rect, text, style) in fields {
+                    self.draw_text(out, rect, text, style, true);
                 }
                 self.draw_text(
                     out,
@@ -474,7 +486,7 @@ impl Classic {
                             "{}: {n}",
                             self.creation.stat_names.get(500 + id).unwrap_or("")
                         ),
-                        Style::Normal,
+                        Style::CharacterStats,
                         false,
                     );
                 }
