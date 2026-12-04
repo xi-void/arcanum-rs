@@ -998,6 +998,33 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
 }
 
 #[test]
+#[ignore = "requires installed note and telegram prototypes and original Use scripts"]
+fn installed_written_letters_and_telegrams_open_their_authored_resources() {
+    use crate::{
+        content::written::Kind, developer::PlayerCommand, prototype::SerializedPrototypeId,
+    };
+    let (mut world, mut reader) = campaign_at((79132, 105619), None);
+    for (prototype, kind, start) in [
+        (14086, Kind::Note, 1030),
+        (14091, Kind::Telegram, 1050),
+        (15208, Kind::Book, 1530),
+    ] {
+        let grant = world
+            .player_command(
+                reader.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(prototype), 1),
+            )
+            .unwrap();
+        reader
+            .use_backpack_item(&mut world, grant["items"][0].as_str().unwrap(), true)
+            .unwrap();
+        let request = world.script_state().written.unwrap();
+        assert_eq!((request.kind, request.start), (kind, start));
+        world.close_written();
+    }
+}
+
+#[test]
 #[ignore = "requires installed Dernholm newspaper object and schematic prototypes"]
 fn installed_written_dernholm_issue_and_schematic_ownership_survive_reload() {
     use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};

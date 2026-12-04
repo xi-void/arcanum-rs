@@ -277,7 +277,7 @@ impl Typography {
         }
     }
 
-    fn sized(&mut self, face: &Face, em: u16) -> Arc<Face> {
+    pub(super) fn sized(&mut self, face: &Face, em: u16) -> Arc<Face> {
         self.fitted
             .entry((face.path.clone(), face.weight, em))
             .or_insert_with(|| {
@@ -331,23 +331,7 @@ impl Typography {
     // ascender/descender line here unnecessarily shrinks short titles.
     pub(super) fn fit_heading(&mut self, mut text: Text, height: u32, scale: u32) -> (Text, i32) {
         while let Glyphs::Outline(face, letters) = &text.glyphs {
-            let mut cache = face.masks(scale);
-            let mut bounds: Option<(i32, i32)> = None;
-            for glyph in letters.iter().flat_map(|letter| &letter.glyphs) {
-                let mask = cache
-                    .masks
-                    .entry(glyph.id.0)
-                    .or_insert_with(|| face.mask(glyph.id, scale));
-                if mask.width == 0 {
-                    continue;
-                }
-                let top = ((face.baseline as f32 + glyph.y) * scale as f32 / 100.).round() as i32
-                    + mask.top;
-                let bottom = top + (mask.coverage.len() / mask.width) as i32;
-                bounds = Some(bounds.map_or((top, bottom), |(a, b)| (a.min(top), b.max(bottom))));
-            }
-            drop(cache);
-            let (top, bottom) = bounds.unwrap_or_default();
+            let (top, bottom) = face.vertical_span(letters, scale);
             let extra = height as i32 - (bottom - top);
             if extra >= 0 || face.em == 1 {
                 return (text, extra / 2 - top);
@@ -374,6 +358,7 @@ fn bundled_font(path: &str) -> Result<&'static [u8], String> {
             include_bytes!("../../../ui/classic/fonts/librebaskerville.ttf")
         }
         "fonts/ebgaramond.ttf" => include_bytes!("../../../ui/classic/fonts/ebgaramond.ttf"),
+        "fonts/pinyonscript.ttf" => include_bytes!("../../../ui/classic/fonts/pinyonscript.ttf"),
         _ => return Err("missing bundled font".into()),
     })
 }
@@ -422,6 +407,8 @@ pub(super) struct Letter {
     advance: f32,
     left: f32,
     right: f32,
+    top: f32,
+    bottom: f32,
 }
 
 #[derive(Clone)]
@@ -446,7 +433,7 @@ struct Cache {
 
 pub(in crate::viewer) struct Face {
     font: FontArc,
-    em: u16,
+    pub(super) em: u16,
     path: PathBuf,
     weight: u16,
     height: f32,
@@ -523,6 +510,8 @@ impl Face {
                 if let Some(b) = face.glyph_bounding_box(rustybuzz::ttf_parser::GlyphId(id.0)) {
                     letter.left = letter.left.min(x + f32::from(b.x_min) * units);
                     letter.right = letter.right.max(x + f32::from(b.x_max) * units);
+                    letter.top = letter.top.min(y - f32::from(b.y_max) * units);
+                    letter.bottom = letter.bottom.max(y - f32::from(b.y_min) * units);
                 }
                 letter.glyphs.push(Positioned { id, x, y });
                 letter.advance += pos.x_advance as f32 * units;
@@ -535,6 +524,19 @@ impl Face {
             font: style,
             native_height: self.pitch,
         }
+    }
+
+    // Reserve any ink beyond normal font metrics before paginating. A tall
+    // accent or descending flourish on one line need not grow every line.
+    pub(super) fn row_metrics(&self, letters: &[Letter]) -> (u32, u32) {
+        let (top, bottom) = letters.iter().fold((0.0_f32, 0.0_f32), |(top, bottom), l| {
+            (top.min(l.top), bottom.max(l.bottom))
+        });
+        let above = ((-top).ceil() as u32).saturating_sub(self.baseline);
+        (
+            above,
+            above + self.pitch.max(self.baseline + bottom.ceil() as u32),
+        )
     }
 
     pub(super) fn line(
@@ -659,6 +661,24 @@ impl Face {
         ((-left) as u32, (right - left) as u32)
     }
 
+    pub(super) fn vertical_span(&self, letters: &[Letter], scale: u32) -> (i32, i32) {
+        let mut cache = self.masks(scale);
+        let mut bounds: Option<(i32, i32)> = None;
+        for glyph in letters.iter().flat_map(|letter| &letter.glyphs) {
+            let mask = cache
+                .masks
+                .entry(glyph.id.0)
+                .or_insert_with(|| self.mask(glyph.id, scale));
+            if let Some(height) = mask.coverage.len().checked_div(mask.width) {
+                let top = ((self.baseline as f32 + glyph.y) * scale as f32 / 100.).round() as i32
+                    + mask.top;
+                let bottom = top + height as i32;
+                bounds = Some(bounds.map_or((top, bottom), |(a, b)| (a.min(top), b.max(bottom))));
+            }
+        }
+        bounds.unwrap_or_default()
+    }
+
     pub(super) fn draw_line(
         &self,
         frame: &mut SpriteFrame,
@@ -704,4 +724,52 @@ impl Face {
 
 pub(super) fn ui_pixels(n: u32, scale: u32) -> u32 {
     (n * scale + 50) / 100
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinyon_shapes_clusters_and_replaces_masks_at_display_scale() {
+        let path = PathBuf::from("bundled:fonts/pinyonscript.ttf");
+        let (font, weight) = load_font(&path, Weight::Regular).unwrap();
+        let face = Arc::new(Face::new(font, 18, path, weight));
+        let style = parse(include_str!("../../../ui/field-notes/theme.toml"))
+            .unwrap()
+            .fonts
+            .remove("controls")
+            .unwrap();
+        let value = "J office Ǻ gy";
+        let advance = |value| {
+            let text = face.text(value, style.clone());
+            text.lines(200, false, 100).next().unwrap().advance
+        };
+        assert!(advance("AV") > advance("A") + advance("V")); // positive pair kerning
+        let text = face.text(value, style);
+        let Glyphs::Outline(_, letters) = &text.glyphs else {
+            unreachable!()
+        };
+        assert_eq!(text.glyphs.value(), value);
+        // Pinyon's default OpenType features substitute the ff cluster.
+        assert!(letters.iter().map(|l| l.glyphs.len()).sum::<usize>() < value.chars().count());
+        assert!(
+            face.row_metrics(letters).0 > 0,
+            "ring and acute exceed the normal ascender"
+        );
+        let measure = |scale| {
+            let (left, width) = face.horizontal_span(letters, scale);
+            assert!(left > 0, "J extends left of the pen");
+            let cache = face.cache.lock().unwrap();
+            assert_eq!(cache.scale, scale);
+            (
+                width,
+                cache.masks[&letters[0].glyphs[0].id.0].coverage.clone(),
+            )
+        };
+        let logical = measure(100);
+        let scaled = measure(175);
+        assert!(scaled.0 > logical.0 && scaled.1.len() > logical.1.len());
+        assert_eq!(measure(100), logical);
+    }
 }

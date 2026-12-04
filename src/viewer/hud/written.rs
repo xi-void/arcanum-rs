@@ -12,6 +12,10 @@ pub(super) struct Style {
     role: Option<String>,
     title_role: Option<String>,
     #[serde(default)]
+    font_roles: Vec<(i32, String)>,
+    #[serde(default)]
+    entry_roles: BTreeMap<String, Vec<i32>>,
+    #[serde(default)]
     illustration_fonts: Vec<i32>,
     background: Option<i32>,
     font: Option<i32>,
@@ -27,6 +31,7 @@ struct Row {
     at: [u32; 2],
     width: u32,
     height: u32,
+    above: u32,
     text: Text,
 }
 
@@ -46,12 +51,13 @@ impl Panel {
             "lines":self.spreads[self.spread].iter().map(|r| r.text.glyphs.value()).collect::<Vec<_>>()})
     }
 
-    fn ink(&self, size: [u32; 2], scale: u32) -> Arc<LoadedFrame> {
+    fn ink(&self, size: [u32; 2], scale: u32, typography: &mut Typography) -> Arc<LoadedFrame> {
         let scale = if self.scalable { scale.max(1) } else { 100 };
         let mut canvas = sprite(size.map(|n| (n * scale / 100).max(1)), [0; 4]);
         for row in &self.spreads[self.spread] {
             let [x, y] = row.at.map(|n| ui_pixels(n, scale));
-            let w = ui_pixels(row.width, scale).min(canvas.width.saturating_sub(x));
+            let w =
+                (ui_pixels(row.at[0] + row.width, scale) - x).min(canvas.width.saturating_sub(x));
             let h =
                 (ui_pixels(row.at[1] + row.height, scale) - y).min(canvas.height.saturating_sub(y));
             if w == 0 || h == 0 {
@@ -59,15 +65,19 @@ impl Panel {
             }
             let mut strip = sprite([w, h], [0; 4]);
             let rect = Rect { x: 0, y: 0, w, h };
-            draw_text_colored(
-                &mut strip,
-                &row.text,
-                (Align::Left, false),
-                rect,
-                rect,
-                scale,
-                (row.text.font.color, 0),
-            );
+            if row.text.scalable() {
+                row.draw_outline(&mut strip, scale, typography);
+            } else {
+                draw_text_colored(
+                    &mut strip,
+                    &row.text,
+                    (Align::Left, false),
+                    rect,
+                    rect,
+                    scale,
+                    (row.text.font.color, 0),
+                );
+            }
             for (dy, pixels) in strip.pixels.chunks_exact(w as usize).enumerate() {
                 let offset = (y as usize + dy) * canvas.width as usize + x as usize;
                 for (dest, &ink) in canvas.pixels[offset..offset + pixels.len()]
@@ -79,6 +89,43 @@ impl Panel {
             }
         }
         generated_frame("written-text", canvas)
+    }
+}
+
+impl Row {
+    fn draw_outline(&self, strip: &mut SpriteFrame, scale: u32, typography: &mut Typography) {
+        let mut fitted;
+        let mut text = &self.text;
+        while let Glyphs::Outline(face, run) = &text.glyphs {
+            let (inset, width) = face.horizontal_span(run, scale);
+            let (top, bottom) = face.vertical_span(run, scale);
+            let spare = strip.height as i32 - bottom;
+            if width <= strip.width && spare >= -top {
+                let dy = ui_pixels(self.at[1] + self.above, scale) - ui_pixels(self.at[1], scale);
+                face.draw_line(
+                    strip,
+                    run,
+                    [inset as i32, (dy as i32).clamp(-top, spare)],
+                    scale,
+                    text.font.color,
+                );
+                break;
+            }
+            // Independent rounding of mask bounds and pen positions can cost
+            // a pixel at fractional scale. Fit the whole line in its final box.
+            if face.em == 1 {
+                eprintln!(
+                    "Written line cannot fit {}×{} display pixels at {scale}% HUD scale",
+                    strip.width, strip.height
+                );
+                face.draw_line(strip, run, [inset as i32, -top], scale, text.font.color);
+                break;
+            }
+            fitted = typography
+                .sized(face, face.em - 1)
+                .text(&self.text.glyphs.value(), self.text.font.clone());
+            text = &fitted;
+        }
     }
 }
 
@@ -170,11 +217,22 @@ impl<'a> Flow<'a> {
             let [x, y, w, h] = self.areas[self.column % self.areas.len()];
             let mut remaining = None;
             for line in text.lines_from(offset, w, true, 100) {
-                if self.used + line.height > h {
-                    if self.repeat
-                        && self.used == 0
-                        && self.areas.iter().all(|a| a[3] < line.height)
-                    {
+                let (above, height) = if let Glyphs::Outline(face, letters) = &text.glyphs {
+                    if line.width > w {
+                        if self.repeat {
+                            return Err(format!(
+                                "Written glyph requires {} px in a {w} px column",
+                                line.width
+                            ));
+                        }
+                        return Ok(false);
+                    }
+                    face.row_metrics(&letters[line.glyphs.clone()])
+                } else {
+                    (0, line.height)
+                };
+                if self.used + height > h {
+                    if self.repeat && self.used == 0 && self.areas.iter().all(|a| a[3] < height) {
                         return Err("Written font is taller than the book page".into());
                     }
                     remaining = Some(line.glyphs.start);
@@ -201,10 +259,11 @@ impl<'a> Flow<'a> {
                     } else {
                         line.ink_width.min(w - dx)
                     },
-                    height: line.height,
+                    height,
+                    above,
                     text: text.slice(line.glyphs),
                 });
-                self.used += line.height + text.font.line_gap;
+                self.used += height + text.font.line_gap;
             }
             let Some(index) = remaining else { break };
             offset = index;
@@ -216,13 +275,76 @@ impl<'a> Flow<'a> {
 }
 
 impl Style {
+    fn mapped_role(&self, start: i32, font: Option<i32>) -> Option<&str> {
+        self.font_roles
+            .iter()
+            .find(|(id, _)| Some(*id) == font)
+            .map(|(_, role)| role.as_str())
+            .or_else(|| {
+                self.entry_roles
+                    .iter()
+                    .find(|(_, starts)| starts.contains(&start))
+                    .map(|(role, _)| role.as_str())
+            })
+    }
+
+    fn paragraph_role<'a>(
+        &'a self,
+        start: i32,
+        p: &Paragraph,
+        default: Option<&'a str>,
+    ) -> Option<&'a str> {
+        self.mapped_role(start, p.font).or(default).filter(|_| {
+            !p.font
+                .or(self.font)
+                .is_some_and(|id| self.illustration_fonts.contains(&id))
+        })
+    }
+
     fn layout(
         &self,
         doc: &Document,
         fonts: &mut Fonts<'_>,
         size: [u32; 2],
-        typography: &Typography,
+        typography: &mut Typography,
     ) -> Result<Vec<Vec<Row>>, String> {
+        // The wire form and newspaper have one fixed surface. Use M111's
+        // whole-em fitting policy on the main text; keep the original furniture.
+        let mut ceiling = None;
+        if matches!(doc.request.kind, Kind::Telegram | Kind::Newspaper) {
+            ceiling = doc
+                .body
+                .iter()
+                .filter_map(|p| self.paragraph_role(doc.request.start, p, self.role.as_deref()))
+                .chain(self.title_role.as_deref())
+                .filter_map(|role| typography.face(Some(role)))
+                .map(|face| face.em)
+                .max();
+        }
+        loop {
+            if let Some(spreads) = self.layout_at(doc, fonts, size, typography, ceiling)? {
+                return Ok(spreads);
+            }
+            match ceiling {
+                Some(em) if em > 1 => ceiling = Some(em - 1),
+                _ => {
+                    return Err(format!(
+                        "{} entry {} cannot fit the written surface; check font size, line_gap and column dimensions",
+                        doc.source.virtual_path, doc.request.start
+                    ));
+                }
+            }
+        }
+    }
+
+    fn layout_at(
+        &self,
+        doc: &Document,
+        fonts: &mut Fonts<'_>,
+        size: [u32; 2],
+        typography: &mut Typography,
+        ceiling: Option<u16>,
+    ) -> Result<Option<Vec<Vec<Row>>>, String> {
         let mut spreads = vec![vec![]];
         let check = |[x, y, w, h]: Area| {
             if w == 0 || h == 0 || x.saturating_add(w) > size[0] || y.saturating_add(h) > size[1] {
@@ -257,21 +379,34 @@ impl Style {
             Flow::new(&[area], false).paragraph(&mut spreads, text, align)?;
         }
         if doc.body.is_empty() {
-            return Ok(spreads);
+            return Ok(Some(spreads));
         }
         let areas = &self.areas;
         if areas.is_empty() {
             return Err("Written theme has no text area".into());
         }
-        let prepare = |p: &Paragraph,
-                       value: &str,
-                       role: Option<&str>,
-                       fonts: &mut Fonts<'_>|
+        let body_role = self
+            .mapped_role(doc.request.start, None)
+            .or(self.role.as_deref());
+        let has_face = |role| typography.face(role).is_some();
+        let book_titles = has_face(self.title_role.as_deref()) || has_face(body_role);
+        let repeat =
+            doc.request.kind == Kind::Book || doc.request.kind == Kind::Note && has_face(body_role);
+        let mut prepare = |p: &Paragraph,
+                           value: &str,
+                           role: Option<&str>,
+                           fonts: &mut Fonts<'_>,
+                           headline_box: Option<Area>|
          -> Result<_, String> {
             let id = p.font.or(self.font).ok_or("Missing document font")?;
-            let role = role.filter(|_| !self.illustration_fonts.contains(&id));
-            let text = if let Some(face) = typography.face(role) {
-                face.text(
+            let role = self.paragraph_role(doc.request.start, p, role);
+            let text = if let Some(mut face) = typography.face(role).cloned() {
+                if let Some(limit) =
+                    ceiling.filter(|limit| headline_box.is_none() && face.em > *limit)
+                {
+                    face = typography.sized(&face, limit);
+                }
+                let text = face.text(
                     value,
                     typography.style(
                         role,
@@ -286,7 +421,13 @@ impl Style {
                             fallback: None,
                         },
                     ),
-                )
+                );
+                if let Some([_, _, w, h]) = headline_box {
+                    // This box is physically separate from the article columns.
+                    typography.fit_wrapped(text, [w, h])
+                } else {
+                    text
+                }
             } else {
                 fonts.text(value, id, self.color)?
             };
@@ -300,26 +441,29 @@ impl Style {
             ))
         };
         let mut body = doc.body.iter();
-        let body_role = self.role.as_deref();
         let mut areas = areas.as_slice();
         if doc.request.kind == Kind::Newspaper {
             let (headline, columns) = areas.split_at(1);
+            if columns.is_empty() {
+                return Err("Written newspaper layout needs at least one article column".into());
+            }
             let p = body.next().unwrap();
-            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
-            Flow::new(headline, false).paragraph(&mut spreads, text, align)?;
+            let (text, align) = prepare(p, &p.text, body_role, fonts, Some(headline[0]))?;
+            let outline = text.scalable();
+            if !Flow::new(headline, false).paragraph(&mut spreads, text, align)? && outline {
+                return Err(format!(
+                    "{} entry {} headline exceeds its {}×{} px box; check font size and line_gap",
+                    doc.source.virtual_path, doc.request.start, headline[0][2], headline[0][3]
+                ));
+            }
             areas = columns;
         }
-        let mut flow = Flow::new(
-            areas,
-            doc.request.kind == Kind::Book
-                || typography.face(self.role.as_deref()).is_some()
-                    && doc.request.kind == Kind::Note,
-        );
+        let mut flow = Flow::new(areas, repeat);
         for p in body {
             if p.centered
+                && self.mapped_role(doc.request.start, p.font).is_none()
                 && self.title_role.is_some()
-                && (typography.face(self.title_role.as_deref()).is_some()
-                    || typography.face(body_role).is_some())
+                && book_titles
                 && !p
                     .font
                     .is_some_and(|id| self.illustration_fonts.contains(&id))
@@ -351,28 +495,47 @@ impl Style {
                     } else {
                         body_role
                     };
-                    let (text, align) =
-                        prepare(p, if line.is_empty() { " " } else { line }, role, fonts)?;
+                    let (text, align) = prepare(
+                        p,
+                        if line.is_empty() { " " } else { line },
+                        role,
+                        fonts,
+                        None,
+                    )?;
                     if !flow.paragraph(&mut spreads, text, align)? {
-                        return Ok(spreads);
+                        return Ok(ceiling.is_none().then_some(spreads));
                     }
                 }
                 continue;
             }
-            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
+            let (text, align) = prepare(p, &p.text, body_role, fonts, None)?;
             if !flow.paragraph(&mut spreads, text, align)? {
-                return Ok(spreads);
+                return Ok(ceiling.is_none().then_some(spreads));
             }
         }
         // CE cycles filler stories in a stable order until the last column fills.
         for p in doc.filler.iter().cycle() {
-            let (text, align) = prepare(p, &p.text, body_role, fonts)?;
+            let (text, align) = prepare(p, &p.text, body_role, fonts, None)?;
             let pos = (flow.column, flow.used);
             if !flow.paragraph(&mut spreads, text, align)? || pos == (flow.column, flow.used) {
                 break;
             }
         }
-        Ok(spreads)
+        // The note reader appends a newline after every MES entry, including
+        // its last. Keep authored spacing, but don't offer a page turn just
+        // for the empty row after a signature at the bottom of the sheet.
+        if doc.request.kind == Kind::Note && repeat {
+            while spreads.len() > 1
+                && spreads
+                    .last()
+                    .unwrap()
+                    .iter()
+                    .all(|r| r.text.glyphs.value().trim().is_empty())
+            {
+                spreads.pop();
+            }
+        }
+        Ok(Some(spreads))
     }
 }
 
@@ -409,8 +572,11 @@ impl Hud {
             } else {
                 panel.spread += 1;
             }
-            self.components[index].art =
-                panel.ink(self.components[index].config.size, self.effective_scale);
+            self.components[index].art = panel.ink(
+                self.components[index].config.size,
+                self.effective_scale,
+                &mut self.typography,
+            );
             self.clear_layout();
         }
     }
@@ -464,7 +630,7 @@ impl Hud {
                 glyphs: BTreeMap::new(),
             },
             size,
-            &self.typography,
+            &mut self.typography,
         )?;
         let scalable = spreads.iter().flatten().any(|row| row.text.scalable());
         let panel = Panel {
@@ -475,7 +641,8 @@ impl Hud {
             scalable,
         };
         self.components[paper_index].art = Arc::clone(&panel.paper);
-        self.components[ink].art = panel.ink(size, self.effective_scale.max(1));
+        self.components[ink].art =
+            panel.ink(size, self.effective_scale.max(1), &mut self.typography);
         self.close_journal();
         self.close_sheet();
         self.close_inventory();
@@ -493,7 +660,11 @@ impl Hud {
             && panel.scalable
             && let Some(index) = self.bound(Binding::WrittenText)
         {
-            self.components[index].art = panel.ink(self.components[index].config.size, scale);
+            self.components[index].art = panel.ink(
+                self.components[index].config.size,
+                scale,
+                &mut self.typography,
+            );
         }
     }
 }
@@ -527,6 +698,182 @@ mod tests {
         assert_eq!(hud.hit(point), Hit::Button(action));
         assert!(hud.press(point));
         assert_eq!(hud.release(point), Some(action));
+    }
+
+    #[test]
+    fn document_roles_use_scoped_entries_and_authored_fonts() {
+        let package = parse(include_str!("../../../ui/classic/theme.toml")).unwrap();
+        let styles = package.written;
+        for (layout, start, font, expected) in [
+            ("note", 1080, None, "handwritten"),
+            ("note", 1180, None, "handwritten"),
+            ("note", 1170, None, "book.body"),
+            ("note", 9999, None, "book.body"),
+            ("book", 1010, Some(497), "handwritten"),
+            ("book", 1010, Some(37), "book.body"),
+            ("newspaper", 1080, Some(483), "newspaper"),
+            ("vendigroth", 1300, Some(483), "newspaper"),
+            ("telegram", 1030, None, "telegram"),
+        ] {
+            let style = &styles[layout];
+            assert_eq!(
+                style.mapped_role(start, font).or(style.role.as_deref()),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed note, manuscript, telegram and newspaper resources"]
+    fn installed_written_roles_fit_complete_messages_and_preserve_illustrations() {
+        let (_, mut reader, interface) = classic(125);
+        let mut hud = super::super::tests::readable_hud(reader.resources());
+        for (kind, start, role) in [
+            (Kind::Note, 1080, "handwritten"),
+            (Kind::Note, 1160, "handwritten"),
+            (Kind::Note, 1180, "handwritten"),
+            (Kind::Note, 1170, "book.body"),
+            (Kind::Book, 1010, "handwritten"),
+            (Kind::Telegram, 1020, "telegram"),
+            (Kind::Telegram, 1030, "telegram"),
+            (Kind::Telegram, 1040, "telegram"),
+            (Kind::Telegram, 1050, "telegram"),
+            (Kind::Newspaper, 1030, "newspaper"),
+            (Kind::Newspaper, 5150, "newspaper"),
+            (Kind::Newspaper, 1300, "newspaper"),
+        ] {
+            let request = Request {
+                kind,
+                start,
+                vendigroth: kind == Kind::Newspaper && start == 1300,
+            };
+            hud.open_written(&mut reader, &interface, request).unwrap();
+            hud.layout((1280, 720));
+            let panel = hud.written.as_ref().unwrap();
+            let rows: Vec<_> = panel.spreads.iter().flatten().collect();
+            assert!(
+                rows.iter()
+                    .any(|r| r.text.font.role.as_deref() == Some(role)),
+                "{request:?}"
+            );
+            let source: String = panel
+                .document
+                .body
+                .iter()
+                .flat_map(|p| p.text.split_whitespace())
+                .collect();
+            let actual: String = rows
+                .iter()
+                .map(|r| r.text.glyphs.value().split_whitespace().collect::<String>())
+                .collect();
+            assert!(
+                actual.contains(&source),
+                "Incomplete authored content in {request:?}"
+            );
+            if kind == Kind::Note && start == 1180 {
+                assert!(rows.last().unwrap().text.glyphs.value().contains("Gorad"));
+                assert!(!hud.written_action_visible(Some(Action::WrittenNext)));
+            }
+            if matches!(kind, Kind::Newspaper | Kind::Telegram) {
+                assert_eq!(panel.spreads.len(), 1);
+                assert!(!rows[0].text.scalable(), "printed furniture");
+            }
+            if kind == Kind::Newspaper && start == 1030 {
+                assert!(
+                    rows.iter()
+                        .any(|r| !r.text.scalable() && r.text.glyphs.value() == "6")
+                );
+            }
+            if kind == Kind::Newspaper && start == 5150 {
+                let header = rows.iter().find(|r| r.text.scalable()).unwrap();
+                let Glyphs::Outline(face, _) = &header.text.glyphs else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    face.em, 15,
+                    "article overflow must not shrink a fitting headline"
+                );
+            }
+            if kind == Kind::Book || kind == Kind::Note && start == 1080 {
+                assert!(panel.spreads.len() > 1);
+                let first = panel.diagnostic();
+                click(&mut hud, Action::WrittenNext);
+                hud.turn_written(Action::WrittenNext);
+                hud.layout((1280, 720));
+                assert_eq!(hud.written.as_ref().unwrap().spread, 1);
+                click(&mut hud, Action::WrittenPrevious);
+                hud.turn_written(Action::WrittenPrevious);
+                assert_eq!(hud.written.as_ref().unwrap().diagnostic(), first);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed telegram form and message"]
+    fn installed_written_telegram_fits_personal_script_and_fractional_ink_bounds() {
+        let (_, mut reader, interface) = classic(125);
+        let mut hud = super::super::tests::readable_hud_with(
+            reader.resources(),
+            "[roles.telegram]\nfile='bundled:fonts/pinyonscript.ttf'\nsize=48\nline_gap=1\ncolor=[60,28,8,255]",
+        );
+        hud.open_written(
+            &mut reader,
+            &interface,
+            Request {
+                kind: Kind::Telegram,
+                start: 1030,
+                vendigroth: false,
+            },
+        )
+        .unwrap();
+        let panel = hud.written.as_ref().unwrap();
+        let message = panel.document.body[0]
+            .text
+            .split_whitespace()
+            .collect::<String>();
+        let rows: Vec<_> = panel.spreads[0]
+            .iter()
+            .filter(|r| r.text.scalable())
+            .collect();
+        assert_eq!(
+            rows.iter()
+                .map(|r| r.text.glyphs.value().split_whitespace().collect::<String>())
+                .collect::<String>(),
+            message
+        );
+        assert!(rows.len() > 2);
+        for row in rows {
+            let Glyphs::Outline(face, run) = &row.text.glyphs else {
+                unreachable!()
+            };
+            assert!(face.em < 48);
+            assert_eq!(row.text.font.color, [60, 28, 8, 255]);
+            assert_eq!(row.text.font.line_gap, 1);
+            for scale in [100, 125, 175] {
+                let width = ui_pixels(row.at[0] + row.width, scale) - ui_pixels(row.at[0], scale);
+                let height = ui_pixels(row.at[1] + row.height, scale) - ui_pixels(row.at[1], scale);
+                let mut strip = sprite([width, height], [0; 4]);
+                row.draw_outline(&mut strip, scale, &mut hud.typography);
+                let (inset, extent) = face.horizontal_span(run, scale);
+                let (top, bottom) = face.vertical_span(run, scale);
+                // Where the nominal face fits, compare every ink pixel with
+                // a freely positioned raster on an oversized surface.
+                if extent <= width && bottom - top <= height as i32 {
+                    let mut padded = sprite([width + 16, height + 16], [0; 4]);
+                    face.draw_line(
+                        &mut padded,
+                        run,
+                        [8 + inset as i32, 8 - top],
+                        scale,
+                        row.text.font.color,
+                    );
+                    let alpha =
+                        |s: &SpriteFrame| s.pixels.iter().map(|p| u64::from(p[3])).sum::<u64>();
+                    assert_eq!(alpha(&strip), alpha(&padded), "lost ink at {scale}%");
+                }
+            }
+        }
+        assert!(!hud.written_action_visible(Some(Action::WrittenNext)));
     }
 
     #[test]

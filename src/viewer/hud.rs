@@ -3825,9 +3825,13 @@ pub(super) mod tests {
     const EXAMPLE: &str = include_str!("../../ui/field-notes/theme.toml");
 
     pub(in crate::viewer) fn readable_hud(game: &mut Vfs) -> Hud {
+        readable_hud_with(game, "")
+    }
+
+    pub(super) fn readable_hud_with(game: &mut Vfs, roles: &str) -> Hud {
         let package = Package::new();
         let path = package.0.join("typography.toml");
-        fs::write(&path, "preset = 'readable-classic'").unwrap();
+        fs::write(&path, format!("preset = 'readable-classic'\n{roles}")).unwrap();
         Hud::load_with_override(&ThemeSource::hud(), game, Some(175), Some(&path)).unwrap()
     }
 
@@ -3959,8 +3963,11 @@ file = "missing.ttf"
             typefaces.face(Some("book.title")).unwrap(),
             typefaces.face(Some("book")).unwrap()
         ));
-        fs::write(&path, "preset = 'original-classic'").unwrap();
-        assert!(load().face(Some("book")).is_none());
+        fs::write(&path, "preset='original-classic'\n[roles.telegram]\nfile='bundled:fonts/pinyonscript.ttf'\nsize=48\n[roles.handwritten]\nfile='personal.ttf'").unwrap();
+        let original = load();
+        for role in ["book", "telegram", "handwritten"] {
+            assert!(original.face(Some(role)).is_none());
+        }
     }
 
     #[test]
@@ -3979,6 +3986,7 @@ file = "missing.ttf"
             ("inventory.meta", 12),
             ("book.title", 17),
             ("book.body", 15),
+            ("telegram", 15),
             ("character.heading", 16),
             ("character.body", 14),
             ("character.stats", 13),
@@ -3995,6 +4003,18 @@ file = "missing.ttf"
             );
             assert_eq!(face["size"], size);
             assert_eq!(face["weight"], 400);
+        }
+        for (role, file, size) in [
+            ("handwritten", "fonts/pinyonscript.ttf", 18),
+            ("newspaper", "fonts/ebgaramond.ttf", 15),
+        ] {
+            assert!(
+                diag["outlines"][role]["file"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(file)
+            );
+            assert_eq!(diag["outlines"][role]["size"], size);
         }
         let styled = load(
             r#"
@@ -4014,6 +4034,13 @@ size = 21
 size = 12
 [roles.character.stats]
 size = 14
+[roles.telegram]
+file = 'bundled:fonts/pinyonscript.ttf'
+size = 23
+weight = 'bold'
+bold_file = 'bundled:fonts/ebgaramond.ttf'
+line_gap = 4
+color = [30,40,50,255]
 "#,
         )
         .unwrap();
@@ -4026,6 +4053,14 @@ size = 14
         assert_eq!(diag["outlines"]["inventory.title"]["weight"], 400);
         assert!(styled.face(Some("inventory.meta")).is_none());
         let font = parse(EXAMPLE).unwrap().fonts.remove("controls").unwrap();
+        let wire = styled.style(Some("telegram"), font.clone());
+        assert_eq!((wire.color, wire.line_gap), ([30, 40, 50, 255], 4));
+        assert_eq!(diag["outlines"]["telegram"]["size"], 23);
+        assert_eq!(
+            diag["outlines"]["telegram"]["file"],
+            "bundled:fonts/ebgaramond.ttf"
+        );
+        assert_eq!(diag["outlines"]["handwritten"]["size"], 18);
         let style = styled.style(Some("inventory.title"), font);
         assert_eq!(style.color, [33, 44, 55, 255]);
         let text = styled
@@ -4546,6 +4581,28 @@ size=13
                         .flat_map(|p| p.text.split_whitespace())
                         .collect::<String>()
                 );
+                for (panel, kind, start, vendigroth) in [
+                    ("joachim-note", Kind::Note, 1080, false),
+                    ("mingorad-note", Kind::Note, 1180, false),
+                    ("tarantian", Kind::Newspaper, 1090, false),
+                    ("franklin-payne", Kind::Newspaper, 5150, false),
+                    ("vendigroth-times", Kind::Newspaper, 1300, true),
+                    ("eakins-telegram", Kind::Telegram, 1050, false),
+                    ("schuyler-telegram", Kind::Telegram, 1030, false),
+                ] {
+                    hud.open_written(
+                        &mut reader,
+                        &world.progression_rules().interface,
+                        Request {
+                            kind,
+                            start,
+                            vendigroth,
+                        },
+                    )
+                    .unwrap();
+                    hud.layout(size);
+                    compare(panel, capture(&world, &hud, panel));
+                }
                 hud.close_written();
             }
         }

@@ -40,7 +40,10 @@ preset = "readable-classic"
 
 | Readable Classic role | Shipped face | Size at 100% HUD scale |
 | --- | --- | ---: |
-| `book.title` / `book.body` — book headings / reading text and notes | IM FELL English Regular | 17 / 15 |
+| `book.title` / `book.body` — printed headings / body and unclassified notes | IM FELL English Regular | 17 / 15 |
+| `handwritten` — personal notes, correspondence and script passages in books | Pinyon Script Regular | 18 |
+| `newspaper` — headlines, subheads and articles in the Tarantian and Vendigroth Times | EB Garamond Regular | 15 |
+| `telegram` — message on a telegraph form | IM FELL English Regular | 15 |
 | `inventory.title` / `inventory.body` / `inventory.meta` — item name / attributes / weight, charges, speed, condition and encumbrance | IM FELL English Regular | 15 / 13 / 12 |
 | `inventory` — gold, ammunition, attack, defense and barter counters | IM FELL English Regular | 13 |
 | `character.heading` / `character.body` / `character.stats` — creation and sheet headings / names, selectors and descriptions / statistics | IM FELL English Regular | 16 / 14 / 13 |
@@ -54,7 +57,7 @@ Role tables can set the following fields. Changes take effect on restart.
 
 | Key | Accepted values and behavior |
 | --- | --- |
-| `file` | Path to a TTF or OTF. An empty string selects the element's original theme font. Relative paths start at the declaring TOML's directory. Absolute paths and the portable embedded paths `bundled:fonts/imfellenglish.ttf`, `bundled:fonts/librebaskerville.ttf` and `bundled:fonts/ebgaramond.ttf` also work. |
+| `file` | Path to a TTF or OTF. An empty string selects the element's original theme font. Relative paths start at the declaring TOML's directory. Absolute paths and portable embedded paths work. The bundled filenames are `imfellenglish.ttf`, `librebaskerville.ttf`, `ebgaramond.ttf` and `pinyonscript.ttf`, all under `bundled:fonts/`. |
 | `size` | Integer 6–64, in logical pixels per em at 100% scale. |
 | `weight` | `"regular"` (400) or `"bold"` (700). A variable face uses its supported weight range. A static face keeps its own outlines. IM FELL English ships with one regular face, so its headings use size for emphasis. |
 | `bold_file` | Optional path selected only for bold. Supply a real bold face. Changing the primary file clears a previously inherited companion. An unreadable companion falls back to the primary file. No synthetic stroke or automatic family substitution is applied. |
@@ -80,6 +83,19 @@ weight = "regular"
 [roles.book.body]
 size = 15
 line_gap = 2
+
+[roles.handwritten]
+file = "bundled:fonts/pinyonscript.ttf"
+size = 18
+weight = "regular"
+
+[roles.newspaper]
+file = "bundled:fonts/ebgaramond.ttf"
+size = 15
+
+[roles.telegram]
+file = "bundled:fonts/imfellenglish.ttf"
+size = 15
 ```
 
 Use `preset = "original-classic"` to return to the bitmap renderer.
@@ -119,7 +135,70 @@ headings use the title role. Centered verse and bylines otherwise use the body
 role. The package's `[written.book].illustration_fonts` lists interface font
 numbers whose glyphs are pictures. Illustrated plates retain the original ART.
 
-The three unmodified font files come from Google Fonts revision
+#### Written documents
+
+The original item supplies a written subtype and a starting MES entry. A Use
+script can select another entry. The viewer styles the resulting request after
+the game resolves it. Books use `gamebook.mes`, notes use `gamenote.mes`,
+newspapers use `gamenewspaper.mes` and telegrams use `gametelegram.mes`.
+The Vendigroth newspaper prototype selects its own masthead and paper.
+Telegrams (subtype 3) keep their printed service boxes, disclaimer and authored
+`STOP` separators. Images and plaques use their existing layouts, and found
+schematics go through the learning interaction.
+[CE written item, subtype and message handling](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/written_ui.c#L441)
+
+The installed book resource calls interface font 497 “Script.” The Classic
+theme maps that paragraph font to `handwritten`, including in mixed journals
+with printed captions and illustrated plates. Notes all use Pepper20 in CE.
+Their resource has no entry-level handwriting flag. The theme lists personal
+messages, jottings and clues by start number under `[written.note].entry_roles`.
+The bank payment order (1170), formal invitations and unknown notes inherit
+`book.body`. A translated note with the same resource number retains its role.
+A conversion that reuses the number for different content can change the
+theme mapping. In a written style, `font_roles` matches the authored paragraph
+font first, then `entry_roles` matches the starting entry. Illustration fonts
+always keep their ART. Printed books retain their title and body roles.
+[Classic document styles](../ui/classic/theme.toml)
+
+Books and handwritten notes use the existing page arrows when the text
+continues. A note’s trailing MES newline creates no empty continuation sheet.
+The rows reserve ink above the ascender and below the descender.
+A telegram or newspaper keeps its fixed form and columns. When the main text
+overflows, the viewer reduces the outline size in whole logical pixels until
+the complete message or authored newspaper stories fit. The headline fits its
+own rectangle independently of the columns. Newspaper filler occupies the
+space that remains. An impossible fit reports the resource and entry. The next
+document starts at the configured size.
+
+#### Native comparison
+
+Launch `target/release/arcanum-rs`. For the developer examples, open F10 on a
+disposable game, enter the grant command, then read the item in the backpack.
+The ordinary Use path also accepts `useitem ITEM_ID` with the returned instance ID.
+
+| Category | Installed example and reproduction |
+| --- | --- |
+| Handwritten correspondence | Read Joachim’s note on the floor of the Shrouded Hills inn (1080). A direct alternative is `player additem 14086`, the note **to** M’in Gorad (1030). Her note **to Loghaire** in the supplied vanilla screenshot is entry 1180. |
+| Telegram | `player additem 14091` grants Professor Eakins’s telegram (1050). Benjamin Bates’s message to P. Schuyler & Sons in the supplied screenshot is telegram 1030. |
+| Printed scholarly book | `player additem 15208` grants the Chemistry technical manual (1530). Check its opening spread and the next/back arrows. |
+| Newspaper | In a fresh game, use `coc 5000 79132 105619` in Dernholm, then `pickup 2:72456153a5542e4b9fb0e4cf1675f35f` and read the paper from the backpack. This placed Tarantian carries the Caladon war headline (1090). The two supplied newspaper screenshots correspond to Franklin Payne (5150) and Professor Hunley in the Vendigroth Times (1300). |
+| Mixed manuscript | Read Gilbert Bates’s journal (book 1010) from the locked chest in his upstairs bedroom in Tarant. Its dated entries use Script, the Black Mountain Mines caption uses book type, and the plate uses font 744. [Journal location](https://arcanum.fandom.com/wiki/The_Journal_of_Gilbert_Bates) |
+
+Compare paper edges, masthead and form labels at 1280×720 and 1920×1080.
+Check the salutation and signature on both pages of a long note, read through
+the last `STOP` on a telegram, then close with the lens or Escape. For a font
+experiment, change just `[roles.telegram].size` in the personal file and
+restart. Original Classic uses the installed bitmap fonts across every role.
+
+#### Font notices
+
+Pinyon Script Regular is the unmodified OpenType font from upstream revision
+`91d502f9b3a98c210c54916c356caa534cdc4d70`. Its SIL Open Font License 1.1
+permits bundling and embedding with the copyright and license notices.
+[Upstream TTF](https://github.com/googlefonts/Pinyon/blob/91d502f9b3a98c210c54916c356caa534cdc4d70/fonts/ttf/PinyonScript-Regular.ttf) ·
+[Bundled copyright and license](../ui/classic/fonts/pinyonscript-OFL.txt)
+
+The three M111 font files come from Google Fonts revision
 `ea38d571f5afd617cab890d5e86377c75ced3e99`. Each ships under the SIL Open
 Font License 1.1. Preserve the accompanying copyright and license notices
 when distributing the fonts or a binary containing them.
