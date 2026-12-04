@@ -97,6 +97,7 @@ impl Hud {
         world: &mut InteractiveWorld,
     ) {
         self.journal.notice = world.script_state().reputation_notice && !self.journal.open;
+        self.clock_start_year = catalog.start_year();
         if !self.journal.open {
             return;
         }

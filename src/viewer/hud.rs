@@ -1,5 +1,6 @@
 //! Declarative HUD layout, assets and hit testing, in physical window pixels.
 mod combat_text;
+mod controls;
 mod dialogue;
 mod hotkeys;
 mod inventory;
@@ -14,13 +15,14 @@ use arcanum_rs::{
         Source,
         art::{ArtResource, LoadedFrame, load_frame, read_art},
         character::EquipmentSlot,
-        world::{CombatHud, Examination, InteractiveWorld, NpcExamination},
+        world::{CombatHud, Examination, InteractiveWorld, NpcExamination, WeaponResource},
     },
     gpu::OverlayDraw,
     vfs::{MountId, Policy, Storage, Vfs},
 };
 use inventory::{InventoryPanel, InventoryView};
 use serde::Deserialize;
+use std::time::Instant;
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 use typography::{Face, Typography, ui_pixels};
 
@@ -124,6 +126,7 @@ struct Theme {
     route_color: Option<Color>,
     selected_route_color: Option<Color>,
     rest_messages: Option<String>,
+    help_messages: Option<String>,
     party_messages: Option<String>,
     journal: Option<journal::Style>,
     #[serde(default)]
@@ -177,6 +180,12 @@ struct Font {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Binding {
+    FeedbackPanel,
+    FeedbackText,
+    SelectorArea,
+    SpellCaption,
+    SkillCaption,
+    WeaponCounter,
     FateValue,
     MapCanvas,
     PlayerLens,
@@ -280,6 +289,10 @@ impl Binding {
         matches!(
             self,
             Self::SheetValue
+                | Self::FeedbackText
+                | Self::SpellCaption
+                | Self::SkillCaption
+                | Self::WeaponCounter
                 | Self::FateValue
                 | Self::HealthValue
                 | Self::ActionPointsValue
@@ -429,6 +442,8 @@ struct Element {
     equipment_slot: Option<EquipmentSlot>,
     msr_tint: Option<Color>,
     hover_message: Option<String>,
+    help_entry: Option<i32>,
+    resource_icon: Option<WeaponResource>,
     thumb_height: Option<u32>,
     thumb_middle: Option<String>,
     thumb_bottom: Option<String>,
@@ -785,6 +800,7 @@ impl Label {
                             | Binding::NpcHpText
                             | Binding::NpcFtText
                             | Binding::ActionPointsValue
+                            | Binding::WeaponCounter
                     )
                 )
                 || self
@@ -1109,8 +1125,13 @@ pub(crate) struct Hud {
     pub(super) fate_open: bool,
     fate_flags: u16,
     rest_messages: Option<arcanum_rs::mes::Mes>,
-    spells_open: bool,
-    skills_open: bool,
+    selector: Option<controls::Selector>,
+    selector_hidden: bool,
+    hover_deadline: Option<Instant>,
+    clock_date_label: Option<String>,
+    clock_seconds: u64,
+    clock_start_year: u64,
+    counter_kind: WeaponResource,
     hotkeys: hotkeys::Bank,
     college_levels: [u32; 16],
     maintained: Vec<usize>,
@@ -1182,7 +1203,20 @@ impl Hud {
             .as_ref()
             .map(|panel| arcanum_rs::content::load_mes(game, &panel.messages))
             .transpose()?;
+        let help = theme
+            .help_messages
+            .as_deref()
+            .map(|path| arcanum_rs::content::load_mes(game, path))
+            .transpose()?;
         for mut config in theme.hud {
+            if let Some(entry) = config.help_entry {
+                config.hover_message = Some(
+                    help.as_ref()
+                        .and_then(|t| t.mes.get(entry))
+                        .ok_or_else(|| format!("{}: missing HUD help entry {entry}", config.id))?
+                        .to_owned(),
+                );
+            }
             if let Some(i) = config.fate_label {
                 config.text = Some(
                     fate_messages
@@ -1590,8 +1624,13 @@ impl Hud {
                 .rest_messages
                 .map(|path| arcanum_rs::content::load_mes(game, &path).map(|t| t.mes))
                 .transpose()?,
-            spells_open: false,
-            skills_open: false,
+            selector: None,
+            selector_hidden: false,
+            hover_deadline: None,
+            clock_date_label: help.as_ref().and_then(|t| t.mes.get(23)).map(str::to_owned),
+            clock_seconds: 0,
+            clock_start_year: 1885,
+            counter_kind: WeaponResource::Gold,
             hotkeys: Default::default(),
             college_levels: [0; 16],
             maintained: Vec::new(),
@@ -1627,6 +1666,9 @@ impl Hud {
             return;
         }
         self.fatigue_revision = Some(world.inventory_revision());
+        let (kind, quantity) = world.weapon_counter();
+        self.counter_kind = kind;
+        self.set_label(Binding::WeaponCounter, &format!("{quantity:06}"));
         let stats = world.character_statistics();
         self.fate_flags = world.fate_flags();
         if stats.current_health <= 0 {
@@ -1647,20 +1689,6 @@ impl Hud {
             (current.saturating_mul(100) / maximum).clamp(0, 100) as u32
         };
         self.set_label(Binding::FatigueValue, &format!("{current:03}"));
-    }
-    pub fn toggle_spells(&mut self) {
-        self.skills_open = false;
-        self.spells_open = !self.spells_open;
-        self.clear_layout();
-    }
-    pub fn close_spells(&mut self) -> bool {
-        if !self.spells_open && !self.skills_open {
-            return false;
-        }
-        self.skills_open = false;
-        self.spells_open = false;
-        self.clear_layout();
-        true
     }
     pub fn choose_college(&mut self, i: usize) {
         if self.college_levels.get(i).is_some_and(|&n| n > 0) {
@@ -1803,7 +1831,9 @@ impl Hud {
             self.loaded_college = None;
             self.clear_layout();
         }
-        if !self.spells_open || self.loaded_college == Some(self.spell_college) {
+        if self.selector != Some(controls::Selector::Spells)
+            || self.loaded_college == Some(self.spell_college)
+        {
             return;
         }
         let Some(style) = &self.sheet_style else {
@@ -1811,6 +1841,9 @@ impl Hud {
         };
         let rules = world.progression_rules();
         for c in &mut self.components {
+            if let Some(Action::SpellCollege(index)) = c.config.action {
+                c.config.hover_message = rules.colleges.get(index).cloned();
+            }
             let Some(row) = c
                 .config
                 .spell_slot
@@ -1884,7 +1917,7 @@ impl Hud {
         let mut bottom = 0;
         let mut turn_bottom = 0;
         let show_turn = self.combat.is_some()
-            && !self.spells_open
+            && self.visible_selector() != Some(controls::Selector::Spells)
             && panel.is_none()
             && !self.sheet.open
             && !self.journal.open
@@ -2067,13 +2100,8 @@ impl Hud {
                         !component.config.map_views.is_empty()
                             && !component.config.map_views.contains(&mode)
                     })
-                    || ((component.config.spell_panel || component.config.skill_panel)
-                        && ((component.config.spell_panel && !self.spells_open)
-                            || (component.config.skill_panel && !self.skills_open)
-                            || self.dialogue_open
-                            || panel.is_some()
-                            || self.journal.open
-                            || self.sheet.open))
+                    || (component.config.spell_panel && self.visible_selector() != Some(controls::Selector::Spells))
+                    || (component.config.skill_panel && self.visible_selector() != Some(controls::Selector::Skills))
                     || component
                         .config
                         .required_conveyance
@@ -2088,7 +2116,7 @@ impl Hud {
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
                     || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::NpcName | Binding::NpcDetail | Binding::NpcDead | Binding::NpcLevel | Binding::NpcCombatHint | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
-                        && (panel.is_some() || self.spells_open || self.skills_open))
+                        && (panel.is_some() || self.visible_selector().is_some()))
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
                     || (component.config.inventory_panel && panel.is_none())
@@ -2205,7 +2233,7 @@ impl Hud {
             .bound(Binding::GameClock)
             .and_then(|i| self.components[i].clock.as_ref()?.sample)
             .map(|(x, phase)| serde_json::json!({"strip_x":x,"moon_phase":phase}));
-        serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.spells_open,"journal":self.journal_diagnostic(),"written":self.written.as_ref().map(written::Panel::diagnostic),"context_message":label(Binding::InventoryHover),
+        serde_json::json!({"clock_sample":clock_sample,"rest_controls":rest,"rest_mode":self.rest_mode,"character_sheet":self.sheet_diagnostic(),"spell_controls":spell_controls,"spell_panel":self.visible_selector()==Some(controls::Selector::Spells),"skill_panel":self.visible_selector()==Some(controls::Selector::Skills),"hud_help":self.help_visible().then(||label(Binding::FeedbackText)),"weapon_counter":label(Binding::WeaponCounter),"journal":self.journal_diagnostic(),"written":self.written.as_ref().map(written::Panel::diagnostic),"context_message":label(Binding::InventoryHover),
             "party":self.party,"party_controls":party_controls,"party_first":self.party_top,"party_hidden":self.party_hidden,"party_menu":self.party_selection,"npc_context":label(Binding::NpcContext),"npc_gauges":self.npc_gauges,"cursor":self.cursor_diagnostic(),"spell_cursor_frame":self.cursor_frame.filter(|(mode,_)| *mode==CursorMode::Spell).map(|(_,i)| i),"dialogue_responses":responses,"dialogue_scroll":self.dialogue_layout.diagnostics(),
             "npc_name":label(Binding::NpcName),"npc_detail":label(Binding::NpcDetail),"npc_dead":label(Binding::NpcDead),"npc_level":label(Binding::NpcLevel),
             "map_status":label(Binding::MapStatus),"scale_percent":self.scale,"effective_scale_percent":self.effective_scale,"inventory":self.inventory_diagnostics(),"fonts":self.font_profiles,"typography":self.typography.diagnostic(),"image_references":images,
@@ -2607,6 +2635,7 @@ impl Hud {
     }
 
     pub(super) fn set_game_time(&mut self, seconds: u64) -> bool {
+        self.clock_seconds = seconds;
         let Some(index) = self.bound(Binding::GameClock) else {
             return false;
         };
@@ -2755,7 +2784,10 @@ impl Hud {
                 let config = &self.components[index].config;
                 (placement.as_ref()?.rect.contains(point)
                     && (!quantity || self.components[index].quantity_layer)
-                    && (config.capture || config.action.is_some() || config.response.is_some()))
+                    && (config.capture
+                        || config.action.is_some()
+                        || config.response.is_some()
+                        || config.help_entry.is_some()))
                 .then_some(index)
             })
     }
@@ -2768,18 +2800,33 @@ impl Hud {
         let moved = std::mem::replace(&mut self.hotkeys.pointer, point) != point;
         let hover = point.and_then(|point| self.select(point)).filter(|&index| {
             self.available_action(index).is_some()
+                || self.components[index].config.action.is_none()
+                    && self.components[index].config.help_entry.is_some()
+                || matches!(
+                    self.components[index].config.action,
+                    Some(Action::UseSkill(_))
+                )
                 || self.components[index]
                     .config
                     .response
                     .is_some_and(|row| self.dialogue_available[row])
         });
         let controls_changed = std::mem::replace(&mut self.hover, hover) != hover;
-        self.inventory_hover(point) || controls_changed || moved && self.hotkeys.drag.is_some()
+        let was_waiting = self.hover_deadline.is_some();
+        if moved || controls_changed {
+            self.track_control_hover(point, controls_changed);
+        }
+        self.inventory_hover(point)
+            || controls_changed
+            || self.hover_deadline.is_some() != was_waiting
+            || moved && self.hotkeys.drag.is_some()
     }
 
     pub(super) fn press(&mut self, point: (u32, u32)) -> bool {
         self.hover(Some(point));
-        self.pressed = self.hover;
+        self.pressed = self.hover.filter(|&i| {
+            self.available_action(i).is_some() || self.components[i].config.response.is_some()
+        });
         self.pressed.is_some()
     }
 
@@ -2914,6 +2961,18 @@ impl Hud {
             .filter_map(move |(index, placement)| {
                 let p = placement.as_ref()?;
                 let component = &self.components[index];
+                if component
+                    .config
+                    .resource_icon
+                    .is_some_and(|kind| kind != self.counter_kind)
+                    || (component.config.binding == Some(Binding::FeedbackPanel)
+                        || component.parent.is_some_and(|i| {
+                            self.components[i].config.binding == Some(Binding::FeedbackPanel)
+                        }))
+                        && !self.help_visible()
+                {
+                    return None;
+                }
                 if quantity_layer != component.quantity_layer {
                     return None;
                 }
@@ -2990,6 +3049,10 @@ impl Hud {
                         || self.inventory.selected_tab(action)
                         || matches!(action, Some(Action::Fate(f)) if f.active(self.fate_flags))
                         || action == Some(Action::ToggleFate) && self.fate_open
+                        || action == Some(Action::ToggleSpells)
+                            && self.selector == Some(controls::Selector::Spells)
+                        || action == Some(Action::ToggleSkills)
+                            && self.selector == Some(controls::Selector::Skills)
                         || action == Some(Action::SpellCollege(self.spell_college))
                         || action == self.selected_action
                         || action == self.active_action
@@ -3052,8 +3115,7 @@ impl Hud {
                 ) = component.config.binding
                 {
                     let (pct, poison) = self.npc_gauges?;
-                    if self.spells_open
-                        || self.skills_open
+                    if self.visible_selector().is_some()
                         || self.inventory_open()
                         || self.sheet.open
                         || self.journal.open
@@ -5296,7 +5358,9 @@ size=13
                 .map(|draw| draw.asset.source.virtual_path.as_str())
                 .collect();
             let idle_draw_count = draw_ids.len();
-            assert_eq!(idle_draw_count, 36);
+            assert_eq!(idle_draw_count, 38);
+            assert!(draw_ids.contains(&"ui/counter-gold"));
+            assert!(draw_ids.contains(&"ui/weapon-counter"));
             // CE intgame_clock_refresh paints the time strip before interface ART 216.
             let clock_layers: Vec<_> = draw_ids
                 .into_iter()

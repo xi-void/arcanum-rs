@@ -1172,8 +1172,9 @@ impl Hud {
                                 .as_ref()?
                                 .rect
                                 .contains(point)
-                                .then(|| self.components[index].config.hover_message.clone())
-                                .flatten()
+                                .then(|| &self.components[index].config)
+                                .filter(|c| c.help_entry.is_none())
+                                .and_then(|c| c.hover_message.clone())
                         })
                 })
                 .unwrap_or_default()
@@ -1511,11 +1512,12 @@ impl Hud {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use arcanum_rs::{developer::PlayerCommand, prototype::SerializedPrototypeId};
 
-    fn installed_inventory_hud() -> (InteractiveWorld, InventoryReader, Hud) {
+    pub(in crate::viewer::hud) fn installed_inventory_hud()
+    -> (InteractiveWorld, InventoryReader, Hud) {
         use arcanum_rs::content::{maps::Catalog, world::WorldStream};
         let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
         let mut data = Vfs::from_game(&game, Policy::Ce).unwrap();

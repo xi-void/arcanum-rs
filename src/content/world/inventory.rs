@@ -18,6 +18,7 @@ mod debris;
 pub(super) use debris::junk_pile;
 mod developer;
 mod equipment;
+pub use equipment::WeaponResource;
 mod examine;
 pub use examine::{ItemExamination, NpcExamination};
 mod hotkeys;

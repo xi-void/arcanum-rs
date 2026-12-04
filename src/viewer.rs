@@ -1094,6 +1094,9 @@ impl Viewer<'_> {
                 hud::Action::ToggleSpells
                     | hud::Action::ToggleSkills
                     | hud::Action::SpellCollege(_)
+                    | hud::Action::CastSpell(_)
+                    | hud::Action::CastCantrip
+                    | hud::Action::UseSkill(_)
             ) {
                 hud.close_spells();
             }
@@ -2231,6 +2234,14 @@ impl Viewer<'_> {
             .chain(self.navigation.deadline())
             .chain(self.player_deadline)
             .chain(match &self.content {
+                ViewContent::Stream { hud: Some(hud), .. }
+                    if self.pause.is_none() && self.map_since.is_none() =>
+                {
+                    hud.hover_deadline()
+                }
+                _ => None,
+            })
+            .chain(match &self.content {
                 ViewContent::Stream { hud: Some(hud), .. } => {
                     hud.cursor_delay().map(|d| real_now + d)
                 }
@@ -2467,6 +2478,9 @@ impl ApplicationHandler for Viewer<'_> {
                 ..
             } = &mut self.content
             {
+                if let Some(hud) = hud.as_mut() {
+                    redraw |= hud.settle_hover(now);
+                }
                 if let Some(clock) = &mut self.clock {
                     let mut advance = false;
                     if let Some(due) = world.rest_deadline() {

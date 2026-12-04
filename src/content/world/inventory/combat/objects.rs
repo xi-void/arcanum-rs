@@ -759,6 +759,52 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed church, Short Bow and arrows"]
+    fn installed_weapon_counter_spends_arrow_at_projectile_release() {
+        use crate::{content::world::WeaponResource, prototype::SerializedPrototypeId};
+        let (mut w, mut reader) = npc::tests::scene_at("5017", Some((74, 83)), None);
+        let bow = w
+            .grant_items(&mut reader.vfs, SerializedPrototypeId(6117), 1)
+            .unwrap();
+        reader
+            .change_equipment(
+                &mut w,
+                EquipmentSlot::Weapon,
+                bow["items"][0].as_str(),
+                None,
+            )
+            .unwrap();
+        w.grant_items(&mut reader.vfs, SerializedPrototypeId(7058), 3)
+            .unwrap();
+        let (_, before) = w.weapon_counter();
+        let target = w
+            .cache
+            .ordered
+            .iter()
+            .map(|row| row.key)
+            .find(|&key| {
+                w.cache
+                    .structure(key)
+                    .is_some_and(|s| s.id == ObjectId::Record((67108865, 89)))
+            })
+            .unwrap();
+        let tile = w.cache.structure(target).unwrap().tile;
+        let adjacent = (0..8)
+            .filter_map(|dir| interaction::neighbor(tile, dir))
+            .find(|&p| reachable(&w, p, tile, 1))
+            .unwrap();
+        w.cache.player.as_mut().unwrap().relocate(adjacent);
+        w.toggle_combat();
+        w.set_force_attack(true);
+        assert!(w.combat_click(target));
+        let revision = w.inventory_revision();
+        reader.tick_combat(&mut w, Duration::ZERO);
+        assert!(!w.cache.inventory.combat.shots.is_empty());
+        assert!(w.inventory_revision() > revision);
+        assert_eq!(w.weapon_counter(), (WeaponResource::Arrows, before - 1));
+    }
+
+    #[test]
     #[ignore = "requires the installed church and its original control box"]
     fn installed_scenery_attack_order_respects_stance_cooldown_and_turns() {
         let (mut w, mut reader) = npc::tests::scene_at("5017", Some((74, 83)), None);
