@@ -62,12 +62,6 @@ fn icon_rect(slot: Rect, scale: u32, frame: &SpriteFrame) -> Rect {
 }
 
 impl Hud {
-    pub(in crate::viewer) fn toggle_skills(&mut self) {
-        self.spells_open = false;
-        self.skills_open = !self.skills_open;
-        self.clear_layout();
-    }
-
     pub(in crate::viewer) fn refresh_hotkeys(
         &mut self,
         reader: &mut InventoryReader,

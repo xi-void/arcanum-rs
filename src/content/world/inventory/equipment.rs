@@ -1,5 +1,16 @@
 use super::*;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WeaponResource {
+    Gold,
+    Arrows,
+    Bullets,
+    Charges,
+    Fuel,
+    Mana,
+}
+
 impl Session {
     pub(super) fn original_character(
         vfs: &mut Vfs,
@@ -844,6 +855,34 @@ impl InteractiveWorld {
         counts
     }
 
+    /// CE intgame_counters_refresh reads the weapon's ammo type first, then its
+    /// current personal mana store. Item-spell charges belong to the item-use panel.
+    pub fn weapon_counter(&self) -> (WeaponResource, u64) {
+        let inventory = &self.cache.inventory;
+        if let Some(wielded) = inventory.equipped(EquipmentSlot::Weapon) {
+            let item = &wielded.item;
+            if item.category == 5
+                && let Some(kind @ 0..=3) = item.stats.ammo_type
+            {
+                let resources = [
+                    WeaponResource::Arrows,
+                    WeaponResource::Bullets,
+                    WeaponResource::Charges,
+                    WeaponResource::Fuel,
+                ];
+                return (
+                    resources[kind as usize],
+                    self.inventory_counters()[1 + kind as usize],
+                );
+            }
+            let mana = inventory.available_mana(item);
+            if mana > 0 {
+                return (WeaponResource::Mana, mana as u64);
+            }
+        }
+        (WeaponResource::Gold, self.inventory_counters()[0])
+    }
+
     pub fn change_equipment(
         &mut self,
         vfs: &mut Vfs,
@@ -1140,6 +1179,106 @@ mod wearables;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires installed Classic weapons and ammunition"]
+    fn installed_weapon_counter_tracks_stores_transfers_and_restart() {
+        use crate::prototype::SerializedPrototypeId;
+        use WeaponResource::*;
+        let scene = |save: Option<&InteractiveWorld>| {
+            super::super::super::npc::tests::scene_at("5011", Some((80, 102)), save)
+        };
+        let (mut w, mut r) = scene(None);
+        let grant = |w: &mut InteractiveWorld, r: &mut InventoryReader, proto, qty| {
+            w.grant_items(&mut r.vfs, SerializedPrototypeId(proto), qty)
+                .unwrap()["items"][0]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let gold = w.inventory_counters()[0];
+        assert_eq!(w.weapon_counter(), (Gold, gold));
+        for (weapon, ammo, kind) in [
+            (6117, 7058, Arrows),
+            (6128, 7059, Bullets),
+            (6174, 7060, Charges),
+            (6061, 7061, Fuel),
+        ] {
+            let id = grant(&mut w, &mut r, weapon, 1);
+            r.change_equipment(&mut w, EquipmentSlot::Weapon, Some(&id), None)
+                .unwrap();
+            let (active, initial) = w.weapon_counter();
+            assert_eq!(active, kind);
+            let stack = grant(&mut w, &mut r, ammo, 11);
+            assert_eq!(w.weapon_counter(), (kind, initial + 11));
+            r.transfer_quantity(&mut w, &stack, ("player", "ground"), None, 4)
+                .unwrap();
+            assert_eq!(w.weapon_counter(), (kind, initial + 7));
+            r.drop_item(&mut w, &stack).unwrap();
+            assert_eq!(w.weapon_counter(), (kind, 0));
+            r.pickup(&mut w, &stack).unwrap();
+            assert_eq!(w.weapon_counter(), (kind, initial + 7));
+            r.change_equipment(&mut w, EquipmentSlot::Weapon, None, None)
+                .unwrap();
+            assert_eq!(w.weapon_counter(), (Gold, gold));
+            r.drop_item(&mut w, &id).unwrap();
+        }
+        // Shocking Staff has an item-spell store of -1, with no personal mana.
+        // Charmed Dagger has a magickal adjustment but no store of either kind.
+        for (proto, expected, spell_store) in [
+            (6130, (Gold, gold), -1),
+            (6142, (Gold, gold), 0),
+            (6183, (Mana, 80), 0),
+            (6074, (Mana, 10), 0),
+        ] {
+            let id = grant(&mut w, &mut r, proto, 1);
+            r.change_equipment(&mut w, EquipmentSlot::Weapon, Some(&id), None)
+                .unwrap();
+            assert_eq!(
+                w.cache
+                    .inventory
+                    .equipped(EquipmentSlot::Weapon)
+                    .unwrap()
+                    .item
+                    .stats
+                    .spell_mana_store,
+                spell_store
+            );
+            assert_eq!(w.weapon_counter(), expected);
+        }
+        let revision = w.inventory_revision();
+        let pay = |w: &mut InteractiveWorld, cost| {
+            w.cache
+                .inventory
+                .charge_spell_stores(None, cost, cost, 20, 1, true)
+                .unwrap()
+        };
+        assert_eq!(pay(&mut w, 3), (0, 3));
+        assert!(w.inventory_revision() > revision);
+        assert_eq!(w.weapon_counter(), (Mana, 7));
+        let (mut restored, mut r) = scene(Some(&w));
+        assert_eq!(restored.weapon_counter(), (Mana, 7));
+        let dagger = restored
+            .cache
+            .inventory
+            .equipped(EquipmentSlot::Weapon)
+            .unwrap()
+            .item
+            .id
+            .key();
+        r.change_equipment(&mut restored, EquipmentSlot::Weapon, None, None)
+            .unwrap();
+        r.drop_item(&mut restored, &dagger).unwrap();
+        assert_eq!(restored.weapon_counter(), (Gold, gold));
+        r.pickup(&mut restored, &dagger).unwrap();
+        r.change_equipment(&mut restored, EquipmentSlot::Weapon, Some(&dagger), None)
+            .unwrap();
+        assert_eq!(restored.weapon_counter(), (Mana, 7));
+        assert_eq!(pay(&mut restored, 7), (0, 7));
+        assert_eq!(restored.weapon_counter(), (Gold, gold));
+        restored.update_ability_time(481);
+        assert_eq!(restored.weapon_counter(), (Mana, 8));
+    }
+
     #[test]
     #[ignore = "requires installed Dread Armour variants and reversible wield scripts"]
     fn installed_dread_armour_fit_and_reaction_survive_reload() {

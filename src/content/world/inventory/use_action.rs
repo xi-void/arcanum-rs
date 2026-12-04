@@ -21,7 +21,7 @@ pub(super) fn light_penalty(flags: u32, flags2: u32, background: i32, color: [u8
 }
 
 impl Session {
-    fn available_mana(&self, item: &Item) -> i32 {
+    pub(super) fn available_mana(&self, item: &Item) -> i32 {
         item.stats
             .mana_store
             .saturating_sub(self.recharges.get(&item.id.key()).map_or(0, |e| e.spent))
@@ -571,7 +571,9 @@ impl Session {
             }
             remaining -= used;
         }
-        Ok((remaining, charge - remaining))
+        let mana = charge - remaining;
+        self.revision += u64::from(commit && mana > 0);
+        Ok((remaining, mana))
     }
 }
 

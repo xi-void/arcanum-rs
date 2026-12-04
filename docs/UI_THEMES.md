@@ -453,7 +453,15 @@ shows attack information in the portrait area. Read `npc_name`, `npc_detail`,
 `npc_level` and `npc_dead` under `ui.hud` in `rpc pos`.
 
 
-The Classic Spells button uses `toggle-spells` to open the college selector. The `cast-cantrip` action selects Unlocking Cantrip when the player has learned it and selected Conveyance. The `inventory-use` binding on the Use box submits a carried item to the shared targeting system. The `fatigue-fill` and `fatigue-value` bindings display current fatigue as it changes through casting and recovery.
+The Classic Spells and Skills buttons share the lower message window. Only one can be latched at a time. Moving the pointer into the world uncovers the message window. Returning to the lower HUD's `selector-area` reveals the latched selector. The Spells face contains the circular college slots and the selected college's learned spells. The Skills face contains the four active skill controls. Their captions use the `spell-caption` and `skill-caption` bindings.
+
+Controls with a `help_entry` read their labels from the package's `help_messages` MES file. Classic uses the original red feedback icon and text inside `feedback-panel` when the pointer rests on a control. The clock uses the original time and date labels. Button frames, feedback geometry, icon and fonts belong to the theme.
+
+The `weapon-counter` binding displays six digits beneath Combat Toggle. An element's `resource_icon` selects its artwork for `arrows`, `bullets`, `charges`, `fuel`, `mana` or `gold`. The equipped weapon selects the ammunition type, even at zero. A weapon without ammunition displays a positive personal mana store, then gold when the store is empty. Item-spell uses have a separate field. The HUD reads the same carried quantities, equipment and recharge state as inventory and combat.
+
+To reproduce the HUD comparison frames, set `ARCANUM_GAME_DIR` to an installed game and `ARCANUM_TYPOGRAPHY_CAPTURES` to an existing output directory. Run `cargo test --locked --features windowed --bin arcanum-rs installed_classic_control_feedback -- --ignored --test-threads=1`. The captured states cover Original Classic at 800×600 and Readable Classic at 1280×720.
+
+The `inventory-use` binding submits a carried item to the shared targeting system. The `fatigue-fill` and `fatigue-value` bindings display current fatigue as it changes through casting and recovery.
 
 ### Character sheet and learned schematics
 

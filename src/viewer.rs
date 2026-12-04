@@ -1094,6 +1094,9 @@ impl Viewer<'_> {
                 hud::Action::ToggleSpells
                     | hud::Action::ToggleSkills
                     | hud::Action::SpellCollege(_)
+                    | hud::Action::CastSpell(_)
+                    | hud::Action::CastCantrip
+                    | hud::Action::UseSkill(_)
             ) {
                 hud.close_spells();
             }
@@ -2168,11 +2171,17 @@ impl Viewer<'_> {
             .as_ref()
             .filter(|_| self.pause.is_none() && self.turn_clock.is_none())
             .map(|clock| {
-                real_now
-                    + clock.until_minute(
-                        clock.game_second(self.game_elapsed(real_now)) / 60 + 1,
-                        self.game_elapsed(real_now),
-                    )
+                let elapsed = self.game_elapsed(real_now);
+                let second = clock.game_second(elapsed);
+                let show_seconds = self.view.as_ref().is_some_and(|view| !view.occluded)
+                    && matches!(&self.content, ViewContent::Stream { hud: Some(hud), .. }
+                        if hud.visible_clock_label().is_some());
+                let interval = if show_seconds {
+                    clock.until_second(second.saturating_add(1), elapsed)
+                } else {
+                    clock.until_minute(second / 60 + 1, elapsed)
+                };
+                real_now + interval
             });
         let travel = match &self.content {
             ViewContent::Stream {
@@ -2230,6 +2239,14 @@ impl Viewer<'_> {
             .chain(rest)
             .chain(self.navigation.deadline())
             .chain(self.player_deadline)
+            .chain(match &self.content {
+                ViewContent::Stream { hud: Some(hud), .. }
+                    if self.pause.is_none() && self.map_since.is_none() =>
+                {
+                    hud.hover_deadline()
+                }
+                _ => None,
+            })
             .chain(match &self.content {
                 ViewContent::Stream { hud: Some(hud), .. } => {
                     hud.cursor_delay().map(|d| real_now + d)
@@ -2467,6 +2484,9 @@ impl ApplicationHandler for Viewer<'_> {
                 ..
             } = &mut self.content
             {
+                if let Some(hud) = hud.as_mut() {
+                    redraw |= hud.settle_hover(now);
+                }
                 if let Some(clock) = &mut self.clock {
                     let mut advance = false;
                     if let Some(due) = world.rest_deadline() {

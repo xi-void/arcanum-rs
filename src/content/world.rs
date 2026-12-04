@@ -52,7 +52,7 @@ pub use inventory::rest::RestMode;
 pub use inventory::{
     ACTIVE_SKILLS, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey, HotkeyAbility,
     InventoryContents, InventoryEntry, InventoryReader, ItemExamination, NpcExamination, Objects,
-    PartyPortrait, SchematicComponent,
+    PartyPortrait, SchematicComponent, WeaponResource,
 };
 pub use lighting::DynamicLightState;
 pub use prefetch::{DeveloperAction, InteractiveWorld, PrefetchStats, SoundEvent};

@@ -3,6 +3,7 @@ typography = "typography.toml"
 spell_cursor = "vfs:art/interface/spellcur.art"
 scale = 125
 rest_messages = "mes/sleepui.mes"
+help_messages = "mes/intgame.mes"
 party_messages = "mes/follower_ui.mes"
 
 [combat_text]
@@ -194,6 +195,7 @@ offset = [4, 2]
 size = [34, 34]
 image = "vfs:art/interface/char_but.art"
 action = "toggle-character"
+help_entry = 1005
 hover_frame = 2
 pressed_frame = 1
 selected_frame = 1
@@ -209,9 +211,11 @@ hover_frame = 2
 pressed_frame = 1
 selected_frame = 1
 action = "toggle-journal"
+help_entry = 1004
 
 [[hud]]
 id = "local-map"
+help_entry = 1007
 travel_available = false
 parent = "top"
 offset = [78, 2]
@@ -222,6 +226,7 @@ action = "open-map"
 
 [[hud]]
 id = "world-map"
+help_entry = 1007
 travel_available = true
 parent = "top"
 offset = [78, 2]
@@ -240,6 +245,7 @@ hover_frame = 2
 selected_frame = 1
 pressed_frame = 1
 action = "toggle-inventory"
+help_entry = 1006
 
 [[hud]]
 id = "fate"
@@ -249,6 +255,7 @@ size = [23, 23]
 image = "vfs:art/interface/lilgrnbut.art"
 pressed_frame = 1
 action = "toggle-fate"
+help_entry = 1008
 
 [[hud]]
 id = "fate-value"
@@ -276,6 +283,7 @@ offset = [605, 9]
 size = [23, 23]
 image = "vfs:art/interface/lilgrnbut.art"
 action = "toggle-rest"
+help_entry = 1009
 pressed_frame = 1
 
 [[hud]]
@@ -356,6 +364,7 @@ parent = "clock-face"
 size = [128, 30]
 image = "vfs:art/interface/clk_timestrip.art"
 binding = "game-clock"
+help_entry = 22
 clock_phases = [
     "vfs:art/interface/clk_moon1.art", "vfs:art/interface/clk_moon2.art",
     "vfs:art/interface/clk_moon3.art", "vfs:art/interface/clk_moon4.art",
@@ -656,6 +665,68 @@ offset = [86, 16]
 size = [39, 39]
 image = "vfs:art/interface/combat_button.art"
 action = "toggle-combat"
+help_entry = 1002
+hover_frame = 2
+pressed_frame = 1
+
+[[hud]]
+id = "weapon-counter"
+parent = "bottom"
+offset = [104, 71]
+size = [50, 20]
+binding = "weapon-counter"
+font = "counters"
+role = "hud"
+align = "center"
+fill = [0, 0, 0, 255]
+
+[[hud]]
+id = "weapon-resource"
+parent = "bottom"
+offset = [61, 68]
+size = [37, 24]
+
+[[hud]]
+id = "counter-gold"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "gold"
+image = "vfs:art/interface/ammo_icon_gold.art"
+
+[[hud]]
+id = "counter-arrows"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "arrows"
+image = "vfs:art/interface/ammo_icon_arrows.art"
+
+[[hud]]
+id = "counter-bullets"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "bullets"
+image = "vfs:art/interface/ammo_icon_bullets.art"
+
+[[hud]]
+id = "counter-charges"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "charges"
+image = "vfs:art/interface/ammo_icon_charges.art"
+
+[[hud]]
+id = "counter-fuel"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "fuel"
+image = "vfs:art/interface/ammo_icon_fuel.art"
+
+[[hud]]
+id = "counter-mana"
+parent = "weapon-resource"
+size = [37, 24]
+resource_icon = "mana"
+image = "vfs:art/interface/ammo_icon_mana.art"
 
 [[hud]]
 id = "action-points"
@@ -701,14 +772,24 @@ offset = [693, 15]
 size = [39, 39]
 image = "vfs:art/interface/skills_button.art"
 action = "toggle-skills"
-hover_message = "Skills"
+help_entry = 1001
+hover_frame = 2
+pressed_frame = 1
+selected_frame = 1
+
+[[hud]]
+id = "selector-area"
+parent = "bottom"
+offset = [10, 0]
+size = [781, 150]
+binding = "selector-area"
 
 [[hud]]
 id = "skill-panel"
 parent = "bottom"
 offset = [196, 51]
-size = [410, 105]
-image = "vfs:art/interface/skill_ro.art"
+size = [410, 107]
+image = "vfs:art/interface/skill_rot.art"
 skill_panel = true
 capture = true
 
@@ -749,13 +830,25 @@ pressed_frame = 1
 action = { use-skill = 12 }
 
 [[hud]]
+id = "skill-caption"
+parent = "skill-panel"
+offset = [12, 75]
+size = [387, 18]
+binding = "skill-caption"
+font = "body"
+align = "center"
+
+[[hud]]
 id = "spells"
 parent = "bottom"
 offset = [649, 53]
 size = [39, 39]
 image = "vfs:art/interface/spells_button.art"
 action = "toggle-spells"
-hover_message = "Spells"
+help_entry = 1000
+hover_frame = 2
+pressed_frame = 1
+selected_frame = 1
 
 [[hud]]
 id = "conveyance-panel"
@@ -979,12 +1072,22 @@ size = [32, 32]
 spell_slot = 4
 
 [[hud]]
+id = "spell-caption"
+parent = "conveyance-panel"
+offset = [12, 82]
+size = [387, 18]
+binding = "spell-caption"
+font = "body"
+align = "center"
+
+[[hud]]
 id = "schematics"
 parent = "bottom"
 offset = [693, 98]
 size = [39, 39]
 image = "vfs:art/interface/schematics_button.art"
 action = "toggle-schematics"
+help_entry = 1003
 hover_frame = 2
 pressed_frame = 1
 selected_frame = 1
@@ -4602,3 +4705,27 @@ font = "body"
 party_label = 7
 hover_text_color = [255, 224, 128, 255]
 action = { party-command = 7 }
+
+[[hud]]
+id = "control-feedback"
+parent = "bottom"
+offset = [211, 62]
+size = [383, 82]
+fill = [0, 0, 0, 255]
+binding = "feedback-panel"
+
+[[hud]]
+id = "feedback-icon"
+parent = "control-feedback"
+offset = [6, 7]
+size = [64, 64]
+image = "vfs:art/interface/levelupicon.art"
+
+[[hud]]
+id = "feedback-text"
+parent = "control-feedback"
+offset = [79, 1]
+size = [291, 78]
+binding = "feedback-text"
+font = "body"
+wrap = true

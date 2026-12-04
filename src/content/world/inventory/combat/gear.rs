@@ -272,6 +272,8 @@ impl Session {
             self.state.put(item, place, slot);
             total = u32::saturating_add(total, n);
         }
+        // The carried stack changes when a projectile leaves, before impact.
+        self.revision += u64::from(total > 0);
         total
     }
 }
