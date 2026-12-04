@@ -12,6 +12,21 @@ weight = "regular"
 [roles.book.body]
 size = 15
 
+[roles.handwritten]
+file = "fonts/pinyonscript.ttf"
+size = 18
+weight = "regular"
+
+[roles.newspaper]
+file = "fonts/ebgaramond.ttf"
+size = 15
+weight = "regular"
+
+[roles.telegram]
+file = "fonts/imfellenglish.ttf"
+size = 15
+weight = "regular"
+
 [roles.dialogue]
 file = "fonts/imfellenglish.ttf"
 size = 15
