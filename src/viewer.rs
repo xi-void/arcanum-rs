@@ -2176,11 +2176,12 @@ impl Viewer<'_> {
                 let show_seconds = self.view.as_ref().is_some_and(|view| !view.occluded)
                     && matches!(&self.content, ViewContent::Stream { hud: Some(hud), .. }
                         if hud.visible_clock_label().is_some());
-                real_now + if show_seconds {
+                let interval = if show_seconds {
                     clock.until_second(second.saturating_add(1), elapsed)
                 } else {
                     clock.until_minute(second / 60 + 1, elapsed)
-                }
+                };
+                real_now + interval
             });
         let travel = match &self.content {
             ViewContent::Stream {
