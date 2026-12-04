@@ -2635,20 +2635,29 @@ impl Hud {
     }
 
     pub(super) fn set_game_time(&mut self, seconds: u64) -> bool {
+        if self.clock_seconds == seconds {
+            return false;
+        }
         self.clock_seconds = seconds;
         let Some(index) = self.bound(Binding::GameClock) else {
             return false;
         };
+        let feedback = self
+            .visible_clock_label()
+            .map(|label| self.clock_feedback(label));
+        if let Some(text) = &feedback {
+            self.set_label(Binding::FeedbackText, text);
+        }
         let component = &mut self.components[index];
         let Some(clock) = &mut component.clock else {
-            return false;
+            return feedback.is_some();
         };
         if !clock.paint(
             &mut component.base,
             seconds,
             component.config.fill.unwrap_or([0; 4]),
         ) {
-            return false;
+            return feedback.is_some();
         }
         component.art = native_art(component, &component.base, None);
         true

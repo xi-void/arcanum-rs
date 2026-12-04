@@ -62,6 +62,30 @@ impl Hud {
                 .is_some_and(|i| self.components[i].config.help_entry.is_some())
     }
 
+    pub(in crate::viewer) fn visible_clock_label(&self) -> Option<&str> {
+        let control = &self.components[self.hover?].config;
+        if control.binding == Some(Binding::GameClock) && self.help_visible() {
+            control.hover_message.as_deref()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn clock_feedback(&self, caption: &str) -> String {
+        let t = self.clock_seconds;
+        let days = t / 86400;
+        format!(
+            "{caption}: {:02}:{:02}:{:02}   {}: {}/{}/{}",
+            t / 3600 % 24,
+            t / 60 % 60,
+            t % 60,
+            self.clock_date_label.as_deref().unwrap_or_default(),
+            days / 30 % 12 + 1,
+            days % 30 + 1,
+            self.clock_start_year + days / 360
+        )
+    }
+
     pub(super) fn track_control_hover(&mut self, point: Option<(u32, u32)>, changed: bool) {
         let control = self.hover.map(|i| &self.components[i].config);
         let clock = control.is_some_and(|c| c.binding == Some(Binding::GameClock));
@@ -82,18 +106,7 @@ impl Hud {
         let action = control.and_then(|c| c.action);
         if help {
             let label = if clock {
-                let t = self.clock_seconds;
-                let days = t / 86400;
-                format!(
-                    "{caption}: {:02}:{:02}:{:02}   {}: {}/{}/{}",
-                    t / 3600 % 24,
-                    t / 60 % 60,
-                    t % 60,
-                    self.clock_date_label.as_deref().unwrap_or_default(),
-                    days / 30 % 12 + 1,
-                    days % 30 + 1,
-                    self.clock_start_year + days / 360
-                )
+                self.clock_feedback(&caption)
             } else {
                 caption.clone()
             };
@@ -164,6 +177,43 @@ mod tests {
         if let Some(deadline) = hud.hover_deadline() {
             assert!(hud.settle_hover(deadline));
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic clock artwork and messages"]
+    fn stationary_clock_hover_updates_time_and_date() {
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(game, Policy::Ce).unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), &mut vfs, Some(100)).unwrap();
+        hud.layout((800, 600));
+        let new_year = 360 * 86400;
+        hud.set_game_time(new_year - 1);
+        hud.hover(Some(center(&hud, "clock-daylight")));
+        assert_eq!(
+            hud.diagnostics()["hud_help"],
+            "Current Time: 23:59:59   Current Date: 12/30/1885"
+        );
+
+        let redraw = hud.set_game_time(new_year);
+        assert_eq!(
+            hud.diagnostics()["hud_help"],
+            "Current Time: 00:00:00   Current Date: 1/1/1886"
+        );
+        assert!(redraw);
+        let clock = hud.bound(Binding::GameClock).unwrap();
+        let face = hud.components[clock].art.clone();
+        assert!(hud.set_game_time(new_year + 1));
+        assert!(Arc::ptr_eq(&face, &hud.components[clock].art));
+        assert_eq!(
+            hud.diagnostics()["hud_help"],
+            "Current Time: 00:00:01   Current Date: 1/1/1886"
+        );
+        assert!(!hud.set_game_time(new_year + 1));
+
+        let spells = center(&hud, "spells");
+        idle(&mut hud, spells);
+        assert!(!hud.set_game_time(new_year + 2));
+        assert_eq!(hud.diagnostics()["hud_help"], "Spells");
     }
 
     #[test]

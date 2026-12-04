@@ -2171,11 +2171,16 @@ impl Viewer<'_> {
             .as_ref()
             .filter(|_| self.pause.is_none() && self.turn_clock.is_none())
             .map(|clock| {
-                real_now
-                    + clock.until_minute(
-                        clock.game_second(self.game_elapsed(real_now)) / 60 + 1,
-                        self.game_elapsed(real_now),
-                    )
+                let elapsed = self.game_elapsed(real_now);
+                let second = clock.game_second(elapsed);
+                let show_seconds = self.view.as_ref().is_some_and(|view| !view.occluded)
+                    && matches!(&self.content, ViewContent::Stream { hud: Some(hud), .. }
+                        if hud.visible_clock_label().is_some());
+                real_now + if show_seconds {
+                    clock.until_second(second.saturating_add(1), elapsed)
+                } else {
+                    clock.until_minute(second / 60 + 1, elapsed)
+                }
             });
         let travel = match &self.content {
             ViewContent::Stream {
