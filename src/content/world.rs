@@ -166,6 +166,10 @@ pub struct SectorReport {
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct StreamStats {
+    pub scene_activations: u64,
+    pub active_actors: usize,
+    pub ordered_rasters: usize,
+    pub object_rasters: usize,
     pub sector_reads: u64,
     pub sector_hits: u64,
     pub sector_evictions: u64,
@@ -951,6 +955,7 @@ struct SectorCache {
     active_actors: BTreeMap<WorldOrder, crate::sector::objects::OriginalId>,
     animated: BTreeSet<WorldOrder>,
     step: u64,
+    activations: u64,
     loads: u64,
     hits: u64,
     evictions: u64,
@@ -1061,6 +1066,7 @@ impl SectorCache {
     }
 
     fn activate(&mut self, required: &[u64]) -> Duration {
+        self.activations += 1;
         self.step += 1;
         self.ordered.clear();
         self.walk_subject = None;
@@ -1726,6 +1732,10 @@ impl SectorCache {
 
     fn stats(&self, (reads, art): (u64, FrameCacheStats)) -> StreamStats {
         StreamStats {
+            scene_activations: self.activations,
+            active_actors: self.active_actors.len(),
+            ordered_rasters: self.ordered.len(),
+            object_rasters: self.ordered.len() - self.ordered.partition_point(|r| !r.key.0),
             sector_reads: self.loads,
             sector_hits: self.hits,
             sector_evictions: self.evictions,

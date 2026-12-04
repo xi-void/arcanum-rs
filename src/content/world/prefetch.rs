@@ -708,8 +708,18 @@ impl InteractiveWorld {
 
     pub fn sound_location(&self) -> Option<(&str, Option<[i32; 2]>, u8)> {
         let player = self.cache.player.as_ref()?;
-        let (sector, _) = self.cache.entries.get(&tile_sector_id(player.tile()))?;
-        let schemes = (sector.sound_schemes != [0; 2]).then_some(sector.sound_schemes);
+        let id = tile_sector_id(player.tile());
+        let (sector, _) = self.cache.entries.get(&id)?;
+        let defaults = (sector.sound_schemes != [0; 2]).then_some(sector.sound_schemes);
+        let scripts = &self.cache.scripts;
+        let schemes = scripts
+            .sound_scheme
+            .filter(|_| {
+                scripts.last_sector.as_ref().is_some_and(|(map, old)| {
+                    map == &self.map && (*old == id || defaults.is_none())
+                })
+            })
+            .or(defaults);
         Some((&self.map, schemes, self.cache.hour))
     }
 

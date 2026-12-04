@@ -1116,6 +1116,8 @@ pub(crate) struct Hud {
     spell_college: usize,
     loaded_college: Option<usize>,
     inventory: InventoryPanel,
+    pub(super) inventory_rebuilds: u64,
+    pub(super) layout_rebuilds: u64,
     journal: journal::Journal,
     journal_style: Option<journal::Style>,
     written: Option<written::Panel>,
@@ -1595,6 +1597,8 @@ impl Hud {
             spell_college: 0,
             loaded_college: None,
             inventory: InventoryPanel::default(),
+            inventory_rebuilds: 0,
+            layout_rebuilds: 0,
             journal: journal::Journal::default(),
             journal_style: theme.journal,
             written: None,
@@ -1864,6 +1868,7 @@ impl Hud {
             return;
         }
         self.size = size;
+        self.layout_rebuilds += 1;
         self.external_panel = external_panel;
         self.shared_band = shared_band;
         self.placed.clear();

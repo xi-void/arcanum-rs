@@ -8,6 +8,8 @@ pub enum Request {
     Maps(Option<String>),
     Load(String, Option<(u32, u32)>),
     Position,
+    Pan((i32, i32)),
+    FrameBench(u16),
     Teleport((u32, u32)),
     ToggleCollision,
     ToggleGodMode,
@@ -322,6 +324,28 @@ const COMMANDS: &[Command] = &[
             Position
         )
     },
+    command!(
+        "framebench",
+        "framebench COUNT",
+        "Sample 1–600 presented frames at a 16 ms redraw deadline. Write timings to stderr.",
+        |a| match a {
+            [n] => n
+                .parse()
+                .ok()
+                .filter(|n| (1..=600).contains(n))
+                .map(Request::FrameBench),
+            _ => None,
+        }
+    ),
+    command!(
+        "pan",
+        "pan DX DY",
+        "Pan the independent camera by signed world pixels.",
+        |a| match a {
+            [x, y] => Some(Request::Pan((x.parse().ok()?, y.parse().ok()?))),
+            _ => None,
+        }
+    ),
     command!(
         "teleport",
         "teleport X Y",
@@ -825,6 +849,8 @@ impl Command {
                 optional = (optional || word.starts_with('[')) && !word.ends_with(']');
                 let name = word.trim_matches(['<', '>', '[', ']']);
                 let (kind, constraint) = match name {
+                    "DX" | "DY" => ("integer", "signed world pixels"),
+                    "COUNT" if self.name == "framebench" => ("integer", "1..600"),
                     "X" | "Y" | "FRAME" | "PROTOTYPE" | "TOKEN" => ("integer", "unsigned"),
                     "AMOUNT" => ("integer", "positive signed 32-bit integer"),
                     "PROTOTYPE_ID" => ("string", "serialized number, serialized:N or basic:N"),
@@ -932,6 +958,7 @@ impl Command {
             "player learnspell" | "player learnspells" => &["learned_spells"],
             "player learntech" => &["learned_degrees"],
             "tcl" => &["collision_bypass"],
+            "pan" => &["projected"],
             "settime" => &["hour"],
             "setuiscale" => &["scale_percent"],
             "discoverall" => &["discovered", "travel_eligible"],

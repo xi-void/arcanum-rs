@@ -217,6 +217,7 @@ struct Travel<'a> {
 #[derive(Default)]
 pub(crate) struct Startup {
     pub main_menu: bool,
+    pub load_slot: Option<String>,
     pub fullscreen: bool,
     pub settings: Settings,
     pub preferences: Option<ConfigFile>,
@@ -363,6 +364,7 @@ fn run_content(
         movie: None,
         death: None,
         startup_movie: startup.main_menu,
+        load_slot: startup.load_slot,
         gameplay_hud: None,
         view: None,
         content,
@@ -414,6 +416,7 @@ struct Viewer<'a> {
     death: Option<death::Presentation>,
     movie: Option<cinematic::Playback>,
     startup_movie: bool,
+    load_slot: Option<String>,
     gameplay_hud: Option<Option<Box<Hud>>>,
     title: String,
     size: Size,
@@ -560,6 +563,7 @@ struct WindowSurface {
     frame_presented_at: Option<Instant>,
     last_frame_interval: Option<Duration>,
     submitted_frames: u64,
+    bench_remaining: u16,
     window: Arc<Window>,
     occluded: bool,
 }
@@ -2350,6 +2354,7 @@ impl Viewer<'_> {
             frame_presented_at: None,
             last_frame_interval: None,
             submitted_frames: 0,
+            bench_remaining: 0,
             window,
             occluded: false,
         })
@@ -2810,6 +2815,12 @@ impl ApplicationHandler for Viewer<'_> {
                 Ok(view) => {
                     view.window.request_redraw();
                     self.view = Some(view);
+                    if let Some(id) = self.load_slot.take()
+                        && let Err(error) = self.restore_game(&id, event_loop)
+                    {
+                        self.fail(event_loop, error);
+                        return;
+                    }
                     if std::mem::take(&mut self.startup_movie) {
                         if let Err(error) = self.prepare_creation_hud() {
                             self.fail(event_loop, error);
@@ -4050,6 +4061,19 @@ impl Viewer<'_> {
                                             elapsed,
                                         )
                                         .map(|delay| sampled + delay);
+                                }
+                                if view.bench_remaining > 0 {
+                                    view.bench_remaining -= 1;
+                                    let interval = view.last_frame_interval.unwrap_or_default();
+                                    eprintln!("framebench {}", serde_json::json!({
+                                        "remaining":view.bench_remaining,"interval_us":interval.as_micros(),
+                                        "redraw_us":sampled.elapsed().as_micros(),"gpu":view.renderer.stats,
+                                        "hud_rebuilds":hud.as_ref().map(|h| (h.layout_rebuilds,h.inventory_rebuilds))
+                                    }));
+                                    if view.bench_remaining > 0 {
+                                        let due = sampled + CAMERA_TICK;
+                                        deadline = Some(deadline.map_or(due, |d| d.min(due)));
+                                    }
                                 }
                             }
                         })

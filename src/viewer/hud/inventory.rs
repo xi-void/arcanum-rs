@@ -303,6 +303,7 @@ impl Hud {
             self.inventory.error = Some(error.clone());
         })?;
         self.close_inventory();
+        self.inventory_rebuilds += 1;
         self.inventory = InventoryPanel {
             view: Some(if world.identifying() {
                 InventoryView::Identify
@@ -331,8 +332,14 @@ impl Hud {
         world: &mut InteractiveWorld,
     ) {
         let revision = world.inventory_revision();
-        if world.identifying() && self.inventory.view != Some(InventoryView::Identify) {
-            if let Err(error) = self.open_inventory(reader, world, None) {
+        if (world.identifying() && self.inventory.view != Some(InventoryView::Identify))
+            || (world.trading()
+                && (self.inventory.view != Some(InventoryView::Trade)
+                    || self.inventory.target.as_deref() != world.trade_target()))
+        {
+            if let Err(error) =
+                self.open_inventory(reader, world, world.trade_target().map(str::to_owned))
+            {
                 world.close_dialogue(&error);
             }
             return;
@@ -2220,8 +2227,19 @@ mod tests {
         world.start_player().unwrap();
         let npc = reader.open_starting_shop(&mut world).unwrap().unwrap();
         let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
-        hud.open_inventory(&mut reader, &world, Some(npc)).unwrap();
+        hud.refresh_inventory(&mut reader, &mut world);
         hud.layout(size);
+        assert_eq!(hud.inventory.target.as_deref(), Some(npc.as_str()));
+        let stock = hud.inventory.contents(1).unwrap();
+        assert!(stock.entries.len() > 10);
+        let entries = stock.entries.as_ptr();
+        let rebuilds = (hud.inventory_rebuilds, hud.layout_rebuilds);
+        for _ in 0..60 {
+            hud.refresh_inventory(&mut reader, &mut world);
+            hud.layout(size);
+        }
+        assert_eq!(hud.inventory.contents(1).unwrap().entries.as_ptr(), entries);
+        assert_eq!((hud.inventory_rebuilds, hud.layout_rebuilds), rebuilds);
         // Call the right-click handler directly on the in-memory grid.
         let arrows = |hud: &mut Hud, side| {
             let contents = hud.inventory.contents(side).unwrap();
@@ -2232,14 +2250,15 @@ mod tests {
                 .unwrap();
             let (slot, columns, cells) = (stack.slot, contents.columns, stack.cells);
             let price = stack.price.expect("merchant quotes arrows");
+            let icon = stack.icon.as_ref().unwrap().clone();
             hud.inventory.scroll[side] = slot / columns;
             let (grid, _) = hud.grid(side).unwrap();
             let rect = grid.item_area(slot, columns, cells);
-            ((rect.x as u32 + 1, rect.y as u32 + 1), price)
+            ((rect.x as u32 + 1, rect.y as u32 + 1), price, icon)
         };
         let before = serde_json::to_value(world.save_objects()).unwrap();
         let counts = world.inventory_counters();
-        let (point, buy) = arrows(&mut hud, 1);
+        let (point, buy, stock_icon) = arrows(&mut hud, 1);
         hud.quick_inventory_transfer(&mut reader, &mut world, point);
         assert!(hud.barter_quantity());
         assert_eq!(hud.inventory.quantity.as_ref().unwrap().amount(), Some(0));
@@ -2269,7 +2288,9 @@ mod tests {
         );
         hud.refresh_inventory(&mut reader, &mut world);
         hud.layout(size);
-        let (point, sell) = arrows(&mut hud, 0);
+        assert_eq!(hud.inventory_rebuilds, rebuilds.0 + 1);
+        let (point, sell, bought_icon) = arrows(&mut hud, 0);
+        assert!(Arc::ptr_eq(&bought_icon, &stock_icon));
         hud.quick_inventory_transfer(&mut reader, &mut world, point);
         hud.quantity_action(&mut reader, &mut world, QuantityAction::All);
         hud.quantity_action(&mut reader, &mut world, QuantityAction::Minus);
@@ -2298,7 +2319,9 @@ mod tests {
 
         hud.refresh_inventory(&mut reader, &mut world);
         hud.layout(size);
-        let (point, sell) = arrows(&mut hud, 0);
+        assert_eq!(hud.inventory_rebuilds, rebuilds.0 + 2);
+        let (point, sell, remaining_icon) = arrows(&mut hud, 0);
+        assert!(Arc::ptr_eq(&remaining_icon, &stock_icon));
         hud.quick_inventory_transfer(&mut reader, &mut world, point);
         assert!(!hud.choosing_quantity());
         assert_eq!(world.inventory_counters()[1], 0);

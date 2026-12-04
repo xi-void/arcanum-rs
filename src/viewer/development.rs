@@ -678,6 +678,27 @@ impl Viewer<'_> {
                 self.load_location(Destination { map: None, tile }, facing, bypass)?;
                 json!({"message":format!("Player moved to {tile:?}"),"map":id,"tile":tile,"view_ready":false})
             }
+            Request::FrameBench(count) => {
+                let view = self.view.as_mut().ok_or("Window unavailable")?;
+                if self.map_since.is_some() || self.pause.is_some() || view.occluded {
+                    return Err(Failure::new(
+                        "busy",
+                        "Frame sampling requires a drawable world",
+                    ));
+                }
+                view.bench_remaining = count;
+                json!({"message":format!("Sampling {count} frames")})
+            }
+            Request::Pan(delta) => {
+                if self.settings.follow || self.map_since.is_some() || self.pause.is_some() {
+                    return Err(Failure::new(
+                        "busy",
+                        "Use the independent camera in an active world",
+                    ));
+                }
+                camera.pan(delta, logical);
+                json!({"projected":camera.position()})
+            }
             Request::Position => {
                 let position = world.player_map_position();
                 let tile = position.map(|(tile, _)| tile);

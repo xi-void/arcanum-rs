@@ -211,6 +211,15 @@ impl InventoryReader {
         {
             return false;
         }
+        if w.cache
+            .scripts
+            .last_sector
+            .as_ref()
+            .is_none_or(|(map, _)| map != &w.map)
+            || w.cache.entries[&sector].0.sound_schemes != [0; 2]
+        {
+            w.cache.scripts.sound_scheme = None;
+        }
         w.cache.scripts.last_sector = Some((w.map.clone(), sector));
         let mut events = Vec::new();
         if let Some((script, initial)) = w.cache.entries[&sector].0.sector_script {
@@ -321,6 +330,8 @@ impl InventoryReader {
             let result = (|| {
                 let program = Script::load(&mut self.vfs, script)?;
                 let mut staged = w.cache.scripts.clone();
+                let player_stats = matches!(triggerer, Actor::Player)
+                    .then(|| w.character_statistics().script_values());
                 let input = Invocation {
                     attachment: &a,
                     position: 0,
@@ -332,7 +343,7 @@ impl InventoryReader {
                     npc_flags: None,
                 };
                 let result = program
-                    .execute_in(&mut self.vfs, &input, &mut staged)
+                    .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 w.cache.scripts = staged;
                 Ok::<_, String>(

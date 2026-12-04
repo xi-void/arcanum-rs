@@ -131,7 +131,7 @@ impl Entry {
     }
 
     fn channel(&self, ambient: bool) -> Channel {
-        if ambient || self.mode == Mode::Random {
+        if self.mode == Mode::Random || (ambient && !self.path.starts_with("sound/music/")) {
             Channel::Effects
         } else {
             Channel::Music
@@ -1031,6 +1031,9 @@ mod tests {
 
     #[test]
     fn original_scheme_windows_and_scatter() {
+        let song = Entry::parse(r"music\Void.mp3 /loop /vol:50", &BTreeMap::new()).unwrap();
+        assert_eq!(song.channel(true), Channel::Music);
+        assert_eq!(song.volume, [50; 2]);
         let sounds = BTreeMap::from([(30, "sound/bell.wav".into())]);
         let night = Entry::parse("VILLAGE_NIGHT.WAV /LOOP /TIME:19-0", &sounds).unwrap();
         assert_eq!(night.mode, Mode::Loop);

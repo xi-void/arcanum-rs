@@ -129,6 +129,8 @@ pub struct State {
     pub(super) walk_targets: BTreeMap<String, (u32, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_sector: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sound_scheme: Option<[i32; 2]>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) jilted: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -969,12 +971,23 @@ impl Script {
         invocation: &Invocation<'_>,
         state: &mut State,
     ) -> Result<Execution, Fault> {
+        self.execute_with_stats(vfs, invocation, state, None)
+    }
+
+    pub(super) fn execute_with_stats(
+        &self,
+        vfs: &mut Vfs,
+        invocation: &Invocation<'_>,
+        state: &mut State,
+        player_stats: Option<&[Option<i32>; 28]>,
+    ) -> Result<Execution, Fault> {
         self.code.run_with(
             invocation,
             View::Writable(state),
             &self.source,
             &mut Calls {
                 vfs: Some(vfs),
+                player_stats,
                 areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
                 depth: 0,
@@ -1054,6 +1067,7 @@ fn read(
 
 struct Calls<'a> {
     vfs: Option<&'a mut Vfs>,
+    player_stats: Option<&'a [Option<i32>; 28]>,
     areas: BTreeMap<(u32, u32), i32>,
     remaining: usize,
     depth: usize,
@@ -1130,6 +1144,7 @@ impl Code {
             source,
             &mut Calls {
                 vfs: None,
+                player_stats: None,
                 areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
                 depth: 0,
@@ -2292,6 +2307,19 @@ impl Code {
                     }
                     None
                 }
+                33 if actor(action.focus(1)) == Some(0) && calls.player_stats.is_some() => {
+                    let result = value(action, 0)
+                        .and_then(|i| calls.player_stats?.get(i as usize).copied().flatten())
+                        .ok_or_else(unresolved)?;
+                    view.assign(
+                        attachment,
+                        action.operand(2).ok_or_else(unresolved)?,
+                        result,
+                        &mut temporaries,
+                    )
+                    .ok_or_else(unresolved)?;
+                    None
+                }
                 29 | 33 | 47 => {
                     let facts = view.state().interaction.as_ref().ok_or_else(unresolved)?;
                     let result = match action.opcode {
@@ -2507,6 +2535,17 @@ impl Code {
                         &mut temporaries,
                     )
                     .ok_or_else(unresolved)?;
+                    None
+                }
+                87 => {
+                    let schemes = [
+                        value(action, 0).ok_or_else(unresolved)?,
+                        value(action, 1).ok_or_else(unresolved)?,
+                    ];
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.sound_scheme = Some(schemes);
                     None
                 }
                 84 => {
