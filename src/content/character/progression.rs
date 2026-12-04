@@ -77,11 +77,19 @@ pub struct ProgressionRules {
     pub interface: BTreeMap<i32, String>,
     pub colleges: Vec<String>,
     pub disciplines: Vec<String>,
+    pub schematic_pages: Vec<SchematicPage>,
     pub degree_titles: Vec<String>,
     pub skills: Vec<String>,
     pub training: Vec<String>,
     pub recipes: BTreeMap<i32, Result<LearnedRecipe, String>>,
     pub sources: BTreeMap<String, String>,
+}
+
+/// Authored title-page content for one technological discipline.
+pub struct SchematicPage {
+    pub title: String,
+    pub description: String,
+    pub illustration: String,
 }
 
 pub struct SpellStudy {
@@ -247,6 +255,37 @@ impl ProgressionRules {
         rules.degree_titles = (8..16).map(|i| name(&tech, i)).collect();
         let groups = load("rules/schematic.mes")?;
         let titles = load("mes/schematic_text.mes")?;
+        rules.schematic_pages = (0..8_i32)
+            .map(|discipline| {
+                let base = 6000 + discipline * 10;
+                let text_id = |offset| {
+                    groups
+                        .get(base + offset)
+                        .and_then(|value| value.trim().parse::<i32>().ok())
+                        .ok_or_else(|| {
+                            format!("Missing or invalid schematic page entry {}", base + offset)
+                        })
+                };
+                let text = |offset| {
+                    text_id(offset).and_then(|id| {
+                        titles.get(id).map(str::to_owned).ok_or_else(|| {
+                            format!("Missing schematic page text {id} for discipline {discipline}")
+                        })
+                    })
+                };
+                let art_id = text_id(2)?;
+                let illustration = rules
+                    .interface
+                    .get(&art_id)
+                    .cloned()
+                    .ok_or_else(|| format!("Missing schematic page illustration {art_id}"))?;
+                Ok(SchematicPage {
+                    title: text(0)?,
+                    description: text(1)?,
+                    illustration,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         for d in 0..8 {
             for r in 1..=7 {
                 let id = recipe_id(d, r).unwrap();
@@ -629,6 +668,63 @@ impl Alignment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installed_discipline_title_pages_follow_original_mes_and_art() {
+        let Some(game) = std::env::var_os("ARCANUM_GAME_DIR") else {
+            return;
+        };
+        let mut vfs = crate::vfs::Vfs::from_game(game, crate::vfs::Policy::Ce).unwrap();
+        let rules = ProgressionRules::load(&mut vfs).unwrap();
+        let names = [
+            "Herbology",
+            "Chemistry",
+            "Electric",
+            "Explosives",
+            "Gun Smithy",
+            "Mechanical",
+            "Smithy",
+            "Therapeutics",
+        ];
+        let illustrations = [
+            "schemtitle_herbal.art",
+            "schemtitle_chemical.art",
+            "schemtitle_electric.art",
+            "schemtitle_explosive.art",
+            "schemtitle_gunsmith.art",
+            "schemtitle_mechanical.art",
+            "schemtitle_smithy.art",
+            "schemtitle_threu.art",
+        ];
+        assert_eq!(rules.disciplines, names);
+        assert_eq!(rules.schematic_pages.len(), names.len());
+        for (discipline, ((page, name), art)) in rules
+            .schematic_pages
+            .iter()
+            .zip(names)
+            .zip(illustrations)
+            .enumerate()
+        {
+            assert_eq!(page.title, name);
+            assert!(!page.description.is_empty());
+            assert!(page.illustration.to_ascii_lowercase().ends_with(art));
+            let title = crate::content::schematics::load_schematic_title_page(&mut vfs, discipline)
+                .unwrap();
+            assert_eq!(title.legacy.id.0, 6000 + 10 * discipline as i32);
+            assert_eq!(title.legacy.variants.len(), 1);
+            assert!(
+                title
+                    .items
+                    .contains_key(&crate::content::schematics::BasicPrototypeId(15157))
+            );
+            assert!(
+                title
+                    .items
+                    .contains_key(&crate::content::schematics::BasicPrototypeId(15158))
+            );
+        }
+    }
+
     #[test]
     fn skill_purchase_reports_governing_stat_at_each_rank_boundary() {
         let rules = Rules::default();

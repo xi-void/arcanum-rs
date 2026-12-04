@@ -2322,6 +2322,20 @@ role = "character.stats"
 source = "vfs:art/interface/pork12font.art"
 color = [255, 255, 255, 255]
 
+[fonts.schematic-title]
+role = "book.title"
+source = "vfs:art/interface/casablancaantique30font.art"
+color = [0, 0, 0, 255]
+
+[fonts.schematic-description]
+role = "book.body"
+source = "vfs:art/interface/flare12font.art"
+color = [0, 0, 0, 255]
+
+[fonts.schematic-icon]
+source = "vfs:art/interface/icons32font.art"
+color = [0, 0, 0, 255]
+
 [[hud]]
 id = "health-fill"
 parent = "health-vial"
@@ -4063,6 +4077,13 @@ size = [89, 89]
 binding = "schematic-lens"
 
 [[hud]]
+id = "schematic-lens-frame"
+parent = "schematic-book"
+offset = [50, 26]
+size = [89, 89]
+image = "vfs:art/interface/lns_bart.art"
+
+[[hud]]
 id = "schematic-prev"
 parent = "schematic-book"
 offset = [204, 16]
@@ -4090,6 +4111,13 @@ image = "vfs:art/interface/combinebutt.art"
 size = [51, 51]
 action = { sheet = "combine" }
 pressed_frame = 1
+
+[[hud]]
+id = "schematic-combine-readiness"
+parent = "schematic-book"
+offset = [43, 338]
+size = [117, 22]
+sheet_image = "schematic-readiness"
 
 [[hud]]
 id = "schematic-learned"
@@ -4176,16 +4204,18 @@ id = "schematic-tab-6"
 parent = "schematic-book"
 offset = [707, 287]
 image = "vfs:art/interface/smithy_tab.art"
-size = [29, 41]
+size = [27, 40]
 action = { sheet = { discipline = 6 } }
+selected_frame = 1
 
 [[hud]]
 id = "schematic-tab-7"
 parent = "schematic-book"
 offset = [707, 332]
 image = "vfs:art/interface/theraputics_tab.art"
-size = [29, 41]
+size = [27, 40]
 action = { sheet = { discipline = 7 } }
+selected_frame = 1
 
 [[hud]]
 id = "recipe-title"
@@ -4194,7 +4224,16 @@ offset = [261, 22]
 size = [414, 30]
 binding = "sheet-value"
 sheet_value = "recipe"
-font = "journal-heading"
+font = "schematic-title"
+
+[[hud]]
+id = "schematic-discipline"
+parent = "schematic-book"
+offset = [222, 32]
+size = [32, 32]
+binding = "sheet-value"
+sheet_value = "discipline-glyph"
+font = "schematic-icon"
 
 [[hud]]
 id = "recipe-description"
@@ -4203,7 +4242,7 @@ offset = [219, 66]
 size = [466, 77]
 binding = "sheet-value"
 sheet_value = "description"
-font = "journal"
+font = "schematic-description"
 wrap = true
 
 [[hud]]

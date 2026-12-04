@@ -69,6 +69,7 @@ pub(super) enum Value {
     Degree(usize),
     DegreeRequirement(usize),
     Discipline,
+    DisciplineGlyph,
     Recipe,
     Description,
     Component(usize),
@@ -83,6 +84,7 @@ pub(super) enum Image {
     Portrait,
     Component(usize),
     Availability(usize),
+    SchematicReadiness,
 }
 
 #[derive(Deserialize)]
@@ -127,12 +129,69 @@ pub(super) struct Sheet {
     degree: u32,
     found: bool,
     found_ids: Vec<i32>,
+    learned_selection: SchematicSelection,
+    found_selection: SchematicSelection,
     refund_spell: bool,
     refund_degree: bool,
     revision: Option<u64>,
     message: String,
 }
+#[derive(Clone, Copy, Default)]
+struct SchematicSelection {
+    discipline: usize,
+    page: u32,
+}
 impl Sheet {
+    fn page_count(&self) -> u32 {
+        if self.found {
+            self.found_ids.len() as u32
+        } else {
+            self.degree
+        }
+    }
+    fn can_page_back(&self) -> bool {
+        self.rank > 0
+    }
+    fn can_page_forward(&self) -> bool {
+        self.rank.saturating_add(1) < self.page_count()
+    }
+    fn previous_page(&mut self) {
+        self.rank = self.rank.saturating_sub(1);
+    }
+    fn next_page(&mut self) {
+        let count = self.page_count();
+        if count > 0 {
+            self.rank = self.rank.saturating_add(1).min(count - 1);
+        }
+    }
+    fn remember_selection(&mut self) {
+        let selection = SchematicSelection {
+            discipline: self.discipline,
+            page: self.rank,
+        };
+        if self.found {
+            self.found_selection = selection;
+        } else {
+            self.learned_selection = selection;
+        }
+    }
+    fn restore_selection(&mut self) {
+        let selection = if self.found {
+            self.found_selection
+        } else {
+            self.learned_selection
+        };
+        self.discipline = selection.discipline;
+        self.rank = selection.page;
+    }
+    fn is_intro(&self) -> bool {
+        self.page == Page::Schematics
+            && if self.found {
+                self.found_ids.is_empty()
+            } else {
+                self.degree == 0
+            }
+    }
     pub(super) fn visible(&self, c: &Element) -> bool {
         if c.sheet_panel
             && (!self.open
@@ -151,6 +210,12 @@ impl Sheet {
                 ))
             )
         {
+            return false;
+        }
+        if matches!(c.action, Some(Action::Sheet(Control::Previous))) && !self.can_page_back() {
+            return false;
+        }
+        if matches!(c.action, Some(Action::Sheet(Control::Next))) && !self.can_page_forward() {
             return false;
         }
         match c.action {
@@ -284,20 +349,34 @@ impl Sheet {
                 r.degree_titles[s.degrees[self.discipline] as usize],
                 s.expertise[self.discipline]
             ),
+            Value::DisciplineGlyph => char::from_digit(self.discipline as u32, 10)
+                .map_or_else(String::new, |glyph| glyph.to_string()),
             Value::Recipe => recipe.and_then(|rec| rec.title.as_ref()).map_or_else(
                 || {
-                    if self.found {
-                        "No found schematic"
+                    if self.is_intro() {
+                        r.schematic_pages
+                            .get(self.discipline)
+                            .map_or_else(String::new, |page| page.title.clone())
+                    } else if self.found {
+                        "No found schematic".into()
                     } else {
-                        "No learned schematic"
+                        "No learned schematic".into()
                     }
-                    .into()
                 },
                 |v| v.text.clone(),
             ),
-            Value::Description => recipe
-                .and_then(|rec| rec.description.as_ref())
-                .map_or_else(String::new, |v| v.text.clone()),
+            Value::Description => recipe.and_then(|rec| rec.description.as_ref()).map_or_else(
+                || {
+                    if self.is_intro() {
+                        r.schematic_pages
+                            .get(self.discipline)
+                            .map_or_else(String::new, |page| page.description.clone())
+                    } else {
+                        String::new()
+                    }
+                },
+                |v| v.text.clone(),
+            ),
             Value::Component(i) => components
                 .get(i)
                 .map_or_else(String::new, |c| c.name.clone()),
@@ -369,8 +448,6 @@ impl Hud {
                 self.cancel_press();
                 self.focus = None;
                 self.sheet.open = true;
-                self.sheet.rank = 1;
-                self.sheet.found = false;
                 self.sheet.page = if action == Action::ToggleSchematics {
                     Page::Schematics
                 } else {
@@ -381,13 +458,13 @@ impl Hud {
             Action::Sheet(control) if self.sheet.open => match control {
                 Control::Page(page) => {
                     self.sheet.page = page;
-                    self.sheet.rank = 1;
                 }
                 Control::Group(i) if i < 4 => self.sheet.group = i,
                 Control::College(i) if i < 16 => self.sheet.college = i,
                 Control::Discipline(i) if i < 8 => {
                     self.sheet.discipline = i;
-                    self.sheet.rank = 1;
+                    self.sheet.rank = 0;
+                    self.sheet.remember_selection();
                 }
                 Control::Buy(entry) | Control::Refund(entry) => {
                     if self.sheet.follower.is_none()
@@ -398,28 +475,34 @@ impl Hud {
                         self.sheet.message = e;
                     }
                 }
-                Control::Previous => self.sheet.rank = self.sheet.rank.saturating_sub(1).max(1),
+                Control::Previous => {
+                    self.sheet.previous_page();
+                    self.sheet.remember_selection();
+                }
                 Control::Found | Control::Learned => {
-                    self.sheet.found = control == Control::Found;
-                    self.sheet.rank = 1;
+                    let found = control == Control::Found;
+                    if self.sheet.found != found {
+                        self.sheet.remember_selection();
+                        self.sheet.found = found;
+                        self.sheet.restore_selection();
+                    }
                 }
                 Control::Next => {
-                    let count = if self.sheet.found {
-                        self.sheet.found_ids.len() as u32
-                    } else {
-                        self.sheet.degree
-                    };
-                    self.sheet.rank = (self.sheet.rank + 1).min(count.max(1))
+                    self.sheet.next_page();
+                    self.sheet.remember_selection();
                 }
                 Control::Combine => {
+                    if self.sheet.is_intro() {
+                        return;
+                    }
                     self.sheet.message = if self.sheet.found {
                         self.sheet
                             .found_ids
-                            .get(self.sheet.rank.saturating_sub(1) as usize)
+                            .get(self.sheet.rank as usize)
                             .ok_or_else(|| "No found schematic".to_owned())
                             .and_then(|&id| reader.craft_found(world, id))
                     } else {
-                        reader.craft(world, self.sheet.discipline, self.sheet.rank)
+                        reader.craft(world, self.sheet.discipline, self.sheet.rank + 1)
                     }
                     .unwrap_or_else(|e| e)
                 }
@@ -461,6 +544,14 @@ impl Hud {
         self.sheet.aptitude = s.aptitude;
         self.sheet.levels =
             std::array::from_fn(|i| s.skills[self.sheet.group * 4 + i].level as u32);
+        if !self.sheet.found {
+            self.sheet.rank = if self.sheet.degree == 0 {
+                0
+            } else {
+                self.sheet.rank.min(self.sheet.degree - 1)
+            };
+            self.sheet.remember_selection();
+        }
         let recipe = if self.sheet.page == Page::Schematics && self.sheet.found {
             self.sheet.found_ids = reader
                 .found_recipes(world, self.sheet.discipline)
@@ -468,17 +559,26 @@ impl Hud {
                     self.sheet.message = e;
                     Vec::new()
                 });
+            self.sheet.rank = if self.sheet.found_ids.is_empty() {
+                0
+            } else {
+                self.sheet.rank.min(self.sheet.found_ids.len() as u32 - 1)
+            };
+            self.sheet.remember_selection();
             self.sheet
                 .found_ids
-                .get(self.sheet.rank.saturating_sub(1) as usize)
+                .get(self.sheet.rank as usize)
                 .and_then(|&id| {
                     reader
                         .found_recipe(world, id)
                         .map_err(|e| self.sheet.message = e)
                         .ok()
                 })
-        } else if self.sheet.page == Page::Schematics && self.sheet.degree > 0 {
-            match reader.learned_recipe(world, self.sheet.discipline, self.sheet.rank) {
+        } else if self.sheet.page == Page::Schematics
+            && self.sheet.degree > 0
+            && self.sheet.rank < self.sheet.degree
+        {
+            match reader.learned_recipe(world, self.sheet.discipline, self.sheet.rank + 1) {
                 Ok(report) => Some(report),
                 Err(e) => {
                     self.sheet.message = e;
@@ -488,6 +588,16 @@ impl Hud {
         } else {
             None
         };
+        let title_components = if self.sheet.is_intro() {
+            reader
+                .schematic_page_components(world, self.sheet.discipline)
+                .unwrap_or_else(|e| {
+                    self.sheet.message = e;
+                    Vec::new()
+                })
+        } else {
+            Vec::new()
+        };
         let components = recipe
             .as_ref()
             .and_then(|report| {
@@ -496,7 +606,7 @@ impl Hud {
                     .map_err(|e| self.sheet.message = e)
                     .ok()
             })
-            .unwrap_or_default();
+            .unwrap_or(title_components);
         for i in 0..self.components.len() {
             let c = &self.components[i].config;
             if c.sheet_page.is_some_and(|p| p != self.sheet.page) {
@@ -541,6 +651,18 @@ impl Hud {
                         .get(row)
                         .filter(|c| c.expertise)
                         .and_then(|c| interface(&(if c.present { 831 } else { 830 }))),
+                    Image::SchematicReadiness => {
+                        let readiness = if components.iter().take(2).any(|c| !c.expertise) {
+                            358
+                        } else if components.len() >= 2
+                            && components.iter().take(2).all(|c| c.present)
+                        {
+                            360
+                        } else {
+                            359
+                        };
+                        interface(&readiness)
+                    }
                     Image::Alignment => r
                         .interface
                         .get(&254)
@@ -548,7 +670,17 @@ impl Hud {
                     Image::Illustration => recipe
                         .as_ref()
                         .and_then(|rec| rec.illustration.as_ref())
-                        .map(|a| (a.asset_source.virtual_path.as_str(), 0)),
+                        .map(|a| (a.asset_source.virtual_path.as_str(), 0))
+                        .or_else(|| {
+                            self.sheet
+                                .is_intro()
+                                .then(|| {
+                                    r.schematic_pages
+                                        .get(self.sheet.discipline)
+                                        .map(|page| (page.illustration.as_str(), 0))
+                                })
+                                .flatten()
+                        }),
                     _ => None,
                 };
                 let frame = art.and_then(|(p, f)| {
@@ -580,6 +712,63 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        serde_json::json!({"open":self.sheet.open,"page":self.sheet.page,"group":self.sheet.group,"college":self.sheet.college,"discipline":self.sheet.discipline,"schematic_rank":self.sheet.rank,"feedback":self.sheet.message,"controls":controls})
+        serde_json::json!({"open":self.sheet.open,"page":self.sheet.page,"group":self.sheet.group,"college":self.sheet.college,"discipline":self.sheet.discipline,"schematic_rank":self.sheet.rank,"schematic_intro":self.sheet.is_intro(),"feedback":self.sheet.message,"controls":controls})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn schematic_title_page_and_learned_page_navigation_match_classic_indices() {
+        let mut sheet = Sheet {
+            page: Page::Schematics,
+            ..Default::default()
+        };
+        assert!(sheet.is_intro());
+        assert!(!sheet.can_page_back());
+        assert!(!sheet.can_page_forward());
+        sheet.next_page();
+        assert_eq!(sheet.rank, 0);
+
+        sheet.degree = 3;
+        assert!(!sheet.is_intro());
+        assert!(sheet.can_page_forward());
+        sheet.next_page();
+        assert_eq!(sheet.rank, 1);
+        assert!(sheet.can_page_back());
+        sheet.previous_page();
+        assert_eq!(sheet.rank, 0);
+        sheet.next_page();
+        sheet.next_page();
+        sheet.next_page();
+        assert_eq!(sheet.rank, 2);
+        assert!(!sheet.can_page_forward());
+
+        sheet.found = true;
+        sheet.found_ids = vec![4100, 4110];
+        sheet.rank = 0;
+        assert!(sheet.can_page_forward());
+        sheet.next_page();
+        assert_eq!(sheet.rank, 1);
+        assert!(!sheet.can_page_forward());
+
+        sheet.discipline = 5;
+        sheet.rank = 2;
+        sheet.found = false;
+        sheet.remember_selection();
+        sheet.found = true;
+        sheet.restore_selection();
+        assert_eq!((sheet.discipline, sheet.rank), (0, 0));
+        sheet.discipline = 3;
+        sheet.rank = 1;
+        sheet.remember_selection();
+        sheet.found = false;
+        sheet.restore_selection();
+        assert_eq!((sheet.discipline, sheet.rank), (5, 2));
+        sheet.found = true;
+        sheet.found_ids.clear();
+        assert!(sheet.is_intro());
     }
 }
