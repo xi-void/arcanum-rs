@@ -88,6 +88,24 @@ impl InventoryReader {
             .clone()
     }
 
+    pub fn schematic_page_components(
+        &mut self,
+        world: &InteractiveWorld,
+        discipline: usize,
+    ) -> Result<Vec<SchematicComponent>, String> {
+        let id = 6000 + 10 * discipline as i32;
+        let report = self
+            .schematic_reports
+            .entry(id)
+            .or_insert_with(|| {
+                schematics::load_schematic_title_page(&mut self.vfs, discipline)
+                    .map(Arc::new)
+                    .map_err(|e| e.to_string())
+            })
+            .clone()?;
+        self.schematic_components(world, &report)
+    }
+
     pub(super) fn found_discipline(&mut self, id: i32) -> Result<i32, String> {
         let recipe = self.recipe_report(id)?;
         if id < 4000 {

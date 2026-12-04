@@ -4616,6 +4616,216 @@ size=13
     }
 
     #[test]
+    #[ignore = "requires installed Classic data and hardware Vulkan"]
+    fn installed_schematic_intro_pages_at_widescreen_viewports() {
+        use arcanum_rs::content::{maps, world::WorldStream};
+        use std::time::Duration;
+
+        let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let game = || Vfs::from_game(&root, Policy::Ce).unwrap();
+        let mut vfs = game();
+        let maps = maps::Catalog::load(&mut vfs).unwrap();
+        let map = maps.find("5000").unwrap();
+        let region = map.files(&mut vfs).unwrap().bounds();
+        let tile = (92960, 82595);
+        let mut camera = region.camera(tile).unwrap();
+        let mut stream = WorldStream::new(vfs, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap()
+            .with_lighting(12)
+            .unwrap();
+        stream.prepare(&camera, (1280, 720)).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = arcanum_rs::content::world::InventoryReader::new(game());
+        let package = Package::new();
+        let user = package.0.join("typography.toml");
+        let mut images = BTreeMap::new();
+
+        for preset in ["original-classic", "readable-classic"] {
+            fs::write(&user, format!("preset = \"{preset}\"")).unwrap();
+            let mut hud = Hud::load_with_override(
+                &ThemeSource::hud(),
+                reader.resources(),
+                Some(125),
+                Some(&user),
+            )
+            .unwrap();
+            for (size, requested, zoom) in [((1280, 720), 125, 1_u8), ((1920, 1080), 175, 2)] {
+                hud.set_scale(requested);
+                let viewport = (size.0 / u32::from(zoom), size.1 / u32::from(zoom));
+                camera.resize(viewport);
+                hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+
+                for (discipline, name) in [
+                    "herbology",
+                    "chemistry",
+                    "electric",
+                    "explosives",
+                    "gunsmithy",
+                    "mechanical",
+                    "smithy",
+                    "therapeutics",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Discipline(discipline)),
+                        &mut world,
+                        &mut reader,
+                    );
+                    hud.refresh_sheet(&mut reader, &world);
+                    hud.layout(size);
+                    let state = hud.sheet_diagnostic();
+                    assert_eq!(state["open"], true);
+                    assert_eq!(state["discipline"], discipline);
+                    assert_eq!(state["schematic_rank"], 0);
+                    assert_eq!(state["schematic_intro"], true);
+                    let feedback = state["feedback"].clone();
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Combine),
+                        &mut world,
+                        &mut reader,
+                    );
+                    assert_eq!(hud.sheet_diagnostic()["feedback"], feedback);
+
+                    let (pixels, stride) = render_scene(
+                        &hud,
+                        size,
+                        zoom,
+                        world.visible_assets_at(&camera, viewport, Duration::ZERO),
+                    );
+                    if let Some(dir) = std::env::var_os("ARCANUM_TYPOGRAPHY_CAPTURES") {
+                        let path = PathBuf::from(dir)
+                            .join(format!("schematic-{name}-{}-{preset}.png", size.0));
+                        crate::viewer::gpu::write_png(
+                            fs::File::create(path).unwrap(),
+                            &pixels,
+                            stride,
+                            size,
+                            wgpu::TextureFormat::Rgba8Unorm,
+                        )
+                        .unwrap();
+                    }
+                    use std::hash::{Hash, Hasher};
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    pixels.hash(&mut hasher);
+                    let key = (size, discipline);
+                    if preset == "readable-classic" {
+                        assert_ne!(images.get(&key), Some(&hasher.finish()), "{name}");
+                    } else {
+                        images.insert(key, hasher.finish());
+                    }
+                }
+
+                let current = hud.sheet_diagnostic();
+                hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                let reopened = hud.sheet_diagnostic();
+                assert_eq!(reopened["open"], true);
+                assert_eq!(reopened["discipline"], current["discipline"]);
+                assert_eq!(reopened["schematic_rank"], current["schematic_rank"]);
+                hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+
+                if preset == "readable-classic" && size.0 == 1920 {
+                    world
+                        .player_command(
+                            reader.resources(),
+                            arcanum_rs::developer::PlayerCommand::LearnTech("2000".into()),
+                        )
+                        .unwrap();
+                    world
+                        .player_command(
+                            reader.resources(),
+                            arcanum_rs::developer::PlayerCommand::LearnTech("2010".into()),
+                        )
+                        .unwrap();
+                    hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Discipline(0)),
+                        &mut world,
+                        &mut reader,
+                    );
+                    hud.refresh_sheet(&mut reader, &world);
+                    hud.layout(size);
+                    let state = hud.sheet_diagnostic();
+                    assert_eq!(world.character_statistics().degrees[0], 2);
+                    assert_eq!(state["schematic_rank"], 0);
+                    assert_eq!(state["schematic_intro"], false);
+                    world
+                        .player_command(
+                            reader.resources(),
+                            arcanum_rs::developer::PlayerCommand::AddItem(
+                                arcanum_rs::prototype::SerializedPrototypeId(10081),
+                                1,
+                            ),
+                        )
+                        .unwrap();
+                    world
+                        .player_command(
+                            reader.resources(),
+                            arcanum_rs::developer::PlayerCommand::AddItem(
+                                arcanum_rs::prototype::SerializedPrototypeId(10082),
+                                1,
+                            ),
+                        )
+                        .unwrap();
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Combine),
+                        &mut world,
+                        &mut reader,
+                    );
+                    assert_eq!(
+                        hud.sheet_diagnostic()["feedback"],
+                        "Created 5 × Healing Salve"
+                    );
+                    hud.sheet_action(Action::Sheet(sheet::Control::Next), &mut world, &mut reader);
+                    assert_eq!(hud.sheet_diagnostic()["schematic_rank"], 1);
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Combine),
+                        &mut world,
+                        &mut reader,
+                    );
+                    assert_eq!(
+                        hud.sheet_diagnostic()["feedback"],
+                        "Required components are missing from the backpack"
+                    );
+                    let (pixels, stride) = render_scene(
+                        &hud,
+                        size,
+                        zoom,
+                        world.visible_assets_at(&camera, viewport, Duration::ZERO),
+                    );
+                    if let Some(dir) = std::env::var_os("ARCANUM_TYPOGRAPHY_CAPTURES") {
+                        let path = PathBuf::from(dir)
+                            .join("schematic-herbology-learned-1920-readable-classic.png");
+                        crate::viewer::gpu::write_png(
+                            fs::File::create(path).unwrap(),
+                            &pixels,
+                            stride,
+                            size,
+                            wgpu::TextureFormat::Rgba8Unorm,
+                        )
+                        .unwrap();
+                    }
+                    hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                    hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                    assert_eq!(hud.sheet_diagnostic()["schematic_rank"], 1);
+                    hud.sheet_action(
+                        Action::Sheet(sheet::Control::Previous),
+                        &mut world,
+                        &mut reader,
+                    );
+                    assert_eq!(hud.sheet_diagnostic()["schematic_rank"], 0);
+                    hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed Classic fonts and hardware Vulkan"]
     fn classic_npc_disposition_matches_the_original_message_window() {
         let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();

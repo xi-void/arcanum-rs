@@ -77,8 +77,21 @@ impl std::error::Error for GroupError {}
 impl LegacyGroup {
     /// Decode the seven entries of one learned or found recipe without I/O.
     pub fn decode(id: LegacyRecipeId, rules: &Mes) -> Result<Self, GroupError> {
+        Self::decode_from_range(id, rules, 2000, 5990)
+    }
+
+    fn decode_title_page(id: LegacyRecipeId, rules: &Mes) -> Result<Self, GroupError> {
+        Self::decode_from_range(id, rules, 6000, 6070)
+    }
+
+    fn decode_from_range(
+        id: LegacyRecipeId,
+        rules: &Mes,
+        first: i32,
+        last: i32,
+    ) -> Result<Self, GroupError> {
         let base = id.0;
-        if !(2000..6000).contains(&base) || base % 10 != 0 {
+        if !(first..=last).contains(&base) || base % 10 != 0 {
             return Err(GroupError::UnsupportedGroup(id));
         }
         let value = |offset| {
@@ -281,6 +294,27 @@ impl std::error::Error for Error {
 pub fn load_schematic(vfs: &mut Vfs, id: LegacyRecipeId) -> Result<SchematicReport, Error> {
     let rules = load_mes(vfs, RULES).map_err(Error::Rules)?;
     let legacy = LegacyGroup::decode(id, &rules.mes).map_err(|error| Error::Group {
+        source: Box::new(rules.source.clone()),
+        error,
+    })?;
+    let candidates = prototype_candidates(vfs, item_references(&legacy).map(|(_, id)| id));
+    Ok(resolve_schematic(
+        vfs,
+        &rules,
+        legacy,
+        &candidates,
+        &mut MesTables::new(),
+    ))
+}
+
+/// Resolve one authored discipline title page for the crafting book.
+pub(crate) fn load_schematic_title_page(
+    vfs: &mut Vfs,
+    discipline: usize,
+) -> Result<SchematicReport, Error> {
+    let id = LegacyRecipeId(6000 + 10 * discipline as i32);
+    let rules = load_mes(vfs, RULES).map_err(Error::Rules)?;
+    let legacy = LegacyGroup::decode_title_page(id, &rules.mes).map_err(|error| Error::Group {
         source: Box::new(rules.source.clone()),
         error,
     })?;
