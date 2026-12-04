@@ -44,6 +44,8 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `showcollision` | Shows terrain blocks in red, occupied tiles in orange, wall and door edges in amber, and unavailable collision in violet. |
 | `showsectors` | Shows original 64×64 sector boundaries in cyan. Use `pos` for the sector ID. |
 | `fps` | Shows the latest presentation cadence, host frame time, frame count, and streaming statistics. Uses normal frame submissions. |
+| `pan DX DY` | Moves the independent camera by signed projected world pixels and returns its clamped position. Launch with `--no-follow` and close the map and pause menu. |
+| `framebench COUNT` | Requests 1–600 world presentations with a 16 ms redraw deadline. Each completed frame writes a JSON record prefixed with `framebench` to stderr. `interval_us` measures time between presentations and `redraw_us` measures host redraw time. The record includes the renderer's last submission statistics and cumulative HUD layout and inventory rebuild counts, in that order. Discard the first interval and warm the scene before comparing samples. |
 | `help [command]`, `clear` | Shows command usage or clears the output. |
 
 In the `combat` history, `spell_started` gives the action marker and clip duration in milliseconds. A `spell` entry records a committed cast, its game second, caster, target, `self_cast`, resistance outcome, fatigue, item mana, AP spent and the patient's damage before and after the cast. A decrease in damage means HP increased. `spell_interrupted` includes the reason and whether Begin already ran. `spell_rejected` identifies candidates declined by the AI's failure estimate.

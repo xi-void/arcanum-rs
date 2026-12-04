@@ -909,6 +909,88 @@ fn installed_corpse_inventory_survives_process_restart_and_decays_once() {
 }
 
 #[test]
+#[ignore = "requires installed Factory inventory and ARCANUM_M113_SLOT"]
+fn installed_dark_shop_saved_stock() {
+    let Ok(slot) = std::env::var("ARCANUM_M113_SLOT") else {
+        eprintln!("Set ARCANUM_M113_SLOT to replay the named merchant save");
+        return;
+    };
+    let save = save::Store::user().unwrap().load(&slot).unwrap();
+    let doors = &save.doors[&save.map];
+    let (mut w, mut reader) = restored_scene(
+        &save.map,
+        Some(save.tile),
+        Some((&save.objects, doors, &save.scripts)),
+    );
+    let clock = crate::content::travel::Clock::from_save(save.clock);
+    let open = |reader: &mut InventoryReader, w: &mut InteractiveWorld| {
+        w.set_game_hour(clock.hour(Duration::ZERO));
+        w.set_quest_time(clock.hours(Duration::ZERO), clock.minute(Duration::ZERO));
+        let clerk = actors(w, Event::Dialogue, 1820)[0].key();
+        reader.talk_to_actor(w, &clerk).unwrap();
+        reply(reader, w, 16);
+        assert_eq!(w.trade_target(), Some(clerk.as_str()));
+        clerk
+    };
+    let clerk = open(&mut reader, &mut w);
+    let stock = |reader: &mut InventoryReader, w: &InteractiveWorld| {
+        reader
+            .contents(w, Some(&clerk))
+            .unwrap()
+            .entries
+            .into_iter()
+            .map(|i| {
+                (
+                    i.id,
+                    i.prototype,
+                    i.quantity,
+                    i.price,
+                    i.slot,
+                    i.icon.unwrap().source.virtual_path.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = stock(&mut reader, &w);
+    assert_eq!(before.len(), 80);
+    assert!(
+        before
+            .iter()
+            .any(|entry| entry.1 == 8287 && entry.3.is_some())
+    );
+    assert_eq!(stock(&mut reader, &w), before);
+    assert!(reader.finish_trade(&mut w));
+    w.close_dialogue("cancelled");
+    let (mut loaded, mut reader) = campaign_at(save.tile, Some(&w));
+    assert_eq!(open(&mut reader, &mut loaded), clerk);
+    assert_eq!(stock(&mut reader, &loaded), before);
+}
+
+#[test]
+#[ignore = "requires installed Tarant shop doorway tile scripts"]
+fn installed_shop_doorway_selects_and_retains_authored_sound_scheme() {
+    let (mut w, mut reader) = campaign_at((62021, 65626), None);
+    reader.tick_tile_scripts(&mut w);
+    let scheme = |w: &InteractiveWorld| w.sound_location().unwrap().1;
+    assert_eq!(scheme(&w), Some([5, 33]));
+    let inner = (62020, 65630);
+    w.cache.enter_script_tile(inner, Actor::Mobile);
+    reader.tick_tile_scripts(&mut w);
+    assert_eq!(scheme(&w), Some([5, 33]));
+    w.cache.enter_script_tile(inner, Actor::Player);
+    reader.tick_tile_scripts(&mut w);
+    assert_eq!(scheme(&w), Some([29, 56]), "{}", w.heartbeat_report());
+    let (mut loaded, mut reader) = campaign_at((62021, 65626), Some(&w));
+    reader.tick_tile_scripts(&mut loaded);
+    assert_eq!(scheme(&loaded), Some([29, 56]));
+    loaded
+        .cache
+        .enter_script_tile((62020, 65631), Actor::Player);
+    reader.tick_tile_scripts(&mut loaded);
+    assert_eq!(scheme(&loaded), Some([5, 33]));
+}
+
+#[test]
 #[ignore = "requires installed Virgil, inn tile attachments and Joachim's note"]
 fn installed_virgil_arrival_room_and_reading_joachims_note() {
     let (mut crash, mut reader) = campaign_at((92960, 82595), None);

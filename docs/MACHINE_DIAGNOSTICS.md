@@ -70,6 +70,12 @@ normal exit. If an abnormal exit leaves a path, verify the old process has
 exited and remove only that socket, or use a fresh directory. `rpc "$sock"
 quit` closes the session cleanly.
 
+Use `play --load-slot ID` to start at a native save through the normal game
+restore path. The ID is its filename without `.ars` in the active XDG save
+directory. A private copy of the slot and configuration can be used for paired
+benchmarks. The `pos` response includes full scene activations, active actors,
+and counts of ordered and object rasters in `result.streaming.cache`.
+
 ## State and capture
 
 - NPC records in `objects` include `actor_shadow` with the current tile, projected pixel anchor, scale, and selected mask directions, frames and grayscale values. A null value means the actor contributes no shadow at the sampled time. The anchor includes the current gait offset and any wading adjustment.

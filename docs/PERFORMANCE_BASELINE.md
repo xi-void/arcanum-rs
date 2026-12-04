@@ -4,6 +4,50 @@ Milestone 24 measured release builds on `audit/runtime-consolidation`. The only 
 
 The primary runtime cost is **scanning every active grant to answer a single actor's stat query**. With four grants on the queried actor, three resistance reads took **6.05 µs** at 100 actors and **78.66 µs** at 1,000 actors. The activation handle lookup alone took **22.3 ns** and **67.7 ns**, respectively. Resource measurements showed a different pattern. Archive index loading and content decoding cost substantially more than a single virtual path lookup.
 
+## M113 — Black Magick Shoppe
+
+The fixture is the native save **dark magick shoppe bad performance**, SHA-256 `31e7775b26008ff8bd6c3931c1149b89f102e7f9d44cd5069a0270588f5bca8a`. Both release executables loaded a byte-identical private copy with the installed Factory-modified stock. The baseline uses master `8e7a46d3` with the same sampling, camera and RPC barter presentation support. One window ran at a time on the i5-6300U and Intel HD Graphics 520, Vulkan FIFO, 60 Hz desktop, 1280×720, zoom 1, independent camera, effective Classic HUD scale 120%. The clock remained at hour 23. The town map and pause menu were closed. Sampling used the regular world redraw with a 16 ms wakeup request, independent of mouse activity.
+
+Each cell below gives **baseline → corrected**. Frame time is the wall-clock interval between consecutive presentation calls. FPS is the reciprocal of the mean interval. Each sample retained 200 intervals after discarding the first 41. Camera, player, viewport and panel state were checked on both sides of each sample. GPU timestamps were collected separately because readback changes host frame pacing.
+
+| Player and view | Mean ms | Median ms | P95 ms | P99 ms | Average FPS |
+|---|---:|---:|---:|---:|---:|
+| Inside, facing the clerk | 121.03 → 17.14 | 167.89 → 16.61 | 184.63 → 25.81 | 212.68 → 32.32 | 8.26 → 58.35 |
+| Same player, camera 1,440 px away | 136.77 → 17.26 | 171.93 → 16.50 | 190.11 → 23.54 | 205.29 → 28.90 | 7.31 → 57.95 |
+| Same player, camera 6,400 px across and 3,200 px up | 36.22 → 17.47 | 18.10 → 16.65 | 87.92 → 26.55 | 157.06 → 32.20 | 27.61 → 57.23 |
+| Same player, camera returned to clerk | 150.07 → 16.97 | 173.92 → 16.57 | 188.66 → 24.48 | 197.99 → 27.74 | 6.66 → 58.93 |
+| Inside, Black Magick barter open (80 entries) | 17.13 → 17.26 | 16.73 → 16.76 | 23.35 → 25.46 | 28.09 → 30.10 | 58.36 → 57.94 |
+| Immediately outside the door, barter closed | 157.92 → 17.57 | 175.68 → 16.82 | 188.83 → 26.20 | 196.32 → 30.31 | 6.33 → 56.91 |
+| Second Tarant magick shop, barter open (42 entries) | 17.39 → 17.58 | 16.87 → 16.95 | 22.32 → 23.00 | 27.04 → 29.76 | 57.50 → 56.88 |
+| Player several buildings away, camera at player | 21.84 → 17.70 | 17.32 → 16.84 | 43.02 → 27.18 | 49.22 → 30.21 | 45.79 → 56.49 |
+| Distant player, camera back over original shop | 22.37 → 17.55 | 17.44 → 16.84 | 47.82 → 25.81 | 54.58 → 30.64 | 44.70 → 56.97 |
+
+Twelve main-thread stack samples during the original slowdown all reached the route search from ordinary NPC movement. Three residents each filled the 8,192-node A* limit repeatedly. Their start → nighttime standpoint pairs were (62030,65619) → (62036,65615), (62032,65624) → (62030,65615) and (62031,65631) → (62029,65621). The clerk already stood at the correct standpoint. CE selects the authored day/night goal in `ai_get_standpoint` and requests movement in `ai_standpoints_process`. In Rust, ordinary resident movement considers active actors within 16 tiles of the player. Dialogue and barter suspend those updates. Camera movement can change active sectors while leaving residents within that radius.
+
+The search now checks for an enclosed destination after a forward detour grows to 128 discovered tiles. A bounded reverse traversal tests the original directed movement edges. Exhausting the destination's component proves that the route is impossible. A connection or a 256-tile budget leaves the original forward search and its route ordering in control. Subsequent requests read current collision and occupancy. The repeated baseline allocations were the ordered node map and search heap for each failed route. Allocator call counts and cloned bytes were not instrumented.
+
+The saved view held 71 active actors and 3,588 object/roof rasters in both builds. The six active sectors contained 3,158 serialized sector-object records. Their active object/roof rasters fell to 2,647 on the short pan, and rose to 5,610 when the distant player looked back. Full world activations, inventory projections and HUD layout rebuilds were zero per frame in every steady sample, including both barter panels. M87's movement rebuild optimization was already effective. No additional world VFS reads or ART decodes occurred during the samples. In the first interior sample the GPU uploaded 2 textures before and 13 after, then 2 and 0 respectively on returning to that view. The open panels needed zero uploads in either build.
+
+Mean host redraw in the closed shop was 4.94 → 6.88 ms. Minimum instantaneous FPS there rose from 4.29 to 27.91. The shortest intervals corresponded to 155.06 and 153.80 FPS at the presentation-call boundary on a 60 Hz display. In a separate 60-frame sample with Vulkan timestamps enabled, the sprite pass took 2.88 → 2.73 ms on average. At the second merchant with barter closed it took 3.05 → 3.02 ms, while average FPS rose from 7.74 to 57.03.
+
+The Black Magick clerk has four personal items and a separate stock container. The winning loose `rules/InvenSource.mes` supplies source 17. Inventory layout enumerates the owner, resolves equipment properties and quotes, and prepares original icon frames when the panel opens or its revision changes. Stock generation runs on its own merchant timer. Both merchants' complete stock records and Classic panel entries matched across builds, including identities, quantities, slots, stats, ART and quotes. The Black Magick grid included 42 Arcane items across six named types.
+
+### Repeat the native comparison
+
+1. Copy the named `.ars` to an isolated XDG data directory under `arcanum-rs/saves/`. Use the same game data and UI configuration for both executables. With a private socket directory and the slot filename stem in `slot`, launch `"$bin" play --load-slot "$slot" --windowed --window-size 1280 720 --no-follow --zoom 1 --debug --rpc "$sock" 2>frames.log`. Use a separate log for each build.
+2. Use `"$bin" rpc "$sock" pos`. The save starts at tile (62021,65626), camera (71,81). Check `world.travel.open`, `ui.paused`, `ui.hud.inventory.mode` and `camera` in the result. Issue `framebench 241` through the same RPC command. When the stderr row reaches `remaining: 0`, take the last 200 `interval_us` values and divide by 1,000 for ms. Average the two central values for the median and use nearest rank for P95 and P99. Take another `pos` snapshot. Discard a sample interrupted by a menu, player movement or camera movement.
+3. Use `pan 1440 0`, then `pan 4960 -3200`, then `pan -6400 3200`, sampling after each settled view. For barter use `talk 2:e00d4c1e373ad4118f1d00e02920220c` and `reply 16`. Teleport to (62020,65633) for the exterior. At (62031,65630) the second clerk is `2:1d902fc1ce710c4cbb0482040169b2f3`. Select the available barter response reported by `talk`. Finally teleport to (62136,65665), sample, then use `pan 3111 -2999` to view the original shop with the player away. Allow the view to settle before each capture. Quit through RPC.
+4. To time the GPU, repeat the desired view with `--trace`. Discard the first 21 of 81 frames and read the `gpu.gpu` duration in each remaining record. The original slot and its private copy retained the SHA-256 above after measurement. [Native interaction and audio checks](KNOWN_ISSUES.md#m113--black-magick-shoppe-movement-and-music)
+
+After each completed 241-frame sample, this prints the statistics for its last 200 intervals.
+
+```sh
+rg '^framebench ' frames.log | tail -n 200 | cut -d' ' -f2- |
+  jq -se 'select(length == 200 and last.remaining == 0) | map(.interval_us / 1000) | sort |
+    {mean_ms: (add / length), median_ms: ((.[99] + .[100]) / 2),
+     p95_ms: .[189], p99_ms: .[197], average_fps: (1000 * length / add)}'
+```
+
 ## M87-R NPC movement
 
 The paired reference is the measured M86-R lifecycle revision `422b11d`. The prepared M87 branch started at `28f1ebf`, which predates its active-corpse dispatch and effective object-state corrections. Both sides of the comparison include those corrections. The earlier M86 Tarant trace attributed 9.48 ms of a 10.07 ms mean combat/AI tick to scene activation.

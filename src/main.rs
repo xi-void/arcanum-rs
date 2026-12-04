@@ -80,7 +80,7 @@ const USAGE: &str = "Usage:
   arcanum-rs simulate same-channel-demo
   arcanum-rs rpc SOCKET [--id N] COMMAND [ARGS...]
   arcanum-rs world-scan GAME [--map MAP] [--sector ID] [--limit N] [--category CATEGORY] [--group CODE] [--summary | --examples N]
-  play options: --debug | --no-debug, --rpc SOCKET | --no-rpc, --diagnostics DIRECTORY
+  play options: --debug | --no-debug, --rpc SOCKET | --no-rpc, --diagnostics DIRECTORY, --load-slot ID
                 --window-size WIDTH HEIGHT, --fullscreen | --windowed, --zoom 1|2|3
                 --follow | --no-follow, --lighting-on | --lighting-off, --shadows | --no-shadows
                 --run | --walk-by-default, --no-map-reveal, --no-discover-all, --no-mods";
@@ -1327,6 +1327,7 @@ fn show_world(
     let mut rpc = None;
     let mut automatic_rpc = config.developer.rpc;
     let mut diagnostics = None;
+    let mut load_slot = None;
     let mut no_mods = false;
     let mut world_args = Vec::with_capacity(options.len());
     let mut args = options.iter();
@@ -1341,6 +1342,14 @@ fn show_world(
             continue;
         }
         match flag.to_str() {
+            Some("--load-slot") if load_slot.is_none() => {
+                load_slot = Some(
+                    args.next()
+                        .and_then(|id| id.to_str())
+                        .ok_or("--load-slot expects a save slot ID")?
+                        .to_owned(),
+                );
+            }
             Some("--map-ui") if map_theme.is_none() => {
                 map_theme = Some(theme_package(std::path::absolute(
                     args.next()
@@ -1474,6 +1483,7 @@ fn show_world(
     };
     if let Some((world, camera, size, trace, map, animation_ms, explore)) = stream {
         let main_menu = playing
+            && load_slot.is_none()
             && !options
                 .iter()
                 .any(|arg| matches!(arg.to_str(), Some("--map" | "--center" | "--sectors")));
@@ -1683,6 +1693,7 @@ fn show_world(
                 inventory_reader,
                 startup: viewer::Startup {
                     main_menu,
+                    load_slot,
                     fullscreen: config.window.fullscreen,
                     settings: viewer::Settings {
                         zoom: config.camera.zoom,
