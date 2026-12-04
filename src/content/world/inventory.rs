@@ -93,8 +93,66 @@ impl GroundArt {
 }
 
 // CE item.c sub_463340. A zero on either side takes precedence over the master code.
-fn key_matches(lock: i32, key: i32) -> bool {
+pub(super) fn key_matches(lock: i32, key: i32) -> bool {
     lock != 0 && key != 0 && (lock == key || lock == 1 || key == 1)
+}
+
+impl InteractiveWorld {
+    // Resolve original key objects against current ownership once per route,
+    // outside both the forward search and the reverse reachability probe.
+    pub(super) fn npc_keys(&self, actor: OriginalId, following: bool) -> Vec<i32> {
+        let mut keys = Vec::new();
+        let state = &self.cache.inventory.state;
+        let mut collect =
+            |id| {
+                let map = self.actor_origin(id);
+                let index = if map == self.map {
+                    self.mobile_index.get()
+                } else {
+                    self.cache
+                        .inventory
+                        .origin_indices
+                        .get(map)
+                        .and_then(|i| i.get())
+                };
+                if let Some(index) = index {
+                    keys.extend(index.personal_keys(id).iter().filter_map(|(item, key)| {
+                        (!state.changes.contains_key(item)).then_some(*key)
+                    }));
+                }
+                let owner = self.actor_owner(id);
+                keys.extend(
+                    state
+                        .changes
+                        .values()
+                        .filter(|c| matches!(&c.place, Place::Owned(o) if *o == owner))
+                        .flat_map(|c| &c.item.stats.key_ids)
+                        .copied(),
+                );
+            };
+        collect(actor);
+        if following {
+            for id in self
+                .cache
+                .scripts
+                .followers
+                .keys()
+                .filter_map(|s| parse_id(s).ok())
+                .filter(|id| *id != actor)
+            {
+                collect(id);
+            }
+            keys.extend(
+                state
+                    .changes
+                    .values()
+                    .filter(|c| c.place == Place::Owned(Owner::Player))
+                    .flat_map(|c| &c.item.stats.key_ids)
+                    .copied(),
+            );
+        }
+        keys
+    }
 }
 
 impl Session {
@@ -2100,6 +2158,35 @@ mod tests {
         ] {
             assert_eq!(key_matches(lock, key), allowed);
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Tarant personal inventory and shop key"]
+    fn installed_transferred_merchant_key_follows_its_owner_after_load() {
+        let tile = (62025, 65627);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, None);
+        let id = parse_id("2:1d902fc1ce710c4cbb0482040169b2f3").unwrap();
+        let key = w
+            .mobile_index
+            .get()
+            .unwrap()
+            .personal_keys(id)
+            .iter()
+            .find(|(_, code)| *code == 27)
+            .unwrap()
+            .0;
+        w.move_item(
+            &mut r.vfs,
+            &key.key(),
+            Move::Transfer(w.actor_owner(id), Owner::Player, None, Access::Script),
+            12,
+            None,
+        )
+        .unwrap();
+        let (loaded, _) = npc::tests::campaign_at(tile, Some(&w));
+        assert_eq!(loaded.cache.inventory.matching_key(27), Some(key));
+        assert!(!loaded.npc_keys(id, false).contains(&27));
+        assert!(loaded.npc_keys(id, true).contains(&27));
     }
 
     #[test]

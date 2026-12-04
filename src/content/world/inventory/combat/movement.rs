@@ -64,6 +64,7 @@ impl InventoryReader {
         let mut departures = Vec::new();
         let day = (6..21).contains(&w.cache.hour);
         let mut routes = Vec::new();
+        let mut changing_shift = BTreeSet::new();
         let mut arrived = Vec::new();
         let mut followers = Vec::new();
         for r in w.cache.mobile_rasters() {
@@ -176,16 +177,15 @@ impl InventoryReader {
                 .standpoints
                 .get(&resident.id.key())
                 .and_then(|pair| pair[usize::from(!day)])
+                .or_else(|| match o.field(if day { 137 } else { 138 }) {
+                    Some(FieldValue::Wide(n)) if n != 0 => Some(location(n)),
+                    _ => None,
+                })
             {
-                goal
-            } else if let Some(FieldValue::Wide(n)) = o.field(if day { 137 } else { 138 })
-                && n != 0
-            {
-                let standpoint = location(n);
-                if distance(at, standpoint) <= 1 {
-                    continue;
+                if matches!(w.cache.hour, 6 | 21) {
+                    changing_shift.insert((resident.id, goal));
                 }
-                standpoint
+                goal
             } else {
                 continue;
             };
@@ -230,9 +230,38 @@ impl InventoryReader {
                 w.cache.inventory.combat.ordinary_due = Some(now + Duration::from_secs(1));
             }
         }
-        for (id, at, goal, waypoint, retreat) in routes {
+        w.cache
+            .inventory
+            .combat
+            .departing
+            .retain(|route| changing_shift.contains(route));
+        w.cache
+            .inventory
+            .combat
+            .blocked_routes
+            .retain(|_, (_, _, due)| *due > now);
+        for (id, at, destination, waypoint, retreat) in routes {
             let c = &mut w.cache.inventory.combat;
             c.ordinary_due = Some(c.next_ordinary);
+            if c.blocked_routes
+                .get(&id)
+                .is_some_and(|&(from, to, _)| (from, to) == (at, destination))
+            {
+                continue;
+            }
+            // ai_standpoints_process staggers departures during the first
+            // hour of each shift. Once walking, finish the accepted order.
+            let retry =
+                now + Duration::from_millis(250 + 4750 * u64::from(distance(at, pc).min(30)) / 30);
+            if changing_shift.contains(&(id, destination))
+                && !c.departing.contains(&(id, destination))
+            {
+                if w.cache.inventory.skill_random.below(1000) != 0 {
+                    c.blocked_routes.insert(id, (at, destination, retry));
+                    continue;
+                }
+                c.departing.insert((id, destination));
+            }
             if c.actor_busy_for_spell(id, now) {
                 continue;
             }
@@ -244,33 +273,58 @@ impl InventoryReader {
             }
             // A separated member walks towards the leader through a short loaded section of the route.
             // Only request an intermediate tile when the two sectors do not touch.
-            let range = distance(at, goal);
-            let goal = if goal == pc && range > 64 {
+            let range = distance(at, destination);
+            let goal = if destination == pc && range > 64 {
                 let along = |a: u32, b: u32| {
                     (i64::from(a) + (i64::from(b) - i64::from(a)) * 16 / i64::from(range)) as u32
                 };
-                (along(at.0, goal.0), along(at.1, goal.1))
+                (along(at.0, destination.0), along(at.1, destination.1))
             } else {
-                goal
+                destination
             };
-            let step = combat_step(w, &t, goal, retreat).or_else(|| {
-                let following = w.cache.scripts.following(&id.key());
-                if retreat || (!following && !w.cache.scripts.walk_targets.contains_key(&id.key()))
-                {
-                    return None;
-                }
-                let (resident, _) = w.cache.npc(t.key?)?;
+            let door_user = t.key.and_then(|key| {
+                let (resident, _) = w.cache.npc(key)?;
                 let packet = resident
                     .instance()
                     .field(130)
                     .and_then(FieldValue::scalar)
                     .or_else(|| Some(resident.prototype.as_ref()?.defaults.ai_packet))?;
-                if w.progression_rules().ai_packets.get(&packet)?[16] == 0 {
+                if retreat || w.progression_rules().ai_packets.get(&packet)?[16] == 0 {
                     return None;
                 }
-                let can_jump = actor_can_jump_window(w, &t);
-                w.cache.npc_door_step(at, goal, now, following, can_jump)
+                let following = w.follower_orders(id).is_some();
+                Some(interaction::NpcDoorAccess {
+                    actor: crate::content::script::Actor::Npc(id, resident.script_name()),
+                    following,
+                    keys: w.npc_keys(id, following),
+                    can_jump: actor_can_jump_window(w, &t),
+                })
             });
+            let step = if let Some(user) = door_user {
+                match w.cache.npc_door_step(at, goal, now, &user) {
+                    Some(interaction::NpcDoorStep::Move(dir, to)) => Some((dir, to)),
+                    Some(interaction::NpcDoorStep::Opened(sound)) => {
+                        if let Some(sound) = sound {
+                            w.queue_sound(SoundEvent::Effect(sound));
+                        }
+                        moved = true;
+                        continue;
+                    }
+                    None => None,
+                }
+            } else {
+                combat_step(w, &t, goal, retreat)
+            };
+            if step.is_none() && !retreat {
+                // Retry a failed order on CE's distance-dependent AI cadence.
+                // No failure is permanent: keys, scripts and occupancy can all
+                // change between attempts. A different destination is immediate.
+                w.cache
+                    .inventory
+                    .combat
+                    .blocked_routes
+                    .insert(id, (at, destination, retry));
+            }
             if let Some((dir, to)) = step {
                 match w.unconceal_for_action(&t, now).and_then(|started| {
                     if started {

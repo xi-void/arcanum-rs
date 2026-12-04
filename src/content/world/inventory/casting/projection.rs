@@ -129,6 +129,56 @@ impl Spawn {
 }
 
 impl SectorCache {
+    /// CE object_list_location includes living critters even if their body
+    /// has no visible sprite or does not normally block movement.
+    pub(in crate::content::world) fn living_npc_at(&self, map: &str, tile: Tile) -> bool {
+        let state = &self.inventory.magick;
+        let alive = |r: &mobile::population::Resident| {
+            let instance = r.instance();
+            let defaults = r.prototype.as_ref().map(|p| &p.defaults);
+            !state.down(r.id)
+                && !self.scripts.actor_off(&r.id.key(), r.initially_off)
+                && instance
+                    .field(18)
+                    .and_then(objects::FieldValue::scalar)
+                    .or_else(|| defaults?.appearance.flags)
+                    .unwrap_or_default()
+                    & 1
+                    == 0
+                && defaults.is_none_or(|d| {
+                    self.inventory
+                        .npc_vitals(r.id, d, &instance)
+                        .1
+                        .current_health
+                        > 0
+                })
+        };
+        let originals = &self.entries[&tile_sector_id(tile)].0.mobiles;
+        originals.iter().any(|r| {
+            matches!(r.category, 15 | 16)
+                && r.placement == "world"
+                && r.tile == Some(tile)
+                && !state.moved.contains_key(&r.id)
+                && alive(r)
+        }) || state.offsets.iter().any(|(key, p)| {
+            p.map == map
+                && p.tile == tile
+                && parse_id(key)
+                    .ok()
+                    .and_then(|id| state.moved.get(&id))
+                    .is_some_and(|(r, _)| alive(r))
+        }) || state.active.iter().flat_map(|r| &r.summons).any(|s| {
+            s.map == map
+                && s.tile == tile
+                && !s.hidden
+                && !state.down(s.id)
+                && state
+                    .art
+                    .get(&s.model_key(&self.inventory.state))
+                    .is_some_and(|m| m.actor)
+        })
+    }
+
     /// Update the projection after the authoritative step, before the next actor
     /// checks collision. Sector activation also reconstructs this from placements.
     pub(in crate::content::world) fn project_actor_step(
