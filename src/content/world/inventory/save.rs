@@ -69,6 +69,10 @@ struct SavedItem {
     written_start: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     uses_remaining: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_codes: Option<Vec<i32>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    key_order: Option<u64>,
     place: Place,
     slot: Option<usize>,
     order: usize,
@@ -77,9 +81,16 @@ struct SavedItem {
 impl InteractiveWorld {
     pub fn starting_possessions(&self) -> Objects {
         let mut objects = self.save_objects();
-        objects
+        let carried_rings: BTreeSet<_> = objects
             .items
-            .retain(|item| matches!(item.place, Place::Owned(Owner::Player) | Place::Equipped(_)));
+            .iter()
+            .filter(|i| i.category == 12 && i.place == Place::Owned(Owner::Player))
+            .map(|i| i.id)
+            .collect();
+        objects.items.retain(|item| {
+            matches!(item.place, Place::Owned(Owner::Player) | Place::Equipped(_))
+                || matches!(item.place, Place::Keyring(ring) if carried_rings.contains(&ring))
+        });
         // Discarded merchant records can leave gaps in the transaction sequence.
         objects.items.sort_by_key(|item| item.order);
         for (order, item) in objects.items.iter_mut().enumerate() {
@@ -156,6 +167,8 @@ impl InteractiveWorld {
                         quantity: item.stats.quantity,
                         written_start: (item.category == 13).then_some(item.stats.written_start),
                         uses_remaining: item.healing_kit().then_some(item.stats.uses_remaining),
+                        key_codes: (item.category == 12).then(|| item.stats.key_ids.clone()),
+                        key_order: item.key_order,
                         place: change.place.clone(),
                         slot: change.slot,
                         order: change.order,
@@ -311,6 +324,16 @@ impl Objects {
 
             item.id = saved.id;
             item.generated = generated;
+            if let Some(codes) = &saved.key_codes {
+                if item.category != 12 {
+                    return Err("Saved keyring contents on a non-ring item".into());
+                }
+                item.stats.key_ids.clone_from(codes);
+                item.refresh_keyring_art(vfs);
+            }
+            if matches!(item.category, 11 | 12) {
+                item.key_order = saved.key_order.or(Some(saved.order as u64));
+            }
             if saved.identified {
                 item.identify();
             }
@@ -355,6 +378,7 @@ impl Objects {
                     }) =>
                 {
                     let index = saved.slot.unwrap() - HOTKEY_START;
+                    owners.insert(Owner::Player);
                     if std::mem::replace(&mut occupied[index], true)
                         || matches!(item.category, 6 | 8)
                     {
@@ -409,6 +433,7 @@ impl Objects {
                     }
                 }
                 Place::Consumed if saved.slot.is_none() => {}
+                Place::Keyring(_) if item.category == 11 && saved.slot.is_none() => {}
                 Place::Retired if saved.slot.is_none() => {}
                 Place::Spent
                     if item.category == 8 && saved.quantity == Some(0) && saved.slot.is_none() => {}
@@ -497,6 +522,39 @@ impl Objects {
                 next = target;
             }
         }
+        let mut stored_keys = BTreeMap::<_, BTreeMap<i32, usize>>::new();
+        for change in session.state.changes.values() {
+            if let Place::Keyring(ring) = change.place {
+                let code = change
+                    .item
+                    .stats
+                    .key_ids
+                    .first()
+                    .copied()
+                    .unwrap_or_default();
+                *stored_keys
+                    .entry(ring)
+                    .or_default()
+                    .entry(code)
+                    .or_default() += 1;
+            }
+        }
+        for (ring, mut counts) in stored_keys {
+            let target = session
+                .state
+                .changes
+                .get(&ring)
+                .filter(|c| c.item.category == 12)
+                .ok_or("Missing saved keyring")?;
+            for code in &target.item.stats.key_ids {
+                if let Some(count) = counts.get_mut(code) {
+                    *count = count.saturating_sub(1);
+                }
+            }
+            if counts.values().any(|&count| count > 0) {
+                return Err("Saved keyring is missing a collected key code".into());
+            }
+        }
         for owner in owners {
             if let Owner::OriginalObject(map, id) = &owner
                 && id.kind == u16::MAX
@@ -516,10 +574,30 @@ impl Objects {
             } else {
                 (records(vfs, "", None), None)
             };
-            let layout = records.layout(&session.state, &owner, container.as_ref())?;
+            let mut layout = records.layout(&session.state, &owner, container.as_ref())?;
             for (&id, &(slot, cells)) in &layout.grid.items {
                 if layout.grid.fit(id, cells, owner.rows(), Some(slot)) != Some(slot) {
                     return Err("Saved items overlap or exceed inventory capacity".into());
+                }
+            }
+            // Pre-M115 saves could leave already acquired keys loose beside the ring.
+            if owner == Owner::Player
+                && self.items.iter().any(|i| {
+                    i.category == 12
+                        && i.place == Place::Owned(Owner::Player)
+                        && i.key_codes.is_none()
+                })
+            {
+                let mut keys: Vec<_> = layout
+                    .items
+                    .values()
+                    // Loading an old save must not fire quest/mod script events.
+                    .filter(|i| i.category == 11 && i.check_key_retirement().is_ok())
+                    .cloned()
+                    .collect();
+                keys.sort_by_key(|i| std::cmp::Reverse((i.key_order, i.id)));
+                for key in keys {
+                    layout.insert(&mut session.state, vfs, &owner, key, None)?;
                 }
             }
         }
@@ -663,4 +741,61 @@ fn exact_map<'a>(
         .iter()
         .find(|map| map.directory == directory)
         .ok_or_else(|| format!("Save refers to unavailable map {directory:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires installed key and ring prototypes and Classic campaign rules"]
+    fn installed_keyring_legacy_hotkeys_and_inconsistent_membership() {
+        let (mut w, mut r) = npc::tests::scene_at("5011", Some((80, 102)), None);
+        for proto in [13081, 12081] {
+            w.grant_items(
+                &mut r.vfs,
+                crate::prototype::SerializedPrototypeId(proto),
+                1,
+            )
+            .unwrap();
+        }
+        let mut snapshot = w.save_objects();
+        let catalog = Catalog::load(&mut r.vfs).unwrap();
+        let ring = snapshot
+            .items
+            .iter_mut()
+            .find(|i| i.category == 12)
+            .unwrap();
+        ring.key_codes.as_mut().unwrap().clear();
+        assert!(
+            snapshot
+                .restore(&mut r.vfs, &catalog)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("missing a collected key")
+        );
+        snapshot.items.retain(|i| matches!(i.category, 11 | 12));
+        for (i, item) in snapshot.items.iter_mut().enumerate() {
+            item.order = i;
+            item.slot = Some(HOTKEY_START + i);
+            item.place = Place::Owned(Owner::Player);
+            item.key_codes = None;
+            item.key_order = None;
+        }
+        let legacy =
+            serde_json::from_slice::<Objects>(&serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let (restored, _) = legacy.restore(&mut r.vfs, &catalog).unwrap();
+        let ring = restored.matching_key(62).unwrap();
+        assert_eq!(restored.state.changes[&ring].item.stats.key_ids, [62]);
+        assert!(restored.state.changes[&ring].hotkey().is_some());
+        assert_eq!(
+            restored
+                .state
+                .changes
+                .values()
+                .filter(|c| c.place == Place::Keyring(ring))
+                .count(),
+            1
+        );
+    }
 }

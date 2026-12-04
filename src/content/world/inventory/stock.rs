@@ -229,15 +229,13 @@ impl InteractiveWorld {
         let spawn_once = container
             .as_ref()
             .is_some_and(|c| c.subtype_flags & OCOF_INVEN_SPAWN_ONCE != 0);
-        let layout = records.layout(&self.cache.inventory.state, &owner, container.as_ref())?;
-        let mut grid = layout.grid;
-        let mut retained = BTreeMap::new();
-        for (id, item) in layout.items {
+        let mut layout = records.layout(&self.cache.inventory.state, &owner, container.as_ref())?;
+        for (id, item) in std::mem::take(&mut layout.items) {
             if item.flags & 0x2000 != 0 {
-                retained.insert(id, item);
+                layout.items.insert(id, item);
                 continue;
             }
-            grid.items.remove(&id);
+            layout.grid.items.remove(&id);
             self.cache.inventory.state.put(item, Place::Retired, None);
         }
         let coins = set.coins(random);
@@ -271,7 +269,7 @@ impl InteractiveWorld {
                 item.stats.quantity = quantity;
             }
             if let Some(count) = item.stats.quantity
-                && let Some(existing) = retained.values_mut().find(|i| i.same_stack(&item))
+                && let Some(existing) = layout.items.values_mut().find(|i| i.same_stack(&item))
             {
                 let qty = existing
                     .stats
@@ -284,16 +282,16 @@ impl InteractiveWorld {
                 state.put(
                     existing.clone(),
                     Place::Owned(owner.clone()),
-                    Some(grid.items[&existing.id].0),
+                    Some(layout.grid.items[&existing.id].0),
                 );
                 continue;
             }
-            let cells = item.footprint.cells;
-            if let Some(slot) = grid.fit(item.id, cells, owner.rows(), None) {
-                grid.items.insert(item.id, (slot, cells));
+            let slot = layout
+                .grid
+                .fit(item.id, item.footprint.cells, owner.rows(), None);
+            if slot.is_some() || layout.collects_key(&owner, &item) {
                 state.next_generated = state.next_item_counter()?;
-                retained.insert(item.id, item.clone());
-                state.put(item, Place::Owned(owner.clone()), Some(slot));
+                layout.insert(state, vfs, &owner, item, slot)?;
             }
         }
         if spawn_once && let Owner::Container(map, id) = owner {

@@ -523,6 +523,7 @@ impl Session {
             origin_map: String::new(),
             original: Place::Owned(Owner::Player),
             authored_slot: None,
+            key_order: None,
             inventory_art,
             footprint: Footprint::load(vfs, frames, inventory_art),
             effective: Effective::new(&object, Some(&proto)),
@@ -670,10 +671,12 @@ impl SectorCache {
         if inventory.character.basic_skills[10] & 63 != 0 {
             gifts.push(15179);
         }
-        let mut grid = Grid::default();
+        let mut layout = Layout::default();
         for change in inventory.state.changes.values() {
             if let Some(slot) = change.slot {
-                grid.items
+                layout
+                    .grid
+                    .items
                     .insert(change.item.id, (slot, change.item.footprint.cells));
             }
         }
@@ -686,13 +689,7 @@ impl SectorCache {
             let kind = crate::prototype::decode_header(&bytes)?.object_type;
             let mut item = inventory.create_starting_item(vfs, frames, id, kind)?;
             item.identify();
-            let slot = grid
-                .fit(item.id, item.footprint.cells, Owner::Player.rows(), None)
-                .ok_or("Starting items exceed backpack space")?;
-            grid.items.insert(item.id, (slot, item.footprint.cells));
-            inventory
-                .state
-                .put(item, Place::Owned(Owner::Player), Some(slot));
+            layout.insert(&mut inventory.state, vfs, &Owner::Player, item, None)?;
         }
         // An authored background can supply body armor instead of the default outfit.
         // Keep an incompatible gift in the pack, just as the merchant screen does.

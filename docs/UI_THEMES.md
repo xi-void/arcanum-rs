@@ -370,7 +370,7 @@ Classic’s map, bag, logbook and character buttons open their respective panels
 
 Set `journal_panel = true` on a centered gameplay-panel root to add the quest
 spread. Use `toggle-journal` on the HUD button, `journal-quests` for the selected
-quest tab, `journal-reputations` for the character's reputations, and `journal-previous` and `journal-next` for the page arrows. The HUD button can specify `notice_image` to display an unread reputation change using the normal, pressed, and hover frame indices. Bind
+quest tab, `journal-reputations` for the character's reputations, `journal-keys` for the carried keyring's contents, and `journal-previous` and `journal-next` for the page arrows. The HUD button can specify `notice_image` to display an unread reputation change using the normal, pressed, and hover frame indices. Bind
 `journal-left` and `journal-right` to the page bodies and give them equal size
 and the same font. Use the corresponding `-header` and `-footer` bindings for
 titles and page numbers. The optional `journal-lens` displays the player inset.
