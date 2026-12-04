@@ -142,6 +142,20 @@ struct SchematicSelection {
     page: u32,
 }
 impl Sheet {
+    fn schematic_control_sound(&self, control: Control) -> Option<UiSound> {
+        match control {
+            Control::Previous => self.can_page_back().then_some(UiSound::PageTurn),
+            Control::Next => self.can_page_forward().then_some(UiSound::PageTurn),
+            // TIG latches the selected discipline and the current Found/Learned view.
+            Control::Discipline(i) => (i < 8 && i != self.discipline).then_some(UiSound::PageTurn),
+            Control::Found | Control::Learned => {
+                ((control == Control::Found) != self.found).then_some(UiSound::BookSwitch)
+            }
+            Control::Combine if self.is_intro() => None,
+            _ => Some(UiSound::Button),
+        }
+    }
+
     fn page_count(&self) -> u32 {
         if self.found {
             self.found_ids.len() as u32
@@ -396,6 +410,9 @@ impl Hud {
     pub(in crate::viewer) fn sheet_open(&self) -> bool {
         self.sheet.open
     }
+    pub(in crate::viewer) fn schematics_open(&self) -> bool {
+        self.sheet.open && self.sheet.page == Page::Schematics
+    }
     pub(in crate::viewer) fn sheet_message(&self) -> &str {
         &self.sheet.message
     }
@@ -432,14 +449,27 @@ impl Hud {
         action: Action,
         world: &mut InteractiveWorld,
         reader: &mut InventoryReader,
-    ) {
+    ) -> Option<UiSound> {
         if !self.has_sheet() || world.conversation().is_some() {
-            return;
+            return None;
         }
+        let was_schematic = self.schematics_open();
         if self.sheet.open && action == self.close_sheet_action() {
             self.close_sheet();
-            return;
+            return Some(if was_schematic {
+                UiSound::BookClose
+            } else {
+                UiSound::Button
+            });
         }
+        let sound = if let Action::Sheet(control) = action
+            && was_schematic
+        {
+            self.refresh_sheet(reader, world);
+            self.sheet.schematic_control_sound(control)?
+        } else {
+            UiSound::Button
+        };
         self.sheet.message.clear();
         match action {
             Action::ToggleCharacter | Action::ToggleSchematics => {
@@ -492,9 +522,6 @@ impl Hud {
                     self.sheet.remember_selection();
                 }
                 Control::Combine => {
-                    if self.sheet.is_intro() {
-                        return;
-                    }
                     self.sheet.message = if self.sheet.found {
                         self.sheet
                             .found_ids
@@ -508,10 +535,19 @@ impl Hud {
                 }
                 _ => {}
             },
-            _ => return,
+            _ => return None,
         }
         self.sheet.revision = None;
         self.clear_layout();
+        if self.schematics_open() {
+            // Another press may arrive before redraw. Publish the new page bounds now.
+            self.refresh_sheet(reader, world);
+        }
+        Some(match (was_schematic, self.schematics_open()) {
+            (false, true) => UiSound::BookOpen,
+            (true, false) => UiSound::BookClose,
+            _ => sound,
+        })
     }
     pub(in crate::viewer) fn refresh_sheet(
         &mut self,
@@ -721,6 +757,89 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Classic panels and Herbology recipes"]
+    fn installed_book_audio_schematic_actions() {
+        use super::super::inventory::tests::installed_inventory_hud;
+        use arcanum_rs::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+
+        let (mut world, mut reader, mut hud) = installed_inventory_hud();
+        for command in [
+            PlayerCommand::LearnTech("2020".into()),
+            PlayerCommand::AddItem(SerializedPrototypeId(10081), 1),
+            PlayerCommand::AddItem(SerializedPrototypeId(10082), 1),
+        ] {
+            world.player_command(reader.resources(), command).unwrap();
+        }
+        let mut act = |hud: &mut Hud, action| {
+            let sound = hud.sheet_action(action, &mut world, &mut reader);
+            hud.layout((800, 600));
+            sound
+        };
+        use Action::{Sheet, ToggleCharacter, ToggleSchematics};
+        use UiSound::{BookClose, BookOpen, BookSwitch, Button, PageTurn};
+        assert_eq!(act(&mut hud, ToggleSchematics), Some(BookOpen));
+        assert_eq!(act(&mut hud, Sheet(Control::Previous)), None);
+        assert_eq!(act(&mut hud, Sheet(Control::Combine)), Some(Button));
+        assert_eq!(hud.sheet_message(), "Created 5 × Healing Salve");
+
+        let next = hud
+            .components
+            .iter()
+            .position(|c| c.config.id == "schematic-next")
+            .unwrap();
+        let rect = hud.placed[next].as_ref().unwrap().rect;
+        let point = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
+        let action = hud.press_book_button(point).unwrap();
+        assert_eq!(action, Sheet(Control::Next));
+        assert_eq!(act(&mut hud, action), Some(PageTurn));
+        assert!(hud.is_pressed());
+        assert_eq!(hud.release_book_button(point), None);
+        assert_eq!(hud.sheet.rank, 1);
+        assert_eq!(act(&mut hud, Sheet(Control::Next)), Some(PageTurn));
+        assert_eq!(act(&mut hud, Sheet(Control::Next)), None);
+        assert!(hud.placed[next].is_none());
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(0))), None);
+        assert_eq!(hud.sheet.rank, 2);
+        assert_eq!(act(&mut hud, Sheet(Control::Combine)), Some(Button));
+        assert_eq!(
+            hud.sheet_message(),
+            "Required components are missing from the backpack"
+        );
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(0))), None);
+        assert_eq!(
+            hud.sheet_message(),
+            "Required components are missing from the backpack"
+        );
+
+        assert_eq!(act(&mut hud, Sheet(Control::Found)), Some(BookSwitch));
+        assert_eq!(act(&mut hud, Sheet(Control::Found)), None);
+        assert_eq!(act(&mut hud, Sheet(Control::Next)), None);
+        assert_eq!(act(&mut hud, Sheet(Control::Combine)), None);
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(2))), Some(PageTurn));
+        assert_eq!(act(&mut hud, ToggleSchematics), Some(BookClose));
+        assert_eq!(act(&mut hud, ToggleSchematics), Some(BookOpen));
+        assert_eq!(hud.sheet.discipline, 2);
+        assert_eq!(act(&mut hud, Sheet(Control::Learned)), Some(BookSwitch));
+        assert_eq!((hud.sheet.discipline, hud.sheet.rank), (0, 2));
+        assert_eq!(act(&mut hud, Sheet(Control::Previous)), Some(PageTurn));
+        assert_eq!(act(&mut hud, ToggleCharacter), Some(BookClose));
+        assert_eq!(
+            act(&mut hud, Sheet(Control::Page(Page::Technology))),
+            Some(Button)
+        );
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(1))), Some(Button));
+        assert_eq!(
+            act(&mut hud, Sheet(Control::Page(Page::Schematics))),
+            Some(BookOpen)
+        );
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(0))), Some(PageTurn));
+        assert!(hud.placed[next].is_some());
+        assert_eq!(act(&mut hud, Sheet(Control::Discipline(1))), Some(PageTurn));
+        assert!(hud.placed[next].is_none());
+        assert_eq!(act(&mut hud, Sheet(Control::Next)), None);
+    }
+
+    #[test]
     fn schematic_title_page_and_learned_page_navigation_match_classic_indices() {
         let mut sheet = Sheet {
             page: Page::Schematics,
@@ -750,9 +869,18 @@ mod tests {
         sheet.found_ids = vec![4100, 4110];
         sheet.rank = 0;
         assert!(sheet.can_page_forward());
+        assert_eq!(
+            sheet.schematic_control_sound(Control::Next),
+            Some(UiSound::PageTurn)
+        );
         sheet.next_page();
         assert_eq!(sheet.rank, 1);
         assert!(!sheet.can_page_forward());
+        assert_eq!(sheet.schematic_control_sound(Control::Next), None);
+        assert_eq!(
+            sheet.schematic_control_sound(Control::Previous),
+            Some(UiSound::PageTurn)
+        );
 
         sheet.discipline = 5;
         sheet.rank = 2;

@@ -52,6 +52,12 @@ impl Journal {
 }
 
 impl Hud {
+    pub(in crate::viewer) fn journal_shortcut(&self, key: &winit::keyboard::Key) -> Option<Action> {
+        (matches!(key, winit::keyboard::Key::Character(ch) if ch.eq_ignore_ascii_case("l"))
+            && self.has_journal())
+        .then_some(Action::ToggleJournal)
+    }
+
     pub(in crate::viewer) fn has_journal(&self) -> bool {
         self.journal_style.is_some()
             && self
@@ -64,10 +70,14 @@ impl Hud {
             })
     }
 
-    pub(in crate::viewer) fn select_journal(&mut self, action: Action) {
+    pub(in crate::viewer) fn select_journal(&mut self, action: Action) -> Option<UiSound> {
+        if self.journal.tab() == action {
+            return None;
+        }
         self.journal.tab = Some(action);
         self.journal.pages.clear();
         self.journal.spread = 0;
+        self.journal.open.then_some(UiSound::PageTurn)
     }
     pub(in crate::viewer) fn journal_open(&self) -> bool {
         self.journal.open
@@ -79,9 +89,9 @@ impl Hud {
         }
     }
 
-    pub(in crate::viewer) fn toggle_journal(&mut self) {
+    pub(in crate::viewer) fn toggle_journal(&mut self) -> Option<UiSound> {
         if !self.has_journal() {
-            return;
+            return None;
         }
         let open = !self.journal.open;
         self.close_inventory();
@@ -89,6 +99,11 @@ impl Hud {
         self.journal.open = open;
         self.focus = None;
         self.clear_layout();
+        Some(if open {
+            UiSound::BookOpen
+        } else {
+            UiSound::BookClose
+        })
     }
 
     pub(in crate::viewer) fn refresh_journal(
@@ -270,15 +285,17 @@ impl Hud {
         }
     }
 
-    pub(in crate::viewer) fn turn_journal(&mut self, backwards: bool) {
-        if self.journal.can_turn(backwards) {
+    pub(in crate::viewer) fn turn_journal(&mut self, backwards: bool) -> Option<UiSound> {
+        if self.journal.open && self.journal.can_turn(backwards) {
             if backwards {
                 self.journal.spread -= 1;
             } else {
                 self.journal.spread += 1;
             }
             self.paint_journal();
+            return Some(UiSound::PageTurn);
         }
+        None
     }
 
     pub(super) fn journal_action_visible(&self, action: Action) -> bool {
@@ -289,15 +306,23 @@ impl Hud {
         }
     }
 
-    pub(in crate::viewer) fn journal_scroll(&mut self, point: Option<(u32, u32)>, backwards: bool) {
-        if point.is_some_and(|point| {
-            PAGES.iter().any(|&binding| {
-                self.bounds(binding)
-                    .is_some_and(|(rect, _)| rect.contains(point))
+    pub(in crate::viewer) fn journal_scroll_action(
+        &self,
+        point: Option<(u32, u32)>,
+        backwards: bool,
+    ) -> Option<Action> {
+        point
+            .is_some_and(|point| {
+                PAGES.iter().any(|&binding| {
+                    self.bounds(binding)
+                        .is_some_and(|(rect, _)| rect.contains(point))
+                })
             })
-        }) {
-            self.turn_journal(backwards);
-        }
+            .then_some(if backwards {
+                Action::JournalPrevious
+            } else {
+                Action::JournalNext
+            })
     }
 
     pub(super) fn journal_diagnostic(&self) -> serde_json::Value {
@@ -443,8 +468,37 @@ mod tests {
         world.restore_script_state(serde_json::from_value(snapshot).unwrap());
         let mut reader = InventoryReader::new(Vfs::from_game(&game, Policy::Ce).unwrap());
         let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
-        hud.toggle_journal();
-        hud.select_journal(Action::JournalReputations);
+        hud.layout((800, 600));
+        let button = hud
+            .components
+            .iter()
+            .position(|c| c.config.action == Some(Action::ToggleJournal))
+            .unwrap();
+        let rect = hud.placed[button].as_ref().unwrap().rect;
+        let point = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
+        assert!(hud.press(point));
+        assert_eq!(hud.release(point), Some(Action::ToggleJournal));
+        assert_eq!(hud.toggle_journal(), Some(UiSound::BookOpen));
+        assert_eq!(hud.release(point), None);
+        assert_eq!(hud.toggle_journal(), Some(UiSound::BookClose));
+        hud.layout((800, 600));
+        assert!(hud.press(point));
+        assert_eq!(
+            hud.journal_shortcut(&winit::keyboard::Key::Character("L".into())),
+            Some(Action::ToggleJournal)
+        );
+        assert_eq!(hud.toggle_journal(), Some(UiSound::BookOpen));
+        assert_eq!(
+            hud.release(point),
+            None,
+            "shortcut cancels the pending HUD release"
+        );
+        assert_eq!(
+            hud.select_journal(Action::JournalReputations),
+            Some(UiSound::PageTurn)
+        );
+        assert_eq!(hud.select_journal(Action::JournalReputations), None);
+        assert_eq!(hud.turn_journal(true), None);
         hud.refresh_journal(&reader.quest_catalog, &mut world);
         let state = hud.journal_diagnostic();
         let entries = state["entries"].as_array().unwrap();

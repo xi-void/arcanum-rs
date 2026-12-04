@@ -543,12 +543,14 @@ impl Hud {
     pub(in crate::viewer) fn written_open(&self) -> bool {
         self.written.is_some()
     }
-    pub(in crate::viewer) fn close_written(&mut self) {
+    pub(in crate::viewer) fn close_written(&mut self) -> Option<UiSound> {
         if self.written.take().is_some() {
             self.cancel_press();
             self.focus = None;
             self.clear_layout();
+            return Some(UiSound::BookClose);
         }
+        None
     }
     pub(in crate::viewer) fn written_action_visible(&self, action: Option<Action>) -> bool {
         match action {
@@ -560,9 +562,9 @@ impl Hud {
             _ => true,
         }
     }
-    pub(in crate::viewer) fn turn_written(&mut self, action: Action) {
+    pub(in crate::viewer) fn turn_written(&mut self, action: Action) -> Option<UiSound> {
         if !self.written_action_visible(Some(action)) {
-            return;
+            return None;
         }
         if let Some(index) = self.bound(Binding::WrittenText)
             && let Some(panel) = &mut self.written
@@ -578,20 +580,22 @@ impl Hud {
                 &mut self.typography,
             );
             self.clear_layout();
+            return Some(UiSound::PageTurn);
         }
+        None
     }
     pub(in crate::viewer) fn open_written(
         &mut self,
         reader: &mut InventoryReader,
         interface: &BTreeMap<i32, String>,
         request: Request,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<UiSound>, String> {
         if self
             .written
             .as_ref()
             .is_some_and(|p| p.document.request == request)
         {
-            return Ok(false);
+            return Ok(None);
         }
         let doc = reader.written_document(request)?;
         let key = match request.kind {
@@ -652,7 +656,7 @@ impl Hud {
         self.focus = None;
         self.written = Some(panel);
         self.clear_layout();
-        Ok(true)
+        Ok(Some(UiSound::BookOpen))
     }
 
     pub(super) fn rescale_written(&mut self, scale: u32) {
@@ -953,7 +957,10 @@ mod tests {
                 start,
                 vendigroth,
             };
-            assert!(hud.open_written(&mut reader, &interface, request).unwrap());
+            assert_eq!(
+                hud.open_written(&mut reader, &interface, request).unwrap(),
+                Some(UiSound::BookOpen)
+            );
             hud.layout(viewport);
             let panel = hud.written.as_ref().unwrap();
             let first = panel.diagnostic();
@@ -1010,8 +1017,14 @@ mod tests {
                 let first_ink = Arc::clone(&hud.components[ink].art);
                 for _ in 1..panel.spreads.len() {
                     click(&mut hud, Action::WrittenNext);
-                    hud.turn_written(Action::WrittenNext);
-                    assert!(!hud.open_written(&mut reader, &interface, request).unwrap());
+                    assert_eq!(
+                        hud.turn_written(Action::WrittenNext),
+                        Some(UiSound::PageTurn)
+                    );
+                    assert_eq!(
+                        hud.open_written(&mut reader, &interface, request).unwrap(),
+                        None
+                    );
                     hud.layout(viewport);
                     assert!(
                         hud.draws(false)
@@ -1023,15 +1036,19 @@ mod tests {
                     );
                 }
                 assert!(!hud.written_action_visible(Some(Action::WrittenNext)));
+                assert_eq!(hud.turn_written(Action::WrittenNext), None);
                 while hud.written_action_visible(Some(Action::WrittenPrevious)) {
                     click(&mut hud, Action::WrittenPrevious);
-                    hud.turn_written(Action::WrittenPrevious);
+                    assert_eq!(
+                        hud.turn_written(Action::WrittenPrevious),
+                        Some(UiSound::PageTurn)
+                    );
                     hud.layout(viewport);
                 }
                 assert_eq!(hud.written.as_ref().unwrap().diagnostic(), first);
             }
             click(&mut hud, Action::WrittenClose);
-            hud.close_written();
+            assert_eq!(hud.close_written(), Some(UiSound::BookClose));
             hud.layout(viewport);
             assert_eq!(hud.hit(center), Hit::World);
             assert!(hud.bounds(Binding::WrittenPaper).is_none());

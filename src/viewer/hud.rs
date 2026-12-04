@@ -8,7 +8,7 @@ mod journal;
 pub(super) mod sheet;
 pub(super) mod typography;
 mod written;
-use super::{ActiveEventLoop, Duration, ThemeSource, Window};
+use super::{ActiveEventLoop, Duration, ThemeSource, Window, audio::UiSound};
 use arcanum_rs::{
     art::{DecodedFrame, SpriteFrame},
     content::{
@@ -2837,6 +2837,38 @@ impl Hud {
             self.available_action(i).is_some() || self.components[i].config.response.is_some()
         });
         self.pressed.is_some()
+    }
+
+    /// CE handles schematic navigation and logbook tabs on button-down.
+    /// Other modal controls stay armed until a matching release.
+    pub(super) fn press_book_button(&mut self, point: (u32, u32)) -> Option<Action> {
+        self.press(point);
+        self.available_action(self.pressed?)
+            .filter(|&a| self.book_action_on_press(a))
+    }
+
+    pub(super) fn release_book_button(&mut self, point: (u32, u32)) -> Option<Action> {
+        self.release(point)
+            .filter(|&a| !self.book_action_on_press(a))
+    }
+
+    fn book_action_on_press(&self, action: Action) -> bool {
+        use sheet::Control;
+        match action {
+            Action::Sheet(
+                Control::Previous
+                | Control::Next
+                | Control::Discipline(_)
+                | Control::Found
+                | Control::Learned,
+            ) => self.schematics_open(),
+            Action::JournalQuests
+            | Action::JournalRumors
+            | Action::JournalReputations
+            | Action::JournalBackground
+            | Action::JournalKeys => self.journal_open(),
+            _ => false,
+        }
     }
 
     pub(super) fn release(&mut self, point: (u32, u32)) -> Option<Action> {

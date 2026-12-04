@@ -1061,16 +1061,7 @@ impl Viewer<'_> {
             return;
         }
         let previous = self.settings;
-        if let Some(audio) = &self.audio {
-            audio.effect(
-                match action {
-                    hud::Action::WrittenClose => 3009,
-                    hud::Action::WrittenNext | hud::Action::WrittenPrevious => 3010,
-                    _ => 3000,
-                },
-                false,
-            );
-        }
+        let mut sound = Some(audio::UiSound::Button);
         if let ViewContent::Stream {
             world,
             hud: Some(hud),
@@ -1279,6 +1270,7 @@ impl Viewer<'_> {
             hud::Action::ToggleCharacter
             | hud::Action::ToggleSchematics
             | hud::Action::Sheet(_) => {
+                sound = None;
                 if let ViewContent::Stream {
                     world,
                     hud: Some(hud),
@@ -1286,13 +1278,14 @@ impl Viewer<'_> {
                     ..
                 } = &mut self.content
                 {
-                    hud.sheet_action(action, world, reader);
+                    sound = hud.sheet_action(action, world, reader);
                     world.cancel_player_route();
                     self.player_deadline = None;
                     self.navigation = Navigation::default();
                 }
             }
             hud::Action::ToggleJournal => {
+                sound = None;
                 if let ViewContent::Stream {
                     world,
                     hud: Some(hud),
@@ -1301,7 +1294,7 @@ impl Viewer<'_> {
                 } = &mut self.content
                     && hud.has_journal()
                 {
-                    hud.toggle_journal();
+                    sound = hud.toggle_journal();
                     world.cancel_player_route();
                     self.player_deadline = None;
                     self.navigation = Navigation::default();
@@ -1313,28 +1306,31 @@ impl Viewer<'_> {
             | hud::Action::JournalReputations
             | hud::Action::JournalBackground
             | hud::Action::JournalKeys => {
+                sound = None;
                 if let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content {
-                    hud.select_journal(action);
+                    sound = hud.select_journal(action);
                 }
             }
             hud::Action::JournalPrevious | hud::Action::JournalNext => {
+                sound = None;
                 if let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content {
-                    hud.turn_journal(action == hud::Action::JournalPrevious);
+                    sound = hud.turn_journal(action == hud::Action::JournalPrevious);
                 }
             }
             hud::Action::WrittenPrevious | hud::Action::WrittenNext | hud::Action::WrittenClose => {
+                sound = None;
                 if let ViewContent::Stream {
                     world,
                     hud: Some(hud),
                     ..
                 } = &mut self.content
                 {
-                    if action == hud::Action::WrittenClose {
+                    sound = if action == hud::Action::WrittenClose {
                         world.close_written();
-                        hud.close_written();
+                        hud.close_written()
                     } else {
-                        hud.turn_written(action);
-                    }
+                        hud.turn_written(action)
+                    };
                 }
             }
             hud::Action::EndTurn => {
@@ -1387,6 +1383,9 @@ impl Viewer<'_> {
                 }
             }
             _ => {}
+        }
+        if let Some(audio) = &self.audio {
+            audio.ui_effect(sound);
         }
         if let Some(view) = &self.view {
             view.window.request_redraw();
@@ -3186,10 +3185,8 @@ impl ApplicationHandler for Viewer<'_> {
                     self.hud_action(hud::Action::ToggleCharacter, event_loop);
                     return;
                 }
-                if matches!(&key.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("l"))
-                    && hud.has_journal()
-                {
-                    self.hud_action(hud::Action::ToggleJournal, event_loop);
+                if let Some(action) = hud.journal_shortcut(&key.logical_key) {
+                    self.hud_action(action, event_loop);
                     return;
                 }
                 if matches!(&key.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("i"))
@@ -3471,17 +3468,21 @@ impl Viewer<'_> {
                         action = Some(hud::Action::ToggleCharacter)
                     }
                     Key::Named(NamedKey::Escape) => action = Some(hud::Action::ToggleJournal),
-                    Key::Character(ch) if hud.journal_open() && ch.eq_ignore_ascii_case("l") => {
-                        action = Some(hud::Action::ToggleJournal)
-                    }
                     Key::Named(NamedKey::Tab) => hud.advance_focus(*shift),
                     Key::Named(NamedKey::Enter | NamedKey::Space) => action = hud.focused_action(),
-                    Key::Named(NamedKey::PageUp | NamedKey::ArrowLeft) => hud.turn_journal(true),
-                    Key::Named(NamedKey::PageDown | NamedKey::ArrowRight) => {
-                        hud.turn_journal(false)
+                    Key::Named(NamedKey::PageUp | NamedKey::ArrowLeft) if hud.journal_open() => {
+                        action = Some(hud::Action::JournalPrevious)
+                    }
+                    Key::Named(NamedKey::PageDown | NamedKey::ArrowRight) if hud.journal_open() => {
+                        action = Some(hud::Action::JournalNext)
                     }
                     key => {
-                        adjust_hud_scale(hud, &mut self.preferences, key);
+                        if hud.journal_open() {
+                            action = hud.journal_shortcut(key);
+                        }
+                        if action.is_none() {
+                            adjust_hud_scale(hud, &mut self.preferences, key);
+                        }
                     }
                 }
             }
@@ -3492,9 +3493,9 @@ impl Viewer<'_> {
             } => {
                 if let Some(point) = self.cursor {
                     if state.is_pressed() {
-                        hud.press(point);
+                        action = hud.press_book_button(point);
                     } else {
-                        action = hud.release(point);
+                        action = hud.release_book_button(point);
                     }
                 } else {
                     hud.cancel_press();
@@ -3506,7 +3507,7 @@ impl Viewer<'_> {
                     MouseScrollDelta::PixelDelta(point) => point.y,
                 };
                 if vertical != 0. && hud.journal_open() {
-                    hud.journal_scroll(self.cursor, vertical > 0.);
+                    action = hud.journal_scroll_action(self.cursor, vertical > 0.);
                 }
             }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => return true,
@@ -4268,12 +4269,11 @@ impl WindowSurface {
             if let Some(reader) = inventory_reader.as_deref_mut() {
                 if let Some(request) = world.script_state().written {
                     match hud.open_written(reader, &world.progression_rules().interface, request) {
-                        Ok(true) => {
+                        Ok(sound) => {
                             if let Some(audio) = audio {
-                                audio.effect(3008, false);
+                                audio.ui_effect(sound);
                             }
                         }
-                        Ok(false) => {}
                         Err(reason) => {
                             self.window.set_title(&format!("Arcanum-RS | {reason}"));
                             world.written_error(reason);
