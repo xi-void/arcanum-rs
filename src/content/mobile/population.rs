@@ -194,6 +194,15 @@ impl Index {
         self.objects.get(&id).map(|entry| entry.category)
     }
 
+    pub fn inventory_position(&self, owner: OriginalId, item: OriginalId) -> Option<u64> {
+        self.objects
+            .get(&owner)?
+            .inventory
+            .iter()
+            .position(|&id| id == item)
+            .map(|p| p as u64)
+    }
+
     pub fn members(&self, owner: OriginalId) -> BTreeSet<OriginalId> {
         let mut members: BTreeSet<_> = self.objects[&owner].inventory.iter().copied().collect();
         members.extend(

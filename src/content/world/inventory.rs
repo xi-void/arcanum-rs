@@ -21,6 +21,7 @@ mod equipment;
 mod examine;
 pub use examine::{ItemExamination, NpcExamination};
 mod hotkeys;
+mod keyring;
 use crate::content::inventory::HOTKEY_START;
 pub use crate::content::inventory::{HOTKEY_COUNT, HotkeyAbility};
 pub use creation::{CreationBuild, CreationCatalog};
@@ -370,6 +371,11 @@ impl Records<'_> {
             return Err("Conflicting original ownership".into());
         }
         let parent = index.owner(id).map(|owner| (owner, index.category(owner)));
+        let key_order = if matches!(object.category, 11 | 12) {
+            parent.and_then(|(owner, _)| index.inventory_position(owner, id))
+        } else {
+            None
+        };
         let proto = self
             .prototypes
             .get(self.vfs, &object)
@@ -411,6 +417,7 @@ impl Records<'_> {
             origin_map: self.map.to_owned(),
             original,
             authored_slot: field(71).map(|n| n as i32),
+            key_order,
             inventory_art,
             footprint: Footprint::load(self.vfs, &mut self.frames, inventory_art),
             effective,
@@ -763,6 +770,7 @@ pub struct InventoryContents {
     pub player_attack: Option<i32>,
     pub portrait: Option<Arc<LoadedFrame>>,
     pub container_sound: Option<i32>,
+    collects_keys: bool,
     grid: Grid,
 }
 
@@ -781,6 +789,9 @@ fn npc_portrait_icon(flags: u32, race: i32) -> i32 {
 
 impl InventoryContents {
     pub fn fits(&self, item: &InventoryEntry, slot: usize, same_owner: bool) -> bool {
+        if !same_owner && item.category == 11 && self.collects_keys {
+            return slot < self.columns * self.rows;
+        }
         if item.quantity.is_some()
             && self.entries.iter().any(|other| {
                 other.id != item.id
@@ -838,7 +849,6 @@ pub struct InventoryReader {
     pub(super) vfs: Vfs,
     pub(super) frames: FrameCache,
     pub(super) descriptions: Vec<super::super::LoadedMes>,
-    key_descriptions: Option<super::super::LoadedMes>,
     item_effects: [Option<super::super::LoadedMes>; 2],
     ammo_names: Option<super::super::LoadedMes>,
     msr_label: String,
@@ -894,7 +904,6 @@ impl InventoryReader {
             .into_iter()
             .filter_map(|path| super::super::load_mes(&mut vfs, path).ok())
             .collect();
-        let key_descriptions = super::super::load_mes(&mut vfs, "mes/gamekey.mes").ok();
         let msr_label = super::super::load_mes(&mut vfs, "mes/inven_ui.mes")
             .ok()
             .and_then(|table| table.mes.get(8).map(str::to_owned))
@@ -911,7 +920,6 @@ impl InventoryReader {
             vfs,
             frames: FrameCache::default(),
             descriptions,
-            key_descriptions,
             msr_label,
             summon_defaults: BTreeMap::new(),
             encounter_rules: None,
@@ -1137,6 +1145,8 @@ impl InventoryReader {
         }
         self.frames.finish_sector();
         Ok(InventoryContents {
+            collects_keys: !matches!(owner, Owner::Container(..))
+                && layout.items.values().any(|i| i.category == 12),
             columns: COLUMNS,
             container_sound: container
                 .as_ref()
@@ -1498,6 +1508,30 @@ impl InteractiveWorld {
         } else {
             None
         };
+        let mut ground = None;
+        let mut layout = match &destination {
+            Place::Owned(owner) => {
+                let container = if let Owner::Container(_, target) = owner {
+                    if self.cache.door_states.container_removed(*target) {
+                        return Err("Container has been destroyed".into());
+                    }
+                    let container = records.container(*target)?;
+                    if !authorized {
+                        container.check_access(self, *target, hour)?;
+                    }
+                    Some(container)
+                } else {
+                    None
+                };
+                Some(records.layout(state, owner, container.as_ref())?)
+            }
+            Place::Ground(_, tile) => {
+                ground = Some(records.ground_art(&item, *tile, self.reference)?);
+                None
+            }
+            _ => return Err("Invalid transfer destination".into()),
+        };
+        let collecting = matches!((&destination, &layout), (Place::Owned(owner), Some(layout)) if layout.collects_key(owner, &item));
         if destination == Place::Owned(Owner::Player) && (incoming || current != destination) {
             if item.category == 8
                 && self.inventory_counters()[0] + u64::from(item.stats.quantity.unwrap_or(0))
@@ -1511,10 +1545,11 @@ impl InteractiveWorld {
             {
                 return Err("Technophobia prevents picking up technological items".into());
             }
-            if inventory
-                .weight()
-                .saturating_add(item.weight(inventory.aptitude()))
-                > i64::from(inventory.statistics().carry_capacity)
+            if !collecting
+                && inventory
+                    .weight()
+                    .saturating_add(item.weight(inventory.aptitude()))
+                    > i64::from(inventory.statistics().carry_capacity)
             {
                 return Err("Item exceeds the character's carry capacity".into());
             }
@@ -1545,7 +1580,7 @@ impl InteractiveWorld {
                 item.insert_stat = Some(stats.script_values()[carry.stat].unwrap_or(0) as u8);
             }
             let owner = self.actor_owner(*actor);
-            let layout = records.layout(state, &owner, None)?;
+            let layout = layout.as_ref().expect("owned destination");
             let weight: i64 = layout
                 .items
                 .values()
@@ -1555,7 +1590,9 @@ impl InteractiveWorld {
                 .filter(|i| i.id != item.id)
                 .map(|i| i.weight(stats.aptitude))
                 .sum();
-            if weight.saturating_add(item.weight(stats.aptitude)) > i64::from(stats.carry_capacity)
+            if !collecting
+                && weight.saturating_add(item.weight(stats.aptitude))
+                    > i64::from(stats.carry_capacity)
             {
                 return Err("Item exceeds the follower's carrying capacity".into());
             }
@@ -1607,38 +1644,6 @@ impl InteractiveWorld {
                 }
             }
         }
-        let mut ground = None;
-        let layout = match &destination {
-            Place::Owned(owner) => {
-                let container = match owner {
-                    Owner::Player => None,
-                    Owner::Container(_, target) => {
-                        if self.cache.door_states.container_removed(*target) {
-                            return Err("Container has been destroyed".into());
-                        }
-                        let container = records.container(*target)?;
-                        if !authorized {
-                            container.check_access(self, *target, hour)?;
-                        }
-                        Some(container)
-                    }
-                    Owner::OriginalObject(..) => None,
-                };
-                Some(records.layout(state, owner, container.as_ref())?)
-            }
-            Place::Ground(_, tile) => {
-                ground = Some(records.ground_art(&item, *tile, self.reference)?);
-                None
-            }
-            Place::Equipped(_)
-            | Place::WornBy(..)
-            | Place::Merged(_)
-            | Place::Consumed
-            | Place::Spent
-            | Place::Retired => {
-                return Err("Invalid transfer destination".into());
-            }
-        };
         let remainder_ground = match (&remainder, &current) {
             (Some(rest), Place::Ground(_, tile))
                 if !self.cache.inventory.ground.contains_key(&id) =>
@@ -1733,9 +1738,16 @@ impl InteractiveWorld {
             self.stage_inventory_event(vfs, &mut callbacks, old, &place, RemoveItem)?;
             self.stage_inventory_event(vfs, &mut callbacks, old, &place, InsertItem)?;
         }
-        if incoming || current != destination {
+        let acquiring_ring = item.category == 12
+            && matches!(
+                destination,
+                Place::Owned(Owner::Player | Owner::OriginalObject(..))
+            );
+        if (incoming || current != destination) && !acquiring_ring {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &destination, InsertItem)?;
         }
+        let event_base = &self.cache.scripts;
+        let pc = self.cache.player.as_ref().map(Player::tile);
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
@@ -1769,6 +1781,36 @@ impl InteractiveWorld {
             session.state.put(item, Place::Merged(target_id), None);
             json!({"id":moved_id.key(),"source_id":id.key(),"merged_into":target_id.key(),
                 "quantity":quantity,"total":total,"from":current.report(),"to":destination.report(),"slot":slot})
+        } else if (incoming || current != destination)
+            && let (Place::Owned(owner), Some(layout)) = (&destination, layout.as_mut())
+            && matches!(item.category, 11 | 12)
+        {
+            let context = InventoryEvents {
+                base: event_base,
+                hour: self.cache.hour,
+                pc,
+            };
+            layout.insert_with(
+                &mut session.state,
+                vfs,
+                owner,
+                item,
+                requested,
+                |vfs, item| {
+                    if item.category == 12 {
+                        context.stage(vfs, &mut callbacks, item, &destination, InsertItem)
+                    } else {
+                        context.stage(
+                            vfs,
+                            &mut callbacks,
+                            item,
+                            &destination,
+                            crate::content::script::Event::Destroy,
+                        )?;
+                        context.stage(vfs, &mut callbacks, item, &destination, RemoveItem)
+                    }
+                },
+            )?
         } else {
             session.state.relocate(
                 item,
@@ -1825,16 +1867,47 @@ impl InteractiveWorld {
         place: &Place,
         event: crate::content::script::Event,
     ) -> Result<(), String> {
-        use crate::content::script::{Actor, Attachment, Event, Invocation, Script};
+        InventoryEvents {
+            base: &self.cache.scripts,
+            hour: self.cache.hour,
+            pc: self.cache.player.as_ref().map(Player::tile),
+        }
+        .stage(vfs, staged, item, place, event)
+    }
+}
+
+struct InventoryEvents<'a> {
+    base: &'a crate::content::script::State,
+    hour: u8,
+    pc: Option<Tile>,
+}
+
+impl InventoryEvents<'_> {
+    fn stage(
+        &self,
+        vfs: &mut Vfs,
+        staged: &mut Option<crate::content::script::State>,
+        item: &mut Item,
+        place: &Place,
+        event: crate::content::script::Event,
+    ) -> Result<(), String> {
+        use crate::content::script::{Actor, Attachment, Event, Invocation, Outcome, Script};
         let (script, initial) = match event {
             Event::InsertItem => item.stats.carry_scripts[0],
             Event::RemoveItem => item.stats.carry_scripts[1],
+            Event::Destroy => item
+                .effective
+                .appearance
+                .structure
+                .scripts
+                .unwrap_or_default()[2],
             _ => return Err("Invalid inventory attachment".into()),
         };
-        if !item.scripted || script == 0 {
+        if script == 0 || !item.scripted && event != Event::Destroy {
             return Ok(());
         }
         let triggerer = match place {
+            _ if event == Event::Destroy => Actor::Item(item.stats.name),
             Place::Equipped(_) | Place::Owned(Owner::Player) => Actor::Player,
             Place::WornBy(..) | Place::Owned(Owner::OriginalObject(..)) => Actor::Mobile,
             Place::Owned(Owner::Container(..)) => Actor::Container,
@@ -1843,14 +1916,14 @@ impl InteractiveWorld {
         let owner = item.id.key();
         if staged
             .as_ref()
-            .unwrap_or(&self.cache.scripts)
+            .unwrap_or(self.base)
             .detached
             .get(&owner)
             .is_some_and(|s| s.contains(&event))
         {
             return Ok(());
         }
-        let staged = staged.get_or_insert_with(|| self.cache.scripts.clone());
+        let staged = staged.get_or_insert_with(|| self.base.clone());
         let program = Script::load(vfs, script)?;
         let attachment = Attachment {
             owner,
@@ -1858,15 +1931,17 @@ impl InteractiveWorld {
             script,
             initial,
         };
-        let pc = self.cache.player.as_ref().map(Player::tile);
         let invocation = Invocation {
             attachment: &attachment,
             triggerer,
             position: 0,
-            hour: self.cache.hour,
+            hour: self.hour,
             follows_player: None,
             npc_flags: None,
-            locations: [(triggerer == Actor::Player).then_some(pc).flatten(), None],
+            locations: [
+                (triggerer == Actor::Player).then_some(self.pc).flatten(),
+                None,
+            ],
             met: None,
         };
         staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
@@ -1875,6 +1950,9 @@ impl InteractiveWorld {
         let execution = program
             .execute_in(vfs, &invocation, staged)
             .map_err(|e| format!("{}: {e}", program.source))?;
+        if event == Event::Destroy && execution.outcome != (Outcome::Return { run_default: true }) {
+            return Err(format!("{} prevented key consolidation", program.source));
+        }
         if staged.item_hidden.take() == Some(true) {
             item.flags |= ITEM_NO_DISPLAY;
         } else {
@@ -1890,7 +1968,9 @@ impl InteractiveWorld {
             "source":crate::content::diagnostics::source(&program.source),"execution":execution}));
         Ok(())
     }
+}
 
+impl InteractiveWorld {
     fn take_all(&mut self, vfs: &mut Vfs, target: &str) -> Result<(), String> {
         if self.stealing_from(parse_id(target)?) {
             return Err("Select one item to pick pocket".into());

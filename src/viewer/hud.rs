@@ -62,6 +62,7 @@ pub(super) enum Action {
     JournalRumors,
     JournalReputations,
     JournalBackground,
+    JournalKeys,
     JournalPrevious,
     JournalNext,
     WrittenClose,
@@ -2882,6 +2883,7 @@ impl Hud {
                             | Action::JournalRumors
                             | Action::JournalReputations
                             | Action::JournalBackground
+                            | Action::JournalKeys
                             | Action::JournalPrevious
                             | Action::JournalNext
                     ))
@@ -5171,6 +5173,73 @@ size=13
             hud.select_journal(Action::JournalReputations);
             assert_eq!(hud.journal_diagnostic()["tab"], "reputations");
             assert!(hud.draws(false).count() > idle_draw_count);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed keyring, original journal and both Classic typography presets"]
+    fn installed_keyring_journal_at_widescreen_scales() {
+        use arcanum_rs::{
+            content::{
+                maps,
+                world::{InventoryReader, WorldStream},
+            },
+            developer::PlayerCommand,
+            prototype::SerializedPrototypeId,
+        };
+        let dir = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(&dir, Policy::Ce).unwrap();
+        let maps = maps::Catalog::load(&mut vfs).unwrap();
+        let map = maps.find("5011").unwrap();
+        let region = map.files(&mut vfs).unwrap().bounds();
+        let tile = (80, 102);
+        let camera = region.camera(tile).unwrap();
+        let mut stream = WorldStream::new(vfs, map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap();
+        stream.prepare(&camera, (800, 600)).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        let mut reader = InventoryReader::new(Vfs::from_game(&dir, Policy::Ce).unwrap());
+        for proto in [13081, 12081, 12080] {
+            world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                )
+                .unwrap();
+        }
+        let package = Package::new();
+        let user = package.0.join("typography.toml");
+        for preset in ["original-classic", "readable-classic"] {
+            fs::write(&user, format!("preset = \"{preset}\"")).unwrap();
+            let mut hud = Hud::load_with_override(
+                &ThemeSource::hud(),
+                reader.resources(),
+                Some(100),
+                Some(&user),
+            )
+            .unwrap();
+            hud.toggle_journal();
+            hud.select_journal(Action::JournalKeys);
+            hud.refresh_journal(&reader.quest_catalog, &mut world);
+            for (size, scale) in [((800, 600), 100), ((1280, 720), 125), ((1920, 1080), 175)] {
+                hud.set_scale(scale);
+                hud.layout(size);
+                let state = hud.journal_diagnostic();
+                assert_eq!(state["entries"][0], "Key to the Iron Clan Chest");
+                assert_eq!(state["entries"].as_array().unwrap().len(), 2);
+                let rect = &state["controls"]["journal-keys"];
+                let center = |axis| {
+                    rect[axis].as_u64().unwrap() as u32
+                        + rect[axis + 2].as_u64().unwrap() as u32 / 2
+                };
+                assert_eq!(
+                    hud.hit((center(0usize), center(1))),
+                    Hit::Button(Action::JournalKeys)
+                );
+            }
         }
     }
 

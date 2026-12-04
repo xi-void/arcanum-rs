@@ -58,6 +58,7 @@ pub(super) enum Place {
     Equipped(EquipmentSlot),
     WornBy(String, OriginalId, EquipmentSlot),
     Merged(OriginalId),
+    Keyring(OriginalId),
     Spent,
     Consumed,
     Retired,
@@ -81,6 +82,7 @@ impl Place {
             Self::Spent => json!({"kind":"spent"}),
             Self::Consumed => json!({"kind":"consumed"}),
             Self::Merged(id) => json!({"kind":"merged","into":id.key()}),
+            Self::Keyring(id) => json!({"kind":"keyring","id":id.key()}),
             Self::Ground(map, tile) => json!({"kind":"world","map":map,"tile":tile}),
         }
     }
@@ -158,6 +160,8 @@ pub(super) struct Item {
     pub origin_map: String,
     pub original: Place,
     pub authored_slot: Option<i32>,
+    /// Arrival order among this critter's keys and rings, independent of grid sorting.
+    pub key_order: Option<u64>,
     pub inventory_art: Option<u32>,
     pub footprint: Footprint,
     pub effective: Effective,
@@ -323,7 +327,7 @@ impl Item {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Grid {
     pub items: BTreeMap<OriginalId, (usize, [usize; 2])>,
 }
@@ -545,6 +549,7 @@ pub(super) mod tests {
             origin_map: String::new(),
             original: Place::Owned(Owner::Player),
             authored_slot: None,
+            key_order: None,
             inventory_art: None,
             footprint: Footprint {
                 cells: [1, 1],

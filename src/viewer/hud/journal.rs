@@ -104,6 +104,19 @@ impl Hud {
         let stats = world.character_statistics();
         let state = world.script_state();
         let (title, entries) = match self.journal.tab() {
+            Action::JournalKeys => (
+                catalog.label(6).unwrap_or("Keyring Contents"),
+                world
+                    .journal_keys()
+                    .iter()
+                    .map(|&code| {
+                        (
+                            Status::Unknown,
+                            catalog.key_name(code).unwrap_or("?").to_owned(),
+                        )
+                    })
+                    .collect(),
+            ),
             Action::JournalReputations => (
                 catalog.label(2).unwrap_or("Reputations"),
                 world
@@ -305,6 +318,7 @@ impl Hud {
                             | Action::JournalRumors
                             | Action::JournalReputations
                             | Action::JournalBackground
+                            | Action::JournalKeys
                             | Action::JournalPrevious
                             | Action::JournalNext
                     )
@@ -315,7 +329,7 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        json!({"open":self.journal.open,"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
+        json!({"open":self.journal.open,"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",Action::JournalKeys=>"keys",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
             "pages":PAGES.map(bounds),"controls":controls})
     }
 }

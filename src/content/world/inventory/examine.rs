@@ -39,7 +39,7 @@ impl InventoryReader {
             item.stats
                 .key_ids
                 .first()
-                .and_then(|id| self.key_descriptions.as_ref()?.mes.get(*id))
+                .and_then(|id| self.quest_catalog.key_name(*id))
         } else {
             let id = if item.identified() {
                 item.description

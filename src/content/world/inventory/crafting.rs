@@ -319,10 +319,11 @@ impl InventoryReader {
                     state.put(c.item, Place::Consumed, None);
                 }
             }
-            let mut grid = world
-                .records(&mut self.vfs)
-                .layout(&world.cache.inventory.state, &Owner::Player, None)?
-                .grid;
+            let mut layout = world.records(&mut self.vfs).layout(
+                &world.cache.inventory.state,
+                &Owner::Player,
+                None,
+            )?;
             let inv = &mut world.cache.inventory;
             for _ in 0..definition.quantity.get() {
                 let item = inv.create_starting_item(
@@ -331,13 +332,7 @@ impl InventoryReader {
                     header.id.0,
                     header.object_type,
                 )?;
-                let id = item.id;
-                let cells = item.footprint.cells;
-                let slot = grid
-                    .fit(id, cells, Owner::Player.rows(), None)
-                    .ok_or("No room for the product in the backpack")?;
-                inv.state.put(item, Place::Owned(Owner::Player), Some(slot));
-                grid.items.insert(id, (slot, cells));
+                layout.insert(&mut inv.state, &mut self.vfs, &Owner::Player, item, None)?;
             }
             inv.revision += 1;
             world.cache.update_character_movement();

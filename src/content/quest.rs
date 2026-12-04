@@ -169,6 +169,7 @@ pub struct Catalog {
     normal: Option<LoadedMes>,
     dumb: Option<LoadedMes>,
     labels: Option<LoadedMes>,
+    keys: Option<LoadedMes>,
     rules: Option<LoadedMes>,
     calendar: Option<LoadedMes>,
     rumors: [Option<LoadedMes>; 2],
@@ -191,6 +192,7 @@ impl Catalog {
             normal: load("mes/gamequestlog.mes"),
             dumb: load("mes/gamequestlogdumb.mes"),
             labels: load("mes/logbk_ui.mes"),
+            keys: load("mes/gamekey.mes"),
             rules: load("rules/gamequest.mes"),
             calendar: load("rules/gameinit.mes"),
             rumors: [
@@ -225,6 +227,10 @@ impl Catalog {
             .collect();
         entries.sort_by_key(|entry| (entry.minute, entry.id));
         entries
+    }
+
+    pub fn key_name(&self, id: i32) -> Option<&str> {
+        self.keys.as_ref()?.mes.get(id)
     }
 
     pub fn rumor(&self, id: i32, intelligence: i32) -> Option<&str> {

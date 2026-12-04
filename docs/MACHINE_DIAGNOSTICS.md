@@ -95,7 +95,9 @@ and counts of ordered and object rasters in `result.streaming.cache`.
   and original resource provenance. Item IDs can be original GUIDs or
   generated session IDs. Weapon reports include `player_msr`, the minimum Strength
   for the player's current aptitude and off hand. The base and magick adjustment
-  from the original item appear in `item_statistics`.
+  from the original item appear in `item_statistics`. A consolidated key reports
+  `current.kind = "keyring"` and the ring's ID in `current.id`. A populated
+  ring reports its ordered lock codes in `item_statistics.key_ids`.
 - `pickup ITEM_ID [SLOT]`, `drop ITEM_ID`, and
   `transfer ITEM_ID FROM TO [SLOT]` apply session transactions. `FROM` and
   `TO` are `player` or eligible container GUIDs. Grid slots are zero-based

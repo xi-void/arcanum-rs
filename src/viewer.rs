@@ -1308,7 +1308,8 @@ impl Viewer<'_> {
             hud::Action::JournalQuests
             | hud::Action::JournalRumors
             | hud::Action::JournalReputations
-            | hud::Action::JournalBackground => {
+            | hud::Action::JournalBackground
+            | hud::Action::JournalKeys => {
                 if let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content {
                     hud.select_journal(action);
                 }

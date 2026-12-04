@@ -2110,6 +2110,8 @@ parent = "journal-panel"
 offset = [696, 359]
 size = [46, 41]
 image = "vfs:art/interface/tab_keys.art"
+selected_frame = 1
+action = "journal-keys"
 
 [[hud]]
 id = "journal-previous"
