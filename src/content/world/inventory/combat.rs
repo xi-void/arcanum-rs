@@ -147,6 +147,10 @@ pub(in crate::content::world) struct Combat {
     settled_bodies: Vec<OriginalId>,
     #[serde(skip)]
     next_ordinary: Duration,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    departing: BTreeSet<(OriginalId, Tile)>,
+    #[serde(skip)]
+    blocked_routes: BTreeMap<OriginalId, (Tile, Tile, Duration)>,
     #[serde(skip)]
     next_loyalty: Duration,
     #[serde(skip)]
@@ -278,6 +282,10 @@ impl Combat {
         self.scan_context = None;
         self.next_scan = Duration::ZERO;
     }
+    pub(in crate::content::world) fn schedule_hour_changed(&mut self) {
+        self.blocked_routes.clear();
+        self.departing.clear();
+    }
     pub(super) fn new_map(&mut self) {
         self.leave();
         for cast in std::mem::take(&mut self.casts) {
@@ -291,6 +299,8 @@ impl Combat {
         self.fall_progress.clear();
         self.unconceal_progress.clear();
         self.next_ordinary = Duration::ZERO;
+        self.departing.clear();
+        self.blocked_routes.clear();
         self.ordinary_due = None;
         self.shots.clear();
         self.deaths.clear();

@@ -11,6 +11,16 @@ const NODE_LIMIT: usize = 8192;
 const STRAIGHT: u64 = 10;
 const DIAGONAL: u64 = 14;
 
+#[cfg(test)]
+thread_local! {
+    static SEARCH_PEAK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(in crate::content) fn take_search_peak() -> usize {
+    SEARCH_PEAK.replace(0)
+}
+
 fn estimate(from: Tile, to: Tile) -> u64 {
     let x = u64::from(from.0.abs_diff(to.0));
     let y = u64::from(from.1.abs_diff(to.1));
@@ -75,6 +85,8 @@ pub(in crate::content) fn find_with(
     let mut open = BinaryHeap::from([Reverse((direct, 0, from))]);
     let mut checked_goal = false;
     while let Some(Reverse((score, cost, tile))) = open.pop() {
+        #[cfg(test)]
+        SEARCH_PEAK.set(SEARCH_PEAK.get().max(nodes.len()));
         if nodes[&tile].0 != cost {
             continue;
         }
@@ -108,6 +120,8 @@ pub(in crate::content) fn find_with(
                 continue;
             }
             if nodes.len() == NODE_LIMIT && !nodes.contains_key(&to) {
+                #[cfg(test)]
+                SEARCH_PEAK.set(NODE_LIMIT);
                 return None;
             }
             nodes.insert(to, (next, Some((tile, direction))));

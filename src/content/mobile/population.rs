@@ -38,6 +38,7 @@ pub(crate) struct Index {
     inverse: BTreeMap<OriginalId, Option<OriginalId>>,
     duplicates: BTreeSet<OriginalId>,
     invalid_chains: BTreeSet<OriginalId>,
+    personal_keys: BTreeMap<OriginalId, Vec<(OriginalId, i32)>>,
     pub unreadable: usize,
     pub rejected: usize,
 }
@@ -75,17 +76,44 @@ pub(crate) fn stored_flags(object: &Instance<'_>) -> Option<u32> {
 impl Index {
     pub fn load(vfs: &mut Vfs, map: &str) -> Self {
         let mut index = Self::default();
+        let mut keys = Vec::new();
+        let mut prototypes = Prototypes::default();
         for path in paths(vfs, map) {
             match read_bounded(vfs, &path, MAX_PROTOTYPE_BYTES) {
                 Ok((_, bytes)) => match objects::decode_instance(&bytes) {
-                    Ok(object) => index.add(path, &object),
+                    Ok(object) => {
+                        if matches!(object.category, 11 | 12) {
+                            let prototype = prototypes.get(vfs, &object).ok();
+                            let stats = objects::ItemStats::resolve(
+                                &object,
+                                prototype.as_ref().and_then(|p| p.defaults.item.as_deref()),
+                            );
+                            keys.extend(stats.key_ids.into_iter().map(|code| (object.id, code)));
+                        }
+                        index.add(path, &object);
+                    }
                     Err(_) => index.rejected += 1,
                 },
                 Err(_) => index.unreadable += 1,
             }
         }
         index.finish();
+        for (item, code) in keys {
+            if let Some(owner) = index.owner(item)
+                && !index.conflicting_owner(item)
+            {
+                index
+                    .personal_keys
+                    .entry(owner)
+                    .or_default()
+                    .push((item, code));
+            }
+        }
         index
+    }
+
+    pub fn personal_keys(&self, owner: OriginalId) -> &[(OriginalId, i32)] {
+        self.personal_keys.get(&owner).map_or(&[], Vec::as_slice)
     }
 
     pub fn add(&mut self, path: String, object: &Instance<'_>) {

@@ -1143,25 +1143,30 @@ impl SectorCache {
     }
 
     fn set_game_hour(&mut self, hour: u8) -> bool {
-        let Some((ambient, reference)) = self.ambient else {
+        if self.hour == hour || hour >= 24 {
             return false;
+        }
+        // Portal locks and NPC standpoints use the game clock even when
+        // lighting is disabled or the map has a fixed ambient scheme.
+        let previous = std::mem::replace(&mut self.hour, hour);
+        self.inventory.combat.schedule_hour_changed();
+        let Some((ambient, reference)) = self.ambient else {
+            self.update_character_sector();
+            return true;
         };
         let Some(next) = self
             .light_schedule
             .and_then(|hours| hours.get(usize::from(hour)).copied())
         else {
-            return false;
+            self.update_character_sector();
+            return true;
         };
-        if self.hour == hour {
-            return false;
-        }
         let nocturnal_changed = self.dynamic.iter().any(|light| {
             light.nocturnal
                 && light.state.active
-                && lighting::nocturnal_active(self.hour, self.outdoor(light.state.tile))
+                && lighting::nocturnal_active(previous, self.outdoor(light.state.tile))
                     != lighting::nocturnal_active(hour, self.outdoor(light.state.tile))
         });
-        self.hour = hour;
         if ambient != next {
             self.ambient = Some((next, reference));
             for (sector, _) in self.entries.values_mut() {

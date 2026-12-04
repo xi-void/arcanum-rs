@@ -4,6 +4,18 @@ Milestone 24 measured release builds on `audit/runtime-consolidation`. The only 
 
 The primary runtime cost is **scanning every active grant to answer a single actor's stat query**. With four grants on the queried actor, three resistance reads took **6.05 µs** at 100 actors and **78.66 µs** at 1,000 actors. The activation handle lookup alone took **22.3 ns** and **67.7 ns**, respectively. Resource measurements showed a different pattern. Archive index loading and content decoding cost substantially more than a single virtual path lookup.
 
+## M114 — Scheduled NPCs and doors
+
+The same Black Magick Shoppe save, Intel HD 520 and RPC sampling procedure used for M113 produced the following release measurements. Each row retains the last 200 of 241 frames. The player stayed at (62021,65626) at hour 23 with the map and inventory closed.
+
+| Build and view | Mean ms | Median ms | P95 ms | P99 ms | Average FPS |
+|---|---:|---:|---:|---:|---:|
+| M113 control, facing the clerk | 16.76 | 16.52 | 24.75 | 30.32 | 59.68 |
+| M114, facing the clerk | 16.97 | 16.84 | 25.25 | 34.33 | 58.93 |
+| M114, camera panned 1,440 px | 17.35 | 16.83 | 23.35 | 29.01 | 57.63 |
+
+The installed regression replays 200 AI ticks from the same save. The largest forward search discovered 128 tiles and movement triggered zero full scene activations. The saved-stock regression also recovered all 80 items and their original quotes after reload.
+
 ## M113 — Black Magick Shoppe
 
 The fixture is the native save **dark magick shoppe bad performance**, SHA-256 `31e7775b26008ff8bd6c3931c1149b89f102e7f9d44cd5069a0270588f5bca8a`. Both release executables loaded a byte-identical private copy with the installed Factory-modified stock. The baseline uses master `8e7a46d3` with the same sampling, camera and RPC barter presentation support. One window ran at a time on the i5-6300U and Intel HD Graphics 520, Vulkan FIFO, 60 Hz desktop, 1280×720, zoom 1, independent camera, effective Classic HUD scale 120%. The clock remained at hour 23. The town map and pause menu were closed. Sampling used the regular world redraw with a 16 ms wakeup request, independent of mouse activity.

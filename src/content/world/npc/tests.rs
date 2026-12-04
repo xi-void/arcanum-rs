@@ -967,6 +967,36 @@ fn installed_dark_shop_saved_stock() {
 }
 
 #[test]
+#[ignore = "requires the original M113 Black Magick Shoppe save and installed data"]
+fn installed_dark_shop_saved_schedule_search_budget() {
+    use crate::content::player::path::take_search_peak;
+    let Ok(slot) = std::env::var("ARCANUM_M113_SLOT") else {
+        eprintln!("Set ARCANUM_M113_SLOT to replay the named merchant save");
+        return;
+    };
+    let save = save::Store::user().unwrap().load(&slot).unwrap();
+    let (mut w, mut r) = restored_scene(
+        &save.map,
+        Some(save.tile),
+        Some((&save.objects, &save.doors[&save.map], &save.scripts)),
+    );
+    let clock = crate::content::travel::Clock::from_save(save.clock);
+    assert_eq!(clock.hour(Duration::ZERO), 23);
+    w.set_game_hour(23);
+    let activations = w.cache.activations;
+    take_search_peak();
+    for tick in 1..=200 {
+        let now = Duration::from_millis(tick * 160);
+        w.advance_effects(now);
+        r.tick_combat(&mut w, now);
+    }
+    let peak = take_search_peak();
+    eprintln!("M113 saved shop, 200 AI ticks, largest route search: {peak} discovered tiles");
+    assert!((1..8192).contains(&peak));
+    assert_eq!(w.cache.activations, activations);
+}
+
+#[test]
 #[ignore = "requires installed Tarant shop doorway tile scripts"]
 fn installed_shop_doorway_selects_and_retains_authored_sound_scheme() {
     let (mut w, mut reader) = campaign_at((62021, 65626), None);

@@ -9,6 +9,28 @@ type Tile = (u32, u32);
 type Id = (u64, usize);
 pub(super) type Handler = Option<Result<Arc<(Attachment, Script)>, String>>;
 
+pub(super) struct NpcDoorAccess {
+    pub actor: Actor,
+    pub following: bool,
+    pub keys: Vec<i32>,
+    pub can_jump: bool,
+}
+
+impl NpcDoorAccess {
+    fn authorized(&self, cache: &SectorCache, door: &Door, from: Tile) -> bool {
+        self.keys
+            .iter()
+            .any(|&code| inventory::key_matches(door.key_id, code))
+            || door.flags & 0x10 == 0 && (!self.following || cache.indoor_egress(door, from))
+            || cache.door_states.developer_unlocked.contains(&door.id)
+    }
+}
+
+pub(super) enum NpcDoorStep {
+    Move(u8, Tile),
+    Opened(Option<i32>),
+}
+
 pub(super) fn handler(
     vfs: &mut Vfs,
     owner: &str,
@@ -37,11 +59,22 @@ pub(super) fn check_handler(
     at: Tile,
     from: Option<Tile>,
 ) -> Result<(), String> {
+    check_handler_as(handler, hour, scripts, at, from, Actor::Player)
+}
+
+fn check_handler_as(
+    handler: &Handler,
+    hour: u8,
+    scripts: &State,
+    at: Tile,
+    from: Option<Tile>,
+    actor: Actor,
+) -> Result<(), String> {
     let Some(handler) = handler else {
         return Ok(());
     };
     let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
-    let input = invocation(attachment, hour, at, from);
+    let input = portal_invocation(attachment, hour, at, from, actor, scripts);
     let result = script.inspect(&input, scripts).map_err(|fault| {
         format!(
             "{:?} {} from {}: {fault}",
@@ -67,6 +100,24 @@ fn invocation(attachment: &Attachment, hour: u8, tile: Tile, from: Option<Tile>)
         npc_flags: None,
         locations: [from, Some(tile)],
         met: None,
+    }
+}
+
+fn portal_invocation<'a>(
+    attachment: &'a Attachment,
+    hour: u8,
+    tile: Tile,
+    from: Option<Tile>,
+    actor: Actor,
+    scripts: &State,
+) -> Invocation<'a> {
+    Invocation {
+        triggerer: actor,
+        follows_player: match actor {
+            Actor::Npc(id, _) => Some(scripts.following(&id.key())),
+            _ => None,
+        },
+        ..invocation(attachment, hour, tile, from)
     }
 }
 
@@ -203,6 +254,7 @@ impl InventoryReader {
                             || world.cache.door_states.developer_unlocked.contains(&d.id),
                         &world.cache.scripts,
                         from,
+                        Actor::Player,
                     )?;
                 }
                 if let Some(trap) = self.object_trap(world, key)?
@@ -496,6 +548,49 @@ struct Change {
     started: Option<Duration>,
 }
 
+// AG_ANIMATE_DOOR_OPEN waits one interval before AG_PEND_CLOSING_DOOR.
+// The pending goal polls at that interval, then queues AG_ANIMATE_DOOR_CLOSED.
+const CLOSE_INTERVAL: Duration = Duration::from_millis(1500);
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct PendingClose {
+    delay: Duration,
+    clear: bool,
+    #[serde(skip)]
+    since: Option<Duration>,
+}
+
+impl PendingClose {
+    fn after_open(kind: Kind, flags: u32, period: Duration, tick: Duration) -> Option<Self> {
+        (kind == Kind::Door && flags & (0x100 | 0x80) == 0).then_some(Self {
+            // CE advances the final frame for one ART period before the
+            // next portal_open reports that the opening goal is complete.
+            delay: 3 * period + CLOSE_INTERVAL,
+            clear: false,
+            since: Some(tick),
+        })
+    }
+
+    fn remaining(self, now: Duration) -> Duration {
+        self.delay
+            .saturating_sub(now.saturating_sub(self.since.unwrap_or(now)))
+    }
+
+    fn poll(&mut self, now: Duration, blocked: bool) -> bool {
+        self.since.get_or_insert(now);
+        if !self.remaining(now).is_zero() {
+            return false;
+        }
+        if self.clear && !blocked {
+            return true;
+        }
+        self.clear = !blocked;
+        self.delay = CLOSE_INTERVAL;
+        self.since = Some(now);
+        false
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Vacancy {
     pub mobiles: u32,
@@ -508,6 +603,8 @@ pub(super) struct Vacancy {
 pub struct DoorStates {
     pub(super) structures: BTreeMap<destruction::ObjectId, destruction::Damage>,
     poses: BTreeMap<Id, Change>,
+    pending: BTreeMap<Id, PendingClose>,
+    last_tick: Duration,
     developer_unlocked: BTreeSet<Id>,
     // Includes overlapped followers on arrival and script-enabled original mobiles.
     actor_occupancy: BTreeMap<Tile, usize>,
@@ -521,6 +618,8 @@ pub struct SavedDoors {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     structures: Vec<(destruction::ObjectId, destruction::Damage)>,
     changed: Vec<(Id, bool)>,
+    #[serde(default)]
+    pending: Option<Vec<(Id, PendingClose)>>,
     unlocked: Vec<Id>,
     #[serde(default)]
     locks: Vec<(abilities::LockId, abilities::LockChange)>,
@@ -605,6 +704,21 @@ impl SavedDoors {
 impl DoorStates {
     pub fn for_save(&self) -> SavedDoors {
         SavedDoors {
+            pending: Some(
+                self.pending
+                    .iter()
+                    .map(|(&id, &goal)| {
+                        (
+                            id,
+                            PendingClose {
+                                delay: goal.remaining(self.last_tick),
+                                since: None,
+                                ..goal
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
             structures: self.structures.iter().map(|(k, v)| (*k, *v)).collect(),
             changed: self
                 .poses
@@ -635,6 +749,26 @@ impl DoorStates {
             })
             .collect();
         let unlocked: BTreeSet<_> = saved.unlocked.iter().copied().collect();
+        let mut pending = BTreeMap::new();
+        for &(id, goal) in saved.pending.iter().flatten() {
+            if !changed.get(&id).is_some_and(|p| p.open)
+                || goal.delay > CLOSE_INTERVAL + Duration::from_secs(3)
+                || pending.insert(id, goal).is_some()
+            {
+                return Err("Invalid saved portal closing goal".into());
+            }
+        }
+        // Old saves only have the changed pose. Recheck eligibility against the
+        // winning portal record when its sector becomes active.
+        for (&id, change) in &changed {
+            if change.open && saved.pending.is_none() {
+                pending.entry(id).or_insert(PendingClose {
+                    delay: CLOSE_INTERVAL,
+                    clear: false,
+                    since: None,
+                });
+            }
+        }
         if changed.len() != saved.changed.len() || unlocked.len() != saved.unlocked.len() {
             return Err("Duplicate door identities in save".into());
         }
@@ -652,6 +786,8 @@ impl DoorStates {
             vacated: BTreeMap::new(),
             spell_holds: BTreeSet::new(),
             poses: changed,
+            pending,
+            last_tick: Duration::ZERO,
             developer_unlocked: unlocked,
             locks,
         })
@@ -677,6 +813,7 @@ impl DoorStates {
         for (id, change) in &mut self.locks {
             if change.expire(now) {
                 if let abilities::LockId::Door(id) = id {
+                    self.pending.remove(id);
                     self.poses.insert(
                         *id,
                         Change {
@@ -779,9 +916,9 @@ impl DoorStates {
         hour: u8,
         access: bool,
         from: Tile,
-        context: (&mut State, &mut super::inventory::Session),
+        context: (&mut State, &mut super::inventory::Session, Actor),
     ) -> Result<bool, String> {
-        let (scripts, inventory) = context;
+        let (scripts, inventory, actor) = context;
         if self
             .poses
             .get(&door.id)
@@ -797,40 +934,15 @@ impl DoorStates {
                 self.developer_unlocked.contains(&door.id) || access,
                 scripts,
                 from,
+                actor,
             )?;
         }
-        if let Some(handler) = &door.on_use {
-            let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
-            if script.code().trap_flags().is_some() {
-                if scripts
-                    .traps
-                    .get(&attachment.owner)
-                    .is_none_or(|s| s.armed())
-                {
-                    return Err("The portal's Use trap is armed".into());
-                }
-            } else {
-                let mut staged = scripts.clone();
-                let result = script
-                    .execute(
-                        &invocation(attachment, hour, door.tile, Some(from)),
-                        &mut staged,
-                    )
-                    .map_err(|error| {
-                        format!(
-                            "Use {} from {}: {error}",
-                            script.source.virtual_path, script.source
-                        )
-                    })?;
-                if result.outcome != (Outcome::Return { run_default: true }) {
-                    return Err(format!(
-                        "Use {} disallows the default action at statement {}",
-                        script.source.virtual_path, result.statement
-                    ));
-                }
-                inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
-                *scripts = staged;
-            }
+        if door.frames.len() <= 1 {
+            return Err(format!("{} cannot be moved", door.kind.name()));
+        }
+        if let Some(staged) = door.staged_use(hour, from, actor, scripts)? {
+            inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
+            *scripts = staged;
         }
         self.toggle_pose(door, tick)
     }
@@ -847,7 +959,58 @@ impl DoorStates {
                 started: (door.kind == Kind::Door).then_some(tick),
             },
         );
+        if open
+            && let Some(goal) = PendingClose::after_open(door.kind, door.flags, door.period, tick)
+        {
+            self.pending.insert(door.id, goal);
+        } else {
+            self.pending.remove(&door.id);
+        }
         Ok(open)
+    }
+}
+
+impl Door {
+    fn staged_use(
+        &self,
+        hour: u8,
+        from: Tile,
+        actor: Actor,
+        scripts: &State,
+    ) -> Result<Option<State>, String> {
+        if let Some(handler) = &self.on_use {
+            let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
+            if script.code().trap_flags().is_some() {
+                if scripts
+                    .traps
+                    .get(&attachment.owner)
+                    .is_none_or(|s| s.armed())
+                {
+                    return Err("The portal's Use trap is armed".into());
+                }
+            } else {
+                let mut staged = scripts.clone();
+                let result = script
+                    .execute(
+                        &portal_invocation(attachment, hour, self.tile, Some(from), actor, scripts),
+                        &mut staged,
+                    )
+                    .map_err(|error| {
+                        format!(
+                            "Use {} from {}: {error}",
+                            script.source.virtual_path, script.source
+                        )
+                    })?;
+                if result.outcome != (Outcome::Return { run_default: true }) {
+                    return Err(format!(
+                        "Use {} disallows the default action at statement {}",
+                        script.source.virtual_path, result.statement
+                    ));
+                }
+                return Ok(Some(staged));
+            }
+        }
+        Ok(None)
     }
 }
 
@@ -916,8 +1079,9 @@ impl Door {
         unlocked: bool,
         scripts: &State,
         from: Tile,
+        actor: Actor,
     ) -> Result<(), String> {
-        check_handler(&self.unlock, hour, scripts, self.tile, Some(from))?;
+        check_handler_as(&self.unlock, hour, scripts, self.tile, Some(from), actor)?;
         check_lock(
             self.kind.name(),
             states.flags(abilities::LockId::Door(self.id), self.flags),
@@ -1124,10 +1288,17 @@ impl SectorCache {
         tile: Tile,
         direction: u8,
         can_jump: bool,
+        occupied: Option<Tile>,
     ) -> Option<(Tile, Option<(WorldOrder, &Door)>)> {
         let cell = |tile| {
-            Self::player_cell(&self.entries, &self.door_states, tile)
-                .map(|c| c.for_window_traversal(can_jump))
+            Self::player_cell(&self.entries, &self.door_states, tile).map(|c| {
+                if Some(tile) == occupied {
+                    c.occupied()
+                } else {
+                    c
+                }
+                .for_window_traversal(can_jump)
+            })
         };
         if let Some(next) = collision::step(tile, direction, cell) {
             return Some((next, None));
@@ -1169,17 +1340,23 @@ impl SectorCache {
         from: Tile,
         goal: Tile,
         now: Duration,
-        following: bool,
-        can_jump: bool,
-    ) -> Option<(u8, Tile)> {
+        user: &NpcDoorAccess,
+    ) -> Option<NpcDoorStep> {
         let player = self.player.as_ref()?.tile();
+        let occupied = (player != from).then_some(player);
         Self::player_cell(&self.entries, &self.door_states, goal)?;
         let route = super::super::player::path::find_with(from, goal, |tile, dir| {
             let next = neighbor(tile, dir)?;
             if next == goal
                 && collision::can_reach_container(tile, next, |at| {
-                    Self::player_cell(&self.entries, &self.door_states, at)
-                        .map(|c| c.for_window_traversal(can_jump))
+                    Self::player_cell(&self.entries, &self.door_states, at).map(|c| {
+                        if Some(at) == occupied {
+                            c.occupied()
+                        } else {
+                            c
+                        }
+                        .for_window_traversal(user.can_jump)
+                    })
                 })
             {
                 return Some((next, 0));
@@ -1187,26 +1364,33 @@ impl SectorCache {
             if next == player {
                 return None;
             }
-            let (next, door) = self.planned_edge(tile, dir, can_jump)?;
+            let (next, door) = self.planned_edge(tile, dir, user.can_jump, occupied)?;
             if let Some((_, door)) = door {
-                if door.on_use.is_some()
-                    || door.destination.is_some()
-                    || (!following && door.unlock_script != 0)
-                {
+                if door.destination.is_some() {
                     return None;
                 }
-                let access = !following && door.flags & 0x10 == 0;
-                door.may_open(&self.door_states, self.hour, access, &self.scripts, tile)
+                let access = user.authorized(self, door, tile);
+                door.may_open(
+                    &self.door_states,
+                    self.hour,
+                    access,
+                    &self.scripts,
+                    tile,
+                    user.actor,
+                )
+                .ok()?;
+                door.staged_use(self.hour, tile, user.actor, &self.scripts)
                     .ok()?;
             }
             Some((next, if door.is_some() { 20 } else { 0 }))
         })?;
         let dir = *route.front()?;
-        let (next, door) = self.planned_edge(from, dir, can_jump)?;
+        let (next, door) = self.planned_edge(from, dir, user.can_jump, occupied)?;
         if next == player {
             return None;
         }
-        if let Some((key, _)) = door {
+        if let Some((key, door)) = door {
+            let access = user.authorized(self, door, from);
             let (sector, _) = self.entries.get(&tile_sector_id((key.1.2, key.1.1)))?;
             let Action::Door(door) = &sector.interactions[&key].action else {
                 return None;
@@ -1216,20 +1400,21 @@ impl SectorCache {
                     door,
                     now,
                     self.hour,
-                    !following && door.flags & 0x10 == 0,
+                    access,
                     from,
-                    (&mut self.scripts, &mut self.inventory),
+                    (&mut self.scripts, &mut self.inventory, user.actor),
                 )
                 .ok()?;
-            return None;
+            return Some(NpcDoorStep::Opened(door.sound_effect.filter(|s| *s > 0)));
         }
-        Some((dir, next))
+        Some(NpcDoorStep::Move(dir, next))
     }
 
     fn key_or_egress(&self, door: &Door, from: Tile) -> bool {
-        if self.inventory.matching_key(door.key_id).is_some() {
-            return true;
-        }
+        self.inventory.matching_key(door.key_id).is_some() || self.indoor_egress(door, from)
+    }
+
+    fn indoor_egress(&self, door: &Door, from: Tile) -> bool {
         // CE ai_is_indoor_to_outdoor_transition tests the leaf's floor and its rotation neighbor.
         // The two interaction tiles are the leaf itself (location_rot returns 5
         // for coincident tiles) and the neighbor facing back across its edge.
@@ -1272,7 +1457,7 @@ impl SectorCache {
         let can_jump = self.player_can_jump_window();
         let find = |allow_locked: bool| {
             super::super::player::path::find_with(origin, goal, |tile, direction| {
-                let (next, door) = self.planned_edge(tile, direction, can_jump)?;
+                let (next, door) = self.planned_edge(tile, direction, can_jump, None)?;
                 if !allow_locked && let Some((_, door)) = door {
                     door.may_open(
                         &self.door_states,
@@ -1281,6 +1466,7 @@ impl SectorCache {
                             || self.key_or_egress(door, tile),
                         &self.scripts,
                         tile,
+                        Actor::Player,
                     )
                     .ok()?;
                 }
@@ -1299,7 +1485,7 @@ impl SectorCache {
             let mut pending = None;
             for (index, &direction) in route.iter().enumerate() {
                 let (next, door) = self
-                    .planned_edge(tile, direction, can_jump)
+                    .planned_edge(tile, direction, can_jump, None)
                     .expect("planned edge");
                 if let Some((key, _)) = door {
                     pending = Some(key);
@@ -1317,7 +1503,7 @@ impl SectorCache {
         let mut tile = origin;
         for direction in find(true).into_iter().flatten() {
             let (next, door) = self
-                .planned_edge(tile, direction, can_jump)
+                .planned_edge(tile, direction, can_jump, None)
                 .expect("planned edge");
             if let Some((_, door)) = door {
                 door.may_open(
@@ -1327,6 +1513,7 @@ impl SectorCache {
                         || self.key_or_egress(door, tile),
                     &self.scripts,
                     tile,
+                    Actor::Player,
                 )?;
             }
             tile = next;
@@ -1556,6 +1743,7 @@ impl SectorCache {
                             access || self.door_states.developer_unlocked.contains(&door.id),
                             &self.scripts,
                             tile,
+                            Actor::Player,
                         )
                         .map(|()| Some(destination)),
                     );
@@ -1566,7 +1754,7 @@ impl SectorCache {
                     self.hour,
                     access,
                     tile,
-                    (&mut self.scripts, &mut self.inventory),
+                    (&mut self.scripts, &mut self.inventory, Actor::Player),
                 );
                 let offset = match &result {
                     Ok(true) => Some(0),
@@ -1579,6 +1767,7 @@ impl SectorCache {
                                 access || self.door_states.developer_unlocked.contains(&door.id),
                                 &self.scripts,
                                 tile,
+                                Actor::Player,
                             )
                             .is_err() =>
                     {
@@ -1616,7 +1805,14 @@ impl SectorCache {
         }
         self.active
             .iter()
-            .flat_map(|id| self.entries[id].0.interactions.values())
+            .flat_map(|id| {
+                let sector = &self.entries[id].0;
+                sector
+                    .doors_at
+                    .values()
+                    .flatten()
+                    .map(|key| &sector.interactions[key])
+            })
             .filter_map(|target| {
                 let Action::Door(door) = &target.action else {
                     return None;
@@ -1628,7 +1824,86 @@ impl SectorCache {
                     .then_some(())?;
                 door.delay(change, tick)
             })
+            .chain(
+                self.door_states
+                    .pending
+                    .iter()
+                    .filter(|(id, _)| self.active.contains(&id.0))
+                    .map(|(_, goal)| {
+                        if goal.since.is_none() {
+                            Duration::ZERO
+                        } else {
+                            goal.remaining(tick)
+                        }
+                    }),
+            )
             .min()
+    }
+}
+
+impl InteractiveWorld {
+    pub(super) fn advance_doors(&mut self, now: Duration) -> bool {
+        let cache = &mut self.cache;
+        cache.door_states.last_tick = now;
+        let mut due = Vec::new();
+        for (&id, goal) in &mut cache.door_states.pending {
+            if cache.active.contains(&id.0) {
+                goal.since.get_or_insert(now);
+                if goal.remaining(now).is_zero() {
+                    due.push(id);
+                }
+            }
+        }
+        let mut changed = false;
+        for id in due {
+            let cache = &mut self.cache;
+            let sector = &cache.entries[&id.0].0;
+            let door = sector.doors_at.values().flatten().find_map(|key| {
+                match &sector.interactions[key].action {
+                    Action::Door(d) if d.id == id => Some(d),
+                    _ => None,
+                }
+            });
+            let Some(door) = door.filter(|d| {
+                d.frames.len() > 1
+                    && PendingClose::after_open(d.kind, d.flags, d.period, now).is_some()
+                    && cache.door_states.is_open(d)
+                    && !cache
+                        .door_states
+                        .structures
+                        .get(&destruction::ObjectId::Record(id))
+                        .is_some_and(|s| s.busted)
+            }) else {
+                cache.door_states.pending.remove(&id);
+                continue;
+            };
+            let blocked = cache.inventory.combat.timed()
+                || cache.player.as_ref().is_some_and(|p| p.tile() == door.tile)
+                    && cache.inventory.statistics().current_health > 0
+                || cache.living_npc_at(&self.map, door.tile);
+            if cache
+                .door_states
+                .pending
+                .get_mut(&id)
+                .unwrap()
+                .poll(now, blocked)
+            {
+                // Animation goal, with no second Use/Unlock script dispatch.
+                let sound = door
+                    .sound_effect
+                    .filter(|s| *s > 0)
+                    .and_then(|s| s.checked_add(1));
+                cache
+                    .door_states
+                    .toggle_pose(door, now)
+                    .expect("movable open portal");
+                changed = true;
+                if let Some(sound) = sound {
+                    self.queue_sound(SoundEvent::Effect(sound));
+                }
+            }
+        }
+        changed
     }
 }
 
@@ -1696,6 +1971,123 @@ mod tests {
         world.start_placed_player().unwrap();
         world.prepare(&camera, (1280, 720), (0, 0)).unwrap();
         (world, reader)
+    }
+
+    mod doors;
+
+    #[test]
+    #[ignore = "requires installed Tarant magick merchants, personal keys and shop portals"]
+    fn installed_tarant_merchant_shifts() {
+        let center = (62028, 65624);
+        let (mut w, mut reader) = placed_scene(5000, center);
+        let light = inventory::parse_id("2:1d902fc1ce710c4cbb0482040169b2f3").unwrap();
+        let dark = inventory::parse_id("2:e00d4c1e373ad4118f1d00e02920220c").unwrap();
+        for id in [light, dark] {
+            assert!(w.npc_keys(id, false).contains(&27));
+        }
+        let tile = |w: &InteractiveWorld, id| w.cache.npc(w.actor_order(id).unwrap()).unwrap().1;
+        let mut tick = 0;
+        for (hour, light_goal, dark_goal) in [
+            (12, (62031, 65631), (62019, 65615)),
+            (22, (62029, 65621), (62020, 65624)),
+            (7, (62031, 65631), (62019, 65615)),
+        ] {
+            if hour == 7 {
+                // Daybreak occurs while the saved shop's sectors are inactive.
+                let active = w.cache.active.clone();
+                w.cache.activate(&[]);
+                w.set_game_hour(hour);
+                w.cache.activate(&active);
+            } else {
+                w.set_game_hour(hour);
+            }
+            assert_eq!(w.cache.hour, hour);
+            for (at, locked) in [((62038, 65633), hour == 22), ((62020, 65630), hour != 22)] {
+                let key = w.cache.entries[&tile_sector_id(at)].0.doors_at[&at][0];
+                let Action::Door(d) = &w.cache.target(key).unwrap().action else {
+                    panic!()
+                };
+                assert_eq!(
+                    d.may_open(
+                        &w.cache.door_states,
+                        hour,
+                        false,
+                        &w.cache.scripts,
+                        at,
+                        Actor::Player
+                    )
+                    .is_err(),
+                    locked
+                );
+            }
+            let mut crossings = BTreeMap::<_, BTreeSet<_>>::new();
+            for _ in 0..400 {
+                let before = [light, dark].map(|id| tile(&w, id));
+                tick += 1;
+                let now = Duration::from_millis(tick * 250);
+                w.advance_effects(now);
+                reader.tick_combat(&mut w, now);
+                for (id, from) in [light, dark].into_iter().zip(before) {
+                    let to = tile(&w, id);
+                    if from == to {
+                        continue;
+                    }
+                    for at in [from, to] {
+                        let sector = &w.cache.entries[&tile_sector_id(at)].0;
+                        for k in sector.doors_at.get(&at).into_iter().flatten() {
+                            if let Action::Door(d) = &sector.interactions[k].action
+                                && d.key_id == 27
+                                && neighbor(at, d.direction)
+                                    == Some(if from == at { to } else { from })
+                            {
+                                assert!(w.cache.door_states.is_open(d));
+                                assert!(locked(
+                                    w.cache
+                                        .door_states
+                                        .flags(abilities::LockId::Door(d.id), d.flags),
+                                    hour
+                                ));
+                                crossings.entry(id).or_default().insert(at);
+                            }
+                        }
+                    }
+                }
+                if [(light, light_goal), (dark, dark_goal)]
+                    .iter()
+                    .all(|&(id, (x, y))| {
+                        let at = tile(&w, id);
+                        at.0.abs_diff(x).max(at.1.abs_diff(y)) <= 1
+                    })
+                {
+                    break;
+                }
+            }
+            for (id, goal) in [(light, light_goal), (dark, dark_goal)] {
+                let at = tile(&w, id);
+                assert!(
+                    at.0.abs_diff(goal.0).max(at.1.abs_diff(goal.1)) <= 1,
+                    "{hour}: {} at {at:?}, expected {goal:?}; poses {:?}",
+                    id.key(),
+                    w.cache.door_states.poses.keys().collect::<Vec<_>>()
+                );
+            }
+            if hour == 22 {
+                assert!(crossings[&light].contains(&(62027, 65630)));
+                assert!(crossings[&dark].contains(&(62026, 65625)));
+                let (loaded, next_reader) = npc::tests::campaign_at(center, Some(&w));
+                assert_eq!(tile(&loaded, light), tile(&w, light));
+                assert_eq!(tile(&loaded, dark), tile(&w, dark));
+                w = loaded;
+                reader = next_reader;
+            }
+        }
+        assert!(
+            w.cache
+                .door_states
+                .poses
+                .keys()
+                .any(|d| matches!(d.1, 244 | 257 | 315))
+        );
     }
 
     #[test]
@@ -1940,7 +2332,7 @@ mod tests {
             12,
             true,
             bars,
-            (&mut cache.scripts, &mut cache.inventory),
+            (&mut cache.scripts, &mut cache.inventory, Actor::Player),
         );
         assert!(result.is_err());
         assert!(!cache.door_states.is_open(barred));
@@ -2073,7 +2465,11 @@ mod tests {
                     15,
                     false,
                     tile,
-                    (&mut State::default(), &mut Default::default())
+                    (
+                        &mut State::default(),
+                        &mut Default::default(),
+                        Actor::Player
+                    )
                 )
                 .unwrap()
         );
@@ -2093,7 +2489,11 @@ mod tests {
                     15,
                     false,
                     tile,
-                    (&mut State::default(), &mut Default::default())
+                    (
+                        &mut State::default(),
+                        &mut Default::default(),
+                        Actor::Player
+                    )
                 )
                 .unwrap()
         );
@@ -2130,7 +2530,11 @@ mod tests {
                 15,
                 false,
                 tile,
-                (&mut State::default(), &mut Default::default())
+                (
+                    &mut State::default(),
+                    &mut Default::default(),
+                    Actor::Player
+                )
             ),
             Err("door is locked".into())
         );
@@ -2144,7 +2548,11 @@ mod tests {
                     15,
                     false,
                     tile,
-                    (&mut State::default(), &mut Default::default())
+                    (
+                        &mut State::default(),
+                        &mut Default::default(),
+                        Actor::Player
+                    )
                 )
                 .unwrap()
         );
