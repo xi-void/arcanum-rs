@@ -323,19 +323,37 @@ impl Viewer<'_> {
                                     if let Some(audio) = &self.audio {
                                         audio.effect(id, false);
                                     }
-                                } else if hud.press(p) {
+                                } else if let Some(action) = hud.press_book_button(p) {
+                                    let sound = hud.sheet_action(action, world, reader);
+                                    if let Some(audio) = &self.audio {
+                                        audio.ui_effect(sound);
+                                    }
+                                } else if hud.is_pressed()
+                                    && !matches!(
+                                        hud.hit(p),
+                                        hud::Hit::Button(hud::Action::Sheet(
+                                            hud::sheet::Control::Page(hud::sheet::Page::Schematics)
+                                        ))
+                                    )
+                                {
                                     audio::ButtonSound::Artwork
                                         .play(audio::ButtonEvent::Down, self.audio.as_ref());
                                 }
                             }
                             (MouseButton::Left, ElementState::Released) => {
-                                if let Some(action) = hud.release(p) {
-                                    audio::ButtonSound::Artwork
-                                        .play(audio::ButtonEvent::Up, self.audio.as_ref());
+                                if let Some(action) = hud.release_book_button(p) {
+                                    let sound = if matches!(action, hud::Action::Sheet(_)) {
+                                        hud.sheet_action(action, world, reader)
+                                    } else {
+                                        Some(audio::UiSound::Button)
+                                    };
+                                    if sound == Some(audio::UiSound::Button) {
+                                        audio::ButtonSound::Artwork
+                                            .play(audio::ButtonEvent::Up, self.audio.as_ref());
+                                    } else if let Some(audio) = &self.audio {
+                                        audio.ui_effect(sound);
+                                    }
                                     match action {
-                                        hud::Action::Sheet(_) => {
-                                            hud.sheet_action(action, world, reader)
-                                        }
                                         hud::Action::InventoryArrange => {
                                             hud.inventory_action(reader, world, action)
                                         }

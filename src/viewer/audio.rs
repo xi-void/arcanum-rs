@@ -7,7 +7,7 @@ use arcanum_rs::{
     random::Random,
     vfs::Vfs,
 };
-use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source, source::ChannelVolume};
+use rodio::{Decoder, OutputStreamBuilder, Sink, Source, source::ChannelVolume};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -317,6 +317,16 @@ struct Played {
     mount: String,
 }
 
+/// Original snd_interface.mes IDs for completed HUD actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UiSound {
+    Button = 3000,
+    BookOpen = 3008,
+    BookClose = 3009,
+    PageTurn = 3010,
+    BookSwitch = 3011,
+}
+
 /// Original TIG button event bindings. Modal OK/Cancel and passive fields
 /// have no bindings. Keyboard shortcuts use gsound ID 0 for artwork.
 #[derive(Clone, Copy)]
@@ -468,6 +478,12 @@ impl Audio {
             .try_send(Command::Effect { id, world });
     }
 
+    pub(super) fn ui_effect(&self, sound: Option<UiSound>) {
+        if let Some(sound) = sound {
+            self.effect(sound as i32, false);
+        }
+    }
+
     pub(super) fn variant(&self, preferred: i32, fallback: i32) {
         let _ = self
             .queue
@@ -504,7 +520,7 @@ impl Drop for Audio {
 }
 
 struct Mixer<'a> {
-    stream: OutputStream,
+    output: &'a rodio::mixer::Mixer,
     status: &'a Mutex<Status>,
     vfs: Vfs,
     tables: Tables,
@@ -521,20 +537,16 @@ struct Mixer<'a> {
     random: Random,
 }
 
-impl Mixer<'_> {
-    fn run(
+impl<'a> Mixer<'a> {
+    fn new(
+        output: &'a rodio::mixer::Mixer,
         mut vfs: Vfs,
-        queue: Receiver<Command>,
         levels: Volumes,
-        status: &Mutex<Status>,
-        stop: &AtomicBool,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+        status: &'a Mutex<Status>,
+    ) -> Result<Self, content::Error> {
         let tables = Tables::load(&mut vfs)?;
-        let mut stream = OutputStreamBuilder::open_default_stream()?;
-        stream.log_on_drop(false);
-        status.lock().unwrap().device = Some(format!("{:?}", stream.config()));
-        let mut mixer = Mixer {
-            stream,
+        Ok(Self {
+            output,
             status,
             vfs,
             tables,
@@ -549,7 +561,20 @@ impl Mixer<'_> {
             cached: VecDeque::new(),
             failed: BTreeSet::new(),
             random: Random::fresh(),
-        };
+        })
+    }
+
+    fn run(
+        vfs: Vfs,
+        queue: Receiver<Command>,
+        levels: Volumes,
+        status: &Mutex<Status>,
+        stop: &AtomicBool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut stream = OutputStreamBuilder::open_default_stream()?;
+        stream.log_on_drop(false);
+        let mut mixer = Mixer::new(stream.mixer(), vfs, levels, status)?;
+        status.lock().unwrap().device = Some(format!("{:?}", stream.config()));
         let mut next_tick = Instant::now() + SCHEME_TICK;
         while !stop.load(Ordering::Relaxed) {
             let now = Instant::now();
@@ -569,7 +594,7 @@ impl Mixer<'_> {
     fn command(&mut self, command: Command) {
         match command {
             Command::MovieSink(reply) => {
-                let sink = Sink::connect_new(self.stream.mixer());
+                let sink = Sink::connect_new(self.output);
                 sink.set_volume(Channel::Voice.gain(self.levels));
                 sink.pause();
                 let _ = reply.send(sink);
@@ -906,7 +931,7 @@ impl Mixer<'_> {
             world,
             id,
         } = request;
-        let sink = Sink::connect_new(self.stream.mixer());
+        let sink = Sink::connect_new(self.output);
         let gain = f32::from(volume) / 100.;
         let output_gain = gain * channel.gain(self.levels);
         sink.set_volume(output_gain);
@@ -1078,5 +1103,76 @@ mod tests {
             [Channel::Effects, Channel::Voice, Channel::Music].map(|bus| bus.gain(levels)),
             [0., 0.5, 0.8]
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed interface sounds"]
+    fn installed_book_audio_decodes_once_and_obeys_effects_volume() {
+        let vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            arcanum_rs::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let levels = Volumes {
+            effects: 10,
+            voice: 5,
+            music: 8,
+        };
+        let (send, commands) = mpsc::sync_channel(4);
+        let audio = Audio {
+            queue: Some(send),
+            status: Default::default(),
+            stop: Default::default(),
+            worker: None,
+            location: None,
+        };
+        let (output, mut samples) = rodio::mixer::mixer(2, 44100);
+        let mut mixer = Mixer::new(&output, vfs, levels, &audio.status).unwrap();
+        mixer.command(Command::Pause(true));
+        audio.ui_effect(None);
+        assert!(commands.try_recv().is_err());
+        for (sound, path) in [
+            (UiSound::BookOpen, "sound/book_open.wav"),
+            (UiSound::BookClose, "sound/book_close.wav"),
+            (UiSound::PageTurn, "sound/book_page_turn.wav"),
+            (UiSound::BookSwitch, "sound/book_switch.wav"),
+        ] {
+            let id = sound as i32;
+            let reads = mixer.vfs.read_attempts();
+            let hits = audio.status.lock().unwrap().effect_cache_hits;
+            for _ in 0..2 {
+                audio.ui_effect(Some(sound));
+                mixer.command(commands.try_recv().unwrap());
+                assert!(commands.try_recv().is_err());
+                let peak = samples
+                    .by_ref()
+                    .take(2 * 44100 * 3)
+                    .map(f32::abs)
+                    .fold(0., f32::max);
+                assert!(
+                    peak > 0.001 && mixer.clips.last().unwrap().sink.empty(),
+                    "{path}"
+                );
+                let state = audio.status.lock().unwrap();
+                let played = state.recent.back().expect("decoded book sound");
+                assert_eq!(
+                    (played.sound, played.channel, played.path.as_str()),
+                    (Some(id), Channel::Effects, path)
+                );
+            }
+            assert_eq!(mixer.vfs.read_attempts(), reads + 1, "{path}");
+            assert_eq!(audio.status.lock().unwrap().effect_cache_hits, hits + 1);
+        }
+        let events = audio.status.lock().unwrap().recent.len();
+        let reads = mixer.vfs.read_attempts();
+        mixer.command(Command::Volumes(Volumes {
+            effects: 0,
+            ..levels
+        }));
+        audio.ui_effect(Some(UiSound::BookOpen));
+        mixer.command(commands.try_recv().unwrap());
+        assert_eq!(audio.status.lock().unwrap().recent.len(), events);
+        assert_eq!(mixer.vfs.read_attempts(), reads);
+        assert!(mixer.clips.iter().all(|clip| clip.sink.volume() == 0.));
     }
 }
