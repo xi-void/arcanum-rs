@@ -27,6 +27,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   - **Remaining exceptional hand equipment.** The campaign Baneful Gauntlets’ WieldOn schedules another script and changes a global flag. Equipping the pair remains blocked pending its timer and damage behavior. The installed Magnus fixture verifies +1 ST, +2 DX and +1 CN from his Iron Clan Gauntlets. Their quest-controlled transfers and critical hits need separate verification. Unsupported wield pairs report both virtual script paths.
   - **Post-fix native playtest.** The player confirmed helmet equipping and replacement, glove compatibility and equipped visual behavior. All equipment interactions they tested worked as intended.
   - The system-wide equipment-effect audit is tracked under [CHAR-001](#char-001--equipment-scripts-and-conditional-background-effects). Blocked casts and equip actions retain their P1 priority under EQUIP-001.
+  - **Machined Plate Mail · P1 · Open.** The technologist could not equip the armour. The HUD reported `Unsupported wield behavior` and listed `scr/30303tech_techplate_wield_on.scr` and `scr/28005magic_axe_strength_wield_off.scr` as installed zlib-mounted script resources. Verify the actual WieldOn and WieldOff bindings on the item against the winning installed records before drawing conclusions from the filenames.
 - **M79 character sheet (P2, open).** The Classic sheet omits the player’s name.
 - Classic **Options → Video → Floating Combat Text** controls damage numbers and combat captions. See [COMBAT-001](#combat-001--remaining-combat-compatibility) for the vanilla comparison and outstanding native checks.
 - **Audio output (P2, Needs reproduction).** One native Linux session repeatedly logged an ALSA `poll() returned POLLERR` after combat. The log reached 75 MiB before clean exit. A fresh launch completed the same gameplay checks. The device condition and recovery path need reproduction.
@@ -141,6 +142,7 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
   - **Arcanum-RS native check.** From an unrestricted area, cast Teleportation, capture the effect before the map opens, then select a different discovered location. Record the origin, selected marker and arrival. Repeat with Escape to check the cancelled journey and scroll count.
   - **Blocked travel.** In Fal'kins Maze the installed AntiTeleport rules block both Teleportation and Exiting. CE checks Teleportation at invocation, before the caster animation or fatigue charge. Exiting checks during its Movement component. Either attempted item use consumes one scroll and leaves the party in place with feedback.
 - **MAG-004 — Entangle allows movement toward a portal · P2 · Open.** In the post-M99 native campaign, clicking the ground correctly kept the entangled player in place. Clicking an interactive portal while still entangled started the walk toward it. Compare the ground movement order with the portal's approach order from the same tile. CE's path builder in `anim.c` checks `OSF_ENTANGLED`. Trace that flag through route creation and the first step, accounting for legitimate dispels and any movement exceptions allowed by CE.
+  - **Entangle trap.** While affected by a trap’s Entangle, the technologist could still move by clicking interactive objects. This reproduces the apparent approach-movement bypass with a trap as the source.
 
 ### DLG-001 — Dialogue requires unimplemented script and game state
 
@@ -157,7 +159,8 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 - Some greetings and response directives need class-, race-, quest- or
   service-specific dialogue. Companion recruitment uses the installed join and refusal branches. Scriptless NPCs have no conversation panel.
 - The Wise Woman's previously disabled identification response now opens her service through the authored `ii` directive. TRADE-001 tracks verification.
-- **DLG-008 — Cannot speak to the human guard at the Bates Mansion entrance, Tarant · P1 · Open.** In the post-M99 native campaign, the player explored P. Schuyler & Sons, read the telegram recovered from a cabinet, then went to request an audience with Gilbert Bates. Trying to speak to the human guard at the mansion entrance opened no dialogue. The player believes this was the captain. The actor's identity and the prerequisites for an audience remain unverified.
+- **DLG-008 — Bates Mansion entrance guard dialogue, Tarant · P1 · Needs reproduction.** In the post-M99 native campaign, the player explored P. Schuyler & Sons, read the telegram recovered from a cabinet, then went to request an audience with Gilbert Bates. Trying to speak to the human guard at the mansion entrance opened no dialogue. The player believes this was the captain. The actor's identity and the prerequisites for an audience remain unverified.
+  - **Technologist campaign.** The player successfully initiated conversation with the mansion guard and progressed past this point. This verifies dialogue initiation for that encounter. The earlier failure and other guard dialogue branches remain unverified in this campaign.
   - Identify the selected placed actor and its effective dialogue attachment. The installed resources include separate captain (`01060captbatesguard.scr`) and house guard (`01160bateshouseguarddialog.scr`) scripts. Compare the campaign's quest flags and talk eligibility with the original conditions in CE and the attached SCR/DLG. Trace the talk request from target selection through dialogue activation, and record any rejected script operation and statement.
   - M105 verified Gilbert Bates's own clothing, spell and quest-dependent entry checks in SCR 1047. The captain's group loop and visibility checks and the house guard's group-equipment predicate remain dependencies for the entrance.
 
@@ -242,6 +245,7 @@ The player reached the Void with `coc`. Campaign arrival triggers and quest prer
 
 #### P. Schuyler & Sons
 
+- **DLG-009 — Magnus’s etiquette response · P2 · Open.** In conversation with Magnus, select the response beginning “Forgive me, I wasn't aware it was such a breach in etiquette”. The response was blocked with `unresolved script action 99 at statement 42`. COMBAT-008 tracks the separate failure to attack Magnus.
 - **NPC-003 — Missing burial-complex encounters · P1 · Corrected in M99, pending native acceptance.** The player saw no buried undead emerge or attack beneath P. Schuyler & Sons. A fresh headless load reproduced the cause. The mobile importer rejected concealed critters before registering their sprites and combat targets. An older save was unnecessary to reproduce the failure.
   - **Original encounter.** `Arcanum.dat` places eight zombies on map 5002 and sixteen on 5003 in sector 67108865. They use basic prototype 28322 (serialized 28342), object flags `0x4030` and critter flags `0x0400a007`, including undead, concealed and moving silently. Their current ART holds frame 12 of the lesser zombie's `lz1uwxaf.art`. There is no activating heartbeat or spawn script. CE's `ai_find_target` checks perception, hearing or sight, and kill-on-sight hostility. A movement or attack goal pushes `AG_UNCONCEAL`, which reverses the current conceal-fidget at its stored 10 fps before returning to standing ART.
   - **Headless verification.** `installed_schuyler_buried_encounters` checks all 24 original identities and exercises the actors at (93, 92) on 5002 and (97, 115) on 5003. It checks the dormant pose, proximity acquisition, all 13 emergence frames, an attack by the original actor, and sector exit and re-entry. Reloads before activation, halfway through emergence, after the attack and after death preserve the corresponding state. Native acceptance remains pending for the existing campaign and a fresh campaign.
@@ -275,16 +279,23 @@ The player reached the Void with `coc`. Campaign arrival triggers and quest prer
   - **Original placement.** The winning `modules/Arcanum.dat` contains `maps/tarant sewers-01/g_72d05ae0_153e_11d4_8f1d_00e02920220c.mob`. This placed object has name ID 2809, serialized prototype 8074 and tile (195, 150) on map 5015. Its authored flags include `OF_WADING` and leave `OF_OFF`, `OF_DONTDRAW` and `OF_INVISIBLE` clear.
   - **Open investigation.** Match the affected save's quest entry to the installed dialogue. For quest 1068, compare that same object in vanilla and Arcanum-RS before acceptance, after acceptance and after save/load. Check whether a script creates, moves or hides it, whether the map importer renders it and allows pickup at the authored tile, and whether persisted state moves or removes it. The cause of the native absence remains undetermined.
 
+#### Bates factory
+
+- **QUEST-007 — Factory guards attack on entry after quest acceptance · Potential P1 · Needs reproduction.** The player accepted Bates’s saboteur investigation and entered his factory. The guards immediately became hostile and attacked, disrupting the investigation. Compare the accepted quest flags, entrance used, authorization and faction rules with vanilla and the installed scripts to determine whether the guards should have allowed entry.
+- **COMBAT-010 — Repeater Rifle damage against factory guards · Potential P1 · Needs reproduction.** Partway through the fight the player’s Repeater Rifle appeared to stop damaging the guards. The ammunition count, target HP, damage messages, critical outcomes, equipment condition and combat mode were not recorded. On replay, record those values for one attack. Check weapon and ammunition state, target eligibility, the damage roll, armour and resistance, and damage applied to HP. Whether the behavior is rifle-specific remains unknown.
+  - **Local save evidence.** The `bates?` and `killing bates` slots were copied intact to `regression-fixtures/technologist-bates-factory/` under the local Arcanum-RS data directory. Their timing relative to factory entry needs confirmation. Use a separate slot for any replay.
+
 ### Manual gameplay findings — Crash Site, Shrouded Hills and Classic HUD
 
 These observations come from manual playtesting. The subsystem leads below are hypotheses. P1 marks a blocked gameplay action or quest step.
 
-**Technologist campaign coverage.** The player started a new technologist, played through the Crash Site, and explored and substantially completed Shrouded Hills. This first sustained native technologist run exposed defects in several optional quests and interactions. Shrouded Hills acceptance remains partial. Bessie Toone’s mine and full main-quest progression still need a campaign check.
+**Technologist campaign coverage.** The player traversed the Crash Site, substantially completed Shrouded Hills and reached Tarant. Several optional Shrouded Hills interactions remain blocked, and Bessie Toone’s mine is still unchecked. The player spoke to the Bates Mansion guard (DLG-008) and accepted the saboteur investigation. After the factory guards attacked, the player abandoned the technological approach, killed Gilbert Bates using magick, obtained and read his journal, and reached Black Mountain Mines. This confirms main-quest progression by the violent route. The intended factory investigation remains unverified and potentially blocked (QUEST-007). Technological combat and full main-quest progression still need campaign checks.
 
 **Follow-up priorities**
 
 - **SCR and quest execution.** Prioritize the two blocked item interactions (INV-006, QUEST-006). Establish the authored conditions for the assassin, Brehgo and Radcliffe (NPC-009, NPC-010, DLG-003).
-- **Technological combat.** Check Stun Grenade effects (COMBAT-001), flintlock firing sounds (AUD-005) and the combat music transition (AUD-006).
+- **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010) and the blocked Machined Plate Mail equip (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
+- **Technological combat.** Check Stun Grenade effects (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
 - **HUD, audio and interactions.** Check XP progress (UI-012), quest feedback (QUEST-001), crafting sounds (AUD-004), dialogue voice and closing text (DLG-005, DLG-006), Shovel assignment (UI-008), and container inspection and destruction (WORLD-004, WORLD-009).
 
 #### Crash Site
@@ -424,6 +435,7 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 ### TRADE-001 — Merchant service and equipment dependencies
 
 - **Priority:** P2 | **Status:** Deferred
+- **Revolver sale to a Tarant junk dealer · P2 · Needs reproduction.** The player tried to sell their Revolver to the dealer. Barter rejected the sale with `item requires an inventory script transaction`. The local slot is named `cannot sell revolver`. Check the dealer’s original buying rules for this item first. If eligible, inspect the item’s inventory scripts and the merchant transfer operation.
 - Classic barter accepts a merchant item dropped on the original gambling box. NPC equipment selection and inventory scripts with unsupported side effects need their corresponding gameplay systems. A purchase predicate that the interpreter cannot evaluate rejects the sale. Shop stock uses original item records and probability tables for replacement.
 - **Wise Woman identification · Accepted in native play in M103-R.** The installed Shrouded Hills dialogue offers the service through its original Intelligence branches. The player's vanilla captures show the sword identification taking gold from 80,518 to 80,418. In Arcanum-RS, identifying a staff took gold from 50,527 to 50,427 and changed the quote to the already-identified reply. The player confirmed the result. The installed-data regression also covers insufficient funds, repeat attempts and Divine Magick on an equipped Ring of Protection. The ring's actual armor and resistance bonuses apply before identification and persist through the reveal.
 
@@ -515,9 +527,9 @@ CE’s `written_ui_message_filter` and `logbook_ui_message_filter` turn spreads 
 6. With the Logbook closed, accept a new quest, for example Doc Roberts's bank assignment in Shrouded Hills. Observe the red Logbook button, save in a new slot and reload. Open the character sheet and close it. The Logbook should still be red. Press **L** or click the Logbook button. It should return to normal immediately and play the usual book-opening sound. Close, save and reload again. It should remain normal.
 7. With Virgil in the party, pick up Joachim's note in the Shrouded Hills inn. Open and close the Logbook to clear earlier changes. Read the note for the first time and check for the red button. Open Rumors & Notes and check the new entry. Close the book, reread the note and verify the button stays normal. For a blessing, use a save just before returning Arbalah's sacred artifact. Acknowledge earlier changes before speaking to him. Check for red after he bestows his blessing and you finish the conversation.
 
-### AUD-005 — Flintlock firing sounds
+### AUD-005 — Missing firearm firing sounds
 
-- **P2 · Open.** In the technologist campaign both the Flintlock Pistol and the Handcrafted Flintlock fired without their expected weapon sounds.
+- **P2 · Open.** The Flintlock Pistol, Handcrafted Flintlock and Schreck's Pistol each fired without the expected weapon sound in native play. The firing-sound dispatch cause remains unverified.
 
 ### AUD-006 — Missing combat music transition
 
@@ -620,6 +632,8 @@ Across all corrected warm samples the scene activation, sector light-grid rebuil
 
 - **P2 · Deferred.** Schedule the comprehensive equipment-effect compatibility audit after the remaining core gameplay systems are complete and before the first public release.
 - Static race, gender and background modifiers and numerical equipment bonuses are active.
+- **Suit reaction modifier · P2 · Needs reproduction.** Wearing a suit appeared to leave NPC reactions unchanged. Compare the same NPC’s reaction with the suit on and off against the original clothing rule.
+- **Human racial reaction · P2 · Needs reproduction.** The human technologist appeared to receive reactions the player associated with a half-orc. Compare the NPC’s original race-dependent dialogue and reaction rules under equivalent conditions. For both observations, the NPCs, numeric reactions, character background, reputation and other modifiers were not captured. A shared cause remains unverified.
 - Unsupported wield operations report the dependency. Recovery items dispatch Item_Used spells. Other item triggers and specialized item lighting need their gameplay systems.
 - Conditional background modifiers depend on time, the standing tile, lighting and later skill systems. The Classic Attack readout depends on combat skill and damage calculations.
 
