@@ -708,7 +708,7 @@ impl InventoryReader {
             return None;
         }
         let target = self.target(w, Aim::Object(key)).ok()?;
-        Some(if structure.attackable(&w.cache.door_states) {
+        Some(if structure.attackable(&w.cache) {
             format!(
                 "HP {}/{}",
                 target.maximum.saturating_sub(target.hp),

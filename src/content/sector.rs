@@ -51,6 +51,10 @@ pub struct FloorPatch {
 }
 
 impl FloorPatch {
+    pub(super) fn outdoors(&self, tile: (u32, u32)) -> bool {
+        self.outdoor_rows[(tile.1 & 63) as usize] & (1 << (tile.0 & 63)) != 0
+    }
+
     pub fn tiles(&self) -> &[PatchTile] {
         &self.tiles
     }

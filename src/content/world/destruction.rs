@@ -66,15 +66,31 @@ impl Structure {
             ..Damage::default()
         })
     }
-    pub(super) fn eligible(&self, states: &interaction::DoorStates) -> bool {
-        self.flags & 0x00c00303 == 0 && !self.state(states).busted
+    pub(super) fn effective_flags(&self, cache: &SectorCache) -> u32 {
+        use super::super::scenery::{NOCTURNAL, OFF};
+        if self.category == 3 && self.subtype & NOCTURNAL != 0 {
+            let active =
+                lighting::nocturnal_active(cache.hour, cache.outdoor_at(self.tile) == Some(true))
+                    && self.state(&cache.door_states).respawn.is_none();
+            if active {
+                self.flags & !OFF
+            } else {
+                self.flags | OFF
+            }
+        } else {
+            self.flags
+        }
     }
-    pub(super) fn attackable(&self, states: &interaction::DoorStates) -> bool {
+
+    pub(super) fn eligible(&self, cache: &SectorCache) -> bool {
+        self.effective_flags(cache) & 0x00c00303 == 0 && !self.state(&cache.door_states).busted
+    }
+    pub(super) fn attackable(&self, cache: &SectorCache) -> bool {
         let busted_flag = if self.category == 3 { 2 } else { 0x80 };
-        self.eligible(states)
+        self.eligible(cache)
             && self.flags & 0x800 == 0
             && self.subtype & busted_flag == 0
-            && self.maximum() > self.state(states).damage
+            && self.maximum() > self.state(&cache.door_states).damage
     }
     pub(super) fn reduction(&self) -> i32 {
         if matches!(self.category, 1 | 2) {
@@ -87,11 +103,11 @@ impl Structure {
             0
         }
     }
-    pub(super) fn report(&self, states: &interaction::DoorStates) -> serde_json::Value {
-        let state = self.state(states);
+    pub(super) fn report(&self, cache: &SectorCache) -> serde_json::Value {
+        let state = self.state(&cache.door_states);
         serde_json::json!({"id":self.id.label(),"maximum_hp":self.maximum(),"damage":state.damage,
             "hp":self.maximum().saturating_sub(state.damage).max(0),"busted":state.busted,"respawn":state.respawn,
-            "eligible":self.eligible(states),"attackable":self.attackable(states),"material":self.material,"armor_class":self.fields.armor_class,
+            "eligible":self.eligible(cache),"attackable":self.attackable(cache),"material":self.material,"armor_class":self.fields.armor_class,
             "resistances":self.fields.resistance,"material_reduction":self.reduction(),"callbacks":self.fields.scripts.map(|a|a.map(|s|s.0)),
             "description_id":self.fields.description,"marks_townmap":self.marks_townmap(),
             "examine_script":self.fields.examine.map(|(id,_)|id).filter(|id|*id>0),

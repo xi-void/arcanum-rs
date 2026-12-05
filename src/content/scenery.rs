@@ -29,6 +29,8 @@ const NAMES: &str = "art/scenery/scenery.mes";
 // are bounded by their readers and cache independently of this charge.
 const OBJECT_PREPARATION_BUDGET: usize = 8 * 1024 * 1024;
 const FLAT: u32 = 4;
+pub(super) const NOCTURNAL: u32 = 0x04;
+pub(super) const OFF: u32 = 0x02;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneryArt {
@@ -95,6 +97,14 @@ pub struct ImportedScenery {
 }
 
 impl ImportedScenery {
+    pub(super) fn night_only(&self, floor: &sector::FloorPatch) -> bool {
+        self.appearance.scenery_flags & NOCTURNAL != 0 && floor.outdoors(self.tile)
+    }
+
+    pub(super) fn wakes_from_off(&self) -> bool {
+        self.appearance.scenery_flags & NOCTURNAL != 0 && self.appearance.flags & OFF != 0
+    }
+
     pub(super) fn order(&self) -> DrawOrder {
         let mut key = order(
             self.tile,
@@ -163,12 +173,18 @@ impl SceneryAppearance {
             instance.alpha.or(parent.alpha),
         );
         let additive = effects && blend == (Some(0x10), Some(0x00ff_ffff), Some(255));
-        let (object_mask, scenery_mask) = if additive {
+        let (mut object_mask, mut scenery_mask) = if additive {
             // IS_FIRE and sound size leave the stored additive draw intact.
             (0x0010_0000, 0xd0)
         } else {
             (0, 0)
         };
+        // CE folds nocturnal scenery into the sector at the current hour. OF_OFF
+        // on the saved daylight record is cleared when that scenery wakes.
+        if effects && scenery_flags & NOCTURNAL != 0 {
+            object_mask |= OFF;
+            scenery_mask |= NOCTURNAL;
+        }
         // Physical interaction bits and the respawnable marker leave this base draw intact.
         if scale != 100
             || flags & !(0x0040_4c30 | FLAT | object_mask) != 0

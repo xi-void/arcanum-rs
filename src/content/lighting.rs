@@ -237,6 +237,10 @@ pub(super) struct StaticLight {
     tint: Rgb,
     dark: bool,
     flags: u32,
+    night_only: bool,
+    // Sector record whose removal suppresses this primary light.
+    owner: Option<usize>,
+    active: bool,
 }
 
 impl StaticLight {
@@ -256,6 +260,9 @@ impl StaticLight {
             tint,
             dark,
             flags: if dark { 2 } else { 0 },
+            night_only: false,
+            owner: None,
+            active: true,
         })
     }
 
@@ -469,9 +476,55 @@ impl WallFace {
 }
 
 #[derive(Default)]
-pub(super) struct LightImport {
+pub(super) struct SectorLights {
     pub grid: LightGrid,
-    pub sources: Vec<StaticLight>,
+    sources: Vec<StaticLight>,
+}
+
+impl SectorLights {
+    pub(super) fn insert(&mut self, light: StaticLight) {
+        self.grid.insert_light(&light);
+        self.sources.push(light);
+    }
+
+    pub fn update(
+        &mut self,
+        ambient: Ambient,
+        hour: u8,
+        owner_off: impl Fn(usize) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for light in &mut self.sources {
+            changed |= light.retint(ambient);
+            let active =
+                nocturnal_active(hour, light.night_only) && !light.owner.is_some_and(&owner_off);
+            changed |= std::mem::replace(&mut light.active, active) != active;
+        }
+        if changed {
+            self.grid.clear();
+            for light in self.sources.iter().filter(|s| s.active) {
+                self.grid.insert_light(light);
+            }
+        }
+        changed
+    }
+
+    pub fn active(&self) -> impl Iterator<Item = &StaticLight> {
+        self.sources.iter().rev().filter(|s| s.active)
+    }
+
+    pub fn nocturnal_count(&self) -> usize {
+        self.sources.iter().filter(|s| s.night_only).count()
+    }
+
+    pub fn active_nocturnal_count(&self) -> usize {
+        self.active().filter(|s| s.night_only).count()
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LightImport {
+    pub lights: SectorLights,
     pub accepted: usize,
     pub off: usize,
     pub object_lights: usize,
@@ -485,26 +538,19 @@ struct PlacementContext {
     ambient: Ambient,
 }
 
-pub(super) fn prepare(
+fn prepare_records(
     vfs: &mut vfs::Vfs,
     frames: &mut FrameCache,
     names: &Mes,
-    (records, scenery): (&[LightRecord], &[super::scenery::ImportedScenery]),
-    sector: Coordinates,
-    reference: (u32, u32),
-    ambient: Ambient,
+    records: &[LightRecord],
+    context: PlacementContext,
 ) -> LightImport {
     const MAX_RECORDS: usize = 256;
     let mut import = LightImport::default();
-    let context = PlacementContext {
-        sector,
-        reference,
-        ambient,
-    };
     for (index, &record) in records.iter().take(MAX_RECORDS).enumerate() {
         match import_one(vfs, frames, names, record, context) {
             Ok(Some(light)) => {
-                import.insert(light);
+                import.lights.insert(light);
                 import.accepted += 1;
             }
             Ok(None) => import.off += 1,
@@ -520,10 +566,31 @@ pub(super) fn prepare(
             records.len() - MAX_RECORDS
         ));
     }
-    for object in scenery {
+    import
+}
+
+pub(super) fn prepare(
+    vfs: &mut vfs::Vfs,
+    frames: &mut FrameCache,
+    names: &Mes,
+    room: &super::scenery::Room,
+    sector: Coordinates,
+    reference: (u32, u32),
+    ambient: Ambient,
+) -> LightImport {
+    let context = PlacementContext {
+        sector,
+        reference,
+        ambient,
+    };
+    let mut import = prepare_records(vfs, frames, names, &room.floor.lights, context);
+    for object in &room.scenery {
         let Some(light) = object.light else { continue };
         let result = (|| {
-            let flags = light.flags.ok_or("missing object light flags")?;
+            let mut flags = light.flags.ok_or("missing object light flags")?;
+            if object.wakes_from_off() {
+                flags &= !1;
+            }
             if flags & 1 != 0 {
                 return Ok(None);
             }
@@ -550,8 +617,14 @@ pub(super) fn prepare(
             Ok::<_, Box<dyn StdError>>(Some(mask))
         })();
         match result {
-            Ok(Some(mask)) => {
-                import.insert(mask);
+            Ok(Some(mut mask)) => {
+                mask.night_only = object.night_only(&room.floor);
+                // CE switches a respawning owner off or removes an already
+                // busted scenery object. Ordinary damaged scenery stays lit.
+                if object.appearance.scenery_flags & (0x20 | 2) != 0 {
+                    mask.owner = Some(object.record.index);
+                }
+                import.lights.insert(mask);
                 import.object_lights += 1;
             }
             Ok(None) => {}
@@ -562,13 +635,6 @@ pub(super) fn prepare(
         }
     }
     import
-}
-
-impl LightImport {
-    fn insert(&mut self, light: StaticLight) {
-        self.grid.insert_light(&light);
-        self.sources.push(light);
-    }
 }
 
 pub(super) fn prepare_dynamic(
@@ -816,6 +882,9 @@ mod tests {
             tint: [255; 3],
             dark: false,
             flags: 0,
+            active: true,
+            owner: None,
+            night_only: false,
         };
         let behind = StaticLight {
             tile: (9, 7),
@@ -850,30 +919,29 @@ mod tests {
         };
         let sector = Coordinates { x: 1, y: 0 };
         let mut vfs = vfs::Vfs::new(vfs::Policy::Ordered);
-        let report = prepare(
+        let report = prepare_records(
             &mut vfs,
             &mut FrameCache::default(),
             &Mes::parse_text("{11}{largelight}").unwrap(),
-            (
-                &[
-                    record,
-                    LightRecord {
-                        flags: 0x20,
-                        ..record
-                    },
-                    LightRecord { flags: 1, ..record },
-                ],
-                &[],
-            ),
-            sector,
-            (64, 0),
-            Ambient {
-                indoor: [74, 80, 98],
-                outdoor: [255; 3],
+            &[
+                record,
+                LightRecord {
+                    flags: 0x20,
+                    ..record
+                },
+                LightRecord { flags: 1, ..record },
+            ],
+            PlacementContext {
+                sector,
+                reference: (64, 0),
+                ambient: Ambient {
+                    indoor: [74, 80, 98],
+                    outdoor: [255; 3],
+                },
             },
         );
         assert_eq!(
-            (report.accepted, report.off, report.grid.samples()),
+            (report.accepted, report.off, report.lights.grid.samples()),
             (0, 1, 0)
         );
         assert_eq!(report.issues.len(), 2);

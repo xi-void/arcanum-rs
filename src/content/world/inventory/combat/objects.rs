@@ -609,7 +609,7 @@ impl InventoryReader {
                 .structure(key)
                 .ok_or("Missing structural target")?
                 .clone();
-            if !s.eligible(&w.cache.door_states) {
+            if !s.eligible(&w.cache) {
                 continue;
             }
             let old = s.state(&w.cache.door_states);
@@ -692,6 +692,84 @@ impl InventoryReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Caladon lamps and original save resources"]
+    fn installed_nocturnal_lamp_respawn_survives_nighttime_reload() {
+        use crate::content::{save, travel::Clock};
+        let tile = (102630, 116943);
+        let (mut w, _, mut reader) = npc::tests::prepared_scene("5000", Some(tile), None);
+        let sector = tile_sector_id(tile);
+        let lamp = *w.cache.entries[&sector]
+            .0
+            .structures
+            .keys()
+            .find(|key| key.1.5 == 38)
+            .unwrap();
+        let lit = |w: &InteractiveWorld| w.cache.entries[&sector].0.lights.active_nocturnal_count();
+        assert_eq!(lit(&w), 0);
+        assert!(!w.cache.structure(lamp).unwrap().attackable(&w.cache));
+        let clock = Clock::new(23);
+        w.set_game_hour(clock.hour(Duration::ZERO));
+        assert_eq!(lit(&w), 2);
+        assert!(w.cache.structure(lamp).unwrap().attackable(&w.cache));
+        w.update_ability_time(clock.game_second(Duration::ZERO));
+        reader
+            .damage_structure(&mut w, lamp, 5, script::Actor::Player)
+            .unwrap();
+        let respawn = w
+            .cache
+            .structure(lamp)
+            .unwrap()
+            .state(&w.cache.door_states)
+            .respawn
+            .unwrap();
+        assert!(w.cache.raster_index(lamp).is_none());
+        assert_eq!(lit(&w), 1);
+
+        let store = save::Store::temporary();
+        let state = save::State {
+            map: w.map.clone(),
+            tile,
+            facing: w.player_facing().unwrap(),
+            camera_offset: None,
+            clock: clock.for_save(Duration::ZERO),
+            doors: [(w.map.clone(), w.door_states().for_save())].into(),
+            scripts: w.script_state().clone(),
+            objects: w.save_objects(),
+            explored: Default::default(),
+            discovered: Default::default(),
+            town_notes: Default::default(),
+            interrupted_travel: None,
+        };
+        store
+            .quicksave(
+                save::Metadata {
+                    name: "Caladon lamp".into(),
+                    location: w.map.clone(),
+                    hours: state.clock.0,
+                    saved_at_ms: 0,
+                },
+                &state,
+                &[],
+            )
+            .unwrap();
+        drop(w);
+        let saved = store.load("auto").unwrap();
+        let (mut w, _, _) = npc::tests::prepared_scene(
+            &saved.map,
+            Some(saved.tile),
+            Some((&saved.objects, &saved.doors[&saved.map], &saved.scripts)),
+        );
+        w.set_game_hour(Clock::from_save(saved.clock).hour(Duration::ZERO));
+        assert_eq!(lit(&w), 1);
+        assert!(w.cache.raster_index(lamp).is_none());
+        w.update_ability_time(respawn);
+        assert_eq!(lit(&w), 2);
+        assert!(w.cache.raster_index(lamp).is_some());
+        store.remove("auto").unwrap();
+        std::fs::remove_dir(store.directory()).unwrap();
+    }
 
     #[test]
     fn unarmed_material_wear_uses_the_original_table() {

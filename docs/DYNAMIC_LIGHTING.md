@@ -75,6 +75,20 @@ it with an invented tint. The prior vanilla/CE comparison establishes
 the matching static candle geometry. There is no equivalent CE capture
 for the manually moved diagnostic probe.
 
+## Authored outdoor lamps in gameplay
+
+M120 applies the original nocturnal rule to placed scenery and its primary
+light. The owner tile determines indoor or outdoor status. Active sectors
+project the current hour and saved respawn state onto cached masks at
+activation, including sectors prepared before the clock changed. The lamp
+head uses its original additive artwork and frame rate. The Tarant,
+Caladon and Dernholm emitters use a primary mask and have no valid overlay
+light slots. CE activates them through the sector clock rule. Their
+one-frame mask enters the ordinary floor, point and wall samples. Camera
+movement inside the prepared sector set reuses those samples. The Tarant,
+Caladon and Dernholm fixtures and the player acceptance route are recorded
+under [WORLD-007](KNOWN_ISSUES.md#world-007--outdoor-street-lighting).
+
 ## State, redraw and resource reuse
 
 Each probe retains a decoded mask and an independent tile, offset and

@@ -78,6 +78,7 @@ and counts of ordered and object rasters in `result.streaming.cache`.
 
 ## State and capture
 
+- `sectors` reports `active_outdoor_nocturnal_lights` per sector. An inactive sector contributes zero. `pos.result.streaming.cache.sector_light_grid_rebuilds` counts resampling of cached sector light grids following a change of tint or owner state. A clock-hidden scenery record reports `daylight_off` under `objects id SECTOR:RECORD`.
 - NPC records in `objects` include `actor_shadow` with the current tile, projected pixel anchor, scale, and selected mask directions, frames and grayscale values. A null value means the actor contributes no shadow at the sampled time. The anchor includes the current gait offset and any wading adjustment.
 - For a portal, `objects id SECTOR:RECORD` reports its door or window kind, whether its ART can move, its open and locked state, its current rendering frame and its effective object flags. For scenery, `structure.description_id`, `structure.examine_script` and `structure.marks_townmap` identify the original examination data. The rendering entry includes the winning artwork and its projected anchor.
 - `combat` reports the effective mode and retained turn-based speed, current turn and AP, participants, projectiles, poses and recent decisions. Movement events include source and destination tiles, AP and whether the actor skipped its gait. For a structure, `objects` reports `structure.attackable`, damage and busted state. See the [native combat comparisons](AGENT_WORKFLOW.md#combat).
