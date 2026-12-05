@@ -279,6 +279,11 @@ The player reached the Void with `coc`. Campaign arrival triggers and quest prer
   - **Original placement.** The winning `modules/Arcanum.dat` contains `maps/tarant sewers-01/g_72d05ae0_153e_11d4_8f1d_00e02920220c.mob`. This placed object has name ID 2809, serialized prototype 8074 and tile (195, 150) on map 5015. Its authored flags include `OF_WADING` and leave `OF_OFF`, `OF_DONTDRAW` and `OF_INVISIBLE` clear.
   - **Open investigation.** Match the affected save's quest entry to the installed dialogue. For quest 1068, compare that same object in vanilla and Arcanum-RS before acceptance, after acceptance and after save/load. Check whether a script creates, moves or hides it, whether the map importer renders it and allows pickup at the authored tile, and whether persisted state moves or removes it. The cause of the native absence remains undetermined.
 
+#### Bates Mansion sale
+
+- **NPC-011 — Mansion seller missing after Gilbert Bates’s death · P2 · Needs reproduction.** After killing Gilbert Bates in Tarant, the player expected an NPC to offer Bates Mansion for purchase. The NPC did not appear during the native campaign. The original conditions for the offer and the cause of the absence remain unverified.
+  - **Recheck.** Identify the NPC, placement and activation script in the installed data. Compare the same post-death quest state in vanilla and CE to establish when and where the seller should appear. Trace any relevant death callback, global flag changes and spawn or visibility transitions. Check whether the actor is absent from the world, present with its off flag set, or present but failing to activate.
+
 #### Bates factory
 
 - **QUEST-007 — Factory guards attack on entry after quest acceptance · Potential P1 · Needs reproduction.** The player accepted Bates’s saboteur investigation and entered his factory. The guards immediately became hostile and attacked, disrupting the investigation. Compare the accepted quest flags, entrance used, authorization and faction rules with vanilla and the installed scripts to determine whether the guards should have allowed entry.
