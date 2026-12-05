@@ -25,7 +25,7 @@ struct Row {
 
 #[derive(Default)]
 pub(super) struct Journal {
-    pub(super) open: bool,
+    view: Option<Arc<()>>,
     pub(super) notice: bool,
     tab: Option<Action>,
     spread: usize,
@@ -77,46 +77,50 @@ impl Hud {
         self.journal.tab = Some(action);
         self.journal.pages.clear();
         self.journal.spread = 0;
-        self.journal.open.then_some(UiSound::PageTurn)
+        self.journal_open().then_some(UiSound::PageTurn)
     }
     pub(in crate::viewer) fn journal_open(&self) -> bool {
-        self.journal.open
+        self.journal.view.is_some()
     }
 
     pub(in crate::viewer) fn close_journal(&mut self) {
-        if self.journal.open {
-            self.toggle_journal();
+        if self.journal.view.take().is_some() {
+            self.close_inventory();
+            self.cancel_press();
+            self.focus = None;
+            self.clear_layout();
         }
     }
 
-    pub(in crate::viewer) fn toggle_journal(&mut self) -> Option<UiSound> {
+    pub(in crate::viewer) fn toggle_journal(
+        &mut self,
+        world: &mut InteractiveWorld,
+    ) -> Option<UiSound> {
         if !self.has_journal() {
             return None;
         }
-        let open = !self.journal.open;
+        if self.journal_open() {
+            self.close_journal();
+            return Some(UiSound::BookClose);
+        }
         self.close_inventory();
         self.cancel_press();
-        self.journal.open = open;
+        self.journal.view = Some(world.open_logbook());
+        self.journal.notice = false;
         self.focus = None;
         self.clear_layout();
-        Some(if open {
-            UiSound::BookOpen
-        } else {
-            UiSound::BookClose
-        })
+        Some(UiSound::BookOpen)
     }
 
     pub(in crate::viewer) fn refresh_journal(
         &mut self,
         catalog: &Catalog,
-        world: &mut InteractiveWorld,
+        world: &InteractiveWorld,
     ) {
-        self.journal.notice = world.script_state().reputation_notice && !self.journal.open;
         self.clock_start_year = catalog.start_year();
-        if !self.journal.open {
+        if !self.journal_open() {
             return;
         }
-        world.acknowledge_logbook();
         let stats = world.character_statistics();
         let state = world.script_state();
         let (title, entries) = match self.journal.tab() {
@@ -219,7 +223,7 @@ impl Hud {
     }
 
     pub(super) fn rescale_journal(&mut self) {
-        if self.journal.open
+        if self.journal_open()
             && !self.journal.pages.is_empty()
             && self.journal.ink_scale != self.journal_scale()
         {
@@ -286,7 +290,7 @@ impl Hud {
     }
 
     pub(in crate::viewer) fn turn_journal(&mut self, backwards: bool) -> Option<UiSound> {
-        if self.journal.open && self.journal.can_turn(backwards) {
+        if self.journal_open() && self.journal.can_turn(backwards) {
             if backwards {
                 self.journal.spread -= 1;
             } else {
@@ -355,7 +359,7 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        json!({"open":self.journal.open,"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",Action::JournalKeys=>"keys",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
+        json!({"open":self.journal_open(),"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",Action::JournalKeys=>"keys",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
             "pages":PAGES.map(bounds),"controls":controls})
     }
 }
@@ -442,6 +446,69 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Classic panels and Vulkan"]
+    fn installed_logbook_notice_uses_original_frames_in_both_classic_presets() {
+        use super::super::{
+            inventory::tests::installed_inventory_hud,
+            tests::{readable_hud, render_hud},
+        };
+        let (mut world, mut reader, original) = installed_inventory_hud();
+        let readable = readable_hud(reader.resources());
+        for (mut hud, size) in [(original, (800, 600)), (readable, (1920, 1080))] {
+            let mut save = serde_json::to_value(world.script_state()).unwrap();
+            save["logbook_notice"] = true.into();
+            world.restore_script_state(serde_json::from_value(save).unwrap());
+            hud.refresh_player_hud(&world);
+            hud.layout(size);
+            let index = hud
+                .components
+                .iter()
+                .position(|c| c.config.id == "journal")
+                .unwrap();
+            let red = hud.components[index].notice_art.as_ref().unwrap();
+            let [x, y, w, h] = hud
+                .draws(false)
+                .find(|d| Arc::ptr_eq(d.asset, &red[0]))
+                .unwrap()
+                .rect;
+            if size == (800, 600) {
+                assert_eq!([x, y, w, h], [41., 2., 34., 34.]);
+            }
+            let point = ((x + w / 2.) as u32, (y + h / 2.) as u32);
+            let (pixels, stride) = render_hud(&hud, size);
+            assert!((y as usize..(y + h) as usize).any(|row| {
+                let offset = row * stride as usize;
+                pixels[offset + 4 * x as usize..offset + 4 * (x + w) as usize]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[0] > 170 && p[1] < 65 && p[2] < 65)
+            }));
+            assert!(hud.press(point));
+            let pressed = &hud.components[index].notice_art.as_ref().unwrap()[1];
+            assert!(hud.draws(false).any(|d| Arc::ptr_eq(d.asset, pressed)));
+            assert_eq!(hud.release(point), Some(Action::ToggleJournal));
+            assert_eq!(hud.toggle_journal(&mut world), Some(UiSound::BookOpen));
+            assert!(!world.logbook_notice());
+            hud.hover(None);
+            hud.refresh_journal(&reader.quest_catalog, &world);
+            hud.layout(size);
+            assert!(
+                hud.draws(false)
+                    .any(|d| Arc::ptr_eq(d.asset, &hud.components[index].art))
+            );
+            assert_eq!(
+                hud.select_journal(Action::JournalRumors),
+                Some(UiSound::PageTurn)
+            );
+            assert_eq!(hud.select_journal(Action::JournalRumors), None);
+            assert_eq!(hud.toggle_journal(&mut world), Some(UiSound::BookClose));
+            hud.refresh_player_hud(&world);
+            assert!(!hud.journal.notice);
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed Classic logbook and reputation tables"]
     fn installed_reputation_spread_displays_timed_and_legacy_awards() {
         use arcanum_rs::content::{
@@ -478,16 +545,16 @@ mod tests {
         let point = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
         assert!(hud.press(point));
         assert_eq!(hud.release(point), Some(Action::ToggleJournal));
-        assert_eq!(hud.toggle_journal(), Some(UiSound::BookOpen));
+        assert_eq!(hud.toggle_journal(&mut world), Some(UiSound::BookOpen));
         assert_eq!(hud.release(point), None);
-        assert_eq!(hud.toggle_journal(), Some(UiSound::BookClose));
+        assert_eq!(hud.toggle_journal(&mut world), Some(UiSound::BookClose));
         hud.layout((800, 600));
         assert!(hud.press(point));
         assert_eq!(
             hud.journal_shortcut(&winit::keyboard::Key::Character("L".into())),
             Some(Action::ToggleJournal)
         );
-        assert_eq!(hud.toggle_journal(), Some(UiSound::BookOpen));
+        assert_eq!(hud.toggle_journal(&mut world), Some(UiSound::BookOpen));
         assert_eq!(
             hud.release(point),
             None,
@@ -499,7 +566,7 @@ mod tests {
         );
         assert_eq!(hud.select_journal(Action::JournalReputations), None);
         assert_eq!(hud.turn_journal(true), None);
-        hud.refresh_journal(&reader.quest_catalog, &mut world);
+        hud.refresh_journal(&reader.quest_catalog, &world);
         let state = hud.journal_diagnostic();
         let entries = state["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 2);

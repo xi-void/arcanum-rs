@@ -279,7 +279,7 @@ impl InventoryReader {
         }
         inv.pay_combat_ap(None, 4);
         inv.revision += 1;
-        w.cache.scripts = staged;
+        w.cache.replace_scripts(staged);
         w.cancel_player_route();
         w.cancel_ability();
         w.ability.message = message;
@@ -526,7 +526,7 @@ impl InventoryReader {
         }
         let report = json!({"method":Method::ScriptItem(id),"target":plan.extra,"source":program.source.to_string(),"execution":execution,"ap_spent":w.cache.inventory.pay_combat_ap(None,4)});
         staged.last_item_event = Some(report.clone());
-        w.cache.scripts = staged;
+        w.cache.replace_scripts(staged);
         w.cache.inventory.revision += 1;
         w.cache.activate(&w.cache.active.clone());
         Ok(("Item used".into(), report))
@@ -786,7 +786,7 @@ impl InventoryReader {
                 .inventory
                 .change_vitals(t, Channel::Poison, -plan.poison_heal);
         }
-        w.cache.scripts = state;
+        w.cache.replace_scripts(state);
         report["script"] = json!({"path":handler.source.virtual_path,"source":handler.source.to_string(),"statement":result.statement,"power_percent":plan.power_ratio});
         for eye in plan.visuals {
             report["effect"] = self.script_eye(w, eye, t.key, now);

@@ -253,6 +253,7 @@ pub enum DeveloperAction {
 
 /// Sound cues emitted by committed gameplay actions.
 pub enum SoundEvent {
+    LevelsGained(usize),
     Inventory(i32),
     Effect(i32),
     EffectVariant { preferred: i32, fallback: i32 },
@@ -730,7 +731,10 @@ impl InteractiveWorld {
     }
 
     pub fn take_sounds(&mut self) -> impl Iterator<Item = SoundEvent> + '_ {
-        self.sounds.drain(..)
+        let levels = std::mem::take(&mut self.cache.inventory.pending_level_sounds);
+        self.sounds
+            .drain(..)
+            .chain((levels > 0).then_some(SoundEvent::LevelsGained(levels)))
     }
 
     pub fn player_wait(&self, now: Duration) -> Option<Duration> {
@@ -1123,7 +1127,7 @@ impl InteractiveWorld {
             self.cache
                 .inventory
                 .apply_quest_rewards(&staged.quests, &self.cache.scripts.quests)?;
-            self.cache.scripts = staged;
+            self.cache.replace_scripts(staged);
         }
         Ok(())
     }

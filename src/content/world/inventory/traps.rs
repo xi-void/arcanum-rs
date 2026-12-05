@@ -393,7 +393,7 @@ impl InventoryReader {
                 &mut staged,
                 &w.cache.scripts,
             )?;
-            w.cache.scripts = staged;
+            w.cache.replace_scripts(staged);
             effects.apply(w);
             if trap.flags & 4 != 0 {
                 trap.mark(w, TrapState::Triggered);

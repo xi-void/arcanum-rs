@@ -117,6 +117,8 @@ impl Style {
 #[derive(Default)]
 pub(super) struct Sheet {
     follower: Option<String>,
+    character_view: Option<Arc<()>>,
+    pub(super) level_up_notice: bool,
     pub open: bool,
     page: Page,
     group: usize,
@@ -423,18 +425,24 @@ impl Hud {
             Action::ToggleCharacter
         }
     }
-    pub(in crate::viewer) fn open_follower_sheet(&mut self, key: String) {
+    pub(in crate::viewer) fn open_follower_sheet(
+        &mut self,
+        world: &mut InteractiveWorld,
+        key: String,
+    ) {
         self.close_inventory();
         self.close_journal();
         self.sheet.open = true;
         self.sheet.page = Page::Skills;
         self.sheet.follower = Some(key);
+        self.sheet.character_view = Some(world.open_character_sheet(false));
         self.sheet.revision = None;
         self.sheet.message.clear();
         self.clear_layout();
     }
     pub(in crate::viewer) fn close_sheet(&mut self) {
         if self.sheet.open {
+            self.sheet.character_view = None;
             self.sheet.follower = None;
             self.sheet.open = false;
             self.sheet.revision = None;
@@ -462,7 +470,7 @@ impl Hud {
                 UiSound::Button
             });
         }
-        let sound = if let Action::Sheet(control) = action
+        let mut sound = if let Action::Sheet(control) = action
             && was_schematic
         {
             self.refresh_sheet(reader, world);
@@ -522,7 +530,7 @@ impl Hud {
                     self.sheet.remember_selection();
                 }
                 Control::Combine => {
-                    self.sheet.message = if self.sheet.found {
+                    let result = if self.sheet.found {
                         self.sheet
                             .found_ids
                             .get(self.sheet.rank as usize)
@@ -530,12 +538,25 @@ impl Hud {
                             .and_then(|&id| reader.craft_found(world, id))
                     } else {
                         reader.craft(world, self.sheet.discipline, self.sheet.rank + 1)
-                    }
-                    .unwrap_or_else(|e| e)
+                    };
+                    self.sheet.message = match result {
+                        Ok(message) => {
+                            sound = UiSound::Combine(self.sheet.discipline);
+                            message
+                        }
+                        Err(error) => error,
+                    };
                 }
                 _ => {}
             },
             _ => return None,
+        }
+        if self.schematics_open() {
+            self.sheet.character_view = None;
+        } else if self.sheet.character_view.is_none() {
+            self.sheet.character_view =
+                Some(world.open_character_sheet(self.sheet.follower.is_none()));
+            self.sheet.level_up_notice = world.level_up_notice();
         }
         self.sheet.revision = None;
         self.clear_layout();
@@ -779,7 +800,10 @@ mod tests {
         use UiSound::{BookClose, BookOpen, BookSwitch, Button, PageTurn};
         assert_eq!(act(&mut hud, ToggleSchematics), Some(BookOpen));
         assert_eq!(act(&mut hud, Sheet(Control::Previous)), None);
-        assert_eq!(act(&mut hud, Sheet(Control::Combine)), Some(Button));
+        assert_eq!(
+            act(&mut hud, Sheet(Control::Combine)),
+            Some(UiSound::Combine(0))
+        );
         assert_eq!(hud.sheet_message(), "Created 5 × Healing Salve");
 
         let next = hud
@@ -837,6 +861,144 @@ mod tests {
         assert_eq!(act(&mut hud, Sheet(Control::Discipline(1))), Some(PageTurn));
         assert!(hud.placed[next].is_none());
         assert_eq!(act(&mut hud, Sheet(Control::Next)), None);
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic panels and Vulkan"]
+    fn installed_level_feedback_character_button_and_point_purchase() {
+        use super::super::{
+            inventory::tests::installed_inventory_hud,
+            tests::{capture_panel, readable_hud, render_hud},
+        };
+        use arcanum_rs::developer::PlayerCommand;
+        let (mut world, mut reader, original) = installed_inventory_hud();
+        let readable = readable_hud(reader.resources());
+        for (mut hud, size) in [(original, (800, 600)), (readable, (1920, 1080))] {
+            let stats = world.character_statistics();
+            world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddXp(stats.next_level_xp.unwrap() - stats.base[18]),
+                )
+                .unwrap();
+            hud.refresh_player_hud(&world);
+            hud.layout(size);
+            let red = |hud: &Hud| {
+                hud.draws(false)
+                    .find(|d| d.asset.source.virtual_path == "art/interface/char_on.art")
+                    .map(|d| d.rect)
+            };
+            let [x, y, w, h] =
+                red(&hud).expect("pending level shows the original notification ART");
+            let point = ((x + w / 2.) as u32, (y + h / 2.) as u32);
+            assert_eq!(hud.hit(point), Hit::Button(Action::ToggleCharacter));
+            let (pixels, stride) = render_hud(&hud, size);
+            assert!((y as usize..(y + h) as usize).any(|row| {
+                let offset = row * stride as usize;
+                pixels[offset + 4 * x as usize..offset + 4 * (x + w) as usize]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[0] > 180 && p[1] < 60 && p[2] < 60)
+            }));
+            capture_panel("level-up", size, (pixels, stride));
+            let points = world.character_statistics().base[21];
+            hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+            assert!(world.level_up_notice());
+            hud.sheet_action(Action::ToggleCharacter, &mut world, &mut reader);
+            assert!(!world.level_up_notice());
+            assert_eq!(world.character_statistics().base[21], points);
+            hud.layout(size);
+            assert!(red(&hud).is_none());
+            // The vanilla editor shows the released character button with the pointer away.
+            let button = hud
+                .components
+                .iter()
+                .find(|c| c.config.id == "character")
+                .unwrap();
+            assert!(
+                hud.draws(false)
+                    .any(|draw| Arc::ptr_eq(draw.asset, &button.art))
+            );
+            for _ in 0..points {
+                hud.sheet_action(
+                    Action::Sheet(Control::Buy(Entry::Health)),
+                    &mut world,
+                    &mut reader,
+                );
+            }
+            assert_eq!(world.character_statistics().base[21], 0);
+            hud.sheet_action(Action::ToggleCharacter, &mut world, &mut reader);
+            hud.refresh_player_hud(&world);
+            hud.layout(size);
+            assert!(red(&hud).is_none());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed learned and found schematic items"]
+    fn installed_crafting_feedback_uses_the_successful_recipe_discipline() {
+        use arcanum_rs::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+        let (mut world, mut reader, mut hud) =
+            super::super::inventory::tests::installed_inventory_hud();
+        let grant = |w: &mut InteractiveWorld, r: &mut InventoryReader, proto| {
+            w.player_command(
+                r.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+            )
+            .unwrap()["items"][0]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let invig = grant(&mut world, &mut reader, 14093);
+        reader.use_backpack_item(&mut world, &invig, true).unwrap();
+        for proto in [10080, 10099, 10087, 10088] {
+            grant(&mut world, &mut reader, proto);
+        }
+        world
+            .player_command(reader.resources(), PlayerCommand::LearnTech("2200".into()))
+            .unwrap();
+        hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+        hud.sheet_action(
+            Action::Sheet(Control::Discipline(1)),
+            &mut world,
+            &mut reader,
+        );
+        let combine = Action::Sheet(Control::Combine);
+        assert_eq!(
+            hud.sheet_action(combine, &mut world, &mut reader),
+            Some(UiSound::Combine(1))
+        );
+        assert_eq!(hud.sheet_message(), "Created 3 × Strong Poison");
+        hud.sheet_action(Action::Sheet(Control::Found), &mut world, &mut reader);
+        assert_eq!(
+            hud.sheet_action(combine, &mut world, &mut reader),
+            Some(UiSound::Button)
+        );
+        assert_eq!(
+            hud.sheet_message(),
+            "Insufficient expertise for this component"
+        );
+        for command in [
+            PlayerCommand::SetStat("IN".into(), 19),
+            PlayerCommand::LearnTech("2060".into()),
+        ] {
+            world.player_command(reader.resources(), command).unwrap();
+        }
+        assert_eq!(
+            hud.sheet_action(combine, &mut world, &mut reader),
+            Some(UiSound::Combine(0))
+        );
+        assert_eq!(hud.sheet_message(), "Created 3 × Invigorator");
+        assert_eq!(
+            hud.sheet_action(combine, &mut world, &mut reader),
+            Some(UiSound::Button)
+        );
+        assert_eq!(
+            hud.sheet_message(),
+            "Required components are missing from the backpack"
+        );
     }
 
     #[test]

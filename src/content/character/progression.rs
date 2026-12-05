@@ -68,6 +68,8 @@ pub struct ProgressionRules {
     pub(crate) item_programs:
         BTreeMap<usize, Result<std::sync::Arc<crate::content::magick::Program>, String>>,
     pub(crate) spell_effects: BTreeMap<i32, std::sync::Arc<super::Adjustments>>,
+    pub(crate) blessing_effects: BTreeMap<i32, std::sync::Arc<super::Adjustments>>,
+    pub(crate) curse_effects: BTreeMap<i32, std::sync::Arc<super::Adjustments>>,
     pub stat_names: Vec<String>,
     pub sheet_labels: Vec<String>,
     skill_requirement_labels: Vec<String>,
@@ -179,6 +181,40 @@ impl ProgressionRules {
                     .map(|e| (id, std::sync::Arc::new(e)))
             })
             .collect();
+        // CE bless_get_effect/curse_get_effect read field 1 in banks of ten.
+        // Effects below 50 are defined by the module.
+        let module_effects = load("rules/gameeffect.mes").ok();
+        for (path, awards) in [
+            ("mes/gamebless.mes", &mut rules.blessing_effects),
+            ("mes/gamecurse.mes", &mut rules.curse_effects),
+        ] {
+            if let Ok(table) = load(path) {
+                for (field, value) in table.entries().filter(|(k, _)| *k >= 501 && k % 10 == 1) {
+                    // The original uses atoi, including the "XXX" placeholders in gamecurse.
+                    let value = value.trim_start();
+                    let digits = value.trim_start_matches(['+', '-']);
+                    let end = digits
+                        .find(|c: char| !c.is_ascii_digit())
+                        .unwrap_or(digits.len());
+                    let id: i32 = value[..value.len() - digits.len() + end]
+                        .parse()
+                        .unwrap_or(0);
+                    let effect = if (0..50).contains(&id) {
+                        module_effects
+                            .as_ref()
+                            .and_then(|m| m.get(id))
+                            .map(super::Adjustments::parse)
+                            .transpose()?
+                            .map(std::sync::Arc::new)
+                    } else {
+                        rules.spell_effects.get(&id).cloned()
+                    };
+                    if let Some(effect) = effect {
+                        awards.insert(field / 10, effect);
+                    }
+                }
+            }
+        }
         // CE reserves 8000..10000 for non-spell entries. Discover item programs from
         // the winning table so content overrides can add spells above the stock list.
         for (base, _) in list

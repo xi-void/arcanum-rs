@@ -151,7 +151,7 @@ impl Callbacks {
         pending: &mut DamageQueue,
     ) {
         if let Some(state) = self.state {
-            w.cache.scripts = state;
+            w.cache.replace_scripts(state);
         }
         for event in self.events {
             w.cache.inventory.combat.log(event)

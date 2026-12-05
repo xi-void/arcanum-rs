@@ -113,8 +113,12 @@ pub struct State {
     pub(super) reputations: Vec<super::reputation::Award>,
     #[serde(skip)]
     pub(super) reputation_revision: u64,
-    #[serde(skip)]
-    pub reputation_notice: bool,
+    #[serde(default)]
+    pub(super) logbook_notice: super::PrimaryButtonNotice,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) blessings: BTreeMap<i32, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) curses: BTreeMap<i32, u64>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) met_npcs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -466,7 +470,7 @@ impl State {
             _ => return,
         }
         self.reputation_revision = self.reputation_revision.wrapping_add(1);
-        self.reputation_notice = true;
+        self.logbook_notice.notify();
         if let Some(facts) = &mut self.interaction
             && let Some((rules, npc)) = &facts.reputation_context
             && let Some(value) = &mut facts.reaction
@@ -504,8 +508,12 @@ impl State {
         origin: impl FnOnce() -> Origin,
     ) -> Option<()> {
         let old = self.quests.status(id, false)?;
-        self.quests
-            .set_player(id, requested, self.game_minute, origin)?;
+        if self
+            .quests
+            .set_player(id, requested, self.game_minute, origin)?
+        {
+            self.logbook_notice.notify();
+        }
         if old < Status::Completed
             && requested == Status::Completed
             && let Some(facts) = self.interaction.as_mut()
@@ -525,10 +533,16 @@ impl State {
         if !(1000..3000).contains(&id) {
             return None;
         }
-        if quell {
-            self.quelled_rumors.insert(id);
+        let changed = if quell {
+            self.quelled_rumors.insert(id) && self.rumors.contains_key(&id)
+        } else if let std::collections::btree_map::Entry::Vacant(slot) = self.rumors.entry(id) {
+            slot.insert(self.game_minute);
+            true
         } else {
-            self.rumors.entry(id).or_insert(self.game_minute);
+            false
+        };
+        if changed {
+            self.logbook_notice.notify();
         }
         Some(())
     }
@@ -1222,8 +1236,8 @@ impl Code {
             };
             let cond = &row.condition;
             let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
-            // NPCs and items can be valid focus objects but cannot hold a reputation.
-            let reputation_pc = |focus, condition: bool| match focus {
+            // NPCs and items can be valid focus objects but cannot hold player awards.
+            let local_pc = |focus, condition: bool| match focus {
                 21 => Some(true),
                 0 | 4 | 5 => Some(matches!(input.triggerer, Actor::Player)),
                 1 => Some(attachee == "player"),
@@ -1341,7 +1355,16 @@ impl Code {
                     .interaction
                     .as_ref()
                     .and_then(|f| f.attachee_dead),
-                33 => reputation_pc(cond.focus(0), true)
+                8 | 9 => local_pc(cond.focus(0), true)
+                    .zip(value(cond, 1))
+                    .map(|(pc, id)| {
+                        pc && if cond.opcode == 8 {
+                            view.state().blessings.contains_key(&id)
+                        } else {
+                            view.state().curses.contains_key(&id)
+                        }
+                    }),
+                33 => local_pc(cond.focus(0), true)
                     .zip(value(cond, 1))
                     .map(|(pc, id)| pc && view.state().has_reputation(id)),
                 27 if cond.focus(0) == 1 => view
@@ -1511,8 +1534,34 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                25..=28 => {
+                    if local_pc(action.focus(1), false).ok_or_else(unresolved)? {
+                        let id = value(action, 0).ok_or_else(unresolved)?;
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        let awards = if action.opcode <= 26 {
+                            &mut state.blessings
+                        } else {
+                            &mut state.curses
+                        };
+                        use std::collections::btree_map::Entry;
+                        match (awards.entry(id), action.opcode) {
+                            (Entry::Vacant(slot), 25 | 27) => {
+                                slot.insert(state.game_minute);
+                                state.logbook_notice.notify();
+                            }
+                            (Entry::Occupied(slot), 26 | 28) => {
+                                slot.remove();
+                                state.logbook_notice.notify();
+                            }
+                            _ => (),
+                        }
+                    }
+                    None
+                }
                 72 | 73 => {
-                    if reputation_pc(action.focus(0), false).ok_or_else(unresolved)? {
+                    if local_pc(action.focus(0), false).ok_or_else(unresolved)? {
                         let id = value(action, 1).ok_or_else(unresolved)?;
                         let View::Writable(state) = &mut view else {
                             return Err(unresolved());
@@ -3023,6 +3072,117 @@ mod tests {
     }
 
     #[test]
+    fn logbook_quest_and_rumor_changes_survive_acknowledgment_and_reload() {
+        let origin = || Origin {
+            resource: "dlg/fixture.dlg".into(),
+            mount: "fixture".into(),
+            line: 1,
+            object: "npc".into(),
+        };
+        let reload = |state: &State| -> State {
+            serde_json::from_slice(&serde_json::to_vec(state).unwrap()).unwrap()
+        };
+        let mut state = State::default();
+        state.quests.set_global(1000, Status::Botched).unwrap();
+        state
+            .set_player_quest(1000, Status::Accepted, origin)
+            .unwrap();
+        state.learn_rumor(1000, true).unwrap();
+        assert!(
+            !state.logbook_notice.pending,
+            "neither change added a visible entry"
+        );
+        for status in [
+            Status::Mentioned,
+            Status::Accepted,
+            Status::Achieved,
+            Status::Completed,
+        ] {
+            state.set_player_quest(1001, status, origin).unwrap();
+            state = reload(&state);
+            assert!(state.logbook_notice.pending);
+            drop(state.logbook_notice.open(true));
+            state.set_player_quest(1001, status, origin).unwrap();
+            assert!(!state.logbook_notice.pending);
+        }
+        state.game_minute = 18;
+        state.learn_rumor(2146, false).unwrap();
+        assert!(reload(&state).logbook_notice.pending);
+        let book = state.logbook_notice.open(true);
+        state.game_minute += 10;
+        state.learn_rumor(1002, false).unwrap();
+        assert!(!reload(&state).logbook_notice.pending);
+        drop(book);
+        state.learn_rumor(2146, false).unwrap();
+        assert_eq!(state.rumors[&2146], 18);
+        assert!(!state.logbook_notice.pending);
+        state.learn_rumor(2146, true).unwrap();
+        assert!(state.logbook_notice.pending);
+        drop(state.logbook_notice.open(true));
+        state.learn_rumor(2146, true).unwrap();
+        assert!(!state.logbook_notice.pending);
+        let mut legacy = serde_json::to_value(state).unwrap();
+        legacy.as_object_mut().unwrap().remove("logbook_notice");
+        let migrated: State = serde_json::from_value(legacy).unwrap();
+        assert_eq!(migrated.rumors[&2146], 18);
+        assert!(!migrated.logbook_notice.pending);
+    }
+
+    #[test]
+    fn logbook_blessing_and_curse_actions_notify_only_on_player_award_changes() {
+        let owner = attachment("npc", Event::Dialogue);
+        let input = invocation(&owner);
+        let mut state = State {
+            game_minute: 45,
+            ..State::default()
+        };
+        for (add, remove, predicate) in [(25, 26, 8), (27, 28, 9)] {
+            let apply = |state: &mut State, op, focus: u32| {
+                Code::decode(&original_rows(
+                    2,
+                    &[(108, op), (112, 3 | (focus << 8)), (120, 67), (240, 2)],
+                ))
+                .unwrap()
+                .run(&input, View::Writable(state), &source())
+                .unwrap();
+            };
+            let check = Code::decode(&original_rows(
+                1,
+                &[(64, predicate), (68, 0x300), (80, 67), (108, 2), (152, 1)],
+            ))
+            .unwrap();
+            let has = |s: &State| {
+                check
+                    .run(&input, View::ReadOnly(s), &source())
+                    .unwrap()
+                    .outcome
+                    == Outcome::Return { run_default: true }
+            };
+            apply(&mut state, add, 1); // The NPC attachee.
+            apply(&mut state, remove, 0);
+            assert!(!has(&state) && !state.logbook_notice.pending);
+            let award_time = state.game_minute;
+            apply(&mut state, add, 0);
+            state = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+            assert!(has(&state) && state.logbook_notice.pending);
+            drop(state.logbook_notice.open(true));
+            state.game_minute = award_time + 5;
+            apply(&mut state, add, 0);
+            assert!(!state.logbook_notice.pending);
+            let awards = if add == 25 {
+                &state.blessings
+            } else {
+                &state.curses
+            };
+            assert_eq!(awards[&67], award_time);
+            apply(&mut state, remove, 21);
+            assert!(!has(&state) && state.logbook_notice.pending);
+            drop(state.logbook_notice.open(true));
+            state.game_minute = 45;
+        }
+    }
+
+    #[test]
     fn reputation_actions_check_the_focused_actor_and_preserve_acquisition_time() {
         let owner = attachment("npc", Event::Dialogue);
         let mut input = invocation(&owner);
@@ -3062,11 +3222,11 @@ mod tests {
         input.triggerer = Actor::Player;
         assert!(has(&input, &state));
         state.game_minute += 10;
-        state.reputation_notice = false;
+        drop(state.logbook_notice.open(true));
         award
             .run(&input, View::Writable(&mut state), &source())
             .unwrap();
-        assert!(!state.reputation_notice);
+        assert!(!state.logbook_notice.pending);
         assert_eq!(state.reputations.len(), 1);
         assert_eq!(state.reputations[0].minute, Some(132));
         let mut loaded: State =
@@ -3080,7 +3240,7 @@ mod tests {
             .run(&input, View::Writable(&mut loaded), &source())
             .unwrap();
         assert!(!has(&input, &loaded));
-        assert!(loaded.reputation_notice);
+        assert!(loaded.logbook_notice.pending);
         let mut legacy = serde_json::to_value(state).unwrap();
         legacy["reputations"] = serde_json::json!([1017, 1049]);
         let migrated: State = serde_json::from_value(legacy).unwrap();

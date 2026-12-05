@@ -54,6 +54,16 @@ pub(super) fn facing(a: Tile, b: Tile) -> Option<u8> {
 }
 
 impl SectorCache {
+    /// Publish a completed script transaction together with its player award effects.
+    pub(super) fn replace_scripts(&mut self, next: State) -> State {
+        let changed = self.inventory.update_awards(&next, &self.scripts);
+        let previous = std::mem::replace(&mut self.scripts, next);
+        if changed {
+            self.update_character_movement();
+        }
+        previous
+    }
+
     pub(super) fn mobile_rasters(&self) -> impl Iterator<Item = &Raster> {
         self.active_actors
             .keys()
@@ -189,8 +199,13 @@ impl InteractiveWorld {
         &self.cache.scripts
     }
 
-    pub fn acknowledge_logbook(&mut self) {
-        self.cache.scripts.reputation_notice = false;
+    pub fn logbook_notice(&self) -> bool {
+        self.cache.scripts.logbook_notice.pending
+    }
+
+    #[must_use]
+    pub fn open_logbook(&mut self) -> Arc<()> {
+        self.cache.scripts.logbook_notice.open(true)
     }
 
     pub fn reputation_entries(&self) -> impl Iterator<Item = (i32, Option<u64>, Option<&str>)> {
@@ -222,7 +237,10 @@ impl InteractiveWorld {
         state.start_hour = self.cache.scripts.start_hour;
         state.sector_map = self.cache.scripts.sector_map.take();
         state.initialize_random();
+        self.cache.inventory.restore_awards(&state);
+        self.cache.inventory.revision += 1;
         self.cache.scripts = state;
+        self.cache.update_character_movement();
     }
 
     pub fn dialogue_anchor(&self) -> Option<(i32, i32)> {
@@ -485,7 +503,7 @@ impl super::inventory::InventoryReader {
         };
         let Outcome::Dialogue { line } = execution.outcome else {
             world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;
-            world.cache.scripts = staged;
+            world.cache.replace_scripts(staged);
             world.dialogue_status = Some(json!({
                 "status":"script_returned","target":context.target,"attachment":invocation.attachment,
                 "triggerer":Actor::Player,"script":script.source.virtual_path,
@@ -551,7 +569,7 @@ impl super::inventory::InventoryReader {
                 .resolve_fate(crate::content::fate::Fate::GoodReaction);
             world.cache.inventory.revision += 1;
         }
-        world.cache.scripts = staged;
+        world.cache.replace_scripts(staged);
         let Some(conversation) = conversation else {
             return Err("NPC is hostile toward the player".into());
         };
@@ -674,7 +692,7 @@ impl super::inventory::InventoryReader {
             });
         match result {
             Ok(open) => {
-                world.cache.scripts = staged;
+                world.cache.replace_scripts(staged);
                 world.dialogue = Some(session);
                 world.dialogue_status = None;
                 if !open {

@@ -109,11 +109,11 @@ impl Ledger {
         requested: Status,
         minute: u64,
         origin: impl FnOnce() -> Origin,
-    ) -> Option<()> {
+    ) -> Option<bool> {
         use Status::*;
         let old = self.status(id, false)?;
         if requested <= old || matches!(old, Completed | OtherCompleted | Botched) {
-            return Some(());
+            return Some(false);
         }
         let next = match self.status(id, true)? {
             Completed => OtherCompleted,
@@ -130,16 +130,17 @@ impl Ledger {
                 requested
             }
         };
+        let state = if next == Botched { old } else { next };
         self.player.insert(
             id,
             Record {
-                state: if next == Botched { old } else { next },
+                state,
                 botched: next == Botched,
                 minute,
                 origin: origin(),
             },
         );
-        Some(())
+        Some(state != Unknown)
     }
 
     pub(super) fn validate(&self) -> Result<(), String> {

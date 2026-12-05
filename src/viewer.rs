@@ -590,6 +590,7 @@ impl Viewer<'_> {
                         audio.effect(id, false);
                     }
                 }
+                SoundEvent::LevelsGained(levels) => audio.levels_gained(levels),
                 _ if front.is_some() => {}
                 SoundEvent::Effect(id) => audio.effect(id, true),
                 SoundEvent::EffectVariant {
@@ -1245,7 +1246,7 @@ impl Viewer<'_> {
                     && let Some(key) = hud.close_party_menu()
                 {
                     if command == 7 {
-                        hud.open_follower_sheet(key);
+                        hud.open_follower_sheet(world, key);
                     } else if let Err(e) = reader.issue_follower_order(world, &key, command) {
                         world.rest_feedback(e);
                     }
@@ -1294,7 +1295,7 @@ impl Viewer<'_> {
                 } = &mut self.content
                     && hud.has_journal()
                 {
-                    sound = hud.toggle_journal();
+                    sound = hud.toggle_journal(world);
                     world.cancel_player_route();
                     self.player_deadline = None;
                     self.navigation = Navigation::default();

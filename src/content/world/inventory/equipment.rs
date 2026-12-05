@@ -440,6 +440,7 @@ impl Session {
             progression: crate::content::character::progression::ProgressionRules::load(vfs)?,
             terrain_flags,
             worn: Vec::new(),
+            awards: Vec::new(),
             race: self.character.race_effect().and_then(effect),
             gender: (self.character.gender() == 0)
                 .then(|| effect(330))
@@ -1042,7 +1043,7 @@ impl InteractiveWorld {
         }
         inventory.revision += 1;
         if let Some(staged) = callbacks {
-            self.cache.scripts = staged;
+            self.cache.replace_scripts(staged);
         }
         self.cache.update_character_movement();
         if let Some(id) = equipped {

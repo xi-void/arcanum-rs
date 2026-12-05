@@ -4,6 +4,7 @@ use super::super::inventory::{COLUMNS, Footprint, Grid, Item, Owner, Place, Stat
 use super::super::player::Appearance;
 use super::super::read_bounded;
 use crate::content::fate::Fate;
+use crate::content::script;
 use crate::sector::objects::ItemStats;
 
 pub(super) mod casting;
@@ -66,6 +67,8 @@ pub(super) struct Session {
     pub(super) scenery_art: BTreeMap<String, SceneryArtChanges>,
     pub(super) revision: u64,
     pub(super) character: Character,
+    level_up_notice: crate::content::PrimaryButtonNotice,
+    pub(super) pending_level_sounds: usize,
     rules: Rules,
     accounts: trade::Accounts,
     restocks: stock::Events,
@@ -100,6 +103,17 @@ pub(super) fn key_matches(lock: i32, key: i32) -> bool {
 }
 
 impl InteractiveWorld {
+    pub fn level_up_notice(&self) -> bool {
+        self.cache.inventory.level_up_notice.pending
+    }
+
+    /// Keep the returned handle while the editor is visible. Closing or replacing
+    /// the HUD releases it, including when a follower's sheet is dismissed.
+    #[must_use]
+    pub fn open_character_sheet(&mut self, local_player: bool) -> Arc<()> {
+        self.cache.inventory.level_up_notice.open(local_player)
+    }
+
     // Resolve original key objects against current ownership once per route,
     // outside both the forward search and the reverse reachability probe.
     pub(super) fn npc_keys(&self, actor: OriginalId, following: bool) -> Vec<i32> {
@@ -158,6 +172,48 @@ impl InteractiveWorld {
 }
 
 impl Session {
+    pub(super) fn restore_awards(&mut self, state: &script::State) {
+        let rules = &self.rules.progression;
+        self.rules.awards = state
+            .blessings
+            .keys()
+            .filter_map(|id| rules.blessing_effects.get(id))
+            .chain(
+                state
+                    .curses
+                    .keys()
+                    .filter_map(|id| rules.curse_effects.get(id)),
+            )
+            .cloned()
+            .collect();
+    }
+
+    pub(super) fn update_awards(&mut self, next: &script::State, old: &script::State) -> bool {
+        if next.blessings == old.blessings && next.curses == old.curses {
+            return false;
+        }
+        let before = self.statistics();
+        self.restore_awards(next);
+        self.refresh_worn();
+        let after = self.statistics();
+        // CE effect_add/remove preserve current HP and fatigue up to the new maxima.
+        let damage = |max: i64, current: i64| (max - current).clamp(0, i64::from(i32::MAX)) as i32;
+        self.character.health_damage = damage(after.max_health, before.current_health);
+        self.character.fatigue_damage = damage(after.max_fatigue, before.current_fatigue);
+        self.revision += 1;
+        true
+    }
+
+    fn gain_experience(&mut self, amount: i32) {
+        let previous = self.character.base[17];
+        self.character.gain_experience(amount, &self.rules);
+        let gained = self.character.base[17] - previous;
+        if gained > 0 {
+            self.pending_level_sounds += gained as usize;
+            self.level_up_notice.notify();
+        }
+    }
+
     pub(super) fn apply_quest_rewards(
         &mut self,
         ledger: &crate::content::quest::Ledger,
@@ -168,7 +224,7 @@ impl Session {
             .map(|id| self.rules.progression.quest_reward(id))
             .collect::<Result<Vec<_>, _>>()?;
         for (amount, alignment) in amounts {
-            self.character.gain_experience(amount, &self.rules);
+            self.gain_experience(amount);
             self.character.base[19] =
                 crate::content::character::progression::Alignment::Add(alignment)
                     .apply(self.character.base[19]);
@@ -1846,7 +1902,7 @@ impl InteractiveWorld {
             clothing.commit(session);
         }
         if let Some(scripts) = callbacks {
-            self.cache.scripts = scripts;
+            self.cache.replace_scripts(scripts);
         }
         self.cache.update_character_movement();
         self.capture_npc_wield(moved_id);
@@ -2225,6 +2281,70 @@ enum Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed progression and player data"]
+    fn installed_level_feedback_survives_restart_without_replaying() {
+        use crate::developer::PlayerCommand;
+        let scene =
+            |save: Option<&InteractiveWorld>| npc::tests::scene_at("5011", Some((80, 102)), save);
+        let sounds = |w: &mut InteractiveWorld| {
+            w.take_sounds()
+                .map(|s| match s {
+                    SoundEvent::LevelsGained(n) => n,
+                    _ => 0,
+                })
+                .sum::<usize>()
+        };
+        let (mut w, mut r) = scene(None);
+        w.player_command(r.resources(), PlayerCommand::AddPoints(1))
+            .unwrap();
+        w.player_command(r.resources(), PlayerCommand::AddXp(2099))
+            .unwrap();
+        assert!(!w.level_up_notice());
+        assert_eq!(sounds(&mut w), 0);
+
+        // A later rejection in the same gameplay transaction rolls back its feedback too.
+        let rejected: Result<(), String> = w.exchange(|w| {
+            w.player_command(r.resources(), PlayerCommand::AddXp(1))?;
+            Err("rejected".into())
+        });
+        assert!(rejected.is_err());
+        assert!(!w.level_up_notice());
+        assert_eq!(sounds(&mut w), 0);
+
+        w.player_command(r.resources(), PlayerCommand::AddXp(1))
+            .unwrap();
+        assert!(w.level_up_notice());
+        let (mut restored, mut reader) = scene(Some(&w));
+        assert_eq!(sounds(&mut w), 1);
+        assert_eq!(sounds(&mut w), 0);
+        assert!(restored.level_up_notice());
+        assert_eq!(sounds(&mut restored), 0);
+        let follower = restored.open_character_sheet(false);
+        assert!(restored.level_up_notice());
+        drop(follower);
+        let editor = restored.open_character_sheet(true);
+        assert!(!restored.level_up_notice());
+        restored
+            .player_command(reader.resources(), PlayerCommand::AddXp(5600))
+            .unwrap();
+        assert_eq!(restored.character_statistics().base[17], 4);
+        assert_eq!(sounds(&mut restored), 2);
+        drop(editor);
+        assert!(!restored.level_up_notice());
+        assert!(restored.character_statistics().base[21] > 0);
+        let (mut reopened, _) = scene(Some(&restored));
+        assert!(!reopened.level_up_notice());
+        assert_eq!(sounds(&mut reopened), 0);
+        let mut legacy = serde_json::to_value(w.save_objects()).unwrap();
+        legacy.as_object_mut().unwrap().remove("level_up_notice");
+        let migrated: Objects = serde_json::from_value(legacy).unwrap();
+        assert_eq!(
+            serde_json::to_value(migrated).unwrap()["level_up_notice"],
+            false
+        );
+    }
 
     #[test]
     fn original_key_codes() {

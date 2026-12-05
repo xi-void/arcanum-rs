@@ -28,6 +28,8 @@ const FADE: Duration = Duration::from_millis(25);
 const SLIDE_CROSSFADE: Duration = Duration::from_millis(2500);
 const MAX_CLIP_BYTES: usize = 64 * 1024 * 1024;
 const MAX_EFFECTS: usize = 32;
+// TIG reserves handles 6..60 for simultaneous effects.
+const CLASSIC_EFFECT_VOICES: usize = 54;
 const MAX_CACHED_EFFECTS: usize = 48;
 const MAX_CACHED_EFFECT_DURATION: Duration = Duration::from_secs(2);
 
@@ -320,11 +322,27 @@ struct Played {
 /// Original snd_interface.mes IDs for completed HUD actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UiSound {
-    Button = 3000,
-    BookOpen = 3008,
-    BookClose = 3009,
-    PageTurn = 3010,
-    BookSwitch = 3011,
+    Button,
+    LevelUp,
+    BookOpen,
+    BookClose,
+    PageTurn,
+    BookSwitch,
+    Combine(usize),
+}
+
+impl UiSound {
+    fn id(self) -> i32 {
+        match self {
+            Self::Button => 3000,
+            Self::LevelUp => 3005,
+            Self::BookOpen => 3008,
+            Self::BookClose => 3009,
+            Self::PageTurn => 3010,
+            Self::BookSwitch => 3011,
+            Self::Combine(discipline) => 3018 + discipline as i32,
+        }
+    }
 }
 
 /// Original TIG button event bindings. Modal OK/Cancel and passive fields
@@ -359,6 +377,7 @@ impl ButtonSound {
 }
 
 enum Command {
+    Feedback(UiSound, usize),
     MovieSink(mpsc::Sender<Sink>),
     Variant(i32, i32),
     Location {
@@ -479,9 +498,17 @@ impl Audio {
     }
 
     pub(super) fn ui_effect(&self, sound: Option<UiSound>) {
-        if let Some(sound) = sound {
-            self.effect(sound as i32, false);
+        match sound {
+            Some(sound @ (UiSound::LevelUp | UiSound::Combine(_))) => {
+                self.send(Command::Feedback(sound, 1))
+            }
+            Some(sound) => self.effect(sound.id(), false),
+            None => {}
         }
+    }
+
+    pub(super) fn levels_gained(&self, count: usize) {
+        self.send(Command::Feedback(UiSound::LevelUp, count));
     }
 
     pub(super) fn variant(&self, preferred: i32, fallback: i32) {
@@ -531,6 +558,7 @@ struct Mixer<'a> {
     hour: u8,
     paused: bool,
     clips: Vec<Clip>,
+    pending_feedback: VecDeque<(UiSound, usize)>,
     fading: Option<(Instant, Vec<Clip>)>,
     failed: BTreeSet<String>,
     cached: VecDeque<(String, String, CachedEffect)>,
@@ -557,6 +585,7 @@ impl<'a> Mixer<'a> {
             hour: 0,
             paused: false,
             clips: Vec::new(),
+            pending_feedback: VecDeque::new(),
             fading: None,
             cached: VecDeque::new(),
             failed: BTreeSet::new(),
@@ -592,7 +621,23 @@ impl<'a> Mixer<'a> {
     }
 
     fn command(&mut self, command: Command) {
+        if matches!(
+            command,
+            Command::Location { reset: true, .. }
+                | Command::MainMenu
+                | Command::Cinematic
+                | Command::DeathSlides
+                | Command::Volumes(Volumes { effects: 0, .. })
+        ) {
+            self.pending_feedback.clear();
+        }
         match command {
+            Command::Feedback(sound, count) => {
+                if self.levels.effects > 0 && count > 0 {
+                    self.pending_feedback.push_back((sound, count));
+                    self.play_pending_feedback();
+                }
+            }
             Command::MovieSink(reply) => {
                 let sink = Sink::connect_new(self.output);
                 sink.set_volume(Channel::Voice.gain(self.levels));
@@ -834,6 +879,7 @@ impl<'a> Mixer<'a> {
         if restore {
             self.set_schemes(self.previous_schemes, false);
         }
+        self.play_pending_feedback();
         if !self.paused && self.levels.effects > 0 {
             let mut seed = self.random;
             let mut random = |limit| seed.below(limit);
@@ -871,20 +917,50 @@ impl<'a> Mixer<'a> {
         self.random.below(limit)
     }
 
-    fn effect(&mut self, id: i32, world: bool) {
+    fn effect_request(&self, id: i32, world: bool) -> Option<Request> {
         if self.levels.effects == 0 || world && self.paused {
+            return None;
+        }
+        Some(Request {
+            path: self.tables.sounds.get(&id)?.clone(),
+            channel: Channel::Effects,
+            volume: 100,
+            balance: 50,
+            mode: Mode::Random,
+            world,
+            id: Some(id),
+        })
+    }
+
+    fn effect(&mut self, id: i32, world: bool) {
+        if let Some(request) = self.effect_request(id, world) {
+            self.play(request);
+        }
+    }
+
+    fn play_pending_feedback(&mut self) {
+        if self.pending_feedback.is_empty() {
             return;
         }
-        if let Some(path) = self.tables.sounds.get(&id).cloned() {
-            self.play(Request {
-                path,
-                channel: Channel::Effects,
-                volume: 100,
-                balance: 50,
-                mode: Mode::Random,
-                world,
-                id: Some(id),
-            });
+        // Start simultaneous level messages together as in CE. Extended XP tables
+        // can exceed even TIG's voice pool; finish the burst as voices become free.
+        let active = self
+            .clips
+            .iter()
+            .filter(|c| c.key.1 == Channel::Effects && !c.looping && !c.sink.empty())
+            .count();
+        for _ in active..CLASSIC_EFFECT_VOICES {
+            let Some((sound, count)) = self.pending_feedback.front_mut() else {
+                break;
+            };
+            let id = sound.id();
+            *count -= 1;
+            if *count == 0 {
+                self.pending_feedback.pop_front();
+            }
+            if let Some(request) = self.effect_request(id, false) {
+                self.start(request, FADE);
+            }
         }
     }
 
@@ -893,17 +969,23 @@ impl<'a> Mixer<'a> {
     }
 
     fn play_faded(&mut self, request: Request, fade: Duration) {
-        let path = &request.path;
-        if self.failed.contains(path)
-            || request.channel == Channel::Effects
-                && request.mode == Mode::Random
-                && self
-                    .clips
-                    .iter()
-                    .filter(|clip| !clip.looping && !clip.sink.empty())
-                    .count()
-                    >= MAX_EFFECTS
+        if request.channel == Channel::Effects
+            && request.mode == Mode::Random
+            && self
+                .clips
+                .iter()
+                .filter(|clip| !clip.looping && !clip.sink.empty())
+                .count()
+                >= MAX_EFFECTS
         {
+            return;
+        }
+        self.start(request, fade);
+    }
+
+    fn start(&mut self, request: Request, fade: Duration) {
+        let path = &request.path;
+        if self.failed.contains(path) {
             return;
         }
         if let Err(error) = self.start_clip(request.clone(), fade) {
@@ -1137,7 +1219,7 @@ mod tests {
             (UiSound::PageTurn, "sound/book_page_turn.wav"),
             (UiSound::BookSwitch, "sound/book_switch.wav"),
         ] {
-            let id = sound as i32;
+            let id = sound.id();
             let reads = mixer.vfs.read_attempts();
             let hits = audio.status.lock().unwrap().effect_cache_hits;
             for _ in 0..2 {
@@ -1163,6 +1245,44 @@ mod tests {
             assert_eq!(mixer.vfs.read_attempts(), reads + 1, "{path}");
             assert_eq!(audio.status.lock().unwrap().effect_cache_hits, hits + 1);
         }
+        for (sound, path) in [
+            (UiSound::LevelUp, "sound/level_up.wav"),
+            (UiSound::Combine(0), "sound/com_herbal.wav"),
+            (UiSound::Combine(1), "sound/com_chemistry.wav"),
+            (UiSound::Combine(2), "sound/com_electrical.wav"),
+            (UiSound::Combine(3), "sound/com_explosive.wav"),
+            (UiSound::Combine(4), "sound/com_gunsmithy.wav"),
+            (UiSound::Combine(5), "sound/com_gunsmithy.wav"),
+            (UiSound::Combine(6), "sound/com_smithy.wav"),
+            (UiSound::Combine(7), "sound/com_therapeutics.wav"),
+        ] {
+            let events = audio.status.lock().unwrap().recent.len();
+            for effects in [0, 5] {
+                mixer.command(Command::Volumes(Volumes { effects, ..levels }));
+                audio.ui_effect(Some(sound));
+                mixer.command(commands.try_recv().unwrap());
+                assert!(commands.try_recv().is_err());
+                let status = audio.status.lock().unwrap();
+                if effects == 0 {
+                    assert_eq!(status.recent.len(), events);
+                } else {
+                    assert_eq!(status.recent.len(), events + 1);
+                    let played = status.recent.back().unwrap();
+                    assert_eq!(
+                        (played.channel, played.sound, played.path.as_str()),
+                        (Channel::Effects, Some(sound.id()), path)
+                    );
+                    let clip = mixer.clips.last().unwrap();
+                    assert!(!clip.world);
+                    assert_eq!(clip.sink.volume(), 0.4);
+                    assert!(
+                        samples.by_ref().take(2 * 44100).any(|s| s.abs() > 0.001),
+                        "{path}"
+                    );
+                    clip.sink.stop();
+                }
+            }
+        }
         let events = audio.status.lock().unwrap().recent.len();
         let reads = mixer.vfs.read_attempts();
         mixer.command(Command::Volumes(Volumes {
@@ -1174,5 +1294,33 @@ mod tests {
         assert_eq!(audio.status.lock().unwrap().recent.len(), events);
         assert_eq!(mixer.vfs.read_attempts(), reads);
         assert!(mixer.clips.iter().all(|clip| clip.sink.volume() == 0.));
+
+        mixer.command(Command::Volumes(levels));
+        // Consume any stopped sink before the large award arrives.
+        samples.by_ref().take(2 * 44100).for_each(drop);
+        audio.levels_gained(70);
+        mixer.command(commands.try_recv().unwrap());
+        assert!(commands.try_recv().is_err());
+        assert_eq!(mixer.clips.len(), CLASSIC_EFFECT_VOICES);
+        assert_eq!(
+            mixer.pending_feedback.front(),
+            Some(&(UiSound::LevelUp, 16))
+        );
+        samples.by_ref().take(2 * 44100 * 6).for_each(drop);
+        mixer.tick();
+        assert_eq!(mixer.clips.len(), 16);
+        assert!(mixer.pending_feedback.is_empty());
+        samples.by_ref().take(2 * 44100 * 6).for_each(drop);
+        mixer.tick();
+        assert!(mixer.clips.is_empty());
+        audio.levels_gained(CLASSIC_EFFECT_VOICES + 1);
+        mixer.command(commands.try_recv().unwrap());
+        assert_eq!(mixer.pending_feedback.len(), 1);
+        mixer.command(Command::Volumes(Volumes {
+            effects: 0,
+            ..levels
+        }));
+        mixer.command(Command::Volumes(levels));
+        assert!(mixer.pending_feedback.is_empty());
     }
 }

@@ -66,7 +66,8 @@ impl InteractiveWorld {
                 if amount <= 0 {
                     return Err("Experience amount must be positive".into());
                 }
-                pc.gain_experience(amount, &inv.rules);
+                inv.gain_experience(amount);
+                let pc = &inv.character;
                 json!({"xp":pc.base[18], "level":pc.base[17], "points":pc.base[21]})
             }
             PlayerCommand::AddPoints(amount) => {

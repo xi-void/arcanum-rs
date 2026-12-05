@@ -99,6 +99,7 @@ impl InteractiveWorld {
 impl InventoryReader {
     pub fn tick_script_calls(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
         let mut effects = interaction::ObjectScriptEffects::default();
+        let mut awards_changed = false;
         let changed = w
             .cache
             .scripts
@@ -107,10 +108,14 @@ impl InventoryReader {
                     w.cache
                         .inventory
                         .commit_object_script(vfs, &mut self.frames, new, old)?;
+                awards_changed |= w.cache.inventory.update_awards(new, old);
                 effects.redraw |= result.redraw;
                 effects.destination = result.destination.or(effects.destination);
                 Ok(())
             });
+        if awards_changed {
+            w.cache.update_character_movement();
+        }
         effects.apply(w);
         changed
     }

@@ -232,6 +232,7 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         w.cache.scripts.quests.status(1060, false),
         Some(Status::Accepted)
     );
+    assert!(w.logbook_notice());
     reply(&mut reader, &mut w, 266);
     let doc_key = w.active_npc(&doc.key()).unwrap();
     let armed = w.combat_ready();
@@ -316,7 +317,7 @@ fn installed_doctor_reaches_bank_joins_and_collects_reward() {
         w.heartbeat_report()
     );
     assert_eq!(w.conversation().unwrap().turn.line, 186);
-    assert!(w.cache.scripts.reputation_notice);
+    assert!(w.logbook_notice());
     reply(&mut reader, &mut w, 189);
     reply(&mut reader, &mut w, 192);
     assert_eq!(
@@ -1021,6 +1022,99 @@ fn installed_shop_doorway_selects_and_retains_authored_sound_scheme() {
 }
 
 #[test]
+#[ignore = "requires installed Arbalah dialogue script, blessing and effect tables"]
+fn installed_logbook_arbalah_blessing_persists_with_its_effect() {
+    use crate::content::script::Invocation;
+    let tile = (90230, 84211);
+    let (mut world, mut reader) = campaign_at(tile, None);
+    let before = world.character_statistics().reaction_modifier;
+    let award = |w: &mut InteractiveWorld, r: &mut InventoryReader| {
+        let script = Script::load(r.resources(), 2786).unwrap();
+        let owner = Attachment {
+            owner: "arbalah".into(),
+            event: Event::Dialogue,
+            script: 2786,
+            initial: Local::default(),
+        };
+        // DLG response 261 ends the reward conversation at SCR continuation -4.
+        let input = Invocation {
+            attachment: &owner,
+            position: 4,
+            triggerer: Actor::Player,
+            hour: 12,
+            locations: [None; 2],
+            follows_player: None,
+            npc_flags: None,
+            met: Some(true),
+        };
+        let mut staged = w.script_state().clone();
+        script
+            .execute_in(r.resources(), &input, &mut staged)
+            .unwrap();
+        w.cache.replace_scripts(staged);
+    };
+    award(&mut world, &mut reader);
+    assert!(world.logbook_notice());
+    assert_eq!(world.character_statistics().reaction_modifier, before + 5);
+    let (mut restored, mut reader) = campaign_at(tile, Some(&world));
+    assert!(restored.logbook_notice());
+    assert_eq!(
+        restored.character_statistics().reaction_modifier,
+        before + 5
+    );
+    drop(restored.open_logbook());
+    award(&mut restored, &mut reader);
+    assert!(!restored.logbook_notice());
+    assert_eq!(
+        restored.character_statistics().reaction_modifier,
+        before + 5
+    );
+}
+
+#[test]
+#[ignore = "requires installed Velorien blessing and character effects"]
+fn installed_logbook_blessing_vitals_survive_load_removal_and_rollback() {
+    let tile = (90230, 84211);
+    let (mut w, _) = campaign_at(tile, None);
+    w.cache.inventory.character.health_damage = 4;
+    w.cache.inventory.character.fatigue_damage = 6;
+    let before = w.character_statistics();
+    let mut granted = w.script_state().clone();
+    granted.blessings.insert(66, 94);
+    w.cache.replace_scripts(granted);
+    let buffed = w.character_statistics();
+    assert_eq!(buffed.max_health, before.max_health + 100);
+    assert_eq!(buffed.max_fatigue, before.max_fatigue + 100);
+    assert_eq!(buffed.current_health, before.current_health);
+    assert_eq!(buffed.current_fatigue, before.current_fatigue);
+    let (mut w, _) = campaign_at(tile, Some(&w));
+    let loaded = w.character_statistics();
+    assert_eq!(loaded.current_health, before.current_health);
+    assert_eq!(loaded.current_fatigue, before.current_fatigue);
+    w.cache.inventory.character.health_damage = 1;
+    w.cache.inventory.character.fatigue_damage = 2;
+    let mut removed = w.script_state().clone();
+    removed.blessings.clear();
+    let result: Result<(), String> = w.exchange(|world| {
+        world.cache.replace_scripts(removed.clone());
+        Err("declined".into())
+    });
+    assert!(result.is_err());
+    assert!(w.script_state().blessings.contains_key(&66));
+    assert_eq!(
+        w.character_statistics().current_health,
+        buffed.max_health - 1
+    );
+    assert_eq!(
+        w.character_statistics().current_fatigue,
+        buffed.max_fatigue - 2
+    );
+    w.cache.replace_scripts(removed);
+    assert_eq!(w.character_statistics().current_health, before.max_health);
+    assert_eq!(w.character_statistics().current_fatigue, before.max_fatigue);
+}
+
+#[test]
 #[ignore = "requires installed Virgil, inn tile attachments and Joachim's note"]
 fn installed_virgil_arrival_room_and_reading_joachims_note() {
     let (mut crash, mut reader) = campaign_at((92960, 82595), None);
@@ -1077,6 +1171,7 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     reader.pickup(&mut inn, note).unwrap();
     assert!(inn.is_readable(note));
     assert!(inn.cache.scripts.global_flag(2302));
+    drop(inn.open_logbook());
     reader.use_backpack_item(&mut inn, note, true).unwrap();
     assert!(inn.cache.scripts.global_flag(1100));
     let request = inn.script_state().written.unwrap();
@@ -1085,8 +1180,10 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     assert!(doc.body[0].text.trim_end().ends_with("Joachim"));
     assert!(!inn.ability_message().contains("Joachim"));
     assert!(inn.cache.scripts.rumors.contains_key(&2146));
+    assert!(inn.logbook_notice());
     // Reload the waiting call and drive the actual DLG opening effect (gf2301).
     let (mut inn, mut reader) = campaign_at((90230, 84211), Some(&inn));
+    assert!(inn.logbook_notice());
     assert!(
         inn.cache
             .shadows
@@ -1104,7 +1201,9 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     }
     reader.present_script_speech(&mut inn);
     reader.tick_script_calls(&mut inn, due + 3600);
+    drop(inn.open_logbook());
     reader.use_backpack_item(&mut inn, note, true).unwrap();
+    assert!(!inn.logbook_notice());
     assert!(inn.cache.scripts.next_call().is_none());
     assert!(inn.cache.scripts.speeches.is_empty());
 }
