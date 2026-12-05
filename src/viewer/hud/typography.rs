@@ -46,10 +46,44 @@ struct Role {
     bold_file: Option<PathBuf>,
     size: Option<u16>,
     weight: Option<Weight>,
+    #[serde(default, deserialize_with = "role_color")]
     color: Option<Color>,
+    #[serde(default, deserialize_with = "role_color")]
+    outline_color: Option<Color>,
+    outline_width: Option<u8>,
     line_gap: Option<u32>,
     #[serde(flatten)]
     children: BTreeMap<String, Role>,
+}
+
+fn role_color<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Color>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Channels(Color),
+        Hex(String),
+    }
+    match Value::deserialize(d)? {
+        Value::Channels(rgba) => Ok(Some(rgba)),
+        Value::Hex(value) => {
+            let digits = value
+                .strip_prefix('#')
+                .filter(|s| matches!(s.len(), 6 | 8) && s.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| serde::de::Error::custom("expected #RRGGBB or #RRGGBBAA"))?;
+            let mut color = [255; 4];
+            for (i, channel) in color.iter_mut().take(digits.len() / 2).enumerate() {
+                *channel = u8::from_str_radix(&digits[2 * i..2 * i + 2], 16)
+                    .map_err(serde::de::Error::custom)?;
+            }
+            Ok(Some(color))
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Stroke {
+    width: u8,
+    color: Color,
 }
 
 impl Role {
@@ -64,6 +98,8 @@ impl Role {
         self.size = other.size.or(self.size);
         self.weight = other.weight.or(self.weight);
         self.color = other.color.or(self.color);
+        self.outline_color = other.outline_color.or(self.outline_color);
+        self.outline_width = other.outline_width.or(self.outline_width);
         self.line_gap = other.line_gap.or(self.line_gap);
     }
 
@@ -111,7 +147,7 @@ impl Settings {
 pub(in crate::viewer) struct Typography {
     preset: Preset,
     faces: BTreeMap<String, Arc<Face>>,
-    fitted: BTreeMap<(PathBuf, u16, u16), Arc<Face>>,
+    fitted: BTreeMap<(PathBuf, u16, u16, Option<Stroke>), Arc<Face>>,
     styles: BTreeMap<String, Role>,
 }
 
@@ -212,6 +248,13 @@ impl Typography {
                 );
             }
             let weight = role.weight.unwrap_or_default();
+            if role.outline_width.is_some_and(|width| width > 4) {
+                return Err(format!("Typography role {name} requires outline_width 0–4").into());
+            }
+            let stroke = role.outline_width.map(|width| Stroke {
+                width,
+                color: role.outline_color.unwrap_or([0, 0, 0, 255]),
+            });
             let bold = role
                 .bold_file
                 .as_ref()
@@ -225,9 +268,15 @@ impl Typography {
                 if let Some((font, coordinate)) = font {
                     let face = typography
                         .fitted
-                        .entry((path.clone(), *coordinate, size))
+                        .entry((path.clone(), *coordinate, size, stroke))
                         .or_insert_with(|| {
-                            Arc::new(Face::new(font.clone(), size, path.clone(), *coordinate))
+                            Arc::new(Face::new(
+                                font.clone(),
+                                size,
+                                path.clone(),
+                                *coordinate,
+                                stroke,
+                            ))
                         });
                     typography.faces.insert(name.to_owned(), face.clone());
                     break;
@@ -279,13 +328,14 @@ impl Typography {
 
     pub(super) fn sized(&mut self, face: &Face, em: u16) -> Arc<Face> {
         self.fitted
-            .entry((face.path.clone(), face.weight, em))
+            .entry((face.path.clone(), face.weight, em, face.stroke))
             .or_insert_with(|| {
                 Arc::new(Face::new(
                     face.font.clone(),
                     em,
                     face.path.clone(),
                     face.weight,
+                    face.stroke,
                 ))
             })
             .clone()
@@ -423,6 +473,7 @@ struct Mask {
     top: i32,
     width: usize,
     coverage: Vec<u8>,
+    border: Vec<u8>,
 }
 
 #[derive(Default)]
@@ -436,6 +487,7 @@ pub(in crate::viewer) struct Face {
     pub(super) em: u16,
     path: PathBuf,
     weight: u16,
+    stroke: Option<Stroke>,
     height: f32,
     pub baseline: u32,
     pub pitch: u32,
@@ -443,22 +495,29 @@ pub(in crate::viewer) struct Face {
 }
 
 impl Face {
-    fn new(font: FontArc, em: u16, path: PathBuf, weight: u16) -> Self {
+    fn new(font: FontArc, em: u16, path: PathBuf, weight: u16, stroke: Option<Stroke>) -> Self {
         let height = f32::from(em) * font.height_unscaled() / font.units_per_em().unwrap();
         let scaled = font.as_scaled(height);
-        let baseline = scaled.ascent().ceil() as u32;
+        let radius = u32::from(stroke.map_or(0, |s| s.width));
+        let baseline = scaled.ascent().ceil() as u32 + radius;
         let pitch =
-            (baseline + (-scaled.descent() + scaled.line_gap().max(0.0)).ceil() as u32).max(1);
+            (baseline + (-scaled.descent() + scaled.line_gap().max(0.0)).ceil() as u32 + radius)
+                .max(1);
         Self {
             font,
             em,
             path,
             weight,
+            stroke,
             height,
             baseline,
             pitch,
             cache: Default::default(),
         }
+    }
+
+    pub(super) fn has_stroke_style(&self) -> bool {
+        self.stroke.is_some()
     }
 
     pub(super) fn text(self: &Arc<Self>, value: &str, mut style: Font) -> Text {
@@ -508,10 +567,11 @@ impl Face {
                 let x = letter.advance + pos.x_offset as f32 * units;
                 let y = -(pos.y_offset as f32) * units;
                 if let Some(b) = face.glyph_bounding_box(rustybuzz::ttf_parser::GlyphId(id.0)) {
-                    letter.left = letter.left.min(x + f32::from(b.x_min) * units);
-                    letter.right = letter.right.max(x + f32::from(b.x_max) * units);
-                    letter.top = letter.top.min(y - f32::from(b.y_max) * units);
-                    letter.bottom = letter.bottom.max(y - f32::from(b.y_min) * units);
+                    let r = f32::from(self.stroke.map_or(0, |s| s.width));
+                    letter.left = letter.left.min(x + f32::from(b.x_min) * units - r);
+                    letter.right = letter.right.max(x + f32::from(b.x_max) * units + r);
+                    letter.top = letter.top.min(y - f32::from(b.y_max) * units - r);
+                    letter.bottom = letter.bottom.max(y - f32::from(b.y_min) * units + r);
                 }
                 letter.glyphs.push(Positioned { id, x, y });
                 letter.advance += pos.x_advance as f32 * units;
@@ -608,21 +668,37 @@ impl Face {
             top: 0,
             width: 0,
             coverage: Vec::new(),
+            border: Vec::new(),
         };
         if let Some(outline) = self.font.outline_glyph(id.with_scale(height)) {
             let bounds = outline.px_bounds();
             let (w, h) = (bounds.width() as usize, bounds.height() as usize);
             // Corrupt/custom outlines must not cause unbounded allocations.
             if w > 0 && h > 0 && w <= 1024 && h <= 1024 {
+                let r = ui_pixels(u32::from(self.stroke.map_or(0, |s| s.width)), scale) as usize;
+                let width = w + 2 * r;
+                let len = width * (h + 2 * r);
                 mask = Mask {
-                    left: bounds.min.x as i32,
-                    top: bounds.min.y as i32,
-                    width: w,
-                    coverage: vec![0; w * h],
+                    left: bounds.min.x as i32 - r as i32,
+                    top: bounds.min.y as i32 - r as i32,
+                    width,
+                    coverage: vec![0; len],
+                    border: if r > 0 { vec![0; len] } else { Vec::new() },
                 };
                 outline.draw(|x, y, a| {
-                    mask.coverage[y as usize * w + x as usize] =
-                        (a.clamp(0.0, 1.0) * 255.0).round() as u8
+                    let alpha = (a.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let base = y as usize * width + x as usize;
+                    mask.coverage[base + r * width + r] = alpha;
+                    if r != 0 && alpha != 0 {
+                        // Dilate coverage once per cached glyph using a circular brush.
+                        for dy in 0..=2 * r {
+                            let span = (r * r - dy.abs_diff(r).pow(2)).isqrt();
+                            let center = base + dy * width + r;
+                            for pixel in &mut mask.border[center - span..=center + span] {
+                                *pixel = (*pixel).max(alpha);
+                            }
+                        }
+                    }
                 });
             }
         }
@@ -688,36 +764,46 @@ impl Face {
         color: Color,
     ) {
         let mut cache = self.masks(scale);
-        let mut pen = 0.0;
-        for g in letters {
-            for glyph in &g.glyphs {
-                let mask = cache
-                    .masks
-                    .entry(glyph.id.0)
-                    .or_insert_with(|| self.mask(glyph.id, scale));
-                let left =
-                    origin[0] + ((pen + glyph.x) * scale as f32 / 100.0).round() as i32 + mask.left;
-                let top = origin[1]
-                    + ((self.baseline as f32 + glyph.y) * scale as f32 / 100.0).round() as i32
-                    + mask.top;
-                for (y, row) in mask.coverage.chunks(mask.width.max(1)).enumerate() {
-                    let y = top + y as i32;
-                    if !(0..frame.height as i32).contains(&y) {
-                        continue;
-                    }
-                    for (x, &alpha) in row.iter().enumerate() {
-                        let x = left + x as i32;
-                        if (0..frame.width as i32).contains(&x) && alpha != 0 {
-                            blend_glyph(
-                                &mut frame.pixels[y as usize * frame.width as usize + x as usize],
-                                color,
-                                alpha,
-                            );
+        let stroke = self.stroke.filter(|s| s.width != 0).map(|s| s.color);
+        for (color, border) in stroke
+            .into_iter()
+            .map(|c| (c, true))
+            .chain([(color, false)])
+        {
+            let mut pen = 0.0;
+            for g in letters {
+                for glyph in &g.glyphs {
+                    let mask = cache
+                        .masks
+                        .entry(glyph.id.0)
+                        .or_insert_with(|| self.mask(glyph.id, scale));
+                    let left = origin[0]
+                        + ((pen + glyph.x) * scale as f32 / 100.0).round() as i32
+                        + mask.left;
+                    let top = origin[1]
+                        + ((self.baseline as f32 + glyph.y) * scale as f32 / 100.0).round() as i32
+                        + mask.top;
+                    let coverage = if border { &mask.border } else { &mask.coverage };
+                    for (y, row) in coverage.chunks(mask.width.max(1)).enumerate() {
+                        let y = top + y as i32;
+                        if !(0..frame.height as i32).contains(&y) {
+                            continue;
+                        }
+                        for (x, &alpha) in row.iter().enumerate() {
+                            let x = left + x as i32;
+                            if (0..frame.width as i32).contains(&x) && alpha != 0 {
+                                blend_glyph(
+                                    &mut frame.pixels
+                                        [y as usize * frame.width as usize + x as usize],
+                                    color,
+                                    alpha,
+                                );
+                            }
                         }
                     }
                 }
+                pen += g.advance;
             }
-            pen += g.advance;
         }
     }
 }
@@ -734,7 +820,7 @@ mod tests {
     fn pinyon_shapes_clusters_and_replaces_masks_at_display_scale() {
         let path = PathBuf::from("bundled:fonts/pinyonscript.ttf");
         let (font, weight) = load_font(&path, Weight::Regular).unwrap();
-        let face = Arc::new(Face::new(font, 18, path, weight));
+        let face = Arc::new(Face::new(font, 18, path, weight, None));
         let style = parse(include_str!("../../../ui/field-notes/theme.toml"))
             .unwrap()
             .fonts

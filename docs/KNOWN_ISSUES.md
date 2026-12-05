@@ -385,7 +385,7 @@ M88-R native pointer appearance, middle-click routing and manual gameplay accept
 
 #### World map
 
-- **INPUT-002 — WASD does not scroll the world map · P2 · Open.** Open the world map and try scrolling with the arrow keys, then with WASD. Arrows scroll the map, but WASD has no effect. Both should pan the map as they do the normal camera. Compare the world map’s directional input bindings with the camera bindings.
+- **INPUT-002 — World-map keyboard scrolling · M121, WASD confirmed in native play.** The modal input handler handled only arrow presses. WASD and arrows now share the camera's held-key timer, speed and diagonal normalization. The atlas consumes press and release and clamps its own view. CE's `wmap_ui_handle_scroll` polls held arrows in the detail view. [Map controls](MAP_UI.md)
 
 ### LOCK-001 — Remaining access dependencies
 
@@ -512,13 +512,21 @@ CE’s `written_ui_message_filter` and `logbook_ui_message_filter` turn spreads 
 - **Investigation:** Compare physical wheel input with the XTest sequence and inspect the wheel events delivered to winit.
 
 ### UI-001 — World-map hover description outside the HUD
-- **Priority:** P2 | **Status:** Open
-- **Observed:** M63-R manual playtest.
-- **Reproduce:** Open the world map and hover over a discovered location, e.g. Vendigroth Ruins.
-- **Actual:** The location description appears beneath the map panel; the bottom HUD remains empty.
-- **Expected:** Contextual location information appears in the bottom HUD, following CE behavior.
-- **Investigation:** Shared contextual-description rendering, panel layout and HUD state. Root cause unconfirmed.
-- **Target:** M64-R if the shared hover mechanism is already being modified; otherwise UI compatibility sweep.
+
+**Resolved in M121. Player acceptance passed.** The player confirmed readable location labels and a single lower-HUD message, then verified the correction for descriptions appearing at the upper-left. CE's `wmap_ui_message_filter` passes the authored area description to `intgame_message_window_display_str`, which centers it in the 383×82 message frame. Classic now centers each line by its visible glyphs and centers the whole block vertically in that frame. Rejection reasons, town notes and gameplay messages retain their usual layout. The atlas continues to own the message field while open.
+
+**Verification.** Matched offscreen Vulkan renders on the Intel HD 520 at 1280×720 and 1920×1080 show a single Tarant description and the Readable Classic label outline. Installed Rust checks exercise held keys, drag, edge clamping, switching hover targets, rejected clicks and picker cancellation. Spell checks cover the learned spell's fatigue charges on cancellation and arrival. Virgil retained his identity, health and fatigue on arrival in Tarant and after reload. To regenerate the current comparison frames, set `ARCANUM_GAME_DIR` to the installation and `ARCANUM_TYPOGRAPHY_CAPTURES` to an existing output directory, then run `cargo test --locked --features windowed --bin arcanum-rs installed_widescreen_world_map_feedback -- --ignored`. It uses the current personal typography file.
+
+The alignment regression measures visible pixels for short, multiline and automatically wrapped descriptions in Original Classic and Readable Classic at both resolutions. Opposite margins differ by at most one raster pixel. It also checks that replacing the description with an ordinary message of identical text restores ordinary alignment. The post-correction Vulkan captures show Tarant centered in the black area at both sizes.
+
+**Native acceptance.** Launch `target/release/arcanum-rs` and load an outdoor save with Tarant and Shrouded Hills discovered, Teleportation available, and a companion if possible.
+
+For a reproducible fresh session, run `target/release/arcanum-rs play --debug --no-rpc --discover-all --map 5000 --center 62624 66080 --windowed --window-size 1280 720 --ui-scale 125`. In F10 enter `player additem 11083 2` to obtain two Teleportation scrolls. Use one from the backpack for each picker check. For the second resolution use `--window-size 1920 1080 --ui-scale 175`.
+
+1. Press **M**, then **Shift+Z** if the local map opens. Hold W, A, S and D in turn, try a diagonal, then drag. Verify the map stops at its edges, the player remains in place and the parchment is clear.
+2. Hover Tarant, then Shrouded Hills. For a wrapped example in the English data, hover Razors Pointe in the discover-all session. Check the left and right margins of each line and the space above and below the whole description in the black area. Move to blank parchment to clear the field. Close with **Esc**, reopen normally and check that no spell name appears.
+3. Cast Teleportation. Click blank parchment to check rejection feedback, then hover and select the other discovered town. Confirm arrival with the party. Cast again and cancel with **Esc**. Verify walking and ordinary map access resume.
+4. Compare Readable Classic at 1280×720 (125% requested HUD) and 1920×1080 (175%). Use the same atlas zoom and hover Tarant in both captures. Repeat with Original Classic. For alignment acceptance, capture the whole lower panel while hovering a single-line description and a wrapped description, and record the preset, resolution and HUD scale. For a map-label size check, change only `[roles.worldmap].size` in the personal typography file, restart and compare at the same HUD scale. [Typography configuration](UI_THEMES.md#classic-typography)
 
 ### WORLD-001 — Incomplete window rendering
 

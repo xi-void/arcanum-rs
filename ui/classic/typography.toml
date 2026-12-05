@@ -72,6 +72,14 @@ size = 13
 file = "fonts/librebaskerville.ttf"
 size = 13
 
+[roles.worldmap]
+file = "fonts/imfellenglish.ttf"
+size = 15
+weight = "regular"
+color = "#FFFFFF"
+outline_color = "#000000"
+outline_width = 1
+
 # An empty file uses the original ART selected by the theme.
 [roles.combat]
 file = ""

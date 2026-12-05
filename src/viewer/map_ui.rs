@@ -1,6 +1,6 @@
 //! The modal atlas uses the same layout, typography and compositor as the HUD.
-use super::ThemeSource;
 use super::hud::{Action, Binding, Hit, Hud, MapView as Mode, Rect};
+use super::{Navigation, Settings, ThemeSource};
 use arcanum_rs::{
     art::SpriteFrame,
     content::map_atlas::{Atlas, Bitmap, Point, Sheet, Town, TownNote, world_pixel},
@@ -11,7 +11,7 @@ use arcanum_rs::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     error::Error,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -87,6 +87,8 @@ pub(crate) struct MapUi {
     journey: Option<Journey>,
     interrupted: Option<InterruptedTravel>,
     travel_message: Option<String>,
+    // A picker rejection belongs to the marker (or blank parchment) that was clicked.
+    rejected_destination: Option<(Option<i32>, String)>,
     tile: Option<Point>,
     world_tile: Option<Point>,
     location: String,
@@ -152,6 +154,7 @@ impl MapUi {
             journey: None,
             interrupted: None,
             travel_message: None,
+            rejected_destination: None,
             town: None,
             town_id: 0,
             town_note_radius,
@@ -427,7 +430,6 @@ impl MapUi {
         self.check_teleport(None)?;
         self.spell_selection = true;
         self.switch(Mode::World);
-        self.travel_notice("Select a discovered destination");
         Ok(())
     }
     fn check_teleport(&mut self, tile: Option<Point>) -> Result<(), String> {
@@ -464,7 +466,9 @@ impl MapUi {
                         .is_some_and(|p| p.0 / 64 == tile.0 / 64 && p.1 / 64 == tile.1 / 64)
                 })
                 .collect();
-            self.replace_waypoints(Vec::new(), stops);
+            if let Err(error) = self.replace_waypoints(Vec::new(), stops) {
+                self.travel_notice(&error);
+            }
         }
     }
 
@@ -536,6 +540,8 @@ impl MapUi {
     pub(super) fn close(&mut self) {
         self.open = false;
         self.spell_selection = false;
+        self.rejected_destination = None;
+        self.travel_message = None;
         self.journey = None;
         self.cancel_drag();
         self.hud.clear_layout();
@@ -563,6 +569,7 @@ impl MapUi {
     }
 
     fn switch(&mut self, mode: Mode) {
+        self.rejected_destination = None;
         if self.mode != mode {
             self.invalidate_sheet();
         }
@@ -609,9 +616,9 @@ impl MapUi {
         })
     }
 
-    fn pan(&mut self, dx: f64, dy: f64) {
+    fn pan(&mut self, dx: f64, dy: f64) -> bool {
         if self.mode == Mode::Continent {
-            return;
+            return false;
         }
         if let Some(transform) = self.transform()
             && let Some(sheet) = self.sheet()
@@ -621,16 +628,41 @@ impl MapUi {
                 let half = (f64::from(view) / (2. * transform.scale)).min(f64::from(extent) / 2.);
                 value.clamp(half, f64::from(extent) - half)
             };
-            self.center = (
+            let center = (
                 clamp(self.center.0 + dx / transform.scale, w, transform.rect.w),
                 clamp(self.center.1 + dy / transform.scale, h, transform.rect.h),
             );
-            self.dirty = true;
+            if center != self.center {
+                self.center = center;
+                self.dirty = true;
+                return true;
+            }
         }
+        false
     }
 
-    pub(super) fn pan_keys(&mut self, dx: i32, dy: i32) {
-        self.pan(f64::from(dx), f64::from(dy));
+    pub(super) fn pan_keyboard(
+        &mut self,
+        navigation: &mut Navigation,
+        now: Instant,
+        settings: Settings,
+        fast: bool,
+    ) -> bool {
+        if self.mode == Mode::Continent || self.travelling() {
+            *navigation = Navigation::default();
+            return false;
+        }
+        // Pan in display pixels. The atlas transform handles its own zoom.
+        let velocity = navigation.pan_velocity(
+            0,
+            Settings {
+                zoom: 1,
+                ..settings
+            },
+            fast,
+        );
+        let (dx, dy) = navigation.advance(now, velocity, false);
+        (dx, dy) != (0, 0) && self.pan(f64::from(dx), f64::from(dy))
     }
     pub(super) fn home(&mut self) {
         self.recenter();
@@ -647,6 +679,7 @@ impl MapUi {
         let zoom = (self.zoom as i32 + step).clamp(0, (ZOOMS.len() - 1) as i32) as usize;
         if self.zoom != zoom {
             self.zoom = zoom;
+            self.dirty = true;
             self.pan(0., 0.);
         }
     }
@@ -833,7 +866,11 @@ impl MapUi {
         Ok(())
     }
 
-    fn replace_waypoints(&mut self, old: Vec<Waypoint>, changed: Vec<(Point, Option<i32>)>) {
+    fn replace_waypoints(
+        &mut self,
+        old: Vec<Waypoint>,
+        changed: Vec<(Point, Option<i32>)>,
+    ) -> Result<(), String> {
         let previous_selection = self.atlas.destination.clone();
         let result = changed
             .into_iter()
@@ -841,7 +878,7 @@ impl MapUi {
         if let Err(error) = result {
             self.waypoints = old;
             self.atlas.destination = previous_selection;
-            self.travel_notice(&error);
+            Err(error)
         } else {
             self.remember_edits();
             self.atlas.destination = None;
@@ -850,6 +887,7 @@ impl MapUi {
             }
             self.travel_message = None;
             self.dirty = true;
+            Ok(())
         }
     }
 
@@ -869,7 +907,10 @@ impl MapUi {
                 .filter(|(i, _)| *i != index)
                 .map(|(_, point)| (point.tile, point.area))
                 .collect();
-            self.replace_waypoints(old, changed);
+            self.rejected_destination = self
+                .replace_waypoints(old, changed)
+                .err()
+                .map(|error| (point.and_then(|p| self.pick(p)), error));
         }
         None
     }
@@ -894,24 +935,20 @@ impl MapUi {
             .map(|(_, i)| i)
     }
 
-    fn place_waypoint(&mut self, point: Point) {
+    fn place_waypoint(&mut self, point: Point, area: Option<i32>) -> Result<(), String> {
         if self.active_waypoint.is_none()
             && let Some(i) = self.pick_waypoint(point)
         {
             self.active_waypoint = Some(i);
             self.dirty = true;
-            return;
+            return Ok(());
         }
-        let area = self.pick(point);
         let previous_selection = self.atlas.destination.clone();
         let tile = if let Some(id) = area {
-            match self.atlas.select(id, &self.vfs) {
-                Ok(()) => self.atlas.areas[&id].tile,
-                Err(error) => {
-                    self.travel_notice(&error.to_string());
-                    return;
-                }
-            }
+            self.atlas
+                .select(id, &self.vfs)
+                .map_err(|e| e.to_string())?;
+            self.atlas.areas[&id].tile
         } else {
             let Some(tile) = self
                 .transform()
@@ -919,7 +956,7 @@ impl MapUi {
                 .filter(|&p| self.world.index(p).is_some())
                 .and_then(|p| travel::sector_center(p, self.world.size().0))
             else {
-                return;
+                return Ok(());
             };
             tile
         };
@@ -937,10 +974,10 @@ impl MapUi {
                     }
                 })
                 .collect();
-            self.replace_waypoints(old, changed);
+            self.replace_waypoints(old, changed)?;
         } else if let Err(error) = self.append_waypoint(tile, area) {
             self.atlas.destination = previous_selection;
-            self.travel_notice(&error);
+            return Err(error);
         } else {
             self.remember_edits();
             if let Some(id) = area {
@@ -949,6 +986,7 @@ impl MapUi {
                 self.atlas.destination = None;
             }
         }
+        Ok(())
     }
 
     pub(super) fn focus(&mut self, backwards: bool) {
@@ -979,23 +1017,21 @@ impl MapUi {
             return self.action(action, now);
         }
         if on_canvas && !matches!(self.hud.hit(point), Hit::Button(_)) && !self.travelling() {
+            self.rejected_destination = None;
             if self.spell_selection && matches!(self.mode, Mode::World | Mode::Continent) {
-                let Some(area) = self.pick(point) else {
-                    self.travel_notice("Select a discovered destination");
-                    return None;
+                let area = self.pick(point);
+                return match self.spell_arrival(area) {
+                    Ok(arrival) => Some(arrival),
+                    Err(error) => {
+                        self.rejected_destination = Some((area, error));
+                        None
+                    }
                 };
-                if let Err(e) = self.atlas.select(area, &self.vfs) {
-                    self.travel_notice(&e.to_string());
-                    return None;
-                }
-                let dest = self.atlas.destination.as_ref()?.clone();
-                if let Err(e) = self.check_teleport(Some(dest.tile)) {
-                    self.travel_notice(&e);
-                    return None;
-                }
-                return Some(Arrival::Spell(dest.map, dest.tile));
             } else if self.mode == Mode::World {
-                self.place_waypoint(point);
+                let area = self.pick(point);
+                if let Err(error) = self.place_waypoint(point, area) {
+                    self.rejected_destination = Some((area, error));
+                }
             } else if self.mode == Mode::Continent
                 && let Some(pixel) = self
                     .transform()
@@ -1007,6 +1043,25 @@ impl MapUi {
             }
         }
         None
+    }
+
+    fn spell_arrival(&mut self, area: Option<i32>) -> Result<Arrival, String> {
+        let area = area.ok_or("Select a discovered destination")?;
+        let previous = self.atlas.destination.clone();
+        self.atlas
+            .select(area, &self.vfs)
+            .map_err(|e| e.to_string())?;
+        let dest = self
+            .atlas
+            .destination
+            .as_ref()
+            .expect("selected atlas destination")
+            .clone();
+        if let Err(reason) = self.check_teleport(Some(dest.tile)) {
+            self.atlas.destination = previous;
+            return Err(reason);
+        }
+        Ok(Arrival::Spell(dest.map, dest.tile))
     }
 
     pub(super) fn cursor(&mut self, point: Option<Point>) {
@@ -1112,27 +1167,25 @@ impl MapUi {
         let (x, y) = format_world_readout(self.world.size().0, self.readout, self.atlas.offset);
         self.hud.set_label(Binding::MapWest, &x);
         self.hud.set_label(Binding::MapSouth, &y);
-        let hovered_area = cursor
-            .and_then(|point| self.pick(point))
-            .and_then(|id| self.atlas.areas.get(&id));
-        if let Some(hud) = gameplay_hud {
-            let note = cursor_pixel
-                .filter(|_| self.mode == Mode::Local)
-                .and_then(|pixel| {
-                    self.atlas
-                        .town_notes
-                        .get(&self.town_id)?
-                        .iter()
-                        .rev()
-                        .find(|n| n.covers(pixel, self.town_note_radius))
-                });
-            hud.set_label(
-                Binding::InventoryHover,
-                note.map(|n| n.text.as_str())
-                    .or_else(|| hovered_area.map(|area| area.description.as_str()))
-                    .unwrap_or(""),
-            );
+        let hovered_id = cursor.and_then(|point| self.pick(point));
+        if self
+            .rejected_destination
+            .as_ref()
+            .is_some_and(|(id, _)| *id != hovered_id || cursor_pixel.is_none())
+        {
+            self.rejected_destination = None;
         }
+        let hovered_area = hovered_id.and_then(|id| self.atlas.areas.get(&id));
+        let note = cursor_pixel
+            .filter(|_| self.mode == Mode::Local)
+            .and_then(|pixel| {
+                self.atlas
+                    .town_notes
+                    .get(&self.town_id)?
+                    .iter()
+                    .rev()
+                    .find(|n| n.covers(pixel, self.town_note_radius))
+            });
         let data_error = if hovered_area.is_none() {
             self.town_error.as_deref().or(self.world_error.as_deref())
         } else {
@@ -1140,14 +1193,25 @@ impl MapUi {
         };
         let arrival_status = (!self.waypoints.is_empty() && self.arrival_waypoint().is_none())
             .then_some("No on-foot terrain is available at the final waypoint.");
-        self.hud.set_label(
-            Binding::MapStatus,
-            self.travel_message
-                .as_deref()
-                .or(arrival_status)
-                .or(data_error)
-                .unwrap_or(""),
-        );
+        let notice = self
+            .rejected_destination
+            .as_ref()
+            .map(|(_, reason)| reason.as_str())
+            .or(arrival_status.filter(|_| hovered_id == self.waypoints.last().and_then(|w| w.area)))
+            .or_else(|| note.map(|n| n.text.as_str()));
+        let description = hovered_area
+            .filter(|_| notice.is_none())
+            .map(|a| a.description.as_str());
+        let feedback = notice
+            .or(description)
+            .or(self.travel_message.as_deref())
+            .or(arrival_status)
+            .or(data_error)
+            .unwrap_or("");
+        let in_hud =
+            gameplay_hud.is_some_and(|hud| hud.set_map_feedback(feedback, description.is_some()));
+        self.hud
+            .set_label(Binding::MapStatus, if in_hud { "" } else { feedback });
         &mut self.hud
     }
 
@@ -1507,6 +1571,164 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Classic atlas and hardware Vulkan"]
+    fn installed_widescreen_world_map_feedback() {
+        use super::super::hud::tests::{capture_panel, render_overlays};
+        use arcanum_rs::{content::world::WorldStream, vfs::Policy};
+
+        let dir = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let game = || Vfs::from_game(&dir, Policy::Ce).unwrap();
+        let mut ui = MapUi::load(&ThemeSource::map(), game(), None, false, true).unwrap();
+        let mut hud = Hud::load_user(&ThemeSource::hud(), &mut game(), None).unwrap();
+        let map = ui.atlas.catalog.new_game().unwrap();
+        let region = map.files(&mut ui.vfs).unwrap().bounds();
+        let tarant = ui
+            .atlas
+            .areas
+            .values()
+            .find(|a| a.name == "Tarant")
+            .unwrap();
+        let tile = tarant.tile;
+        let pixel = tarant.pixel(ui.world.size().0).unwrap();
+        let description = tarant.description.clone();
+        let mut camera = region.camera(tile).unwrap();
+        let mut stream = WorldStream::new(game(), map.directory.clone(), region, tile)
+            .unwrap()
+            .with_player()
+            .unwrap()
+            .with_lighting(12)
+            .unwrap();
+        stream.prepare(&camera, (1920, 1080)).unwrap();
+        let mut world = stream.into_interactive(|| {}, false).unwrap();
+        world.start_player().unwrap();
+        ui.observe(&map.directory.clone(), tile, 0, &Default::default(), false);
+        ui.open(None);
+        ui.select_teleport().unwrap();
+        hud.refresh_player_hud(&world);
+        // The last gameplay redraw before opening the picker.
+        hud.set_label(Binding::NpcContext, "Teleportation");
+        for (size, scale) in [((1280, 720), 125), ((1920, 1080), 175)] {
+            camera.resize(size);
+            hud.set_scale(scale);
+            ui.set_scale(scale);
+            let band = hud.layout_with_panel(size, ui.panel_size());
+            ui.prepare(size, None, Some(band), Some(&mut hud));
+            let (x, y) = ui.transform().unwrap().screen(pixel);
+            let cursor = (x as u32, y as u32);
+            assert_eq!(hud.diagnostics()["context_message"], "");
+            assert_eq!(hud.diagnostics()["npc_context"], "");
+            let map = ui.prepare(size, Some(cursor), Some(band), Some(&mut hud));
+            assert_eq!(hud.diagnostics()["context_message"], description);
+            assert_eq!(map.diagnostics()["map_status"], "");
+            let (panel, _) = hud.bounds(Binding::FeedbackPanel).unwrap();
+            let message = hud
+                .draws(false)
+                .find(|d| d.asset.source.virtual_path == "ui/inventory-hover")
+                .unwrap();
+            assert_eq!(
+                message.rect,
+                [
+                    panel.x as f32,
+                    panel.y as f32,
+                    panel.w as f32,
+                    panel.h as f32
+                ]
+            );
+            assert!(
+                !hud.draws(false)
+                    .any(|d| d.asset.source.virtual_path == "ui/npc-context")
+            );
+            let frame = render_overlays(
+                size,
+                1,
+                world.visible_assets_at(&camera, size, Duration::ZERO),
+                hud.draws(false).chain(map.draws(false)),
+            );
+            capture_panel("worldmap", size, frame);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic atlas"]
+    fn installed_map_captures_held_keys_and_mouse_drag_in_the_same_bounds() {
+        use winit::keyboard::Key;
+        let vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            arcanum_rs::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let mut ui = MapUi::load(&ThemeSource::map(), vfs, Some(100), false, false).unwrap();
+        let origin = (62182, 65662);
+        let directory = ui.atlas.catalog.new_game().unwrap().directory.clone();
+        ui.observe(&directory, origin, 0, &Default::default(), false);
+        ui.open(None);
+        ui.prepare((800, 600), None, None, None);
+        let transform = ui.transform().unwrap();
+        let initial = ui.center;
+        let mut navigation = Navigation::default();
+        let settings = Settings {
+            keyboard_scroll_speed: 500,
+            zoom: 3,
+            follow: true,
+            ..Default::default()
+        };
+        assert!(!navigation.capture_pan_key(&Key::Character("m".into()), true));
+        for (letter, dx, dy) in [("W", 0., -1.), ("s", 0., 1.), ("a", -1., 0.), ("D", 1., 0.)] {
+            let key = Key::Character(letter.into());
+            let start = Instant::now();
+            assert!(navigation.capture_pan_key(&key, true));
+            ui.pan_keyboard(&mut navigation, start, settings, false);
+            for tick in 1..=4 {
+                assert!(ui.pan_keyboard(
+                    &mut navigation,
+                    start + Duration::from_millis(20 * tick),
+                    settings,
+                    false
+                ));
+                assert_eq!(
+                    ui.center,
+                    (
+                        initial.0 + dx * 10. * tick as f64,
+                        initial.1 + dy * 10. * tick as f64
+                    )
+                );
+            }
+            assert!(navigation.capture_pan_key(&key, false));
+            ui.pan_keyboard(
+                &mut navigation,
+                start + Duration::from_millis(80),
+                settings,
+                false,
+            );
+            assert!(navigation.deadline().is_none());
+            ui.home();
+        }
+        let (x, y) = transform.screen(ui.player_pixel().unwrap());
+        let point = (x as u32, y as u32);
+        ui.mouse_down(point);
+        ui.cursor(Some((point.0 + 25, point.1 + 15)));
+        assert_eq!(ui.center, (initial.0 - 25., initial.1 - 15.));
+        assert!(ui.mouse_up(point, Duration::ZERO).is_none());
+        assert!(ui.waypoints.is_empty());
+        let (w, h) = ui.world.size();
+        let half = (
+            f64::from(transform.rect.w) / 2.,
+            f64::from(transform.rect.h) / 2.,
+        );
+        ui.pan(-1e8, -1e8);
+        assert_eq!(ui.center, half);
+        assert!(!ui.pan(-1., -1.));
+        ui.pan(1e8, 1e8);
+        assert_eq!(ui.center, (f64::from(w) - half.0, f64::from(h) - half.1));
+        assert!(!ui.pan(1., 1.));
+        assert_eq!(ui.tile, Some(origin));
+        assert_eq!(
+            ui.player_pixel(),
+            Some((initial.0 as u32, initial.1 as u32))
+        );
+    }
+
+    #[test]
     #[ignore = "requires installed UAP atlas and Classic map panel"]
     fn installed_scroll_teleport_picker_returns_the_discovered_marker_on_release() {
         let vfs = Vfs::from_game(
@@ -1523,8 +1745,10 @@ mod tests {
             .find(|a| a.name == "Tarant")
             .unwrap();
         let (id, tile, pixel) = (site.id, site.tile, site.pixel(ui.world.size().0).unwrap());
+        let description = site.description.clone();
         ui.observe(&overworld, (90219, 84158), 0, &Default::default(), false);
         ui.open(None);
+        assert!(!ui.spell_selection);
         ui.select_teleport().unwrap();
         ui.center = (f64::from(pixel.0), f64::from(pixel.1));
         ui.prepare((800, 600), None, None, None);
@@ -1532,13 +1756,60 @@ mod tests {
         let point = (x.try_into().unwrap(), y.try_into().unwrap());
         ui.mouse_down(point);
         assert!(ui.mouse_up(point, Duration::ZERO).is_none());
+        assert!(ui.atlas.destination.is_none());
+        assert_eq!(
+            ui.prepare((800, 600), Some(point), None, None)
+                .diagnostics()["map_status"],
+            "Select a discovered destination"
+        );
+        assert_eq!(
+            ui.prepare((800, 600), None, None, None).diagnostics()["map_status"],
+            ""
+        );
         ui.atlas.discovered.insert(id);
+        assert_eq!(
+            ui.prepare((800, 600), Some(point), None, None)
+                .diagnostics()["map_status"],
+            description
+        );
         ui.mouse_down(point);
         assert!(
             matches!(ui.mouse_up(point, Duration::ZERO), Some(Arrival::Spell(map, at))
             if map == ui.atlas.start_map && at == tile)
         );
         assert!(ui.waypoints.is_empty());
+        ui.close();
+        ui.open(None);
+        assert!(!ui.spell_selection && ui.atlas.destination.is_none());
+        ui.center = (f64::from(pixel.0), f64::from(pixel.1));
+        // A normal click now plots a route or reports its actual rejection.
+        ui.can_travel = false;
+        ui.mouse_down(point);
+        assert!(ui.mouse_up(point, Duration::ZERO).is_none());
+        assert_eq!(
+            ui.prepare((800, 600), Some(point), None, None)
+                .diagnostics()["map_status"],
+            "World travel is unavailable from this location."
+        );
+        let other = ui
+            .atlas
+            .areas
+            .values()
+            .find(|a| a.name == "Shrouded Hills")
+            .unwrap();
+        let other_pixel = other.pixel(ui.world.size().0).unwrap();
+        let other_description = other.description.clone();
+        ui.atlas.discovered.insert(other.id);
+        ui.center = (other_pixel.0.into(), other_pixel.1.into());
+        ui.travel_notice("Previous route could not be restored.");
+        assert_eq!(
+            ui.prepare((800, 600), Some(point), None, None)
+                .diagnostics()["map_status"],
+            other_description
+        );
+        ui.select_teleport().unwrap();
+        ui.close();
+        assert!(!ui.spell_selection && !ui.is_open() && ui.journey.is_none());
     }
 
     #[test]

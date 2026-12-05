@@ -49,7 +49,8 @@ preset = "readable-classic"
 | `character.heading` / `character.body` / `character.stats` — creation and sheet headings / names, selectors and descriptions / statistics | IM FELL English Regular | 16 / 14 / 13 |
 | `dialogue.speech` / `dialogue.responses` — speaker / choices | IM FELL English Regular | 15 / 15 |
 | `journal` — entries and quest descriptions | EB Garamond | 19 px/em |
-| `hud` — HUD labels, quick-slot quantities, atlas labels and Save/Load | Libre Baskerville | 13 |
+| `hud` — HUD labels, quick-slot quantities, atlas coordinates and Save/Load | Libre Baskerville | 13 |
+| `worldmap` — discovered location names on the detailed atlas | IM FELL English Regular | 15 screen px/em at every HUD scale |
 | `heading` — journal headings | IM FELL English Regular | 16 |
 | `combat` — floating combat text | Theme ART | Native metrics |
 
@@ -61,7 +62,8 @@ Role tables can set the following fields. Changes take effect on restart.
 | `size` | Integer 6–64, in logical pixels per em at 100% scale. |
 | `weight` | `"regular"` (400) or `"bold"` (700). A variable face uses its supported weight range. A static face keeps its own outlines. IM FELL English ships with one regular face, so its headings use size for emphasis. |
 | `bold_file` | Optional path selected only for bold. Supply a real bold face. Changing the primary file clears a previously inherited companion. An unreadable companion falls back to the primary file. No synthetic stroke or automatic family substitution is applied. |
-| `color` | Optional RGBA array of four integers 0–255. Defaults to the element's theme color. Selection, advancement and combat state colors retain priority. |
+| `color` | An RGBA byte array, `"#RRGGBB"` or `"#RRGGBBAA"`. Defaults to the element's theme color. Selection, advancement and combat state colors retain priority. |
+| `outline_color` / `outline_width` | OpenType stroke color (same formats as `color`) and radius of 0–4 pixels at 100%. The world map defaults to black and 1. Set the width to 0 for plain text. |
 | `line_gap` | Integer 0–32, in extra logical pixels between lines in addition to the selected face's line pitch. Defaults to the element's existing gap. |
 
 Within each file a child inherits its parent's settings, then supplies its own
@@ -96,7 +98,19 @@ size = 15
 [roles.telegram]
 file = "bundled:fonts/imfellenglish.ttf"
 size = 15
+
+[roles.worldmap]
+file = "bundled:fonts/imfellenglish.ttf"
+size = 15
+weight = "regular"
+color = "#FFFFFF"
+outline_color = "#000000"
+outline_width = 1
 ```
+
+Changing `worldmap.size` changes the names independently of HUD scale and atlas
+zoom. The labels follow the authored marker offsets as the map moves. Original
+Classic uses the installed NewTimes16 ART and its original shadow.
 
 Use `preset = "original-classic"` to return to the bitmap renderer.
 A missing or unreadable font falls back to that component's theme font and
@@ -299,7 +313,12 @@ where a component is placed. Add `action = "toggle-inventory"` to a HUD button.
   component receives the live scene from the shared Vulkan compositor.
 - Use `binding = "inventory-hover"` with a font for item names and
   optional component `hover_message` values. This bottom HUD label also
-  displays hovered atlas location descriptions while the map is open.
+  displays hovered atlas location descriptions while the map is open. Classic sets
+  `center_map_descriptions = true` on this label to center each line and the
+  full description inside the `feedback-panel` bounds. Place the message label
+  alongside that panel because its children appear only during control help.
+  A theme without that panel uses the label's own bounds. Other messages use
+  the label's usual alignment.
 - Place `inventory-scroll-up` and `inventory-scroll-down` actions next to a
   `container-thumb` binding covering the track. Bind the thumb's ART and
   top cap height with `image` and `thumb_height`. Optional `thumb_middle`

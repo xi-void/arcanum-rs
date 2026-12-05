@@ -610,6 +610,7 @@ mod tests {
             value: String::new(),
             raster_slice: None,
             available_width: None,
+            centered_in: None,
         };
         let style = Style {
             active: [0, 0, 150, 255],
