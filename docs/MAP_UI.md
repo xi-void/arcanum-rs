@@ -12,7 +12,9 @@ cargo run --locked --release --features windowed -- \
   The original whole-map button opens the continent overview. **Z**
   switches between the overview and the local/detail view. **Shift+Z**
   opens the detailed world map directly.
-- Drag or use the arrow keys to pan the local or detailed world map.
+- Drag, hold **WASD**, or hold the arrow keys to pan the local or detailed
+  world map. Keyboard pan uses the configured camera keyboard speed in screen
+  pixels per second. It works with camera follow enabled. The overview stays fixed.
   Use the wheel to change atlas zoom. Scrolling in from the overview
   enters the detailed sheet. **Home** and the original navigate button
   recenter the detailed views. Use **Tab**, **Enter** and **Space** to
@@ -230,12 +232,16 @@ target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
 
 `binding` connects a component to shared state. `map-canvas` is required.
 `player-lens`, `map-west`, `map-south`, `map-status` and `map-title` are
-optional. Classic uses the original message region for location
-descriptions and leaves the title slot unused. The unplaced
+optional. Classic uses the lower HUD message region for location
+descriptions and rejected selections. A standalone atlas can use `map-status`
+when the gameplay theme has no visible message field. The unplaced
 `place-marker`, `selected-marker`, `player-marker` and
 `continent-*-marker` template components define marker artwork,
 dimensions and color. The `place-label` template styles authored world
-location names using their original offsets. `map_views` restricts drawing and input to named
+location names using their original offsets. Readable Classic assigns it the
+`worldmap` font role. [Personal font settings](UI_THEMES.md#classic-typography)
+
+`map_views` restricts drawing and input to named
 views (`local`, `world`, `continent`). The public map actions are
 `open-map`, `map-local`, `map-world`, `map-overview`,
 `map-zoom-in`, `map-recenter` and `map-travel`. The optional

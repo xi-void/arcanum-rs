@@ -465,6 +465,8 @@ struct Element {
     #[serde(default)]
     align: Align,
     #[serde(default)]
+    center_map_descriptions: bool,
+    #[serde(default)]
     wrap: bool,
     #[serde(default)]
     capture: bool,
@@ -520,13 +522,16 @@ struct Component {
 
 impl Component {
     fn repaint_label(&mut self, scale: u32) {
-        if !self.text.as_ref().is_some_and(Text::scalable) {
+        let centered = self.label.as_ref().and_then(|label| label.centered_in);
+        let scalable = self.text.as_ref().is_some_and(Text::scalable);
+        if !scalable && centered.is_none() {
             self.art = native_art(self, &self.base, None);
             self.update_text_states(|c| native_art(c, &c.base, None));
             return;
         }
-        let scale = scale.max(1);
-        let [w, h] = self.config.size.map(|n| (n * scale / 100).max(1));
+        let scale = if scalable { scale.max(1) } else { 100 };
+        let size = centered.map_or(self.config.size, |panel| panel.size);
+        let [w, h] = size.map(|n| (n * scale / 100).max(1));
         let rect = Rect { x: 0, y: 0, w, h };
         self.art = raster(self, &self.base, rect, rect, scale, None);
         self.update_text_states(|c| raster(c, &c.base, rect, rect, scale, None));
@@ -692,8 +697,16 @@ impl Text {
             let glyphs = match &self.glyphs {
                 Glyphs::Bitmap(glyphs) => glyphs,
                 Glyphs::Outline(face, letters) => {
-                    let line = face.line(letters, &mut start, width, wrap, scale, top)?;
-                    top += face.pitch + self.font.line_gap;
+                    let mut line = face.line(letters, &mut start, width, wrap, scale, top)?;
+                    let mut row_height = face.pitch;
+                    if face.has_stroke_style() {
+                        let (min, max) = face.vertical_span(&letters[line.glyphs.clone()], 100);
+                        let above = (-min).max(0) as u32;
+                        row_height = above + row_height.max(max.max(0) as u32);
+                        line.top = ui_pixels(top + above, scale);
+                        line.height = ui_pixels(top + row_height, scale) - line.top;
+                    }
+                    top += row_height + self.font.line_gap;
                     return Some(line);
                 }
             };
@@ -766,6 +779,12 @@ impl Text {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LabelFrame {
+    component: usize,
+    size: [u32; 2],
+}
+
 struct Label {
     outline: Option<Arc<Face>>,
     glyphs: Arc<BTreeMap<char, Arc<SpriteFrame>>>,
@@ -774,6 +793,7 @@ struct Label {
     value: String,
     raster_slice: Option<(u32, u32)>,
     available_width: Option<u32>,
+    centered_in: Option<LabelFrame>,
 }
 
 impl Label {
@@ -1099,6 +1119,7 @@ pub(crate) struct Hud {
     unavailable_action: Option<Action>,
     focus: Option<usize>,
     map_view: Option<MapView>,
+    map_labels: BTreeMap<String, (Text, [u32; 2])>,
     travel_available: bool,
     combat: Option<CombatHud>,
     player_speed: Option<i32>,
@@ -1445,6 +1466,7 @@ impl Hud {
                             value: String::new(),
                             raster_slice: None,
                             available_width: None,
+                            centered_in: None,
                         });
                     }
                     prepared_text = Some(if let Some(face) = outline {
@@ -1600,6 +1622,7 @@ impl Hud {
             unavailable_action: None,
             focus: None,
             map_view: None,
+            map_labels: BTreeMap::new(),
             travel_available: false,
             combat: None,
             player_speed: None,
@@ -1885,6 +1908,16 @@ impl Hud {
     }
 
     pub(super) fn layout_with_panel(&mut self, size: (u32, u32), panel: [u32; 2]) -> (Rect, u32) {
+        if self.external_panel.is_none() {
+            // The modal panel takes over the Classic message window. The next
+            // gameplay redraw derives these transient fields from the world again.
+            self.cancel_press();
+            self.hover(None);
+            self.item_examination(None);
+            self.npc_examination(None);
+            self.object_context(None);
+            self.set_label(Binding::NpcContext, "");
+        }
         self.layout_group(size, Some(panel), None);
         (self.panel_band, self.effective_scale)
     }
@@ -2529,7 +2562,7 @@ impl Hud {
         }
         for ((binding, value), limit) in fields.into_iter().zip(limits) {
             if let Some(i) = self.bound(binding) {
-                self.write_label_with_width(i, value, None, limit);
+                self.write_label_layout(i, value, None, limit, None);
             }
         }
     }
@@ -2669,25 +2702,46 @@ impl Hud {
         }
     }
 
+    pub(super) fn set_map_feedback(&mut self, value: &str, location_description: bool) -> bool {
+        let Some(index) = self.placed_bound(Binding::InventoryHover) else {
+            return false;
+        };
+        // Use the package's black message frame if it has one. The same label
+        // still owns the message during hover, rejection and dismissal.
+        let centered_in = (location_description
+            && self.components[index].config.center_map_descriptions)
+            .then(|| {
+                let component = self.placed_bound(Binding::FeedbackPanel).unwrap_or(index);
+                LabelFrame {
+                    component,
+                    size: self.components[component].config.size,
+                }
+            });
+        self.write_label_layout(index, value, None, None, centered_in);
+        true
+    }
+
     fn write_label(&mut self, index: usize, value: &str) {
         self.write_label_colored(index, value, None);
     }
 
     fn write_label_colored(&mut self, index: usize, value: &str, color: Option<Color>) {
-        self.write_label_with_width(index, value, color, None);
+        self.write_label_layout(index, value, color, None, None);
     }
 
-    fn write_label_with_width(
+    fn write_label_layout(
         &mut self,
         index: usize,
         value: &str,
         color: Option<Color>,
         width: Option<u32>,
+        centered_in: Option<LabelFrame>,
     ) {
         let component = &mut self.components[index];
         if let Some(label) = &mut component.label
             && (label.value != value
                 || label.available_width != width
+                || label.centered_in != centered_in
                 || component
                     .text
                     .as_ref()
@@ -2695,6 +2749,7 @@ impl Hud {
         {
             label.value = value.into();
             label.available_width = width;
+            label.centered_in = centered_in;
             label.raster_slice = None;
             let mut text = if label.fits_line(&component.config) {
                 label.fitted_text(
@@ -2731,7 +2786,7 @@ impl Hud {
     }
 
     pub(super) fn draw_map_label(
-        &self,
+        &mut self,
         canvas: &mut SpriteFrame,
         point: (i32, i32),
         scale: u32,
@@ -2748,11 +2803,14 @@ impl Hud {
         };
         let config = &component.config;
         let scaled = |value: i32| value * scale as i32 / 100;
-        let full = Rect {
+        let independent = label.outline.is_some()
+            && config.role.as_deref().or(label.font.role.as_deref()) == Some("worldmap");
+        let text_scale = if independent { 100 } else { scale };
+        let mut full = Rect {
             x: point.0 + scaled(config.offset[0]),
             y: point.1 + scaled(config.offset[1]),
-            w: (config.size[0] * scale / 100).max(1),
-            h: (config.size[1] * scale / 100).max(1),
+            w: (config.size[0] * text_scale / 100).max(1),
+            h: (config.size[1] * text_scale / 100).max(1),
         };
         let canvas_bounds = Rect {
             x: 0,
@@ -2760,12 +2818,39 @@ impl Hud {
             w: canvas.width,
             h: canvas.height,
         };
+        if full.x >= canvas.width as i32
+            || full.y >= canvas.height as i32
+            || (!independent && full.intersect(canvas_bounds).is_none())
+        {
+            return;
+        }
+        let ordinary;
+        let text = if independent {
+            // Authored names, their shaped runs and pixel bounds survive pan and zoom.
+            if !self.map_labels.contains_key(value) {
+                let text = label.text(value);
+                let mut size = config.size;
+                if let Glyphs::Outline(face, letters) = &text.glyphs {
+                    for line in text.lines(size[0], config.wrap, text_scale) {
+                        size[0] =
+                            size[0].max(face.horizontal_span(&letters[line.glyphs], text_scale).1);
+                        size[1] = size[1].max(line.top + line.height);
+                    }
+                }
+                self.map_labels.insert(value.to_owned(), (text, size));
+            }
+            let (text, size) = &self.map_labels[value];
+            [full.w, full.h] = *size;
+            text
+        } else {
+            ordinary = label.text(value);
+            &ordinary
+        };
         let Some(clip) = full.intersect(canvas_bounds) else {
             return;
         };
         let mut layer = sprite([clip.w, clip.h], [0; 4]);
-        let text = label.text(value);
-        draw_text(&mut layer, &text, config, full, clip, scale);
+        draw_text(&mut layer, text, config, full, clip, text_scale);
         for (index, color) in layer.pixels.into_iter().enumerate() {
             let x = index as u32 % clip.w + clip.x as u32;
             let y = index as u32 / clip.w + clip.y as u32;
@@ -3218,7 +3303,13 @@ impl Hud {
                     };
                     return Some(overlay(asset, rect, p.rect.intersect(rect)?));
                 }
-                Some(overlay(asset, p.full, p.rect))
+                let target = component
+                    .label
+                    .as_ref()
+                    .and_then(|label| label.centered_in)
+                    .and_then(|panel| self.placed[panel.component].as_ref())
+                    .unwrap_or(p);
+                Some(overlay(asset, target.full, target.rect))
             })
     }
 
@@ -3496,7 +3587,19 @@ fn raster(
         }
     }
     if let Some(text) = &c.text {
-        draw_text(&mut frame, text, &c.config, full, clip, scale);
+        if let Some(panel) = c.label.as_ref().and_then(|label| label.centered_in) {
+            draw_centered_description(
+                &mut frame,
+                text,
+                &c.config,
+                panel.size[0],
+                full,
+                clip,
+                scale,
+            );
+        } else {
+            draw_text(&mut frame, text, &c.config, full, clip, scale);
+        }
     }
     generated_frame(&c.config.id, frame)
 }
@@ -3608,6 +3711,125 @@ fn checked_glyph(glyph: SpriteFrame) -> Result<SpriteFrame, &'static str> {
     Ok(glyph)
 }
 
+fn ink_bounds(frame: &SpriteFrame) -> Option<Rect> {
+    let (mut left, mut right, mut top, mut bottom) = (frame.width, 0, frame.height, 0);
+    for (y, row) in frame.pixels.chunks_exact(frame.width as usize).enumerate() {
+        if let Some(x) = row.iter().position(|p| p[3] != 0) {
+            left = left.min(x as u32);
+            right = right.max(row.iter().rposition(|p| p[3] != 0).unwrap() as u32 + 1);
+            top = top.min(y as u32);
+            bottom = y as u32 + 1;
+        }
+    }
+    (right > left).then(|| Rect {
+        x: left as i32,
+        y: top as i32,
+        w: right - left,
+        h: bottom - top,
+    })
+}
+
+/// The Classic message frame centers the visible letters, including descenders.
+/// Rasterize on label changes with the selected font, retaining its line spacing.
+fn draw_centered_description(
+    frame: &mut SpriteFrame,
+    text: &Text,
+    element: &Element,
+    width: u32,
+    full: Rect,
+    clip: Rect,
+    scale: u32,
+) {
+    let mut rows = Vec::new();
+    let mut first_y = None;
+    let mut last_y = i32::MIN;
+    let mut row_style = element.clone();
+    row_style.wrap = false;
+    row_style.align = Align::Left;
+    for line in text.lines(width, element.wrap, 100) {
+        let run = text.slice(line.glyphs);
+        let (top, bottom, row_top) = match &run.glyphs {
+            Glyphs::Outline(face, letters) => {
+                let (top, bottom) = face.vertical_span(letters, scale);
+                // A shaped row can reserve space above its baseline for outlined
+                // glyphs. Account for the same offset when drawing it in isolation.
+                let row_top = run
+                    .lines(width, false, 100)
+                    .next()
+                    .map_or(0, |row| ui_pixels(row.top, scale));
+                (top.min(0), bottom.max(1), row_top as i32)
+            }
+            Glyphs::Bitmap(glyphs) => {
+                let height = glyphs
+                    .iter()
+                    .flatten()
+                    .map(|(glyph, _)| run.pixels(glyph.height, scale))
+                    .max()
+                    .unwrap_or(0);
+                (0, height as i32, 0)
+            }
+        };
+        let shadow = if element.text_shadow.is_some() {
+            ui_pixels(1, scale).max(1)
+        } else {
+            0
+        };
+        let h = ((bottom - top) as u32 + shadow).clamp(1, full.h);
+        let mut strip = sprite([full.w, h], [0; 4]);
+        let rect = Rect {
+            x: 0,
+            y: 0,
+            w: full.w,
+            h,
+        };
+        draw_text(
+            &mut strip,
+            &run,
+            &row_style,
+            Rect {
+                y: -top - row_top,
+                ..rect
+            },
+            rect,
+            scale,
+        );
+        let Some(ink) = ink_bounds(&strip) else {
+            continue;
+        };
+        let y = ui_pixels(line.top, scale) as i32 + top + ink.y;
+        let top = *first_y.get_or_insert(y);
+        if y >= top + full.h as i32 {
+            break;
+        }
+        first_y = Some(top.min(y));
+        last_y = last_y.max(y + ink.h as i32);
+        rows.push((strip, ink, y));
+    }
+    let Some(top) = first_y else { return };
+    let y_offset = full.y + full.h.saturating_sub((last_y - top) as u32) as i32 / 2 - top;
+    for (strip, ink, y) in rows {
+        let dest = Rect {
+            x: full.x + (full.w - ink.w) as i32 / 2,
+            y: y_offset + y,
+            ..ink
+        };
+        let Some(visible) = dest.intersect(clip) else {
+            continue;
+        };
+        for dy in visible.y..visible.y + visible.h as i32 {
+            let src = ((ink.y + dy - dest.y) as u32 * strip.width) as usize
+                + (ink.x + visible.x - dest.x) as usize;
+            let dst = ((dy - clip.y) as u32 * frame.width) as usize + (visible.x - clip.x) as usize;
+            for (pixel, &color) in frame.pixels[dst..dst + visible.w as usize]
+                .iter_mut()
+                .zip(&strip.pixels[src..])
+            {
+                blend_glyph(pixel, color, 255);
+            }
+        }
+    }
+}
+
 fn draw_text(
     frame: &mut SpriteFrame,
     text: &Text,
@@ -3617,7 +3839,9 @@ fn draw_text(
     scale: u32,
 ) {
     if text.scalable() {
-        if let Some(color) = element.text_shadow {
+        if let Some(color) = element.text_shadow
+            && !matches!(&text.glyphs, Glyphs::Outline(face, _) if face.has_stroke_style())
+        {
             draw_outline(
                 frame,
                 text,
@@ -3784,14 +4008,19 @@ fn draw_outline(
     };
     for line in text.lines(width, wrap, 100) {
         let y = full.y - clip.y + (ui_pixels(line.top, scale) + offset) as i32;
-        if y >= frame.height as i32 {
-            break;
-        }
-        if y + ui_pixels(line.height, scale) as i32 <= 0 {
+        let run = &letters[line.glyphs];
+        let (top, bottom) = if face.has_stroke_style() {
+            face.vertical_span(run, scale)
+        } else {
+            if y >= frame.height as i32 {
+                break;
+            }
+            (0, ui_pixels(line.height, scale) as i32)
+        };
+        if y + top >= frame.height as i32 || y + bottom <= 0 {
             continue;
         }
-        let run = &letters[line.glyphs];
-        let (inset, extent) = if wrap {
+        let (inset, extent) = if wrap && !face.has_stroke_style() {
             (ui_pixels(line.inset, scale), ui_pixels(line.width, scale))
         } else {
             face.horizontal_span(run, scale)
@@ -3943,6 +4172,120 @@ pub(super) mod tests {
         let path = package.0.join("typography.toml");
         fs::write(&path, format!("preset = 'readable-classic'\n{roles}")).unwrap();
         Hud::load_with_override(&ThemeSource::hud(), game, Some(175), Some(&path)).unwrap()
+    }
+
+    #[test]
+    fn atlas_descriptions_respect_the_packages_message_layout() {
+        let package = Package::new();
+        let field = r#"
+name = "Atlas message fixture"
+[fonts.body]
+source = "bitmap"
+color = [255, 255, 255, 255]
+[[hud]]
+id = "message"
+size = [128, 40]
+binding = "inventory-hover"
+font = "body"
+"#;
+        for (setting, centered) in [("", false), ("center_map_descriptions = true", true)] {
+            let mut hud = package.theme(&format!("{field}{setting}")).unwrap();
+            hud.layout((800, 600));
+            assert!(hud.set_map_feedback("Tarant", true));
+            let bounds = ink_bounds(&hud.draws(false).next().unwrap().asset.decoded.frame).unwrap();
+            if centered {
+                assert!(bounds.x.abs_diff(128 - bounds.x - bounds.w as i32) <= 1);
+                assert!(bounds.y.abs_diff(40 - bounds.y - bounds.h as i32) <= 1);
+            } else {
+                assert!(bounds.x < 5 && bounds.y < 5);
+            }
+            hud.set_label(Binding::InventoryHover, "");
+            assert!(hud.draws(false).next().is_none());
+        }
+        let mut hidden = package.theme(&format!("{field}hidden = true")).unwrap();
+        hidden.layout((800, 600));
+        assert!(!hidden.set_map_feedback("Tarant", true));
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic HUD and Flare12 ART"]
+    fn installed_map_description_centers_ink_in_classic_message_frame() {
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        for readable in [false, true] {
+            let mut hud = if readable {
+                readable_hud(&mut game)
+            } else {
+                Hud::load(&ThemeSource::hud(), &mut game, None).unwrap()
+            };
+            for (size, scale) in [((1280, 720), 125), ((1920, 1080), 175)] {
+                hud.set_scale(scale);
+                hud.layout_with_panel(size, [800, 400]);
+                let (panel, _) = hud.bounds(Binding::FeedbackPanel).unwrap();
+                for (description, expect_rows) in [
+                    ("Tarant   ", 1),
+                    ("A great city\nby the river.  ", 2),
+                    (
+                        "A road follows the river through the old city and into the hills outside the western gates.",
+                        0,
+                    ),
+                ] {
+                    assert!(hud.set_map_feedback(description, true));
+                    let draw = hud
+                        .draws(false)
+                        .find(|d| d.asset.source.virtual_path == "ui/inventory-hover")
+                        .unwrap();
+                    assert_eq!(
+                        draw.rect,
+                        [
+                            panel.x as f32,
+                            panel.y as f32,
+                            panel.w as f32,
+                            panel.h as f32
+                        ]
+                    );
+                    let image = &draw.asset.decoded.frame;
+                    let bounds = ink_bounds(image).unwrap();
+                    assert!(
+                        (bounds.y - (image.height as i32 - bounds.y - bounds.h as i32)).abs() <= 1
+                    );
+                    // Measure the actual painted rows independently of the layout metrics.
+                    let mut row_extents: Vec<(usize, usize)> = Vec::new();
+                    let mut new_line = true;
+                    for row in image.pixels.chunks_exact(image.width as usize) {
+                        if let Some(left) = row.iter().position(|p| p[3] != 0) {
+                            let right = row.iter().rposition(|p| p[3] != 0).unwrap();
+                            if new_line {
+                                row_extents.push((left, right));
+                            } else {
+                                let extent = row_extents.last_mut().unwrap();
+                                extent.0 = extent.0.min(left);
+                                extent.1 = extent.1.max(right);
+                            }
+                            new_line = false;
+                        } else {
+                            new_line = true;
+                        }
+                    }
+                    if expect_rows == 0 {
+                        assert!(row_extents.len() > 1);
+                    } else {
+                        assert_eq!(row_extents.len(), expect_rows);
+                    }
+                    for (left, right) in row_extents {
+                        assert!(left.abs_diff(image.width as usize - 1 - right) <= 1);
+                    }
+                }
+                hud.set_map_feedback("Tarant   ", true);
+                hud.set_label(Binding::InventoryHover, "Tarant   ");
+                let ordinary = hud
+                    .draws(false)
+                    .find(|d| d.asset.source.virtual_path == "ui/inventory-hover")
+                    .unwrap();
+                let bounds = ink_bounds(&ordinary.asset.decoded.frame).unwrap();
+                assert!(bounds.x < 10 && bounds.y < 20);
+            }
+        }
     }
 
     #[test]
@@ -4100,6 +4443,7 @@ file = "missing.ttf"
             ("character.heading", 16),
             ("character.body", 14),
             ("character.stats", 13),
+            ("worldmap", 15),
             ("dialogue.speech", 15),
             ("dialogue.responses", 15),
         ] {
@@ -5607,6 +5951,88 @@ size=13
         hud.show_fate(false);
         hud.layout(size);
         assert!(hud.placed[panel].is_none());
+    }
+
+    #[test]
+    #[ignore = "requires installed Arcanum data"]
+    fn installed_worldmap_role_preserves_anchors_and_clips_outlined_overhangs() {
+        let package = Package::new();
+        let personal = package.0.join("personal.toml");
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let source = ThemeSource::map();
+        let mut original = Hud::load(&source, &mut game, None).unwrap();
+        let i = original.bound(Binding::PlaceLabel).unwrap();
+        assert!(
+            original.components[i]
+                .label
+                .as_ref()
+                .unwrap()
+                .outline
+                .is_none()
+        );
+        assert!(original.components[i].config.text_shadow.is_some());
+        // Override only the family and size. White ink and the one-pixel black
+        // outline are inherited from the package, independently of the HUD face.
+        fs::write(&personal, "preset='readable-classic'\n[roles.worldmap]\nfile='bundled:fonts/pinyonscript.ttf'\nsize=32\nline_gap=3").unwrap();
+        let mut readable =
+            Hud::load_with_override(&source, &mut game, None, Some(&personal)).unwrap();
+        let label = readable.components[i].label.as_ref().unwrap();
+        assert_eq!(label.outline.as_ref().unwrap().em, 32);
+        assert_eq!(label.font.line_gap, 3);
+        let offset = readable.components[i].config.offset;
+        let paint = |hud: &mut Hud, point, scale| {
+            let mut canvas = sprite([160, 100], [0; 4]);
+            hud.draw_map_label(&mut canvas, point, scale, "JǺ gy");
+            canvas
+        };
+        let origin = (20, 20);
+        let anchor = |(x, y), scale| (x - offset[0] * scale / 100, y - offset[1] * scale / 100);
+        let full = paint(&mut readable, anchor(origin, 100), 100);
+        assert!(full.pixels.iter().any(|p| p[..3] == [0; 3] && p[3] > 0));
+        assert!(full.pixels.iter().any(|p| p[..3] == [255; 3] && p[3] > 0));
+        for scale in [125, 175] {
+            let actual = paint(&mut readable, anchor(origin, scale), scale as u32);
+            assert_eq!(actual.pixels, full.pixels);
+        }
+        assert_eq!(readable.map_labels.len(), 1);
+        assert_ne!(
+            paint(&mut original, anchor(origin, 100), 100).pixels,
+            full.pixels
+        );
+        // Compare both clipped edges to the corresponding pixels in the complete run.
+        for (dx, dy) in [(-34, -37), (111, 77)] {
+            let clipped = paint(
+                &mut readable,
+                anchor((origin.0 + dx, origin.1 + dy), 100),
+                100,
+            );
+            for y in 0..100_i32 {
+                for x in 0..160_i32 {
+                    let (sx, sy) = (x - dx, y - dy);
+                    let expected = if (0..160).contains(&sx) && (0..100).contains(&sy) {
+                        full.pixels[(sy * 160 + sx) as usize]
+                    } else {
+                        [0; 4]
+                    };
+                    assert_eq!(clipped.pixels[(y * 160 + x) as usize], expected);
+                }
+            }
+        }
+        fs::write(
+            &personal,
+            "preset='readable-classic'\n[roles.worldmap]\noutline_width=0\ncolor='#FF8080'",
+        )
+        .unwrap();
+        let mut plain = Hud::load_with_override(&source, &mut game, None, Some(&personal)).unwrap();
+        let frame = paint(&mut plain, anchor(origin, 100), 100);
+        assert!(
+            frame
+                .pixels
+                .iter()
+                .filter(|p| p[3] > 0)
+                .all(|p| p[..3] == [255, 128, 128])
+        );
     }
 
     #[test]

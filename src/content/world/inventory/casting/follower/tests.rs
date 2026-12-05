@@ -241,6 +241,53 @@ fn recruit(w: &mut InteractiveWorld, id: OriginalId) {
 }
 
 #[test]
+#[ignore = "requires installed Teleportation, world atlas and Virgil"]
+fn installed_worldmap_teleport_keeps_the_party_through_arrival_and_reload() {
+    let (mut world, mut reader) = campaign_at((92960, 82595), None);
+    let virgil = actors(&world, Event::Dialogue, 1324)[0];
+    recruit(&mut world, virgil);
+    let initial = reader.party_portraits(&world);
+    assert_eq!(initial.len(), 1);
+    let mut atlas = crate::content::map_atlas::Atlas::load(&mut reader.vfs).unwrap();
+    let tarant = atlas
+        .areas
+        .values()
+        .find(|a| a.name == "Tarant")
+        .unwrap()
+        .id;
+    atlas.discovered.insert(tarant);
+    world.cache.inventory.character.base[6] = 18;
+    world.cache.inventory.character.base[2] = 20;
+    world.cache.inventory.character.colleges[0] = 5;
+    world.select_spell(4);
+    reader.resolve_targeted_action(&mut world, Duration::ZERO);
+    reader.resolve_targeted_action(&mut world, Duration::from_secs(30));
+    assert!(world.selecting_spell_destination());
+    atlas.select(tarant, &reader.vfs).unwrap();
+    let selected = atlas.destination.unwrap();
+    world.select_spell_destination(crate::content::jumps::Destination {
+        map: Some(selected.map),
+        tile: selected.tile,
+    });
+    let (destination, _) = world.take_transition().unwrap();
+    let map = destination.map.unwrap().to_string();
+    let (arrived, mut reader) = arrive(&mut world, &map, destination.tile);
+    let check = |world: &InteractiveWorld, reader: &mut InventoryReader| {
+        assert_eq!(world.player_map_position().unwrap().0, selected.tile);
+        let members = reader.party_portraits(world);
+        assert_eq!(members.len(), 1);
+        assert_eq!(
+            (&members[0].id, members[0].health, members[0].fatigue),
+            (&initial[0].id, initial[0].health, initial[0].fatigue)
+        );
+        assert!(InventoryReader::subject_aim(world, &Subject::Mobile(virgil)).is_some());
+    };
+    check(&arrived, &mut reader);
+    let (reloaded, mut reader) = campaign_at(destination.tile, Some(&arrived));
+    check(&reloaded, &mut reader);
+}
+
+#[test]
 #[ignore = "requires installed campaign"]
 fn installed_full_health_party_skips_healing() {
     let (mut w, mut r) = campaign_at((92960, 82595), None);

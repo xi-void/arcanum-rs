@@ -481,6 +481,14 @@ impl Navigation {
         }
     }
 
+    fn capture_pan_key(&mut self, key: &Key, pressed: bool) -> bool {
+        let Some(bit) = Self::key(key) else {
+            return false;
+        };
+        self.set_key(bit, pressed);
+        true
+    }
+
     fn edges(point: Option<(u32, u32)>, size: PhysicalSize<u32>) -> u8 {
         point.map_or(0, |(x, y)| {
             u8::from(x < 5)
@@ -1938,6 +1946,7 @@ impl Viewer<'_> {
         } = &mut self.content
         {
             map.close();
+            self.navigation = Navigation::default();
             if world.selecting_spell_destination() {
                 world.cancel_ability();
             }
@@ -2084,7 +2093,22 @@ impl Viewer<'_> {
             WindowEvent::ModifiersChanged(modifiers) => *shift = modifiers.state().shift_key(),
             WindowEvent::Focused(false) => {
                 map.cancel_drag();
+                self.navigation = Navigation::default();
                 *shift = false;
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if self
+                .navigation
+                .capture_pan_key(&event.logical_key, event.state.is_pressed()) =>
+            {
+                if map.pan_keyboard(&mut self.navigation, Instant::now(), settings, *shift) {
+                    view.window.request_redraw();
+                }
+                self.update_control_flow(loop_);
+                return true;
             }
             WindowEvent::KeyboardInput {
                 event,
@@ -2110,10 +2134,6 @@ impl Viewer<'_> {
                 Key::Character(key) if key.eq_ignore_ascii_case("z") && !event.repeat => {
                     map.toggle_overview(*shift);
                 }
-                Key::Named(NamedKey::ArrowLeft) => map.pan_keys(-32, 0),
-                Key::Named(NamedKey::ArrowRight) => map.pan_keys(32, 0),
-                Key::Named(NamedKey::ArrowUp) => map.pan_keys(0, -32),
-                Key::Named(NamedKey::ArrowDown) => map.pan_keys(0, 32),
                 Key::Named(NamedKey::Home) => map.home(),
                 Key::Named(NamedKey::Tab) => map.focus(*shift),
                 Key::Named(NamedKey::Enter | NamedKey::Space) if !event.repeat => {
@@ -2744,6 +2764,7 @@ impl ApplicationHandler for Viewer<'_> {
                 waiting,
                 shift,
                 explore,
+                map_ui,
                 ..
             },
         ) = (&self.view, &mut self.content)
@@ -2751,7 +2772,6 @@ impl ApplicationHandler for Viewer<'_> {
         {
             let before = self.navigation.deadline();
             let modal = self.pause.is_some()
-                || self.map_since.is_some()
                 || world.conversation().is_some()
                 || view.occluded
                 || !view.window.has_focus()
@@ -2763,7 +2783,13 @@ impl ApplicationHandler for Viewer<'_> {
                         || h.written_open()
                         || h.is_pressed()
                 });
-            if modal || self.settings.follow {
+            if modal {
+                self.navigation = Navigation::default();
+            } else if let Some(map) = map_ui.as_mut().filter(|map| map.is_open()) {
+                if map.pan_keyboard(&mut self.navigation, Instant::now(), self.settings, *shift) {
+                    view.window.request_redraw();
+                }
+            } else if self.settings.follow {
                 self.navigation = Navigation::default();
             } else {
                 let size = view.window.inner_size();

@@ -1108,6 +1108,7 @@ size = [397, 80]
 binding = "inventory-hover"
 font = "body"
 wrap = true
+center_map_descriptions = true
 
 [[hud]]
 id = "inventory-panel"

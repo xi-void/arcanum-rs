@@ -174,6 +174,7 @@ id = "area-name"
 offset = [12, -10]
 size = [200, 50]
 font = "map"
+role = "worldmap"
 wrap = true
 text_shadow = [0, 0, 0, 255]
 binding = "place-label"
