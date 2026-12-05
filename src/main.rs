@@ -1913,8 +1913,8 @@ fn inspect_world(game: &Path, options: &[OsString], policy: Policy) -> Result<()
             if report.object_lights != 0 {
                 writeln!(
                     out,
-                    "  Prepared object-owned lights: {}",
-                    report.object_lights
+                    "  Prepared object-owned lights: {} ({} outdoor nocturnal)",
+                    report.object_lights, report.nocturnal_lights
                 )?;
             }
             if report.roofs.0 > 0 {

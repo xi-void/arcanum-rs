@@ -414,7 +414,7 @@ impl InteractiveWorld {
     }
 
     pub fn receive(&mut self) -> bool {
-        let Some(mut done) = self.worker.take() else {
+        let Some(done) = self.worker.take() else {
             return false;
         };
         // A completion can change available entries and speculative eviction.
@@ -431,9 +431,6 @@ impl InteractiveWorld {
         let (reads, art) = done.resources;
         self.diagnostic_completion = Some((id, accepted, done.elapsed));
         if accepted {
-            if let Some((ambient, _)) = self.cache.ambient {
-                done.sector.retint_lights(ambient);
-            }
             self.cache
                 .entries
                 .insert(id, (done.sector, required.then_some(self.cache.step)));

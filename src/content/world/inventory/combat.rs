@@ -677,7 +677,7 @@ impl InteractiveWorld {
             return false;
         }
         if let Some(s) = self.cache.structure(key) {
-            return s.attackable(&self.cache.door_states);
+            return s.attackable(&self.cache);
         }
         let Some(interaction::Action::Pickup(id)) = self.cache.target(key).map(|t| &t.action)
         else {
@@ -734,7 +734,7 @@ impl InteractiveWorld {
             && self
                 .cache
                 .structure(key)
-                .is_some_and(|s| s.attackable(&self.cache.door_states))
+                .is_some_and(|s| s.attackable(&self.cache))
     }
     pub(in crate::content::world) fn corpse_tile(&self, id: OriginalId) -> Option<Tile> {
         let Aim::Object(key) = InventoryReader::subject_aim(self, &Subject::Mobile(id))? else {

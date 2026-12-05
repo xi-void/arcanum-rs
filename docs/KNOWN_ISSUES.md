@@ -488,12 +488,40 @@ CE’s `written_ui_message_filter` and `logbook_ui_message_filter` turn spreads 
 
 - **Restored in M92.** The portal importer required a door wall piece and dropped window leaves before scene preparation. It now orders a window after its matching wall and reads its ART, rotation, frame and offset from the original record. The Shrouded Hills fixtures cover the two-frame village window and one-frame barred window. Native appearance and hover presentation await manual acceptance.
 
-### WORLD-007 — Outdoor lanterns and street lamps fail to illuminate their surroundings at night
+### WORLD-007 — Outdoor street lighting
 
-- **P2 · Open.** During native playtesting in Tarant, street lamps and lanterns left nearby terrain and objects dark at night. This issue covers outdoor lamp lighting across maps. Tarant is the confirmed observation.
-- **Expected behavior.** Outdoor lamps and lanterns should activate according to their original day/night rules and cast light on surrounding terrain and objects.
-- **Investigation.** Compare a placed lamp before and after nightfall in vanilla or Arcanum-CE and Arcanum-RS. Check its original light-source definition, object flags and artwork. Trace static and object-attached light sources from import through day/night activation to the renderer. Compare the radius, intensity and color on nearby terrain and objects to identify where the illumination diverges.
-- Track the Bates Mansion lighting and shadow baselines separately unless investigation establishes a shared cause.
+**Corrected in M120 and accepted in native gameplay.** The player confirmed that nighttime street lighting in Tarant and Caladon matches vanilla and behaves correctly during play. They also accepted the lamp appearance in all three matched Vulkan comparisons. In both cities the original posts were present. The scenery importer rejected their separate additive flame records for `OF_OFF` and `OSCF_NOCTURNAL`. Both the lamp-head artwork and its primary light were therefore absent. CE's `sector_light_list_fold` resolves the owner at sector load. Its hourly refresh in `light.c::sub_4DDD90` switches outdoor nocturnal scenery on at 18:00 and off at 06:00, exempts indoor tiles and skips respawning owners. The player independently confirmed those hours in vanilla.
+
+The shared scene now uses the owning tile, instance offsets, inherited prototype fields and original ART. The same active masks feed floor vertices, object and character samples, walls and the existing shadow selection. Tarant's ten-frame lamp head animates independently of its one-frame floor mask. Caladon's five-globe head has one frame. Changing the clock, reactivating a sector or restoring its owners from a save selects the appropriate lights.
+
+| Settlement on map 5000 | Fixture | Installed illumination |
+|---|---|---|
+| Tarant, by the Magick Shoppe | Emitter 368 at (62040, 65632), prototype 4055. Post 367 is at (62039, 65632). | The instance overrides the prototype mask and tint with `largelight.art` and RGB (255, 188, 121), offset (+9, −10). |
+| Caladon, near the park | Emitters 38 and 40 at (102626, 116942) and (102635, 116942), prototype 4066. | Both inherit `largelight.art` and RGB (193, 255, 255). The first has offset (−1, +5). |
+| Dernholm control | Emitter 361 at (79131, 105624), prototype 4046. | The prototype has an invalid primary mask. The placed instance supplies `largelight.art` and RGB (255, 184, 113), offset (+5, +16). |
+
+The three masks use the original 450 × 225 frame and hotspot (225, 112). The vanilla screenshots at 20:27, 20:32 and 20:36 show warm light on Tarant's bridge and street, and a cool green-white pool beneath Caladon's bridge globes. The matching 1920 × 1080 Vulkan views are centered at (62178, 65663), (62163, 65663) and (102760, 116895), respectively. Translation of the world image aligns the lamps, paving and building edges in all three pairs. An 11 × 11 pavement sample in the Tarant street pool, at (430, 432) in the supplied PNG, has median RGB (66, 65, 57) in vanilla and (65, 65, 57) in Vulkan. A darker street sample at (320, 320) measures (16, 20, 16) and (19, 20, 21). Local comparison images are under `target/m120/*-comparison.png`, with vanilla on the left.
+
+**Nighttime performance.** These release-build measurements use the same save, fixed camera, zoom 1 and game hour 23 on an i5-6300U with Intel HD 520, Debian 13, X11 and Mesa 25.0.7 Vulkan FIFO. Each result pools the final 200 of 241 presented frames from three visits (600 frames per build, city and size). Classic HUD was configured at 175%, with an effective 120% at 720p and 175% at 1080p. The light count covers all active sectors around the camera. The baseline discarded these outdoor nocturnal sources.
+
+| Street and viewport | Active outdoor nocturnal lights, before → after | Mean frame interval, ms | P95 frame interval, ms | Mean draw calls/frame |
+|---|---:|---:|---:|---:|
+| Tarant 1280 × 720 | 0 → 81 | 17.28 → 16.79 | 26.21 → 25.16 | 712.4 → 719.0 |
+| Caladon 1280 × 720 | 0 → 42 | 17.27 → 17.33 | 25.66 → 26.21 | 676 → 678 |
+| Tarant 1920 × 1080 | 0 → 81 | 18.72 → 17.23 | 25.25 → 24.14 | 1473 → 1484 |
+| Caladon 1920 × 1080 | 0 → 42 | 17.55 → 17.50 | 26.06 → 25.48 | 1391 → 1393 |
+
+Across all corrected warm samples the scene activation, sector light-grid rebuild, sector read, VFS read and ART decode counters stayed flat. Each build uploaded two textures totaling 14,024 bytes across the three Caladon 1080p samples and zero textures in the other warm samples. Tarant 720p's mean redraw duration rose from 7.09 to 8.81 ms. Its mean presented-frame interval stayed within the baseline run-to-run range. The fixed-camera day and night captures at these benchmark sites are under `target/m120/after-{720,fullhd}-{tarant,caladon}-{day,night}.png`. The three vanilla comparison viewpoints also have matched noon and 20:00 Vulkan captures. Only nighttime vanilla images were supplied.
+
+**Transition checks.** In the native release, Caladon's outdoor count at 17:00, 18:00, 05:00 and 06:00 was 0, 42, 42 and 0. A 23:00 trip to Bates Mansion loaded its 19 prepared object-owned lights and zero outdoor nocturnal lights. Returning to the park restored all 42. A 160-pixel independent pan and return preserved that count without rebuilding the scene or grids. At zoom 2 the same park lamp remained renderable with the HUD at 175%. An installed-data quicksave/reload regression covers a damaged lamp and its scheduled return.
+
+**Indoor baseline.** The installed Bates candle, sofa and wall-gradient reference values passed, as did the Vulkan map, resizing and cache-eviction checks. The older Bates whole-frame comparison between gameplay and diagnostic views still fails its equality assertion at 15:00. Building and running the unmodified pre-M120 source against the same install reproduced that assertion.
+
+**Native acceptance.** Start the release game at the usual Classic HUD scale. In a developer session use the following short route, or visit the same locations in normal play.
+
+1. Use `coc 5000 62041 65631` in Tarant and `settime 17`. Keep the camera fixed. Check the same posts at `settime 18`, `settime 20`, `settime 5` and `settime 6`. At night, compare the light on the character, pavement and nearby walls with a darker stretch of the street.
+2. Repeat at `coc 5000 102630 116943` in Caladon. Compare the two five-globe fixtures. Pan past a lamp and back, then change world zoom while keeping the HUD scale fixed.
+3. At 23:00 visit the lit Bates Mansion interior at `coc 5011 82 83`, then return to either street. Save there in a new slot, exit and reload. Check the clock, lamp heads, floor pools and frame pacing.
 
 ### UI-004 — World map HUD toggle
 - Priority: P2

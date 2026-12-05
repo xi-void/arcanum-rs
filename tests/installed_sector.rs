@@ -1393,7 +1393,10 @@ fn kna_tha_brazier_court_is_in_its_original_sector() {
     };
     let center = (798, 786);
     let camera = region.camera(center).unwrap();
-    let mut world = WorldStream::new(vfs, "k'na tha".into(), region, center).unwrap();
+    let mut world = WorldStream::new(vfs, "k'na tha".into(), region, center)
+        .unwrap()
+        .with_lighting(12)
+        .unwrap();
     world.prepare(&camera, (1280, 720)).unwrap();
 
     for (index, x) in [(102, 793), (104, 798), (106, 803)] {
@@ -1557,8 +1560,8 @@ fn original_static_light_masks_modulate_the_scene_without_moving_rasters() {
         let report = world.reports().next().unwrap();
         assert_eq!(report.light_counts, Some(expected_counts));
         if map == "k'na tha" {
-            // Three fire masks and nineteen outdoor darkness masks.
-            assert_eq!(report.object_lights, 22);
+            // Three braziers, nineteen darkness masks and ten nocturnal torches.
+            assert_eq!((report.object_lights, report.nocturnal_lights), (32, 10));
         }
         if map == DEMO_MAP {
             assert_eq!(report.wall_count, 268);

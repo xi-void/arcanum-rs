@@ -127,6 +127,8 @@ impl InteractiveWorld {
                 "roof_entries":r.roofs.0,"roof_rasters":r.roofs.1,
                 "light_counts":r.light_counts.map(|(serialized, prepared, off)|json!({"serialized":serialized,"prepared":prepared,"switched_off":off})),
                 "object_lights":r.object_lights,
+                "active_outdoor_nocturnal_lights": if self.cache.active.contains(&r.id) {
+                    sector.lights.active_nocturnal_count() } else { 0 },
                 "issue_count":r.structured_issues.len(),"issues":r.structured_issues.iter().take(12).collect::<Vec<_>>()})
         }).collect();
         json!({"bounds":self.region,"cached":cached,"required":self.required,
@@ -186,7 +188,8 @@ impl InteractiveWorld {
             .iter()
             .find(|(k, _)| k.1.6.unwrap_or(k.1.5) == record)
         {
-            result["structure"] = s.report(&self.cache.door_states);
+            result["structure"] = s.report(&self.cache);
+            result["effective"]["flags"] = json!(s.effective_flags(&self.cache));
             if s.state(&self.cache.door_states).busted {
                 result["collision"] = json!(self.debug_collision(s.tile));
                 result["rendering"] = json!({"state":"removed"});
@@ -247,7 +250,9 @@ impl InteractiveWorld {
             result["effective"]["asset_source"] = super::super::diagnostics::source(&frame.source);
         }
         result["collision"] = json!(self.debug_collision(tile));
-        result["rendering"] = json!({"state": if !active {"inactive_sector"} else if !visible {"roof_or_wall_hidden"}
+        result["rendering"] = json!({"state": if !active {"inactive_sector"}
+                else if raster.night_only && !lighting::nocturnal_active(self.cache.hour, true) {"daylight_off"}
+                else if !visible {"roof_or_wall_hidden"}
                 else if !intersects {"outside_viewport"} else {"eligible_for_scene_submission"},
             "asset":super::super::diagnostics::source(&asset.source),"frame":changed_art.map(|_| 0).or(frame),"stored_rotation":asset.decoded.stored_rotation,
             "palette":asset.decoded.stored_palette,"anchor":sprite.anchor,"scale":raster.scale});

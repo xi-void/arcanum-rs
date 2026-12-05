@@ -4,7 +4,7 @@ use super::{
     LoadedMes,
     art::{FrameCache, FrameCacheStats, FrameLoop, LoadedFrame},
     collision::{self, Collision},
-    lighting::{self, Ambient, LightGrid, LightImport, StaticLight, WallFace},
+    lighting::{self, Ambient, LightGrid, LightImport, SectorLights, StaticLight, WallFace},
     load_mes,
     mobile::{self, Caster, DirectionalFidget, FidgetPlayback, MobileShadows, Walk, WalkStep},
     player::Player,
@@ -160,6 +160,8 @@ pub struct SectorReport {
     /// Total, prepared and switched-off original light records.
     pub light_counts: Option<(usize, usize, usize)>,
     pub object_lights: usize,
+    /// Prepared object lights on outdoor tiles controlled by the day/night switch.
+    pub nocturnal_lights: usize,
     /// Original non-invalid entries, prepared diagnostic draws.
     pub roofs: (usize, usize),
 }
@@ -167,6 +169,7 @@ pub struct SectorReport {
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct StreamStats {
     pub scene_activations: u64,
+    pub sector_light_grid_rebuilds: u64,
     pub active_actors: usize,
     pub ordered_rasters: usize,
     pub object_rasters: usize,
@@ -270,6 +273,7 @@ struct Raster {
     object_light: ObjectLight,
     animation: Option<RasterAnimation>,
     click_through: bool,
+    night_only: bool,
     hidden: bool,
     translucent: bool,
     facing: Option<u8>,
@@ -294,6 +298,7 @@ impl Raster {
             object_light: ObjectLight::Unlit,
             animation: None,
             click_through: false,
+            night_only: false,
             hidden: false,
             translucent: false,
             facing: None,
@@ -434,8 +439,8 @@ struct CachedSector {
     sound_surfaces: Option<Box<[u8; 4096]>>,
     report: SectorReport,
     draws: Vec<Raster>,
-    lights: LightGrid,
-    emitters: Vec<StaticLight>,
+    lights: SectorLights,
+    has_night_scenery: bool,
     outdoor_rows: [u64; 64],
     mobile_shadows: Option<Arc<MobileShadows>>,
     walk: Option<(WorldOrder, Arc<Walk>)>,
@@ -461,19 +466,6 @@ impl CachedSector {
             }
         }
         (doors, windows)
-    }
-
-    fn retint_lights(&mut self, ambient: Ambient) {
-        let mut changed = false;
-        for light in &mut self.emitters {
-            changed |= light.retint(ambient);
-        }
-        if changed {
-            self.lights.clear();
-            for light in &self.emitters {
-                self.lights.insert_light(light);
-            }
-        }
     }
 
     fn missing(id: u64, error: String) -> Self {
@@ -509,11 +501,12 @@ impl CachedSector {
                 diagnostics: vec![error],
                 light_counts: None,
                 object_lights: 0,
+                nocturnal_lights: 0,
                 roofs: (0, 0),
             },
             draws: Vec::new(),
-            lights: LightGrid::default(),
-            emitters: Vec::new(),
+            lights: SectorLights::default(),
+            has_night_scenery: false,
             outdoor_rows: [0; 64],
             mobile_shadows: None,
             walk: None,
@@ -581,6 +574,9 @@ impl CachedSector {
                 .as_ref()
                 .map(|lights| (room.floor.lights.len(), lights.accepted, lights.off)),
             object_lights: lights.as_ref().map_or(0, |lights| lights.object_lights),
+            nocturnal_lights: lights
+                .as_ref()
+                .map_or(0, |import| import.lights.nocturnal_count()),
             roofs: (world.roof_words.len(), 0),
         };
         if let Some(error) = world.object_issue {
@@ -639,6 +635,12 @@ impl CachedSector {
             })
             .collect();
         let audit_sources = audit.then(|| room.audit_sources());
+        let night_scenery: BTreeSet<_> = room
+            .scenery
+            .iter()
+            .filter(|s| s.night_only(&room.floor))
+            .map(|s| s.record.index)
+            .collect();
         let click_through: BTreeSet<_> = room
             .scenery
             .iter()
@@ -666,6 +668,7 @@ impl CachedSector {
                     .filter(|raster| within_overhang(raster.bounds, tile))
                 {
                     raster.object_light = light;
+                    raster.night_only = night_scenery.contains(&key.6.unwrap_or(key.5));
                     raster.click_through = click_through.contains(&key.6.unwrap_or(key.5));
                     if let Some(sources) = &audit_sources {
                         let source = &sources[&key.6.unwrap_or(key.5)];
@@ -742,8 +745,8 @@ impl CachedSector {
             mobiles: Vec::new(),
             report,
             draws,
-            lights: lights.grid,
-            emitters: lights.sources,
+            lights: lights.lights,
+            has_night_scenery: !night_scenery.is_empty(),
             outdoor_rows: room.floor.outdoor_rows,
             mobile_shadows: None,
             walk: None,
@@ -956,6 +959,7 @@ struct SectorCache {
     animated: BTreeSet<WorldOrder>,
     step: u64,
     activations: u64,
+    sector_light_grid_rebuilds: u64,
     loads: u64,
     hits: u64,
     evictions: u64,
@@ -1128,14 +1132,11 @@ impl SectorCache {
                 .filter_map(|raster| raster.animation.is_some().then_some(raster.key)),
         );
         self.refresh_roofs();
-        if self.ambient.is_none() {
+        let Some((ambient, _)) = self.ambient else {
             return Duration::ZERO;
-        }
+        };
         let start = Instant::now();
-        self.lights.clear();
-        for id in self.active.iter().rev() {
-            self.lights.merge(&self.entries[id].0.lights);
-        }
+        self.merge_sector_lights(ambient);
         self.refresh_dynamic_grid();
         self.refresh_shades(None);
         self.rebuild_shadows();
@@ -1154,37 +1155,50 @@ impl SectorCache {
             self.update_character_sector();
             return true;
         };
-        let Some(next) = self
+        let next = self
             .light_schedule
             .and_then(|hours| hours.get(usize::from(hour)).copied())
-        else {
-            self.update_character_sector();
-            return true;
-        };
-        let nocturnal_changed = self.dynamic.iter().any(|light| {
-            light.nocturnal
-                && light.state.active
-                && lighting::nocturnal_active(previous, self.outdoor(light.state.tile))
-                    != lighting::nocturnal_active(hour, self.outdoor(light.state.tile))
-        });
+            .unwrap_or(ambient);
+        let switch =
+            lighting::nocturnal_active(previous, true) != lighting::nocturnal_active(hour, true);
+        let night_scenery_changed = switch
+            && self
+                .active
+                .iter()
+                .any(|id| self.entries[id].0.has_night_scenery);
+        let nocturnal_changed = switch
+            && self.dynamic.iter().any(|light| {
+                light.nocturnal && light.state.active && self.outdoor(light.state.tile)
+            });
         if ambient != next {
             self.ambient = Some((next, reference));
-            for (sector, _) in self.entries.values_mut() {
-                sector.retint_lights(next);
-            }
-            self.lights.clear();
-            for id in self.active.iter().rev() {
-                self.lights.merge(&self.entries[id].0.lights);
-            }
         }
         self.update_character_sector();
-        if ambient == next && !nocturnal_changed {
+        if ambient == next && !night_scenery_changed && !nocturnal_changed {
             return false;
+        }
+        if ambient != next || night_scenery_changed {
+            self.merge_sector_lights(next);
         }
         self.refresh_dynamic_grid();
         self.refresh_shades(None);
         self.refresh_shadows();
         true
+    }
+
+    fn merge_sector_lights(&mut self, ambient: Ambient) {
+        self.lights.clear();
+        let states = &self.door_states.structures;
+        for &id in self.active.iter().rev() {
+            let lights = &mut self.entries.get_mut(&id).expect("active sector").0.lights;
+            let rebuilt = lights.update(ambient, self.hour, |record| {
+                states
+                    .get(&destruction::ObjectId::Record((id, record)))
+                    .is_some_and(|s| s.busted)
+            });
+            self.sector_light_grid_rebuilds += u64::from(rebuilt);
+            self.lights.merge(&lights.grid);
+        }
     }
 
     fn outdoor(&self, tile: (u32, u32)) -> bool {
@@ -1249,6 +1263,9 @@ impl SectorCache {
     }
 
     fn raster_revealed(&self, raster: &Raster) -> bool {
+        if raster.night_only && !lighting::nocturnal_active(self.hour, true) {
+            return false;
+        }
         let Some(state) = &self.roof_state else {
             return true;
         };
@@ -1491,7 +1508,7 @@ impl SectorCache {
                         .filter(move |effect| tile_sector_id(effect.tile) == id)
                         .filter_map(|effect| effect.light_at(self.effect_time)),
                 )
-                .chain(self.entries[&id].0.emitters.iter().rev())
+                .chain(self.entries[&id].0.lights.active())
         })
     }
 
@@ -1600,9 +1617,8 @@ impl SectorCache {
             probes.chain(overlays).chain(
                 self.entries[id]
                     .0
-                    .emitters
-                    .iter()
-                    .rev()
+                    .lights
+                    .active()
                     .filter_map(StaticLight::shadow_candidate),
             )
         })
@@ -1738,6 +1754,7 @@ impl SectorCache {
     fn stats(&self, (reads, art): (u64, FrameCacheStats)) -> StreamStats {
         StreamStats {
             scene_activations: self.activations,
+            sector_light_grid_rebuilds: self.sector_light_grid_rebuilds,
             active_actors: self.active_actors.len(),
             ordered_rasters: self.ordered.len(),
             object_rasters: self.ordered.len() - self.ordered.partition_point(|r| !r.key.0),
@@ -1775,7 +1792,7 @@ impl SectorCache {
                 + self
                     .entries
                     .values()
-                    .map(|(sector, _)| sector.lights.payload_bytes())
+                    .map(|(sector, _)| sector.lights.grid.payload_bytes())
                     .sum::<usize>(),
         }
     }
@@ -2481,8 +2498,12 @@ impl WorldStream {
         self.loader.lighting = Some((ambient, names));
         self.cache.ambient = Some((ambient, self.loader.reference));
         self.cache.hour = hour;
-        if self.loader.playing && self.cache.player_shadows.is_none() {
-            self.prepare_shadow_bank()?;
+        if self.loader.playing {
+            self.cache.light_schedule =
+                Some(Ambient::schedule(&mut self.loader.vfs, &self.loader.map)?);
+            if self.cache.player_shadows.is_none() {
+                self.prepare_shadow_bank()?;
+            }
         }
         Ok(self)
     }
@@ -2738,6 +2759,7 @@ impl WorldStream {
                     let (is_object, key) = raster.key;
                     (is_object
                         && !matches!(raster.object_light, ObjectLight::Roof)
+                        && self.cache.raster_revealed(raster)
                         && raster
                             .visible_at(&viewport, Duration::ZERO, self.cache.fidget)
                             .is_some())
@@ -2855,7 +2877,7 @@ impl SectorLoader {
                         &mut self.vfs,
                         &mut self.frames,
                         &names.mes,
-                        (&room.room.floor.lights, &room.room.scenery),
+                        &room.room,
                         sector,
                         self.reference,
                         *ambient,
@@ -3028,6 +3050,125 @@ impl SectorLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed city sectors and original lamp prototypes"]
+    fn installed_nocturnal_lamps_follow_the_clock_and_sector_membership() {
+        use crate::content::travel::Clock;
+
+        for (tile, record, proto, frame, offset, tint) in [
+            (
+                (62040, 65632),
+                368,
+                4055,
+                "lamp1p_light.art",
+                (9, -10),
+                [255, 188, 121],
+            ),
+            (
+                (102626, 116942),
+                38,
+                4066,
+                "caladon-5-light.art",
+                (-1, 5),
+                [193, 255, 255],
+            ),
+            (
+                (79131, 105624),
+                361,
+                4046,
+                "lamp1p_light.art",
+                (5, 16),
+                [255, 184, 113],
+            ),
+        ] {
+            let (mut w, mut camera, _) = npc::tests::prepared_scene("5000", Some(tile), None);
+            let sector = tile_sector_id(tile);
+            let key = w.cache.entries[&sector]
+                .0
+                .structures
+                .keys()
+                .find(|key| key.1.5 == record)
+                .copied()
+                .unwrap();
+            let structure = w.cache.structure(key).unwrap();
+            assert_eq!(structure.proto, proto);
+            assert_eq!(structure.tile, tile);
+            let raster = |cache: &SectorCache| cache.raster_index(key).unwrap();
+            let row = &w.cache.ordered[raster(&w.cache)];
+            assert!(row.night_only);
+            let path = format!("art/scenery/{frame}");
+            assert_eq!(row.frame.source.virtual_path, path);
+            let count =
+                |cache: &SectorCache| cache.entries[&sector].0.lights.active_nocturnal_count();
+            let sample =
+                |cache: &SectorCache| lighting::point(cache.light_emitters(), (0, 0), [0; 3]);
+            let mut clock = Clock::new(17);
+            w.set_game_hour(clock.hour(Duration::ZERO));
+            assert!(!w.cache.raster_revealed(&w.cache.ordered[raster(&w.cache)]));
+            assert_eq!(count(&w.cache), 0);
+            let day = sample(&w.cache);
+            let floor =
+                |cache: &SectorCache| cache.lights.surface(&cache.dynamic_grid, (0, 0), [0; 3])[4];
+            let day_floor = floor(&w.cache);
+            let geometry = w.cache.ordered.as_ptr();
+            let loads = w.stats().cache.sector_reads;
+            clock.advance_hours(1);
+            w.set_game_hour(clock.hour(Duration::ZERO));
+            assert!(w.cache.raster_revealed(&w.cache.ordered[raster(&w.cache)]));
+            let night = sample(&w.cache);
+            assert!(
+                night.iter().zip(day).any(|(&n, d)| n > d),
+                "{tile:?}: {day:?} -> {night:?}"
+            );
+            assert!(floor(&w.cache).iter().zip(day_floor).any(|(&n, d)| n > d));
+            let emitter = w
+                .cache
+                .light_emitters()
+                .find(|source| {
+                    source
+                        .shadow_candidate()
+                        .is_some_and(|s| s.center == offset && s.tint == tint)
+                })
+                .unwrap();
+            // Independent samples from the original 450 x 225 largelight mask.
+            for (dx, gray) in [(0, 253), (100, 143), (200, 21), (226, 0)] {
+                assert_eq!(
+                    lighting::point([emitter], (offset.0 + dx, offset.1), [0; 3]),
+                    crate::compositor::multiply([gray; 3], tint)
+                );
+            }
+            let lamps = count(&w.cache);
+            assert!(lamps >= 2);
+            assert_eq!(geometry, w.cache.ordered.as_ptr());
+            assert_eq!(loads, w.stats().cache.sector_reads);
+
+            let rebuilds = w.stats().cache.sector_light_grid_rebuilds;
+            for viewport in [(1280, 720), (1920, 1080), (960, 540)] {
+                camera.pan((9, -5), viewport);
+                assert!(
+                    w.visible_assets_at(&camera, viewport, Duration::ZERO)
+                        .any(|draw| draw.asset.source.virtual_path == path)
+                );
+            }
+            assert_eq!(w.stats().cache.sector_light_grid_rebuilds, rebuilds);
+            let sectors = w.cache.active.clone();
+            w.cache.activate(&[]);
+            assert_eq!(sample(&w.cache), [0; 3]);
+            for _ in 0..2 {
+                w.cache.activate(&sectors);
+                assert_eq!(count(&w.cache), lamps);
+                assert_eq!(sample(&w.cache), night);
+            }
+            clock.advance_hours(11);
+            w.set_game_hour(clock.hour(Duration::ZERO));
+            assert_eq!(count(&w.cache), lamps);
+            clock.advance_hours(1);
+            w.set_game_hour(clock.hour(Duration::ZERO));
+            assert_eq!(count(&w.cache), 0);
+            assert!(!w.cache.raster_revealed(&w.cache.ordered[raster(&w.cache)]));
+        }
+    }
 
     #[test]
     #[ignore = "requires the installed original game"]
@@ -4250,8 +4391,8 @@ mod tests {
             ));
             if id == 0 {
                 sector.draws.push(flame.clone());
-                sector.lights.insert_light(
-                    &StaticLight::new(
+                sector.lights.insert(
+                    StaticLight::new(
                         mask.clone(),
                         from.tile,
                         from.offset,

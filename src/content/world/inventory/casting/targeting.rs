@@ -2,8 +2,9 @@
 use super::*;
 
 impl Target {
-    fn structure(&mut self, s: &destruction::Structure, states: &interaction::DoorStates) {
-        self.object_flags = s.flags
+    fn structure(&mut self, s: &destruction::Structure, cache: &SectorCache) {
+        let states = &cache.door_states;
+        self.object_flags = s.effective_flags(cache)
             | if s.state(states).busted {
                 0x00400000
             } else {
@@ -100,7 +101,7 @@ impl InventoryReader {
                         Some(key),
                         Kind::Scenery,
                     );
-                    t.structure(s, &w.cache.door_states);
+                    t.structure(s, &w.cache);
                     return Ok(t);
                 }
                 let selected = w
@@ -163,7 +164,7 @@ impl InventoryReader {
                 t.difficulty = diff;
                 t.notify = notify;
                 if let Some(s) = w.cache.structure(key) {
-                    t.structure(s, &w.cache.door_states);
+                    t.structure(s, &w.cache);
                     if let interaction::Action::Door(door) = &selected.action {
                         t.object_flags = door.object_flags(&w.cache.door_states, t.object_flags);
                     }
@@ -252,7 +253,7 @@ impl InventoryReader {
                 let structural = w
                     .cache
                     .structure(r.key)
-                    .is_some_and(|s| s.eligible(&w.cache.door_states));
+                    .is_some_and(|s| s.eligible(&w.cache));
                 if distance(center, tile) > p.radius
                     || !structural
                         && !matches!(
