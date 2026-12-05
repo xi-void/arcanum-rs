@@ -303,6 +303,7 @@ pub(crate) struct Rules {
     pub(crate) temporary_critter: u32,
     pub(crate) temporary: Vec<(std::sync::Arc<Adjustments>, i32)>,
     pub(crate) worn: Vec<std::sync::Arc<Adjustments>>,
+    pub(crate) awards: Vec<std::sync::Arc<Adjustments>>,
     pub(crate) race: Option<Adjustments>,
     pub(crate) gender: Option<Adjustments>,
     pub(crate) background: Option<Adjustments>,
@@ -346,6 +347,7 @@ impl Rules {
             .chain(&self.gender)
             .chain(&self.background)
             .chain(self.worn.iter().map(AsRef::as_ref))
+            .chain(self.awards.iter().map(AsRef::as_ref))
     }
 
     fn evaluate(&self, index: usize, base: i64) -> i64 {

@@ -185,7 +185,7 @@ impl InventoryReader {
         .map_err(|e| format!("{}: {e}", program.source))?;
         let feedback = self.script_feedback(&mut staged, &program, w)?;
         w.commit_script_inventory(&mut self.vfs, &id.key(), &mut staged)?;
-        w.cache.scripts = staged;
+        w.cache.replace_scripts(staged);
         if let Some(message) = feedback {
             w.ability.message = message;
         }

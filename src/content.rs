@@ -41,6 +41,40 @@ use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+/// CE primary buttons latch on a gameplay change and suppress new notices
+/// while their panel is visible. Only the latch belongs in the save.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub(crate) struct PrimaryButtonNotice {
+    pending: bool,
+    #[serde(skip)]
+    visible: std::sync::Weak<()>,
+}
+
+impl PartialEq for PrimaryButtonNotice {
+    fn eq(&self, other: &Self) -> bool {
+        self.pending == other.pending
+    }
+}
+impl Eq for PrimaryButtonNotice {}
+
+impl PrimaryButtonNotice {
+    fn notify(&mut self) {
+        if self.visible.strong_count() == 0 {
+            self.pending = true;
+        }
+    }
+
+    fn open(&mut self, acknowledge: bool) -> std::sync::Arc<()> {
+        if acknowledge {
+            self.pending = false;
+        }
+        let visible = std::sync::Arc::new(());
+        self.visible = std::sync::Arc::downgrade(&visible);
+        visible
+    }
+}
+
 #[derive(Debug)]
 struct ObjectArtFailure(String);
 

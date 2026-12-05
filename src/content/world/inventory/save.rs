@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 pub struct Objects {
     #[serde(default)]
+    level_up_notice: bool,
+    #[serde(default)]
     hotkeys: [Option<HotkeyAbility>; HOTKEY_COUNT],
     #[serde(default)]
     container_art: Vec<(OriginalId, u32)>,
@@ -108,6 +110,7 @@ impl InteractiveWorld {
     pub fn save_objects(&self) -> Objects {
         let session = &self.cache.inventory;
         Objects {
+            level_up_notice: session.level_up_notice.pending,
             hotkeys: session.state.hotkeys,
             scenery_art: session
                 .scenery_art
@@ -207,6 +210,7 @@ impl Objects {
         let mut session = Session::default();
         session.state.next_generated = self.next_generated;
         session.character = self.character.clone();
+        session.level_up_notice.pending = self.level_up_notice;
         if let Some(haggle) = session.character.legacy_haggle.take() {
             session.character.basic_skills[9] = haggle;
         }

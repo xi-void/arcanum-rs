@@ -348,7 +348,7 @@ impl InventoryReader {
             &mut staged,
             &world.cache.scripts,
         )?;
-        world.cache.scripts = staged;
+        world.cache.replace_scripts(staged);
         effects.apply(world);
         if attachment.event == Event::Use || feedback.is_some() {
             world.ability.message = feedback.unwrap_or_default();
@@ -942,6 +942,7 @@ impl DoorStates {
         }
         if let Some(staged) = door.staged_use(hour, from, actor, scripts)? {
             inventory.apply_quest_rewards(&staged.quests, &scripts.quests)?;
+            inventory.update_awards(&staged, scripts);
             *scripts = staged;
         }
         self.toggle_pose(door, tick)
@@ -1395,6 +1396,7 @@ impl SectorCache {
             let Action::Door(door) = &sector.interactions[&key].action else {
                 return None;
             };
+            let revision = self.inventory.revision;
             self.door_states
                 .change(
                     door,
@@ -1405,7 +1407,11 @@ impl SectorCache {
                     (&mut self.scripts, &mut self.inventory, user.actor),
                 )
                 .ok()?;
-            return Some(NpcDoorStep::Opened(door.sound_effect.filter(|s| *s > 0)));
+            let sound = door.sound_effect.filter(|s| *s > 0);
+            if self.inventory.revision != revision {
+                self.update_character_movement();
+            }
+            return Some(NpcDoorStep::Opened(sound));
         }
         Some(NpcDoorStep::Move(dir, next))
     }
@@ -1748,6 +1754,7 @@ impl SectorCache {
                         .map(|()| Some(destination)),
                     );
                 }
+                let revision = self.inventory.revision;
                 let result = self.door_states.change(
                     door,
                     tick,
@@ -1780,6 +1787,9 @@ impl SectorCache {
                     .filter(|&id| id > 0)
                     .zip(offset)
                     .and_then(|(id, offset)| id.checked_add(offset));
+                if self.inventory.revision != revision {
+                    self.update_character_movement();
+                }
                 Some(result.map(|_| None))
             }
             Action::Travel(dst) => {

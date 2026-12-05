@@ -309,7 +309,7 @@ impl InteractiveWorld {
                     .map_err(|e| format!("{}: {e}", program.source))?
                     .outcome;
                 self.commit_script_inventory(vfs, &victim, &mut staged)?;
-                self.cache.scripts = staged;
+                self.cache.replace_scripts(staged);
                 Ok(matches!(outcome, Outcome::Return { run_default: true }))
             })();
             self.cache.inventory.combat.log(json!({"event":event,"owner":owner,"script":script,"extra":item.id,"default":result.as_ref().ok(),"fault":result.as_ref().err()}));

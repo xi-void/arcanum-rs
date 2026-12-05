@@ -194,11 +194,11 @@ parent = "top"
 offset = [4, 2]
 size = [34, 34]
 image = "vfs:art/interface/char_but.art"
+notice_image = "vfs:art/interface/char_on.art"
 action = "toggle-character"
 help_entry = 1005
 hover_frame = 2
 pressed_frame = 1
-selected_frame = 1
 
 [[hud]]
 id = "journal"
@@ -209,7 +209,6 @@ image = "vfs:art/interface/log_but.art"
 notice_image = "vfs:art/interface/log_on.art"
 hover_frame = 2
 pressed_frame = 1
-selected_frame = 1
 action = "toggle-journal"
 help_entry = 1004
 

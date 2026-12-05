@@ -534,7 +534,7 @@ impl Session {
             *pool = [0; 2];
             self.adjust_alignment(t.alignment, true);
         }
-        self.character.gain_experience(xp, &self.rules);
+        self.gain_experience(xp);
         xp
     }
 

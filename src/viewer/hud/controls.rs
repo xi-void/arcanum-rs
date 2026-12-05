@@ -36,7 +36,7 @@ impl Hud {
                 && !self.dialogue_open
                 && !self.inventory_open()
                 && !self.sheet.open
-                && !self.journal.open
+                && !self.journal_open()
                 && self.written.is_none()
                 && self.external_panel.is_none()
         })

@@ -1657,6 +1657,8 @@ impl Hud {
         self.close_spells();
     }
     pub fn refresh_player_hud(&mut self, world: &InteractiveWorld) {
+        self.sheet.level_up_notice = world.level_up_notice();
+        self.journal.notice = world.logbook_notice();
         self.update_vitals(world);
         self.set_combat(world.combat_hud(self.player_speed));
     }
@@ -1920,7 +1922,7 @@ impl Hud {
             && self.visible_selector() != Some(controls::Selector::Spells)
             && panel.is_none()
             && !self.sheet.open
-            && !self.journal.open
+            && !self.journal_open()
             && self.written.is_none()
             && !self.dialogue_open
             && external_panel.is_none();
@@ -1990,7 +1992,7 @@ impl Hud {
                 continue;
             }
             if e.journal_panel || e.written_panel {
-                if (e.journal_panel && self.journal.open)
+                if (e.journal_panel && self.journal_open())
                     || (e.written_panel && self.written.is_some())
                 {
                     middle = middle.max(e.size[1]);
@@ -2081,7 +2083,7 @@ impl Hud {
             let placement = parent.and_then(|(parent, clip)| {
                 let nav=matches!(component.config.action,Some(Action::PartyShow|Action::PartyHide|Action::PartyPrevious|Action::PartyNext));
                 if (component.config.party_slot.is_some() || component.config.party_menu || nav)
-                    && (self.dialogue_open || panel.is_some() || self.sheet.open || self.journal.open || self.written.is_some() || self.rest_mode.is_some() || external_panel.is_some()
+                    && (self.dialogue_open || panel.is_some() || self.sheet.open || self.journal_open() || self.written.is_some() || self.rest_mode.is_some() || external_panel.is_some()
                         || self.party.is_empty()
                         || match component.config.action {
                             Some(Action::PartyHide)=>self.party_hidden,
@@ -2091,7 +2093,7 @@ impl Hud {
                             _=>self.party_hidden,
                         }
                         || component.config.party_slot.is_some_and(|i|i+self.party_top>=self.party.len()) || component.config.party_menu && self.party_selection.is_none())
-                    || (component.config.fate_panel && (!self.fate_open || self.dialogue_open || panel.is_some() || self.sheet.open || self.journal.open || self.written.is_some() || external_panel.is_some()))
+                    || (component.config.fate_panel && (!self.fate_open || self.dialogue_open || panel.is_some() || self.sheet.open || self.journal_open() || self.written.is_some() || external_panel.is_some()))
                     || (component.config.rest_panel && self.rest_mode.is_none())
                     || (self.rest_mode.is_some_and(|m|m.waiting()) && (component.config.rest_label==Some(7) || component.config.action==Some(Action::Rest(7))))
                     || component.config.turn_panel && !show_turn
@@ -2112,7 +2114,7 @@ impl Hud {
                     || component.config.hidden
                     || !self.inventory_component_visible(&component.config)
                     || (component.config.dialogue_only && !self.dialogue_open)
-                    || (component.config.journal_panel && !self.journal.open)
+                    || (component.config.journal_panel && !self.journal_open())
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
                     || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::NpcName | Binding::NpcDetail | Binding::NpcDead | Binding::NpcLevel | Binding::NpcCombatHint | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
@@ -2963,7 +2965,7 @@ impl Hud {
                 && (!matches!(action, Action::ToggleCharacter | Action::ToggleSchematics)
                     || self.has_sheet() && !self.dialogue_open)
                 && (*action != Action::ToggleInventory || self.has_inventory())
-                && (!self.journal.open
+                && (!self.journal_open()
                     || matches!(
                         action,
                         Action::ToggleJournal
@@ -3100,9 +3102,9 @@ impl Hud {
                         || (action == Some(Action::ToggleInventory) && self.inventory_open())
                         || ((action == Some(Action::ToggleJournal)
                             || action == Some(self.journal.tab()))
-                            && self.journal.open)))
-                    .then_some(component.state_art[2].as_ref())
-                    .flatten();
+                            && self.journal_open())))
+                .then_some(component.state_art[2].as_ref())
+                .flatten();
                 let highlighted = (hot
                     || self.focus == Some(index)
                     || (running && action == Some(Action::ToggleRun)))
@@ -3116,7 +3118,11 @@ impl Hud {
                 let notice = component
                     .notice_art
                     .as_ref()
-                    .filter(|_| self.journal.notice && action == Some(Action::ToggleJournal))
+                    .filter(|_| match action {
+                        Some(Action::ToggleCharacter) => self.sheet.level_up_notice,
+                        Some(Action::ToggleJournal) => self.journal.notice,
+                        _ => false,
+                    })
                     .map(|frames| {
                         &frames[if hot && self.pressed == Some(index) {
                             1
@@ -3159,7 +3165,7 @@ impl Hud {
                     if self.visible_selector().is_some()
                         || self.inventory_open()
                         || self.sheet.open
-                        || self.journal.open
+                        || self.journal_open()
                         || self.written.is_some()
                     {
                         return None;
@@ -4639,8 +4645,8 @@ size=13
                 hud.set_dialogue(world.conversation(), at, size);
                 assert!(Arc::ptr_eq(&cached, &hud.components[index].art));
                 hud.set_dialogue(None, None, size);
-                hud.toggle_journal();
-                hud.refresh_journal(&reader.quest_catalog, &mut world);
+                hud.toggle_journal(&mut world);
+                hud.refresh_journal(&reader.quest_catalog, &world);
                 hud.layout(size);
                 assert!(
                     hud.journal_diagnostic()["entries"][0]
@@ -5391,6 +5397,7 @@ size=13
         );
 
         let source = ThemeSource::external(path);
+        let (mut world, _, _) = inventory::tests::installed_inventory_hud();
         for scale in [100, 125, 150, 200] {
             let mut hud = Hud::load(&source, &mut game, Some(scale)).unwrap();
             hud.layout((1920, 1080));
@@ -5471,7 +5478,7 @@ size=13
                 hud.draws(false)
                     .any(|draw| draw.asset.source.virtual_path == "art/interface/log_on.art")
             );
-            hud.toggle_journal();
+            hud.toggle_journal(&mut world);
             hud.layout((1920, 1080));
             let (page, _) = hud.bounds(Binding::JournalLeft).unwrap();
             assert_eq!(hud.hit((page.x as u32, page.y as u32)), Hit::Panel);
@@ -5536,9 +5543,9 @@ size=13
                 Some(&user),
             )
             .unwrap();
-            hud.toggle_journal();
+            hud.toggle_journal(&mut world);
             hud.select_journal(Action::JournalKeys);
-            hud.refresh_journal(&reader.quest_catalog, &mut world);
+            hud.refresh_journal(&reader.quest_catalog, &world);
             for (size, scale) in [((800, 600), 100), ((1280, 720), 125), ((1920, 1080), 175)] {
                 hud.set_scale(scale);
                 hud.layout(size);

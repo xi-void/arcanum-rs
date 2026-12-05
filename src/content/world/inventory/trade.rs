@@ -684,6 +684,8 @@ impl InteractiveWorld {
         let state = self.cache.inventory.state.clone();
         let scripts = self.cache.scripts.clone();
         let character = self.cache.inventory.character.clone();
+        let level_up_notice = self.cache.inventory.level_up_notice.clone();
+        let pending_level_sounds = self.cache.inventory.pending_level_sounds;
         let skill_random = self.cache.inventory.skill_random;
         let accounts = self.cache.inventory.accounts.clone();
         let revision = self.cache.inventory.revision;
@@ -691,8 +693,11 @@ impl InteractiveWorld {
         let result = apply(self);
         if result.is_err() {
             self.cache.inventory.state = state;
+            self.cache.inventory.restore_awards(&scripts);
             self.cache.scripts = scripts;
             self.cache.inventory.character = character;
+            self.cache.inventory.level_up_notice = level_up_notice;
+            self.cache.inventory.pending_level_sounds = pending_level_sounds;
             self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
             self.cache.inventory.revision = revision;
@@ -1056,8 +1061,8 @@ impl InteractiveWorld {
             .transpose()?;
         // A named transfer can invoke InsertItem/RemoveItem. Nested writes must
         // see and return the same staged globals as the enclosing dialogue.
-        std::mem::swap(&mut self.cache.scripts, scripts);
         let result = self.exchange(|world| {
+            world.cache.replace_scripts(std::mem::take(scripts));
             for operation in facts.operations {
                 match operation {
                     Transfer::Attack => (),
@@ -1113,7 +1118,7 @@ impl InteractiveWorld {
                     Transfer::QuestExperience(level) => {
                         let inv = &mut world.cache.inventory;
                         let xp = inv.rules.progression.reward(level)?;
-                        inv.character.gain_experience(xp, &inv.rules);
+                        inv.gain_experience(xp);
                         inv.revision += 1;
                     }
                     Transfer::Gold { actor: 0, delta } => world.adjust_player_gold(vfs, delta)?,
@@ -1136,7 +1141,7 @@ impl InteractiveWorld {
             }
             Ok(())
         });
-        std::mem::swap(&mut self.cache.scripts, scripts);
+        scripts.clone_from(&self.cache.scripts);
         result
     }
 }

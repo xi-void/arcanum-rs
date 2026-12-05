@@ -290,7 +290,7 @@ impl InventoryReader {
                 let result = program
                     .execute_in(&mut self.vfs, &input, &mut staged)
                     .map_err(|e| format!("{}: {e}", program.source))?;
-                w.cache.scripts = staged;
+                w.cache.replace_scripts(staged);
                 Ok::<_, String>(result)
             })();
             w.heartbeats
@@ -345,7 +345,7 @@ impl InventoryReader {
                 let result = program
                     .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
-                w.cache.scripts = staged;
+                w.cache.replace_scripts(staged);
                 Ok::<_, String>(
                     json!({"execution":result,"source":super::super::diagnostics::source(&program.source)}),
                 )
@@ -585,31 +585,44 @@ impl InventoryReader {
         staged.interaction = None;
         let party_changed = staged.followers != w.cache.scripts.followers;
         let off = staged.switched_off != w.cache.scripts.switched_off;
-        let saved = std::mem::replace(&mut w.cache.scripts, staged);
+        let journal_changed = staged.logbook_notice != w.cache.scripts.logbook_notice;
+        let pc = &w.cache.inventory.character;
+        let damage = (pc.health_damage, pc.fatigue_damage);
+        let saved = w.cache.replace_scripts(staged);
         if off {
             w.cache.activate(&w.cache.active.clone());
         }
-        let applied = match action {
-            Some(ActorAction::Kill) => self.script_kill(w, id, now),
-            Some(ActorAction::CallDialogue(line)) => self.open_npc_dialogue(w, key, Some(line)),
-            None => Ok(()),
-        };
+        let applied = (|| {
+            match action {
+                Some(ActorAction::Kill) => self.script_kill(w, id, now)?,
+                Some(ActorAction::CallDialogue(line)) => {
+                    self.open_npc_dialogue(w, key, Some(line))?
+                }
+                None => (),
+            }
+            if let Some(victim) = heartbeat.kill_target {
+                self.script_kill(w, victim, now)?;
+            }
+            if heartbeat.attack_player {
+                self.engage(w, id, false, Some(id))?;
+            }
+            Ok(())
+        })();
         if let Err(e) = applied {
+            w.cache.inventory.restore_awards(&saved);
             w.cache.scripts = saved;
+            let pc = &mut w.cache.inventory.character;
+            (pc.health_damage, pc.fatigue_damage) = damage;
+            w.cache.update_character_movement();
             if off {
                 w.cache.activate(&w.cache.active.clone());
             }
             return Err(e);
         }
-        if let Some(victim) = heartbeat.kill_target {
-            self.script_kill(w, victim, now)?;
-        }
-        if heartbeat.attack_player {
-            self.engage(w, id, false, Some(id))?;
-        }
         Ok((
             run_default,
             off || party_changed
+                || journal_changed
                 || action.is_some()
                 || heartbeat.attack_player
                 || heartbeat.kill_target.is_some(),
