@@ -13,9 +13,9 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 ## Open issues
 
-- **QUEST-008 — Black Mountain Mines final chamber · P1 · Open · Current technologist main-quest blocker.** After killing Gilbert Bates and reading his journal, the player reached the final chamber through ordinary gameplay. The screenshot shows the chamber terrain, campfire, chest and mine carts.
-  - **Stone Pillar.** The expected pillar was not visible in the chamber.
-  - **Dwarf.** The player could not find the dwarf who reveals that the Black Mountain Clan was banished to the Isle of Despair. Without that conversation, the player could not continue the intended main-quest route.
+- **QUEST-008 — Black Mountain Mines final chamber · P1 · Open.** On the first run, after killing Gilbert Bates and reading his journal, the player reached the final chamber through ordinary gameplay. The screenshot shows the chamber terrain, campfire, chest and mine carts.
+  - **Pillar of Truth.** The pillar was missing from the final chamber on both native Arcanum-RS runs.
+  - **Gudmund Ore Bender.** Gudmund was missing on the first run, blocking the conversation that reveals the Black Mountain Clan’s banishment to the Isle of Despair. He was present on the second run. Whether his dialogue advanced the Isle of Despair lead on that run remains unverified.
   - **Evidence.** The player identified the screenshot as `theend_bmm.webp`. The supplied image matches the local `theend_bmm.png`. A copy of the PNG and the affected campaign’s `bates mage` save are preserved under `regression-fixtures/technologist-black-mountain-mines/` in the local Arcanum-RS data directory. That save places the player on the overworld before the capture. A final-chamber save has yet to be identified.
   - **Recheck each entity independently.** Compare its installed map placement, object or critter prototype, switched-off flags, script attachments and activation conditions with vanilla and CE at the same quest stage. Compare authored state with the persisted campaign state to determine whether each entity was placed, enabled and visible. A shared cause remains unverified.
 
@@ -238,6 +238,21 @@ The player reached the Void with `coc`. Campaign arrival triggers and quest prer
 
 ### Campaign playtest — Tarant and Caladon
 
+#### Tarant, Vermillion Station
+
+- **Ticket vendor name · P2 · Open.** Native Arcanum-RS displayed “NPC” as the ticket vendor’s name. UI-023 records the same displayed name for Geoffrey Tarellond-Ashe in Ashbury.
+- **Steam rail, tickets and travel · P1 · Open.** The player encountered the following runtime diagnostics at the station. The script responsible for each interaction and the cause of each failure remain unverified.
+
+| Interaction | Runtime diagnostic |
+| --- | --- |
+| Use Tarant steam rail | Unresolved script action `18` at statement `0` |
+| Ticket vendor — buy Ashbury ticket | Dialogue blocked on unresolved script action `6` at statement `14` |
+| Ticket vendor — refund Ashbury ticket | Dialogue blocked on unresolved script action `6` at statement `17` |
+| Ticket vendor — buy Blackroot ticket | Dialogue blocked on unresolved script action `6` at statement `20` |
+| Ticket vendor — refund Blackroot ticket | Dialogue blocked on unresolved script action `6` at statement `23` |
+| Conductor — travel to Ashbury | Unresolved script action `6` at statement `14` |
+| Conductor — travel to Blackroot | Unresolved script action `6` at statement `17` |
+
 #### Tarantian newspaper boy
 
 - **P2 · Needs reproduction.** The player reports that the paperboy does not work correctly. The failing interaction and any progression dependency are unknown. Record the campaign event or quest state, the dialogue and response selected, whether a purchase completes, and which issue or article is offered and received. Original articles can reflect events and quest outcomes.
@@ -300,7 +315,7 @@ The player reached the Void with `coc`. Campaign arrival triggers and quest prer
 
 These observations come from manual playtesting. The subsystem leads below are hypotheses. P1 marks a blocked gameplay action or quest step.
 
-**Technologist campaign coverage.** The player traversed the Crash Site, substantially completed Shrouded Hills and reached Tarant. Several optional Shrouded Hills interactions remain blocked, and Bessie Toone’s mine is still unchecked. The player spoke to the Bates Mansion guard (DLG-008) and accepted the saboteur investigation. After the factory guards attacked, the player abandoned the technological approach, killed Gilbert Bates using magick, obtained and read his journal, and reached the final chamber of Black Mountain Mines. The intended main-quest route is now blocked there (QUEST-008). The factory investigation remains unverified and potentially blocked (QUEST-007). Technological combat remains partially verified.
+**Technologist campaign coverage.** The player traversed the Crash Site, substantially completed Shrouded Hills and reached Tarant. Several optional Shrouded Hills interactions remain blocked, and Bessie Toone’s mine is still unchecked. The player spoke to the Bates Mansion guard (DLG-008) and accepted the saboteur investigation. After the factory guards attacked, the player abandoned the technological approach, killed Gilbert Bates using magick, obtained and read his journal, and reached the final chamber of Black Mountain Mines. Gudmund’s absence blocked the Isle of Despair lead on the first run. Progression on the second run remains unverified (QUEST-008). The factory investigation remains unverified and potentially blocked (QUEST-007). Technological combat remains partially verified.
 
 **Follow-up priorities**
 
