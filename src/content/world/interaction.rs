@@ -311,21 +311,11 @@ impl InventoryReader {
         let from = world.cache.player.as_ref().map(Player::tile);
         let tile = (key.1.2, key.1.1);
         let mut staged = world.cache.scripts.clone();
-        if let Some(structure) = world.cache.structure(key)
-            && let Some((authored_art, script, local)) = structure.scenery_script
-            && let destruction::ObjectId::Record(record) = structure.id
-        {
-            staged.scenery_object = Some(
-                crate::content::script::SceneryObject {
-                    map: world.map.clone(),
-                    record,
-                    tile,
-                    authored_art,
-                    on_use: (script, local),
-                }
-                .invocation(),
-            );
-        }
+        staged.scenery_object = world
+            .cache
+            .structure(key)
+            .and_then(|s| s.script_object(&world.map))
+            .map(|s| s.invocation());
         staged.written = None;
         staged.print_lines = Some(Vec::new());
         let result = program
@@ -390,6 +380,7 @@ pub(super) struct ObjectScriptEffects {
 impl ObjectScriptEffects {
     pub(super) fn apply(self, world: &mut InteractiveWorld) {
         if self.redraw {
+            world.examined = None;
             world.cache.activate(&world.cache.active.clone());
         }
         if let Some(destination) = self.destination {
@@ -407,27 +398,42 @@ impl inventory::Session {
         previous: &State,
     ) -> Result<ObjectScriptEffects, String> {
         let mut effects = ObjectScriptEffects::default();
-        let mut change = None;
-        if let Some(invocation) = staged.scenery_object.take() {
+        let mut changes = Vec::new();
+        let scenery = staged.scenery.take().unwrap_or_default();
+        if !scenery.actions.is_empty() {
+            return Err("Unsupported scenery effect for this attachment".into());
+        }
+        for invocation in staged.scenery_object.take().into_iter().chain(
+            scenery
+                .objects
+                .into_iter()
+                .filter(|o| !o.art_numbers.is_empty()),
+        ) {
             let object = invocation.object;
             let mut current = self
                 .scenery_art
                 .get(&object.map)
                 .and_then(|changes| changes.get(&object.record))
                 .map_or(object.authored_art, |a| a.0);
+            let mut final_frame = None;
             for number in invocation.art_numbers {
                 if let Some((art, frame)) =
                     mobile::changed_prop_art(vfs, frames, 3, current, number)
                         .map_err(|e| e.to_string())?
                 {
                     current = art;
-                    change = Some((object.clone(), art, frame));
+                    final_frame = Some(frame);
                 }
             }
-            effects.destination = invocation.destination;
+            if let Some(frame) = final_frame {
+                changes.push((object, current, frame));
+            }
+            if invocation.destination.is_some() {
+                effects.destination = invocation.destination;
+            }
         }
         self.apply_quest_rewards(&staged.quests, &previous.quests)?;
-        if let Some((object, art, frame)) = change {
+        for (object, art, frame) in changes {
             let changes = self.scenery_art.entry(object.map).or_default();
             if art == object.authored_art {
                 changes.remove(&object.record);
@@ -2015,6 +2021,7 @@ mod tests {
     mod pillar;
     mod pit;
     mod ship;
+    mod wheel;
 
     #[test]
     #[ignore = "requires installed Tarant magick merchants, personal keys and shop portals"]

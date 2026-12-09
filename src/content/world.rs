@@ -802,7 +802,11 @@ impl CachedSector {
             self.report
                 .diagnostics
                 .push(format!("mobile runtime {}: {}", key.5, mobile.diagnostic));
-            raster.object_light = ObjectLight::Point;
+            raster.object_light = if mobile.additive {
+                ObjectLight::Additive
+            } else {
+                ObjectLight::Point
+            };
             let walk = mobile.walk.filter(|walk| {
                 let fits = walk.steps.iter().all(|&step| {
                     let asset = walk.asset(step).unwrap_or(&mobile.asset);

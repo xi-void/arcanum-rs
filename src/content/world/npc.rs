@@ -523,6 +523,7 @@ impl super::inventory::InventoryReader {
         let Outcome::Dialogue { line } = execution.outcome else {
             world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;
             world.cache.replace_scripts(staged);
+            self.present_script_eyes(world);
             world.dialogue_status = Some(json!({
                 "status":"script_returned","target":context.target,"attachment":invocation.attachment,
                 "triggerer":Actor::Player,"script":script.source.virtual_path,
@@ -590,6 +591,7 @@ impl super::inventory::InventoryReader {
             world.cache.inventory.revision += 1;
         }
         world.cache.replace_scripts(staged);
+        self.present_script_eyes(world);
         let Some(conversation) = conversation else {
             return Err("NPC is hostile toward the player".into());
         };
@@ -714,6 +716,7 @@ impl super::inventory::InventoryReader {
         match result {
             Ok(open) => {
                 world.cache.replace_scripts(staged);
+                self.present_script_eyes(world);
                 session.paid |= world.inventory_counters()[0] < balance;
                 if let Some(journey) = world.cache.scripts.journey {
                     world.queue_transition(journey.destination, None);

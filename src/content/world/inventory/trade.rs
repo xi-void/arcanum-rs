@@ -844,6 +844,22 @@ impl InteractiveWorld {
             .actor_order(id)
             .and_then(|key| self.cache.npc(key))
             .ok_or("Dialogue speaker is unavailable")?;
+        for (follower, state) in &self.cache.scripts.followers {
+            if !state.dead
+                && !state.waiting
+                && let Some(id) = OriginalId::parse_key(follower)
+                && let Some((r, _)) = self.actor_order(id).and_then(|k| self.cache.npc(k))
+                && let Some(proto) = &r.prototype
+            {
+                let (_, s) = self
+                    .cache
+                    .inventory
+                    .npc_vitals(id, &proto.defaults, &r.instance());
+                facts
+                    .follower_fatigue
+                    .insert(id, [s.current_fatigue as i32, s.max_fatigue as i32]);
+            }
+        }
         facts.speaker = Some(crate::content::script::Speaker {
             owner: npc.to_owned(),
             vicinity: self.script_actor_vicinity(|at| self.in_script_vicinity(tile, at)),
@@ -1063,8 +1079,20 @@ impl InteractiveWorld {
         if let Some(journey) = scripts.journey {
             journey.destination.resolve_map(vfs)?;
         }
-        if facts.operations.is_empty() {
+        if facts.operations.is_empty() && facts.fatigue_hits.is_empty() {
             return Ok(());
+        }
+        // Resolve recipients before committing any of the response's operations.
+        let mut targets = BTreeMap::new();
+        for &(id, _) in &facts.fatigue_hits {
+            let target = if let Some(id) = id {
+                let key = self.actor_order(id).ok_or("Missing fatigue recipient")?;
+                let (r, tile) = self.cache.npc(key).ok_or("Missing fatigue recipient")?;
+                self.npc_target(key, r, tile)?
+            } else {
+                self.player_target()?
+            };
+            targets.insert(id, target);
         }
         let actor = self.actor_owner(parse_id(npc)?);
         let substitute = facts
@@ -1159,6 +1187,14 @@ impl InteractiveWorld {
                         )?;
                     }
                 }
+            }
+            for (id, amount) in facts.fatigue_hits {
+                world.cache.inventory.damage_vital(
+                    targets.get_mut(&id).expect("validated recipient"),
+                    crate::content::vitals::Channel::Fatigue,
+                    amount,
+                );
+                world.cache.inventory.revision += 1;
             }
             world.cache.update_character_movement();
             if let Some(id) = combat {

@@ -21,6 +21,66 @@ impl Target {
     }
 }
 
+impl InteractiveWorld {
+    pub(in crate::content::world::inventory) fn player_target(&self) -> Result<Target, String> {
+        let tile = self
+            .cache
+            .player
+            .as_ref()
+            .ok_or("Player unavailable")?
+            .tile();
+        let inv = &self.cache.inventory;
+        let mut t = Target::new(Subject::Player, tile, None, Kind::Actor);
+        t.actor(&inv.character, &inv.statistics());
+        // CE object_set_gender_and_race initializes the player voice bank.
+        t.sound = inv.character.sound_effect.or_else(|| {
+            let stats = t.stats.as_ref()?;
+            Some(10 * (stats.gender + 2 * stats.race + 1))
+        });
+        let (s, c) = inv.magick.flags(&t.subject);
+        t.spell |= s;
+        t.critter |= c;
+        Ok(t)
+    }
+
+    pub(in crate::content::world::inventory) fn npc_target(
+        &self,
+        key: WorldOrder,
+        r: &mobile::population::Resident,
+        tile: Tile,
+    ) -> Result<Target, String> {
+        let d = &r
+            .prototype
+            .as_ref()
+            .ok_or("Missing NPC prototype")?
+            .defaults;
+        let instance = r.instance();
+        let (pc, stats) = self.cache.inventory.npc_vitals(r.id, d, &instance);
+        let mut t = Target::new(Subject::Mobile(r.id), tile, Some(key), Kind::Actor);
+        t.actor(&pc, &stats);
+        t.worth = std::array::from_fn(|i| {
+            instance
+                .field(133 + i)
+                .and_then(FieldValue::scalar)
+                .map_or(d.xp[i], |n| n as i32)
+        });
+        t.natural = instance.field(151).map_or(d.natural_damage, |v| {
+            std::array::from_fn(|i| {
+                v.array_entry(i)
+                    .map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()))
+            })
+        });
+        t.party = self.cache.scripts.following(&r.id.key());
+        let f = instance.appearance();
+        t.sound = f.sound_effect.or(d.appearance.sound_effect);
+        t.material = f.material.or(d.appearance.material);
+        t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);
+        let off = self.cache.scripts.actor_off(&r.id.key(), r.initially_off);
+        t.object_flags = (t.object_flags & !0x02) | (u32::from(off) << 1);
+        Ok(t)
+    }
+}
+
 impl InventoryReader {
     pub(in crate::content::world::inventory) fn target(
         &mut self,
@@ -30,19 +90,7 @@ impl InventoryReader {
         let at = w.cache.player.as_ref().ok_or("Caster unavailable")?.tile();
         let inv = &w.cache.inventory;
         match aim {
-            Aim::Player => {
-                let mut t = Target::new(Subject::Player, at, None, Kind::Actor);
-                t.actor(&inv.character, &inv.statistics());
-                // CE object_set_gender_and_race initializes the player voice bank.
-                t.sound = inv.character.sound_effect.or_else(|| {
-                    let stats = t.stats.as_ref()?;
-                    Some(10 * (stats.gender + 2 * stats.race + 1))
-                });
-                let (s, c) = inv.magick.flags(&t.subject);
-                t.spell |= s;
-                t.critter |= c;
-                Ok(t)
-            }
+            Aim::Player => w.player_target(),
             Aim::Tile(tile) => Ok(Target::new(
                 Subject::Tile(w.map.clone(), tile),
                 tile,
@@ -61,35 +109,7 @@ impl InventoryReader {
             }
             Aim::Object(key) => {
                 if let Some((r, tile)) = w.cache.npc(key) {
-                    let d = &r
-                        .prototype
-                        .as_ref()
-                        .ok_or("Missing NPC prototype")?
-                        .defaults;
-                    let (pc, stats) = inv.npc_vitals(r.id, d, &r.instance());
-                    let mut t = Target::new(Subject::Mobile(r.id), tile, Some(key), Kind::Actor);
-                    let instance = r.instance();
-                    t.worth = std::array::from_fn(|i| {
-                        instance
-                            .field(133 + i)
-                            .and_then(FieldValue::scalar)
-                            .map_or(d.xp[i], |n| n as i32)
-                    });
-                    t.natural = instance.field(151).map_or(d.natural_damage, |v| {
-                        std::array::from_fn(|i| {
-                            v.array_entry(i)
-                                .map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()))
-                        })
-                    });
-                    t.actor(&pc, &stats);
-                    t.party = w.cache.scripts.following(&r.id.key());
-                    let f = r.instance().appearance();
-                    t.sound = f.sound_effect.or(d.appearance.sound_effect);
-                    t.material = f.material.or(d.appearance.material);
-                    t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);
-                    let off = w.cache.scripts.actor_off(&r.id.key(), r.initially_off);
-                    t.object_flags = (t.object_flags & !0x02) | (u32::from(off) << 1);
-                    return Ok(t);
+                    return w.npc_target(key, r, tile);
                 }
                 if let Some(s) = w.cache.structure(key)
                     && s.category == 3

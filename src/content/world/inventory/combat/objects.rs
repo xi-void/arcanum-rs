@@ -107,7 +107,7 @@ impl Callbacks {
         staged.scenery = Some(script::SceneryContext {
             names: nearby.iter().map(|v| v.1).collect(),
             tiles: nearby.iter().map(|v| v.2).collect(),
-            actions: vec![],
+            ..Default::default()
         });
         let invocation = Invocation {
             attachment: &a,

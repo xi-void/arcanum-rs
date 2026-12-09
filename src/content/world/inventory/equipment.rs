@@ -780,6 +780,32 @@ impl SectorCache {
 }
 
 impl InteractiveWorld {
+    pub(in crate::content::world) fn tile_worn_names(
+        &self,
+        vfs: &mut Vfs,
+        triggerer: crate::content::script::Actor,
+    ) -> Result<BTreeSet<u32>, String> {
+        use crate::content::script::Actor;
+        match triggerer {
+            Actor::Player => Ok(self
+                .cache
+                .inventory
+                .state
+                .changes
+                .values()
+                .filter(|c| matches!(c.place, Place::Equipped(_)))
+                .map(|c| c.item.stats.name)
+                .collect()),
+            Actor::Npc(id, _) => Ok(self
+                .script_inventory(vfs, &id.key(), None)?
+                .worn
+                .into_iter()
+                .filter_map(|(side, name)| (side == 1).then_some(name))
+                .collect()),
+            _ => Ok(BTreeSet::new()),
+        }
+    }
+
     pub(super) fn present_wield(&mut self, vfs: &mut Vfs, id: OriginalId) {
         let inventory = &self.cache.inventory;
         if let Some(eye) = inventory.wielded.get(&id).and_then(|p| p.identified_visual)

@@ -264,6 +264,7 @@ impl ShadowStyle {
 
 pub(super) struct MobileFrame {
     pub object_index: usize,
+    pub additive: bool,
     pub flat: bool,
     pub caster: Caster,
     pub offset: (i32, i32),
@@ -610,7 +611,7 @@ fn load_critter(
         .ok_or("invalid critter blit scale")?;
     // OF_OFF is handled by world projection. Its heartbeat still needs a resident.
     const UNSUPPORTED: u32 = 0x301f_93c1; // OF_FLAT controls draw order.
-    if flags & UNSUPPORTED != 0 || critter & 1 != 0 || f.blit_flags != Some(0) {
+    if flags & UNSUPPORTED != 0 || critter & 1 != 0 || !matches!(f.blit_flags, Some(0 | 0x10)) {
         return Err(format!("unsupported mobile appearance (flags {flags:#x}, critter {critter:#x}, scale {:?}, blit {:?})", f.scale, f.blit_flags).into());
     }
     let shadow_id = f.shadow_art.unwrap_or(u32::MAX);
@@ -734,6 +735,7 @@ fn load_critter(
     };
     Ok(MobileFrame {
         object_index: 0,
+        additive: f.blit_flags == Some(0x10),
         flat,
         caster,
         offset,
@@ -928,6 +930,7 @@ pub(super) fn load_prop(
     );
     Ok(MobileFrame {
         object_index: 0,
+        additive: false,
         flat: flags & 4 != 0,
         caster: Caster { tile, anchor },
         offset,

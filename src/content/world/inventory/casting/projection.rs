@@ -62,7 +62,11 @@ impl State {
         }
         r.shadow = mobile::ShadowStyle::from_appearance(appearance);
         self.project_concealment(resident, &mut r);
-        r.object_light = ObjectLight::Point;
+        r.object_light = if appearance.blit_flags == Some(0x10) {
+            ObjectLight::Additive
+        } else {
+            ObjectLight::Point
+        };
         Some(r)
     }
 
