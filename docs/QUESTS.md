@@ -42,6 +42,21 @@ CE references are `game/quest.c`, `game/dialog.c`, `game/script.c`,
 loads the original logbook ART, fonts, and tab and page geometry through
 the [theme system](UI_THEMES.md).
 
+## M122 — Pillar of Truth
+
+The player confirmed that the Pillar of Truth works in the corrected native
+build. To revisit it, load **bmm crazy dwarf** in Classic and click the carved
+column to the right of the campfire. On a copy of that save, the first page
+of the inscription revealed the Isle of Despair lead. The final page added
+the banishment entry to **Rumors & Notes**. Closing the inscription completed
+the Bates-journal quest, and saving to a new slot and reloading retained all
+three changes.
+
+Gudmund directs the player to the column. Speaking to him alone leaves the
+lead unknown. Ashbury can be marked separately by asking the Tarant ship
+captain where it is. Edward Teach's greeting still blocks the subsequent
+500-gold passage. See QUEST-008 and DLG-010 in [Known Issues](KNOWN_ISSUES.md).
+
 ## Reputations
 
 The Classic logbook's Reputations tab shows the PC's awards in acquisition order. Each entry uses the game time and the module description from `mes/gamereplog.mes`. Older saves containing only IDs show the description without a date. Adding or removing an award lights the logbook button until the book opens. Repeated awards retain their original time.

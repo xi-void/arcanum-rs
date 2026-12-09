@@ -25,7 +25,7 @@ pub(in crate::content::world) fn scene_at(
     restored_scene(map, tile, saved.as_ref().map(|(o, d, s)| (o, d, s)))
 }
 
-fn restored_scene(
+pub(in crate::content::world) fn restored_scene(
     map: &str,
     tile: Option<Tile>,
     saved: Option<(&Objects, &SavedDoors, &State)>,
@@ -93,7 +93,11 @@ pub(in crate::content::world) fn actors(
         .collect()
 }
 
-fn reply(reader: &mut InventoryReader, world: &mut InteractiveWorld, id: i32) {
+pub(in crate::content::world) fn reply(
+    reader: &mut InventoryReader,
+    world: &mut InteractiveWorld,
+    id: i32,
+) {
     let session = world.conversation().unwrap();
     let index = session
         .turn
