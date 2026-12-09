@@ -15,7 +15,10 @@ use arcanum_rs::{
         Source,
         art::{ArtResource, LoadedFrame, load_frame, read_art},
         character::EquipmentSlot,
-        world::{CombatHud, Examination, InteractiveWorld, NpcExamination, WeaponResource},
+        world::{
+            CombatHud, Examination, InteractiveWorld, InventoryReader, NpcExamination,
+            WeaponResource,
+        },
     },
     gpu::OverlayDraw,
     vfs::{MountId, Policy, Storage, Vfs},
@@ -2780,6 +2783,23 @@ impl Hud {
 
     pub(super) fn clear_dialogue_choices(&mut self) {
         self.dialogue_available.fill(false);
+    }
+
+    pub(super) fn choose_dialogue_response(
+        &mut self,
+        reader: &mut InventoryReader,
+        world: &mut InteractiveWorld,
+        index: usize,
+    ) -> Result<bool, String> {
+        if !reader.choose_dialogue_response(world, index) {
+            return Ok(false);
+        }
+        self.clear_dialogue_choices();
+        if world.in_dialogue_inventory() {
+            self.open_inventory(reader, world, world.trade_target().map(str::to_owned))
+                .inspect_err(|error| world.close_dialogue(error))?;
+        }
+        Ok(true)
     }
 
     pub(super) fn dialogue_choice(&self, point: (u32, u32)) -> Option<usize> {

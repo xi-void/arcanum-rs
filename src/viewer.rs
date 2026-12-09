@@ -15,6 +15,8 @@ mod development;
 pub(super) use development::Developer;
 mod gpu;
 mod hud;
+#[cfg(test)]
+mod interaction_tests;
 mod map_ui;
 use map_ui::Arrival;
 pub(super) use map_ui::MapUi;
@@ -49,6 +51,36 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 const BACKGROUND: [u8; 3] = [32, 43, 58];
 const MAX_SURFACE_PIXELS: usize = 16 * 1024 * 1024;
+
+/// Completed gameplay requests that affect the current window or scene.
+struct InteractionUpdate {
+    inventory: Option<Result<(), String>>,
+    transition: Option<(Destination, u8, Option<i32>)>,
+}
+
+fn update_interactions(
+    world: &mut InteractiveWorld,
+    hud: Option<&mut Hud>,
+    reader: Option<&mut InventoryReader>,
+) -> InteractionUpdate {
+    let inventory = match (world.take_container_request(), hud, reader) {
+        (Some(target), Some(hud), Some(reader)) => {
+            Some(hud.open_inventory(reader, world, Some(target)))
+        }
+        _ => None,
+    };
+    if matches!(inventory, Some(Err(_))) {
+        world.close_theft_inventory();
+    }
+    let transition = world.take_transition_with_effect();
+    if transition.is_some() {
+        world.cancel_player_route();
+    }
+    InteractionUpdate {
+        inventory,
+        transition,
+    }
+}
 
 fn stream_background(playing: bool) -> [u8; 3] {
     if playing { [0; 3] } else { BACKGROUND }
@@ -850,6 +882,61 @@ impl Viewer<'_> {
         Ok(())
     }
 
+    fn finish_world_interactions(&mut self, event_loop: &ActiveEventLoop) {
+        let (
+            Some(view),
+            ViewContent::Stream {
+                world,
+                hud,
+                inventory_reader,
+                ..
+            },
+        ) = (&self.view, &mut self.content)
+        else {
+            return;
+        };
+        if !world.playing() {
+            return;
+        }
+        let update =
+            update_interactions(world, hud.as_deref_mut(), inventory_reader.as_deref_mut());
+        if let Some(result) = update.inventory {
+            if let Err(error) = result {
+                eprintln!("Container: {error}");
+                view.window.set_title(&format!("Arcanum-RS | {error}"));
+            }
+            view.window.request_redraw();
+        }
+        let Some((target, facing, arrival_eye)) = update.transition else {
+            return;
+        };
+        if let Err(error) = self.enter_location(target, facing, LocationMode::Teleport) {
+            eprintln!("Cannot travel to {target:?}: {error}");
+            if let Some(view) = &self.view {
+                view.window
+                    .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
+            }
+            return;
+        }
+        let now = Instant::now();
+        let elapsed = self.play_elapsed(now);
+        if let ViewContent::Stream {
+            world,
+            inventory_reader,
+            ..
+        } = &mut self.content
+        {
+            if let Some(clock) = &mut self.clock {
+                world.finish_script_journey(clock, target);
+            }
+            if let (Some(entry), Some(reader)) = (arrival_eye, inventory_reader) {
+                reader.present_spell_arrival(world, entry, elapsed);
+            }
+        }
+        self.sync_turn_clock(now);
+        self.update_control_flow(event_loop);
+    }
+
     fn finish_travel(&mut self, event_loop: &ActiveEventLoop, arrival: Arrival) {
         let (map, tile, cancelled, checkpoint) = match arrival {
             Arrival::Encounter(map, encounter) => {
@@ -1561,6 +1648,9 @@ impl Viewer<'_> {
         };
         if world.player_is_dead() {
             return Err("Cannot save after player death".into());
+        }
+        if world.dialogue_payment_pending() {
+            return Err("Finish the paid conversation before saving".into());
         }
         let (tile, _) = world
             .player_map_position()
@@ -2485,7 +2575,6 @@ impl ApplicationHandler for Viewer<'_> {
             return;
         }
         let elapsed = self.play_elapsed(now);
-        let mut transition = None;
         let mut open_spell_map = false;
         let mut redraw = self
             .animation_deadline
@@ -2646,17 +2735,6 @@ impl ApplicationHandler for Viewer<'_> {
                             }
                             redraw = true;
                         }
-                        if let Some(target) = world.take_container_request()
-                            && let (Some(hud), Some(reader)) =
-                                (hud.as_mut(), inventory_reader.as_mut())
-                        {
-                            if let Err(error) = hud.open_inventory(reader, world, Some(target)) {
-                                world.close_theft_inventory();
-                                eprintln!("Container: {error}");
-                                view.window.set_title(&format!("Arcanum-RS | {error}"));
-                            }
-                            redraw = true;
-                        }
                         if let Some(item) = world.take_pickup_request()
                             && let Some(reader) = inventory_reader
                         {
@@ -2665,10 +2743,6 @@ impl ApplicationHandler for Viewer<'_> {
                                 view.window.set_title(&format!("Arcanum-RS | {error}"));
                             }
                             redraw = true;
-                        }
-                        transition = world.take_transition_with_effect();
-                        if transition.is_some() {
-                            world.cancel_player_route();
                         }
                         if let Some(message) = world.take_notice() {
                             eprintln!("{message}");
@@ -2683,35 +2757,14 @@ impl ApplicationHandler for Viewer<'_> {
                 view.window.request_redraw();
             }
         }
-        if transition.is_some() || open_spell_map {
+        if open_spell_map {
             if self.death.is_none() {
                 self.observe_player_death(event_loop);
             }
             if self.death.is_some() {
                 return;
             }
-        }
-        if open_spell_map {
             self.open_map(event_loop);
-        }
-        if let Some((target, facing, arrival_eye)) = transition {
-            if let Err(error) = self.enter_location(target, facing, LocationMode::Teleport) {
-                eprintln!("Cannot travel to {target:?}: {error}");
-                if let Some(view) = &self.view {
-                    view.window
-                        .set_title(&format!("Arcanum-RS | Travel unavailable: {error}"));
-                }
-            } else if let Some(entry) = arrival_eye {
-                let elapsed = self.play_elapsed(Instant::now());
-                if let ViewContent::Stream {
-                    world,
-                    inventory_reader: Some(reader),
-                    ..
-                } = &mut self.content
-                {
-                    reader.present_spell_arrival(world, entry, elapsed);
-                }
-            }
         }
         self.sync_turn_clock(now);
         self.update_control_flow(event_loop);
@@ -2754,6 +2807,11 @@ impl ApplicationHandler for Viewer<'_> {
                 self.update_world_audio();
             }
             return;
+        }
+        // A dialogue reply, RPC command or movement tick can complete an
+        // interaction. Consume its results before sleeping, even at rest.
+        if self.pause.is_none() && self.map_since.is_none() {
+            self.finish_world_interactions(event_loop);
         }
         if let (
             Some(view),
@@ -3613,20 +3671,13 @@ impl Viewer<'_> {
                 ..
             } if state.is_pressed() => {
                 if let Some(index) = self.cursor.and_then(|point| hud.dialogue_choice(point)) {
-                    sync_voice = reader.choose_dialogue_response(world, index);
-                    if sync_voice {
-                        if world.in_dialogue_inventory()
-                            && let Err(error) = hud.open_inventory(
-                                reader,
-                                world,
-                                world.trade_target().map(str::to_owned),
-                            )
-                        {
-                            world.close_dialogue(&error);
+                    sync_voice = match hud.choose_dialogue_response(reader, world, index) {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
                             view.window.set_title(&format!("Arcanum-RS | {error}"));
+                            true
                         }
-                        hud.clear_dialogue_choices();
-                    }
+                    };
                 }
                 true
             }

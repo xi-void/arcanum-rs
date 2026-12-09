@@ -13,6 +13,40 @@ pub struct Destination {
     pub tile: Tile,
 }
 
+impl Destination {
+    pub(super) fn resolve_map(self, vfs: &mut Vfs) -> Result<String, String> {
+        let id = self.map.ok_or("Script teleport needs a map")?;
+        let maps = super::maps::Catalog::load(vfs).map_err(|e| e.to_string())?;
+        let map = maps.find(&id.to_string())?;
+        let files = map.files(vfs).map_err(|e| e.to_string())?;
+        if files.bounds().camera(self.tile).is_none() {
+            return Err(format!(
+                "Teleport destination {:?} unavailable on map {id}",
+                self.tile
+            ));
+        }
+        let sector = super::world::tile_sector_id(self.tile);
+        if !files.sectors.contains(&sector) {
+            let terrain = super::terrain::TerrainMap::load(vfs, &map.directory)
+                .map_err(|e| e.to_string())?
+                .ok_or("No terrain for teleport destination")?;
+            let path = terrain.template(
+                crate::sector::Coordinates::from_id(sector)
+                    .ok_or("Invalid teleport coordinates")?,
+            )?;
+            if vfs
+                .resolve(&path)
+                .map_err(|e| e.to_string())?
+                .winner()
+                .is_none()
+            {
+                return Err(format!("Teleport destination sector missing: {path}"));
+            }
+        }
+        Ok(map.directory.clone())
+    }
+}
+
 pub(super) type Jumps = BTreeMap<Tile, Destination>;
 
 const WIDTH: usize = 32;

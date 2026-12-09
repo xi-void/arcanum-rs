@@ -581,7 +581,11 @@ impl InteractiveWorld {
         Ok((offer, worth))
     }
 
-    pub(super) fn adjust_player_gold(&mut self, vfs: &mut Vfs, amount: i64) -> Result<(), String> {
+    pub(in crate::content::world) fn adjust_player_gold(
+        &mut self,
+        vfs: &mut Vfs,
+        amount: i64,
+    ) -> Result<(), String> {
         if amount == 0 {
             return Ok(());
         }
@@ -1038,6 +1042,9 @@ impl InteractiveWorld {
         let Some(facts) = scripts.interaction.take() else {
             return Ok(());
         };
+        if let Some(journey) = scripts.journey {
+            journey.destination.resolve_map(vfs)?;
+        }
         if facts.operations.is_empty() {
             return Ok(());
         }

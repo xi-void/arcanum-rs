@@ -436,6 +436,30 @@ pub(crate) struct Resident {
 }
 
 impl Resident {
+    /// CE monstergen_get. Single-resident emitters always place their copy at
+    /// the source tile. Group emitters also require displacement searches.
+    pub(crate) fn single_generator(&self) -> Option<(u32, u64)> {
+        if self.category != 16 || self.id.kind != 2 {
+            return None;
+        }
+        let obj = self.instance();
+        let flags = obj.field(128)?.scalar()?;
+        let data = obj.field(149)?.scalar()?;
+        (flags & 0x80000 != 0 && (data >> 14) & 31 == 1).then(|| {
+            let intervals = [1, 30, 60, 3600, 86400, 604800, 2592000, 31104000];
+            (data, intervals[((flags >> 21) & 7) as usize])
+        })
+    }
+
+    pub(crate) fn duplicate_generator(&mut self, id: OriginalId) {
+        self.blocks = self.blocks_when_active();
+        self.id = id;
+        self.initially_off = false;
+        self.placement = "generated";
+        self.inventory.clear();
+        self.raster = None;
+    }
+
     pub fn blocks_when_active(&self) -> bool {
         self.blocks
             || (self.initially_off
@@ -477,10 +501,28 @@ impl Resident {
         })
     }
     pub fn instance(&self) -> Instance<'_> {
-        if self.id.kind == u16::MAX {
+        if self.bytes.is_empty() {
             return Instance::from_prototype(self.id, self.prototype_id, self.category);
         }
-        objects::decode_instance(&self.bytes).expect("resident object payload validated")
+        let mut obj =
+            objects::decode_instance(&self.bytes).expect("resident object payload validated");
+        if self.id != obj.id {
+            obj.id = self.id;
+            // CE object_duplicate and monstergen_remove leave the hidden
+            // source intact. Inventory copies have their own runtime owners.
+            for (slot, field) in &mut obj.fields {
+                match (*slot, *field) {
+                    (18, FieldValue::Scalar(f)) => *field = FieldValue::Scalar(f & !0x400002),
+                    (128, FieldValue::Scalar(f)) => {
+                        *field = FieldValue::Scalar((f & !0x80000) | 0x100000)
+                    }
+                    (83, _) => *field = FieldValue::Scalar(0),
+                    (84, _) => *field = FieldValue::Null,
+                    _ => {}
+                }
+            }
+        }
+        obj
     }
 
     pub fn diagnostic(&self) -> serde_json::Value {

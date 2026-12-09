@@ -1,6 +1,37 @@
 //! Read and persist health, fatigue, conditions and spell-derived character statistics.
 use super::*;
 
+fn placed_original(
+    vfs: &mut Vfs,
+    frames: &mut FrameCache,
+    prototypes: &mut Prototypes,
+    index: &Index,
+    id: OriginalId,
+    source: Tile,
+) -> Result<mobile::population::Resident, String> {
+    if index.category(id) != Some(16) {
+        return Err("Displaced mobile missing from original map".into());
+    }
+    mobile::prepare(
+        vfs,
+        frames,
+        mobile::Prepare {
+            index,
+            prototypes,
+            excluded: &BTreeSet::new(),
+            sector: tile_sector_id(source),
+            reference: source,
+            lighting: false,
+            fidget: false,
+            walking: false,
+        },
+    )
+    .objects
+    .into_iter()
+    .find(|r| r.id == id && !r.conflict && r.tile == Some(source))
+    .ok_or_else(|| "Displaced mobile original record mismatch".into())
+}
+
 pub(super) fn npc_character(
     defaults: &objects::PrototypeDefaults,
     instance: Option<&objects::Instance<'_>>,
@@ -223,34 +254,26 @@ impl Session {
                 moved.insert(id, (Arc::new(r), frame));
                 continue;
             }
-            if id.kind != 2 {
+            let original = placement.generator.unwrap_or(id);
+            if original.kind != 2 || placement.generator.is_some() && id != sequence {
                 return Err("Invalid original mobile identity".into());
             }
             let index = indices
                 .entry(placement.origin().to_owned())
                 .or_insert_with(|| Index::load(vfs, placement.origin()));
-            if index.category(id) != Some(16) {
-                return Err("Displaced mobile missing from original map".into());
-            }
-            let prepared = mobile::prepare(
+            let mut r = placed_original(
                 vfs,
                 &mut frames,
-                mobile::Prepare {
-                    index,
-                    prototypes: &mut prototypes,
-                    excluded: &BTreeSet::new(),
-                    sector: tile_sector_id(placement.source),
-                    reference: placement.source,
-                    lighting: false,
-                    fidget: false,
-                    walking: false,
-                },
-            );
-            let r = prepared
-                .objects
-                .into_iter()
-                .find(|r| r.id == id && !r.conflict && r.tile == Some(placement.source))
-                .ok_or("Displaced mobile original record mismatch")?;
+                &mut prototypes,
+                index,
+                original,
+                placement.source,
+            )?;
+            if placement.generator.is_some() {
+                r.single_generator()
+                    .ok_or("Saved generator configuration mismatch")?;
+                r.duplicate_generator(id);
+            }
             let frame = standing(vfs, &mut frames, {
                 let art = r
                     .current_art
@@ -278,6 +301,70 @@ impl Session {
         self.magick.art = art;
         self.refresh_magick();
         Ok(())
+    }
+
+    pub(in crate::content::world) fn prepare_actor_teleport(
+        &self,
+        vfs: &mut Vfs,
+        frames: &mut FrameCache,
+        origin: &str,
+        index: Option<&Arc<std::sync::OnceLock<Index>>>,
+        owner: &str,
+        dst: Destination,
+    ) -> Result<impl FnOnce(&mut Self) + use<>, String> {
+        let id = parse_id(owner)?;
+        let map = dst.resolve_map(vfs)?;
+        let placed = self.magick.offsets.get(owner);
+        let source_map = placed.map_or(origin, Placement::origin);
+        let index = self
+            .origin_indices
+            .get(source_map)
+            .or(index.filter(|_| source_map == origin))
+            .cloned()
+            .unwrap_or_default();
+        let origin_index = (source_map != map).then(|| (source_map.to_owned(), Arc::clone(&index)));
+        let index = index.get_or_init(|| Index::load(vfs, source_map));
+        let (placement, mobile) = if let Some(mut p) = placed.cloned() {
+            if p.origin_map.is_none() && p.map != map {
+                p.origin_map = Some(p.map.clone());
+            }
+            p.map = map;
+            p.tile = dst.tile;
+            (p, None)
+        } else {
+            let source = index
+                .tile(id)
+                .ok_or("Teleport actor has no original placement")?;
+            let r = placed_original(vfs, frames, &mut Prototypes::default(), index, id, source)?;
+            let art = r
+                .current_art
+                .value()
+                .ok_or("Teleport actor ART unavailable")?;
+            let frame = standing(vfs, frames, art)?;
+            self.state.next_item_counter()?;
+            (
+                Placement {
+                    prototype: None,
+                    generator: None,
+                    origin_map: (map != origin).then(|| origin.into()),
+                    map,
+                    tile: dst.tile,
+                    source,
+                    sequence: self.state.next_generated,
+                },
+                Some((Arc::new(r), frame)),
+            )
+        };
+        Ok(move |session: &mut Self| {
+            if let Some((map, index)) = origin_index {
+                session.origin_indices.insert(map, index);
+            }
+            if let Some(mobile) = mobile {
+                session.state.next_generated += 1;
+                session.magick.moved.insert(id, mobile);
+            }
+            session.magick.offsets.insert(id.key(), placement);
+        })
     }
     pub(super) fn apply_actor_changes(&self, id: OriginalId, pc: &mut Character) {
         if let Some(d) = self.magick.actors.get(&id.key()) {

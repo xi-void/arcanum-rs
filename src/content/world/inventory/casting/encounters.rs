@@ -494,6 +494,7 @@ impl PreparedEncounter {
             inv.magick.offsets.insert(
                 id.key(),
                 Placement {
+                    generator: None,
                     prototype: Some(r.prototype_id),
                     origin_map: None,
                     map: w.map.clone(),

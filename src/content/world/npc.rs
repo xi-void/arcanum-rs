@@ -222,6 +222,9 @@ impl InteractiveWorld {
     }
 
     pub fn restore_script_state(&mut self, state: State) {
+        if let Some(journey) = state.journey {
+            self.queue_transition(journey.destination, None);
+        }
         let reproject = state.switched_off != self.cache.scripts.switched_off
             || state.traps != self.cache.scripts.traps;
         self.install_script_state(state);
@@ -257,7 +260,16 @@ impl InteractiveWorld {
         ))
     }
 
+    pub fn dialogue_payment_pending(&self) -> bool {
+        self.dialogue.as_ref().is_some_and(|session| session.paid)
+    }
+
     pub fn close_dialogue(&mut self, reason: &str) {
+        if reason == "cancelled" && self.dialogue_payment_pending() {
+            self.dialogue.as_mut().unwrap().response_feedback =
+                Some("Payment made. Choose a response to finish the conversation.".into());
+            return;
+        }
         self.identification = None;
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
@@ -618,6 +630,7 @@ impl super::inventory::InventoryReader {
         let stats = world.character_statistics();
         let mut staged = world.cache.scripts.clone();
         let npc = session.target.clone();
+        let balance = world.inventory_counters()[0];
         let result = world
             .dialogue_inventory(&mut self.vfs, &npc, session.reaction())
             .map_err(ResponseRejection::Effect)
@@ -693,6 +706,10 @@ impl super::inventory::InventoryReader {
         match result {
             Ok(open) => {
                 world.cache.replace_scripts(staged);
+                session.paid |= world.inventory_counters()[0] < balance;
+                if let Some(journey) = world.cache.scripts.journey {
+                    world.queue_transition(journey.destination, None);
+                }
                 world.dialogue = Some(session);
                 world.dialogue_status = None;
                 if !open {

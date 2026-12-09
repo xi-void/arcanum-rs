@@ -25,7 +25,7 @@ fn chamber() -> (InteractiveWorld, InventoryReader, Option<save::State>) {
     }
 }
 
-fn approach(w: &mut InteractiveWorld, reader: &mut InventoryReader, key: WorldOrder) {
+pub(super) fn approach(w: &mut InteractiveWorld, reader: &mut InventoryReader, key: WorldOrder) {
     w.approach_interaction(key, false);
     for step in 0..40 {
         w.advance_player(Duration::from_millis(step * 500), None);
@@ -168,7 +168,7 @@ fn installed_gudmund_before_the_pillar() {
 }
 
 #[test]
-#[ignore = "DLG-010, requires the Bates-dead campaign saved after the pillar in ARCANUM_TEACH_SLOT"]
+#[ignore = "requires a Bates-dead post-pillar campaign in ARCANUM_TEACH_SLOT"]
 fn installed_teach_paid_passage_after_the_pillar() {
     let Ok(slot) = std::env::var("ARCANUM_TEACH_SLOT") else {
         return;
@@ -207,4 +207,12 @@ fn installed_teach_paid_passage_after_the_pillar() {
             .text
             .contains("500 gold pieces")
     );
+    let gold = port.inventory_counters()[0];
+    for answer in [222, 197, 201] {
+        reply(&mut reader, &mut port, answer);
+    }
+    assert!(!reader.choose_dialogue_response(&mut port, 0));
+    assert_eq!(port.inventory_counters()[0], gold - 500);
+    assert_eq!(port.take_transition().unwrap().0.tile, (20691, 56027));
+    assert!(port.take_transition().is_none());
 }

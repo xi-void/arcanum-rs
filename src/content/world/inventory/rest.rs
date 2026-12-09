@@ -103,11 +103,31 @@ impl InventoryReader {
         let changed = w
             .cache
             .scripts
-            .tick_calls(&mut self.vfs, now, |vfs, new, old| {
+            .tick_calls(&mut self.vfs, now, |vfs, new, old, call| {
+                let teleport = new
+                    .npc_teleport
+                    .take()
+                    .map(|dst| {
+                        let origin = call.map.as_deref().ok_or("Timer actor has no source map")?;
+                        let index = (origin == w.map).then_some(&w.mobile_index);
+                        w.cache.inventory.prepare_actor_teleport(
+                            vfs,
+                            &mut self.frames,
+                            origin,
+                            index,
+                            &call.owner,
+                            dst,
+                        )
+                    })
+                    .transpose()?;
                 let result =
                     w.cache
                         .inventory
                         .commit_object_script(vfs, &mut self.frames, new, old)?;
+                if let Some(apply) = teleport {
+                    apply(&mut w.cache.inventory);
+                    effects.redraw = true;
+                }
                 awards_changed |= w.cache.inventory.update_awards(new, old);
                 effects.redraw |= result.redraw;
                 effects.destination = result.destination.or(effects.destination);

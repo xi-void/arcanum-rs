@@ -197,6 +197,17 @@ impl Atlas {
         self.discovered.extend(self.areas.keys().copied());
     }
 
+    pub fn observe_markers(&mut self, scripts: &super::script::State) -> bool {
+        let before = self.discovered.len();
+        self.discovered.extend(
+            scripts
+                .marked_areas
+                .iter()
+                .filter(|id| self.areas.contains_key(id)),
+        );
+        self.discovered.len() != before
+    }
+
     pub fn nearby_area(&self, tile: Point) -> Option<&Area> {
         self.nearest_area(tile, false)
     }
