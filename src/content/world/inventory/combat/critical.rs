@@ -102,9 +102,6 @@ impl Session {
         let stats = attacker.stats.as_ref().unwrap();
         let chance = stats.critical_severity[0].saturating_add(weapon.severity[0]);
         if fumble {
-            if !percent(&mut self.skill_random, 50) {
-                return effects;
-            }
             effects.miss(
                 &mut self.skill_random,
                 weapon,

@@ -211,8 +211,21 @@ impl InventoryReader {
     ) -> Result<Value, String> {
         if t.kind == Kind::Actor {
             let light = w.cache.combat_light(t.tile);
+            let roll = w.cache.inventory.roll_strike(a, t, weapon, light);
+            if (roll.hit || roll.critical)
+                && let Some(id) = weapon.id
+            {
+                self.weapon_hit_scripts(w, id, a, roll.critical_impact);
+            }
+            let allow_damage = if roll.hit {
+                self.allow_actor_damage(w, t, Some(&a.subject))
+            } else {
+                !roll.critical || self.allow_actor_damage(w, a, Some(&a.subject.clone()))
+            };
             let (mut event, effects, location) =
-                w.cache.inventory.strike(a, t, weapon, ammo, light);
+                w.cache
+                    .inventory
+                    .finish_strike(a, t, weapon, ammo, roll, allow_damage);
             let receiver = if event["outcome"] == "Critical failure" {
                 &*a
             } else {
@@ -834,6 +847,20 @@ mod tests {
             w.cache.inventory.state.changes[&bullets].place,
             Place::Consumed
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed Torian Kel skeleton and its TakingDamage attachment"]
+    fn installed_taking_damage_can_kill_the_attachee() {
+        let (mut w, camera, mut reader) =
+            npc::tests::prepared_scene("5065", Some((325, 367)), None);
+        w.start_placed_player().unwrap();
+        w.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+        let id = npc::tests::actors(&w, Event::Dialogue, 1653)[0];
+        let mut target = reader.fighter(&w, Some(id)).unwrap();
+        assert!(target.hp < target.maximum);
+        assert!(!reader.allow_actor_damage(&mut w, &mut target, Some(&Subject::Player)));
+        assert!(target.hp >= target.maximum && w.corpse_tile(id).is_some());
     }
 
     #[test]

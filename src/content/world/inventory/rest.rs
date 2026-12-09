@@ -100,6 +100,9 @@ impl InventoryReader {
     pub fn tick_script_calls(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
         let mut effects = interaction::ObjectScriptEffects::default();
         let mut awards_changed = false;
+        if w.cache.scripts.next_call().is_some_and(|due| due <= now) {
+            w.cache.scripts.player_context = Some(w.player_script_context());
+        }
         let changed = w
             .cache
             .scripts
@@ -146,6 +149,7 @@ impl InventoryReader {
                     .or(effects.destination);
                 Ok(())
             });
+        w.cache.scripts.player_context = None;
         if awards_changed {
             w.cache.update_character_movement();
         }

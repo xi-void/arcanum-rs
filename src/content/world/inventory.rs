@@ -896,6 +896,7 @@ pub struct InventoryEntry {
 }
 
 pub struct InventoryReader {
+    resolving_damage_spell: bool,
     surrender_scripts: BTreeMap<i32, bool>,
     ground_examination: Option<(String, OriginalId, u64, ItemExamination)>,
     written: Option<Arc<crate::content::written::Document>>,
@@ -972,6 +973,7 @@ impl InventoryReader {
         let ammo_names = super::super::load_mes(&mut vfs, "mes/item.mes").ok();
         Self {
             written: None,
+            resolving_damage_spell: false,
             surrender_scripts: BTreeMap::new(),
             ground_examination: None,
             item_effects,

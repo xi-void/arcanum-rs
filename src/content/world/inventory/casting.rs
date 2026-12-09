@@ -916,7 +916,9 @@ impl InventoryReader {
         };
         let mut stats = w.character_statistics();
         let caster_aptitude = stats.aptitude;
-        let trap = if let Method::Trap(tile) = method {
+        let scripted = matches!(method, Method::ScriptSpell(_));
+        // Both have a location for targeting, with no critter as caster.
+        let trap = if let Method::Trap(tile) | Method::ScriptSpell(tile) = method {
             Some(tile)
         } else {
             None
@@ -946,7 +948,9 @@ impl InventoryReader {
             _ if environmental => crate::content::script::Actor::None,
             _ => crate::content::script::Actor::Player,
         };
-        let name = if trap.is_some() {
+        let name = if scripted {
+            format!("Script spell ({id})")
+        } else if trap.is_some() {
             format!("Trap spell ({id})")
         } else if device.is_some() {
             format!("Explosion ({id})")
@@ -1459,13 +1463,17 @@ impl InventoryReader {
                 result["reflected_by"] = json!(t.subject);
                 *t = self.target(w, Aim::Player)?;
             }
-            let (passed, resistance) = saving_throw(
-                &program,
-                t,
-                trap.is_none() && t.subject == Subject::Player,
-                maximized,
-                &mut w.cache.inventory,
-            );
+            let (passed, resistance) = if scripted {
+                (true, 0)
+            } else {
+                saving_throw(
+                    &program,
+                    t,
+                    trap.is_none() && t.subject == Subject::Player,
+                    maximized,
+                    &mut w.cache.inventory,
+                )
+            };
             if !passed || t.spell & 0x800 != 0 {
                 applied
                     .push(json!({"target":t.subject,"outcome":"resisted","resistance":resistance}));
@@ -1746,15 +1754,6 @@ impl InventoryReader {
                                 inv.difficulty.adjust(amount)
                             };
                             self.damage_ground_item(w, t, amount, trigger)?;
-                        } else if environmental {
-                            apply_vital_from(
-                                &mut w.cache.inventory,
-                                t,
-                                c,
-                                stats.aptitude,
-                                resistance,
-                                device_source.as_ref(),
-                            );
                         } else {
                             self.apply_actor_vital(
                                 w,
@@ -1762,7 +1761,11 @@ impl InventoryReader {
                                 c,
                                 stats.aptitude,
                                 resistance,
-                                Some(&Subject::Player),
+                                if environmental {
+                                    device_source.as_ref()
+                                } else {
+                                    Some(&Subject::Player)
+                                },
                             );
                         }
                     }
@@ -1955,6 +1958,11 @@ impl InventoryReader {
         resistance: i32,
         source: Option<&Subject>,
     ) {
+        if matches!(c.operation, Operation::Vital { heal: false, .. })
+            && !self.allow_actor_damage(w, t, source)
+        {
+            return;
+        }
         if let Operation::Vital {
             heal: true, flags, ..
         } = &c.operation
@@ -2037,7 +2045,9 @@ fn apply_vital_from(
         t.maximum,
         *heal,
     );
-    if !heal {
+    if !heal && (has(flags, "full") || has(flags, "death")) {
+        amount = t.maximum.saturating_sub(t.hp).max(0);
+    } else if !heal {
         if resisted > 0 {
             amount = amount
                 .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
