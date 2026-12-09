@@ -95,6 +95,12 @@ impl TrapState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) journey: Option<Journey>,
+    #[serde(skip)]
+    pub(super) npc_teleport: Option<super::jumps::Destination>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) disabled_generators: BTreeSet<u8>,
     #[serde(skip)]
     pub written: Option<super::written::Request>,
     #[serde(skip)]
@@ -224,6 +230,13 @@ pub(super) struct SceneryInvocation {
     pub object: SceneryObject,
     pub art_numbers: Vec<i32>,
     pub destination: Option<super::jumps::Destination>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Journey {
+    pub destination: super::jumps::Destination,
+    pub seconds: u64,
+    pub sound: i32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -870,6 +883,19 @@ fn sector_operand(x: Option<i32>, y: Option<i32>) -> Option<u64> {
     .id()
 }
 
+fn script_destination(
+    value: impl Fn(usize) -> Option<i32>,
+    at: usize,
+) -> Option<super::jumps::Destination> {
+    Some(super::jumps::Destination {
+        map: Some(value(at).filter(|n| *n >= 5000)?),
+        tile: (
+            value(at + 1)?.try_into().ok()?,
+            value(at + 2)?.try_into().ok()?,
+        ),
+    })
+}
+
 enum Operand {
     State(Slot),
     Temporary(usize),
@@ -1101,7 +1127,7 @@ enum LoopTargets {
 }
 
 impl ObjectLoop {
-    fn new(start: usize, focus: u8, owner: &str, state: &State) -> Option<Self> {
+    fn new(start: usize, focus: u8, owner: &str, triggerer: Actor, state: &State) -> Option<Self> {
         let targets = match focus {
             8 => {
                 let nearby =
@@ -1111,6 +1137,22 @@ impl ObjectLoop {
                         &state.heartbeat.as_ref()?.vicinity
                     };
                 LoopTargets::Actors(nearby.iter().copied().take(100).collect())
+            }
+            13 if triggerer == Actor::Player => {
+                let mut group = state
+                    .followers
+                    .iter()
+                    .filter(|(_, f)| !f.waiting && !f.dead)
+                    .filter_map(|(id, f)| {
+                        Some(Actor::Npc(
+                            crate::sector::objects::OriginalId::parse_key(id)?,
+                            Some(f.name),
+                        ))
+                    })
+                    .take(100)
+                    .collect::<Vec<_>>();
+                group.push(triggerer);
+                LoopTargets::Actors(group)
             }
             15 => LoopTargets::Scenery(state.scenery.as_ref()?.names.len().min(100)),
             17 => LoopTargets::Containers(state.interaction.as_ref()?.containers.len().min(100)),
@@ -1462,6 +1504,9 @@ impl Code {
                         .get(&attachment.owner)
                         .is_some_and(|f| f.waiting),
                 ),
+                46 => value(cond, 0)
+                    .and_then(|n| u8::try_from(n).ok())
+                    .map(|id| view.state().disabled_generators.contains(&id)),
                 45 => sector_operand(value(cond, 0), value(cond, 1)).and_then(|id| {
                     let (map, base) = view.state().sector_map.as_deref()?;
                     Some(
@@ -1803,8 +1848,14 @@ impl Code {
                     None
                 }
                 18 if loop_state.is_none() => {
-                    let active = ObjectLoop::new(pc + 1, action.focus(0), &attachee, view.state())
-                        .ok_or_else(unresolved)?;
+                    let active = ObjectLoop::new(
+                        pc + 1,
+                        action.focus(0),
+                        &attachee,
+                        input.triggerer,
+                        view.state(),
+                    )
+                    .ok_or_else(unresolved)?;
                     if active.len() == 0 {
                         pc = self.loop_end(active.start).ok_or_else(unresolved)?;
                     } else {
@@ -1856,24 +1907,45 @@ impl Code {
                         .insert(id);
                     None
                 }
+                102 if actor(action.focus(3)) == Some(0) && view.state().interaction.is_some() => {
+                    if value(action, 2).ok_or_else(unresolved)? > 0 {
+                        return Err(fault("Teleport movie playback unavailable".into()));
+                    }
+                    let seconds = value(action, 0).ok_or_else(unresolved)?.max(0) as u64;
+                    let sound = value(action, 1).ok_or_else(unresolved)?;
+                    let destination =
+                        script_destination(|i| value(action, i), 4).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if state.journey.is_some() {
+                        return Err(fault("A party teleport is already pending".into()));
+                    }
+                    state.journey = Some(Journey {
+                        destination,
+                        seconds,
+                        sound,
+                    });
+                    // The following CALL_SCRIPT_IN runs relative to arrival.
+                    state.game_second = state.game_second.saturating_add(seconds);
+                    state.game_minute = state.game_second / 60;
+                    None
+                }
+                44 if action.focus(0) == 1 && attachment.event == Event::Standalone => {
+                    let dst = script_destination(|i| value(action, i), 1).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if state.npc_teleport.replace(dst).is_some() {
+                        return Err(unresolved());
+                    }
+                    None
+                }
                 44 if actor(action.focus(0)) == Some(0)
                     && view.state().scenery_object.is_some() =>
                 {
-                    let destination = super::jumps::Destination {
-                        map: Some(
-                            value(action, 1)
-                                .filter(|id| *id >= 5000)
-                                .ok_or_else(unresolved)?,
-                        ),
-                        tile: (
-                            value(action, 2)
-                                .and_then(|v| u32::try_from(v).ok())
-                                .ok_or_else(unresolved)?,
-                            value(action, 3)
-                                .and_then(|v| u32::try_from(v).ok())
-                                .ok_or_else(unresolved)?,
-                        ),
-                    };
+                    let destination =
+                        script_destination(|i| value(action, i), 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
@@ -2708,6 +2780,18 @@ impl Code {
                         )
                     }
                     .map_err(fault)?;
+                    None
+                }
+                110 => {
+                    let id = value(action, 0)
+                        .and_then(|n| u8::try_from(n).ok())
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if !state.disabled_generators.remove(&id) {
+                        state.disabled_generators.insert(id);
+                    }
                     None
                 }
                 106 => {
@@ -3820,12 +3904,12 @@ mod tests {
         assert_eq!(state.next_call(), Some(7200));
         let mut state: State =
             serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
-        assert!(!state.tick_calls(&mut vfs, 7199, |_, _, _| Ok(())));
+        assert!(!state.tick_calls(&mut vfs, 7199, |_, _, _, _| Ok(())));
         assert!(!state.global_flag(2069));
-        assert!(state.tick_calls(&mut vfs, 10000, |_, _, _| Ok(())));
+        assert!(state.tick_calls(&mut vfs, 10000, |_, _, _, _| Ok(())));
         assert!(state.global_flag(2069));
         assert_eq!(state.next_call(), None);
-        assert!(!state.tick_calls(&mut vfs, 11000, |_, _, _| Ok(())));
+        assert!(!state.tick_calls(&mut vfs, 11000, |_, _, _, _| Ok(())));
     }
 
     #[test]

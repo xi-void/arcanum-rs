@@ -168,6 +168,8 @@ pub struct Turn {
 }
 
 pub struct Conversation {
+    /// Once the PC has paid, an authored reply must settle or defer the deal.
+    pub(super) paid: bool,
     pub speaker: String,
     pub target: String,
     pub tile: (u32, u32),
@@ -286,6 +288,7 @@ impl Conversation {
                 .map(|table| table.mes)
         });
         let mut session = Self {
+            paid: false,
             speaker: context.speaker.clone(),
             target: context.target.clone(),
             tile: context.tile,
@@ -663,6 +666,24 @@ impl Conversation {
         gold: u64,
         scripts: &mut State,
     ) -> Result<Turn, String> {
+        self.build_greeting_turn(vfs, id, stats, gold, scripts, &mut Vec::new())
+    }
+
+    fn build_greeting_turn(
+        &self,
+        vfs: &mut Vfs,
+        id: i32,
+        stats: &CharacterStatistics,
+        gold: u64,
+        scripts: &mut State,
+        visited: &mut Vec<i32>,
+    ) -> Result<Turn, String> {
+        if visited.contains(&id) || visited.len() >= 32 {
+            return Err(format!(
+                "Dialogue greeting cycle or nesting limit at line {id}"
+            ));
+        }
+        visited.push(id);
         let line = self
             .dialogue
             .lines
@@ -716,9 +737,36 @@ impl Conversation {
             turn.conditions = condition_state;
             return Ok(turn);
         }
-        let generated = line.text.eq_ignore_ascii_case("g:");
+        // CE sub_416840 dispatches directives from entry.str even when the
+        // eventual spoken text uses the alternate gender column.
+        let generated = directive(&line.text) == Some('g');
         let (raw, voiced) = if generated {
-            self.greeting(vfs, stats, scripts, condition_state.reaction)
+            let branches = greeting_branches(&line.text[2..])?;
+            let case = {
+                let facts = scripts.interaction.as_ref();
+                let spell = facts.and_then(|f| f.spell_flags).unwrap_or_default();
+                let armor = self.player_armor;
+                let checks = [
+                    (0, facts.is_some_and(|f| f.attachee_dead == Some(true))),
+                    (1, facts.is_some_and(|f| f.bad_associates)),
+                    (2, spell & 1 != 0),
+                    (3, spell & 0x3c != 0),
+                    (4, spell & 0x20000 != 0),
+                    (6, spell & 0x80000 != 0),
+                    (7, armor == Some(0)),
+                    (8, armor == Some(7)),
+                    (9, true),
+                ];
+                checks
+                    .into_iter()
+                    .find(|&(i, yes)| yes && branches[i] != Some(0))
+                    .ok_or_else(|| format!("No enabled greeting at dialogue line {id}"))?
+                    .0
+            };
+            if let Some(next) = branches[case] {
+                return self.build_greeting_turn(vfs, next, stats, gold, scripts, visited);
+            }
+            self.greeting(vfs, stats, scripts, condition_state.reaction, case)
                 .ok_or_else(|| {
                     format!(
                         "NPC dialogue line {id} needs an unresolved greeting resource or condition"
@@ -907,16 +955,22 @@ impl Conversation {
         stats: &CharacterStatistics,
         scripts: &mut State,
         reaction: Option<i32>,
+        case: usize,
     ) -> Option<(String, bool)> {
-        // CE sub_419260: ordinary G: greetings in the current, spell-free
-        // exploration runtime. Numeric greeting directives remain unresolved.
+        // CE sub_419260 generic greetings.
         let reaction = reaction?;
         let genders = |gender| if gender == 1 { 'm' } else { 'f' };
         let dumb = self.npc_intelligence? <= 4;
-        let mut start = match self.player_armor? {
-            0 => 16000,
-            7 => 17000,
-            _ => match (self.state.met, reaction) {
+        let mut start = match case {
+            0 => 1500,
+            1 => 18000,
+            2 => 22000,
+            3 => 19000,
+            4 => 20000,
+            6 => 6000,
+            7 => 16000,
+            8 => 17000,
+            9 => match (self.state.met, reaction) {
                 (false, 101..) => 8000,
                 (false, 61..=100) => 9000,
                 (false, 41..=60) => 10000,
@@ -928,9 +982,14 @@ impl Conversation {
                 (true, 1..=40) => 4000,
                 (true, ..=0) => 5000,
             },
+            _ => return None,
         };
         // CE checks the NPC's SAP_DIALOG_OVERRIDE line before its generic table.
-        let override_line = start / 1000 + if start >= 8000 { 9999 } else { 10999 };
+        let override_line = if case == 0 {
+            start / 100 + 11999
+        } else {
+            start / 1000 + if start >= 8000 { 9999 } else { 10999 }
+        };
         if self.override_script > 0
             && let Ok(path) = super::script::path(vfs, self.override_script)
             && let Some(stem) = path
@@ -941,7 +1000,23 @@ impl Conversation {
         {
             return Some((message.to_owned(), true));
         }
-        if !matches!(self.player_armor?, 0 | 7)
+        if case == 0 {
+            let table = load_mes(
+                vfs,
+                &format!(
+                    "mes/gd_npc_{}2{}.mes",
+                    genders(self.npc_gender?),
+                    genders(stats.gender)
+                ),
+            )
+            .ok()?;
+            return table
+                .mes
+                .entries()
+                .find(|(id, text)| (1500..1600).contains(id) && !text.trim().is_empty())
+                .map(|(_, text)| (text.to_owned(), false));
+        }
+        if case == 9
             && let Some(id) = scripts.greeting_reputation(reaction)
             && let Ok(table) = load_mes(
                 vfs,
@@ -1065,6 +1140,27 @@ fn directive(text: &str) -> Option<char> {
     let mut chars = text.chars();
     let code = chars.next()?.to_ascii_lowercase();
     (code.is_ascii_alphabetic() && chars.next() == Some(':')).then_some(code)
+}
+
+fn greeting_branches(args: &str) -> Result<[Option<i32>; 10], String> {
+    let mut branches = [None; 10];
+    for pair in args.split(',').filter(|p| !p.trim().is_empty()) {
+        let invalid = || format!("Invalid greeting branch {pair:?}");
+        let mut words = pair.split_ascii_whitespace();
+        let index: usize = words
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(invalid)?;
+        let line: i32 = words
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or_else(invalid)?;
+        if line < 0 || words.next().is_some() {
+            return Err(invalid());
+        }
+        *branches.get_mut(index).ok_or_else(invalid)? = Some(line);
+    }
+    Ok(branches)
 }
 
 fn threshold(value: i64, limit: i32) -> bool {

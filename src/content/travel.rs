@@ -92,6 +92,13 @@ impl Clock {
         self.advanced_hours = self.advanced_hours.saturating_add(hours);
     }
 
+    pub fn advance_seconds(&mut self, seconds: u64) {
+        self.advance_hours(seconds / 3600);
+        self.phase_ms = self
+            .phase_ms
+            .saturating_add(seconds % 3600 * REAL_HOUR / 3600);
+    }
+
     pub fn hours(&self, play: Duration) -> u64 {
         let normal = self
             .start_hour

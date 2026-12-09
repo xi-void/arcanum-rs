@@ -2,12 +2,12 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Call {
+pub(in crate::content) struct Call {
     pub(super) script: i32,
     pub(super) line: usize,
-    pub(super) owner: String,
+    pub(in crate::content) owner: String,
     pub(super) triggerer: Actor,
-    pub(super) map: Option<String>,
+    pub(in crate::content) map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) scenery: Option<SceneryObject>,
 }
@@ -21,7 +21,7 @@ impl State {
         &mut self,
         vfs: &mut Vfs,
         now: u64,
-        mut commit: impl FnMut(&mut Vfs, &mut State, &State) -> Result<(), String>,
+        mut commit: impl FnMut(&mut Vfs, &mut State, &State, &Call) -> Result<(), String>,
     ) -> bool {
         self.game_second = now;
         let mut changed = false;
@@ -75,7 +75,7 @@ impl State {
                 staged.game_second = now;
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
-                commit(vfs, &mut staged, self)?;
+                commit(vfs, &mut staged, self, &call)?;
                 *self = staged;
                 Ok(script.source.to_string())
             });

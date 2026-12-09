@@ -318,7 +318,7 @@ impl SectorCache {
             });
             for (id, (resident, _)) in &state.moved {
                 let p = &state.offsets[&id.key()];
-                if p.origin() == map && resident.blocks && p.prototype.is_none() {
+                if p.origin() == map && resident.blocks && id.kind == 2 {
                     self.door_states
                         .vacated
                         .entry(p.source)

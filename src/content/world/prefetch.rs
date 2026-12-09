@@ -272,6 +272,7 @@ pub struct InteractiveWorld {
     pub(super) required: Vec<u64>,
     pub(super) speculative: Vec<u64>,
     ready_plan: Option<ViewPlan>,
+    pub(super) view_center: (i32, i32),
     viewport: (u32, u32),
     prefetch_hits: u64,
     prefetch_misses: u64,
@@ -368,6 +369,7 @@ impl InteractiveWorld {
             required: Vec::new(),
             speculative: Vec::new(),
             ready_plan: None,
+            view_center: (0, 0),
             viewport: (0, 0),
             prefetch_hits: 0,
             prefetch_misses: 0,
@@ -487,6 +489,7 @@ impl InteractiveWorld {
         direction: (i32, i32),
     ) -> Result<ViewPreparation, String> {
         self.viewport = viewport;
+        self.view_center = camera.position();
         let begin = Instant::now();
         if self
             .worker
@@ -1159,11 +1162,25 @@ impl InteractiveWorld {
         }
     }
 
-    pub(super) fn spell_transition(&mut self, dest: Destination, arrival_eye: Option<i32>) {
+    pub(super) fn queue_transition(&mut self, dest: Destination, arrival_eye: Option<i32>) {
         self.transition = Some((dest, self.player_facing().unwrap_or(4), arrival_eye))
     }
     pub fn take_transition(&mut self) -> Option<(Destination, u8)> {
         self.take_transition_with_effect().map(|(d, f, _)| (d, f))
+    }
+
+    pub fn finish_script_journey(
+        &mut self,
+        clock: &mut crate::content::travel::Clock,
+        dest: Destination,
+    ) {
+        if let Some(journey) = self.cache.scripts.journey.filter(|j| j.destination == dest) {
+            clock.advance_seconds(journey.seconds);
+            if journey.sound > 0 {
+                self.queue_sound(SoundEvent::Effect(journey.sound));
+            }
+            self.cache.scripts.journey = None;
+        }
     }
     pub fn take_transition_with_effect(&mut self) -> Option<(Destination, u8, Option<i32>)> {
         self.transition.take()

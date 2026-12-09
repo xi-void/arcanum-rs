@@ -393,7 +393,7 @@ impl ObjectScriptEffects {
             world.cache.activate(&world.cache.active.clone());
         }
         if let Some(destination) = self.destination {
-            world.transition = Some((destination, world.player_facing().unwrap_or(4), None));
+            world.queue_transition(destination, None);
         }
     }
 }
@@ -1985,6 +1985,7 @@ mod tests {
 
     mod doors;
     mod pillar;
+    mod ship;
 
     #[test]
     #[ignore = "requires installed Tarant magick merchants, personal keys and shop portals"]

@@ -158,6 +158,8 @@ struct Active {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(in crate::content::world) struct State {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    generators: BTreeMap<String, generators::Progress>,
     #[serde(default)]
     offsets: BTreeMap<String, Placement>,
     #[serde(skip)]
@@ -194,6 +196,8 @@ struct Hazard {
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Placement {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generator: Option<OriginalId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -247,6 +251,12 @@ pub(super) enum Kind {
 impl Placement {
     fn origin(&self) -> &str {
         self.origin_map.as_deref().unwrap_or(&self.map)
+    }
+}
+impl State {
+    pub(super) fn generated_inventory_source(&self, item: &Item) -> bool {
+        matches!(&item.original, Place::Owned(Owner::OriginalObject(_, source))
+            if self.generators.contains_key(&source.key()))
     }
 }
 impl Target {
@@ -467,10 +477,9 @@ impl State {
     }
     pub(super) fn owns_spawn(&self, map: &str, id: OriginalId) -> bool {
         self.spawn(id).is_some_and(|s| s.map == map)
-            || self
-                .offsets
-                .get(&id.key())
-                .is_some_and(|p| p.prototype.is_some() && p.map == map)
+            || self.offsets.get(&id.key()).is_some_and(|p| {
+                (p.prototype.is_some() || p.generator.is_some()) && p.origin() == map
+            })
     }
     fn form(&self, target: &Subject) -> Option<u32> {
         self.bindings(target).find_map(|b| b.form)
@@ -662,6 +671,7 @@ pub(in crate::content::world::inventory) mod encounters;
 pub use encounters::Encounter;
 mod explosives;
 pub(super) mod follower;
+mod generators;
 mod lifecycle;
 mod loadout;
 mod projection;
@@ -751,7 +761,7 @@ impl InteractiveWorld {
             }
             self.cache.inventory.revision += 1;
         }
-        self.spell_transition(dest, None);
+        self.queue_transition(dest, None);
     }
     pub(in crate::content::world) fn aims_at_ground(&self, id: usize) -> bool {
         self.cache
@@ -1796,7 +1806,7 @@ impl InventoryReader {
                         w.ability.selected = None;
                     }
                     Operation::Move(s) if s == "teleport_area_portal" => {
-                        w.spell_transition(
+                        w.queue_transition(
                             area_exit.expect("area exit validated before impact"),
                             binding.visuals.last().map(|v| v.entry),
                         );
@@ -2136,6 +2146,7 @@ impl InteractiveWorld {
                 inv.magick.offsets.insert(
                     id.key(),
                     Placement {
+                        generator: None,
                         prototype: None,
                         origin_map: None,
                         map: self.map.clone(),

@@ -315,10 +315,13 @@ impl Objects {
                 let mut records = records(vfs, &saved.origin_map, Some(index));
                 records.item(original, &State::default())?
             };
-            if item.prototype != saved.prototype
+            if generated
+                && !saved.origin_map.is_empty()
+                && !matches!(item.category, 6 | 8)
+                && !session.magick.generated_inventory_source(&item)
+                || item.prototype != saved.prototype
                 || item.category != saved.category
                 || item.stats.quantity.is_some() != saved.quantity.is_some()
-                || (generated && !saved.origin_map.is_empty() && !matches!(item.category, 6 | 8))
                 || saved
                     .quantity
                     .is_some_and(|quantity| quantity > i32::MAX as u32)

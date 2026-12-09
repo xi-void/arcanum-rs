@@ -170,14 +170,15 @@ impl InteractiveWorld {
             let removed = self.cache.scripts.detached.get(&id.key());
             present.insert(id);
             let first = self.heartbeats.activated.insert(id);
-            if ![Event::FirstHeartbeat, Event::Heartbeat]
-                .into_iter()
-                .zip(scripts)
-                .any(|(event, (s, _))| {
-                    s > 0
-                        && (event == Event::Heartbeat || first)
-                        && removed.is_none_or(|d| !d.contains(&event))
-                })
+            if resident.single_generator().is_none()
+                && ![Event::FirstHeartbeat, Event::Heartbeat]
+                    .into_iter()
+                    .zip(scripts)
+                    .any(|(event, (s, _))| {
+                        s > 0
+                            && (event == Event::Heartbeat || first)
+                            && removed.is_none_or(|d| !d.contains(&event))
+                    })
             {
                 continue;
             }
@@ -431,6 +432,7 @@ impl InventoryReader {
                 continue;
             };
             let dist = pc.0.abs_diff(tile.0).max(pc.1.abs_diff(tile.1));
+            let generator = r.single_generator();
             let jitter = if first {
                 w.heartbeats.random.below(5001)
             } else {
@@ -450,6 +452,7 @@ impl InventoryReader {
                 continue;
             }
             w.heartbeats.pending.get_mut(&id).unwrap().due = now + delay;
+            let mut run_generator = dist <= 30;
             for (index, event) in [Event::FirstHeartbeat, Event::Heartbeat]
                 .into_iter()
                 .enumerate()
@@ -503,19 +506,38 @@ impl InventoryReader {
                     Ok((run_default, acted)) => {
                         changed |= acted;
                         if !run_default {
+                            run_generator = false;
                             break;
                         }
                     }
-                    Err(_) => break,
+                    Err(_) => {
+                        run_generator = false;
+                        break;
+                    }
                 }
             }
-            if scripts[1].0 <= 0
-                || w.cache.inventory.magick.down(id)
-                || w.cache
-                    .scripts
-                    .detached
-                    .get(&id.key())
-                    .is_some_and(|s| s.contains(&Event::Heartbeat))
+            if let Some((data, interval)) = generator.filter(|_| run_generator) {
+                match self.tick_generator(
+                    w,
+                    key,
+                    data,
+                    interval,
+                    Viewport::new(w.view_center, viewport),
+                ) {
+                    Ok(created) => changed |= created,
+                    Err(reason) => w
+                        .heartbeats
+                        .record(json!({"event":"generator","actor":id.key(),"error":reason})),
+                }
+            }
+            if generator.is_none()
+                && (scripts[1].0 <= 0
+                    || w.cache.inventory.magick.down(id)
+                    || w.cache
+                        .scripts
+                        .detached
+                        .get(&id.key())
+                        .is_some_and(|s| s.contains(&Event::Heartbeat)))
             {
                 w.heartbeats.pending.remove(&id);
             }
