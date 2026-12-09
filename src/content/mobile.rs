@@ -31,7 +31,7 @@ pub(super) const MOVING_SILENTLY: u32 = 2;
 const CONCEAL_FIDGET: u32 = 5;
 
 pub(super) fn standing_aid(art: u32) -> u32 {
-    if (art >> 6) & 31 == CONCEAL_FIDGET {
+    if matches!(art >> 28, 2 | 12 | 13) && (art >> 6) & 31 == CONCEAL_FIDGET {
         art & !((31 << 6) | (31 << 14))
     } else {
         art
@@ -47,6 +47,7 @@ pub(super) fn supports_walk(map: &str, sector: u64) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Pose {
     pub(super) path: String,
+    scenery: bool,
     direction: u8,
     rotation: u8,
     frame: usize,
@@ -63,9 +64,27 @@ pub(super) fn armor_type(art: u32) -> u32 {
 }
 
 impl Pose {
-    pub(super) fn decode(raw: u32, names: Option<&Mes>) -> Result<Self, &'static str> {
+    pub(super) fn names_table(art: u32) -> Option<&'static str> {
+        match art >> 28 {
+            4 => Some("art/scenery/scenery.mes"),
+            12 => Some("art/monster/monster.mes"),
+            13 => Some("art/unique_npc/unique_npc.mes"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn decode(raw: u32, names: Option<&Mes>) -> Result<Self, String> {
+        // A placed NPC can have scenery as its current AID. TIG resolves and
+        // rotates that AID by its art family while the object retains its scripts.
+        if raw >> 28 == 4 {
+            let names = names.ok_or("missing scenery names")?;
+            let path = super::scenery::SceneryArt::decode(raw)
+                .and_then(|art| art.resource_path(names))
+                .map_err(|e| e.to_string())?;
+            return Ok(Self::new(raw, path));
+        }
         if raw & 0x0008_07cf != 0 {
-            return Err("expected a weapon-free, shield-free standing critter");
+            return Err("expected a weapon-free, shield-free standing critter".into());
         }
 
         // CE name_normalize_aid and name_resolve_path. The authored direction,
@@ -111,11 +130,11 @@ impl Pose {
                 let name =
                     crate::resource_path::normalize(name).map_err(|_| "invalid critter name")?;
                 if name.contains('/') {
-                    return Err("expected a critter name basename");
+                    return Err("expected a critter name basename".into());
                 }
                 format!("art/{dir}/{name}/{name}{armor}xaa.art")
             }
-            _ => return Err("unsupported standing ART type"),
+            _ => return Err("unsupported standing ART type".into()),
         };
         Ok(Self::new(raw, path))
     }
@@ -124,6 +143,7 @@ impl Pose {
         let direction = ((raw >> 11) & 7) as u8;
         Self {
             path,
+            scenery: raw >> 28 == 4,
             direction,
             rotation: direction,
             frame: ((raw >> 14) & 31) as usize,
@@ -134,7 +154,8 @@ impl Pose {
 
     /// CE name_normalize_aid resolves a missing unarmed stand to the armed stand.
     pub(super) fn resolve_stand(mut self, vfs: &Vfs) -> Result<Self, Box<dyn Error>> {
-        if vfs.resolve(&self.path)?.winner().is_none()
+        if !self.scenery
+            && vfs.resolve(&self.path)?.winner().is_none()
             && let Some(stem) = self.path.strip_suffix("xaa.art")
         {
             let fallback = format!("{stem}xba.art");
@@ -167,7 +188,7 @@ impl Pose {
 
     pub(super) fn in_direction(mut self, direction: u8) -> Self {
         self.direction = direction;
-        self.rotation = if (1..4).contains(&direction) {
+        self.rotation = if !self.scenery && (1..4).contains(&direction) {
             8 - direction
         } else {
             direction
@@ -193,10 +214,20 @@ impl Pose {
                 Reflection::None
             },
         )?;
-        if asset.decoded.rotation_count != 8 {
+        if !self.scenery && asset.decoded.rotation_count != 8 {
             return Err("expected eight stored critter directions".into());
         }
         Ok(asset)
+    }
+
+    pub(super) fn load_facing_frame(
+        &self,
+        vfs: &mut Vfs,
+        cache: &mut FrameCache,
+    ) -> Result<Arc<LoadedFrame>, Box<dyn Error>> {
+        // A critter turns in its standing pose, even if its placed record
+        // was in another animation. Scenery keeps its authored frame.
+        self.load(vfs, cache, if self.scenery { self.frame } else { 0 })
     }
 
     fn mirrored(&self) -> bool {
@@ -434,12 +465,7 @@ pub(super) fn prepare(
                         .value()
                         .ok_or("unresolved current ART");
                     art.map_err(Into::into).and_then(|art| {
-                        let table = match art >> 28 {
-                            12 => Some("art/monster/monster.mes"),
-                            13 => Some("art/unique_npc/unique_npc.mes"),
-                            _ => None,
-                        };
-                        let names = table
+                        let names = Pose::names_table(art)
                             .map(|table| {
                                 use std::collections::btree_map::Entry;
                                 let loaded = match names.entry(table) {
@@ -455,7 +481,7 @@ pub(super) fn prepare(
                         let mut standing = effective;
                         let mut stand_art = art;
                         if effective.appearance.critter_flags.unwrap_or_default() & CONCEALED != 0
-                            && (art >> 6) & 31 == CONCEAL_FIDGET
+                            && standing_aid(art) != art
                         {
                             let pose = Pose::authored_animation(art, names, vfs)?;
                             // CE's AG_UNCONCEAL reverses the current AID from its stored frame.
@@ -610,7 +636,7 @@ fn load_critter(
     );
     let flat = flags & 4 != 0;
     let animation = (art >> 6) & 31;
-    let pose = if flat && animation != 0 {
+    let pose = if flat && art >> 28 != 4 && animation != 0 {
         Pose::authored_animation(art, names, vfs)?
     } else {
         cache

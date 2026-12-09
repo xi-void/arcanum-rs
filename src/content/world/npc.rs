@@ -557,7 +557,7 @@ impl super::inventory::InventoryReader {
         } else {
             mobile::Pose::new(art, frame.source.virtual_path.clone())
                 .in_direction(npc_facing)
-                .load(&mut self.vfs, &mut self.frames, 0)
+                .load_facing_frame(&mut self.vfs, &mut self.frames)
                 .map_err(|e| format!("Cannot face NPC: {e}"))?
         };
         world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;

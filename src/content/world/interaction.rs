@@ -1951,7 +1951,7 @@ mod tests {
         panic!("Object use did not complete: {}", w.debug_navigation());
     }
 
-    fn check_grate_frame(w: &InteractiveWorld, key: WorldOrder, expected: &str) {
+    fn check_pickable_frame(w: &InteractiveWorld, key: WorldOrder, expected: &str) {
         let index = w.cache.raster_index(key).unwrap();
         let raster = &w.cache.ordered[index];
         let camera = w.region.camera(w.reference).unwrap();
@@ -1984,6 +1984,7 @@ mod tests {
     }
 
     mod doors;
+    mod pillar;
 
     #[test]
     #[ignore = "requires installed Tarant magick merchants, personal keys and shop portals"]
@@ -2127,19 +2128,19 @@ mod tests {
             let authored_collision = collision(&town);
             assert_eq!(town.cache.structure(key).unwrap().category, 3);
             assert!(town.lock_id(key).is_none());
-            check_grate_frame(&town, key, CLOSED);
+            check_pickable_frame(&town, key, CLOSED);
             reader.tick_script_calls(&mut town, 100);
             use_scenery(&mut town, &mut reader, key);
             assert!(town.take_transition().is_none(), "first use traveled");
             assert_eq!(town.ability_message(), "");
-            check_grate_frame(&town, key, OPEN);
+            check_pickable_frame(&town, key, OPEN);
             assert_eq!(collision(&town), authored_collision);
             assert_eq!(town.cache.scripts.next_call(), Some(1300));
 
             let saved_tile = town.player_map_position().unwrap().0;
             let (mut restored, mut reader) = npc::tests::campaign_at(saved_tile, Some(&town));
             drop(town);
-            check_grate_frame(&restored, key, OPEN);
+            check_pickable_frame(&restored, key, OPEN);
             assert_eq!(collision(&restored), authored_collision);
             use_scenery(&mut restored, &mut reader, key);
             let (down, _) = restored.take_transition().expect("second use descends");
@@ -2173,14 +2174,14 @@ mod tests {
             let (mut returned, mut reader) = placed_scene(up.map.unwrap(), up.tile);
             returned.inherit_object_state(&mut underground);
             assert_eq!(returned.player_map_position().unwrap().0, surface);
-            check_grate_frame(&returned, key, CLOSED);
+            check_pickable_frame(&returned, key, CLOSED);
             assert_eq!(collision(&returned), authored_collision);
             use_scenery(&mut returned, &mut reader, key);
             assert!(
                 returned.take_transition().is_none(),
                 "timer must reset the original Use counter"
             );
-            check_grate_frame(&returned, key, OPEN);
+            check_pickable_frame(&returned, key, OPEN);
         }
     }
 
