@@ -281,7 +281,8 @@ impl SectorCache {
                 .filter(|r| r.category == 16)
             {
                 let Some(tile) = r.tile else { continue };
-                let disabled = self.scripts.actor_off(&r.id.key(), r.initially_off);
+                let key = r.id.key();
+                let disabled = state.decayed(&key) || self.scripts.actor_off(&key, r.initially_off);
                 if disabled {
                     off.insert(r.id);
                 }

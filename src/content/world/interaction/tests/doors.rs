@@ -2,11 +2,11 @@ use super::*;
 use crate::content::fate::Fate;
 use crate::developer::PlayerCommand;
 
-fn key_at(world: &InteractiveWorld, tile: Tile) -> WorldOrder {
+pub(super) fn key_at(world: &InteractiveWorld, tile: Tile) -> WorldOrder {
     world.cache.entries[&tile_sector_id(tile)].0.doors_at[&tile][0]
 }
 
-fn leaf(world: &InteractiveWorld, key: WorldOrder) -> &Door {
+pub(super) fn leaf(world: &InteractiveWorld, key: WorldOrder) -> &Door {
     let Action::Door(d) = &world.cache.target(key).unwrap().action else {
         panic!("expected portal")
     };

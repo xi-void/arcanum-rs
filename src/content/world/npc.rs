@@ -492,6 +492,13 @@ impl super::inventory::InventoryReader {
             },
         };
         let script = Script::load(&mut self.vfs, script)?;
+        let surrendered = critter & mobile::SURRENDERED != 0;
+        if surrendered
+            && (!script.surrender_speech()
+                || world.cache.scripts.resolving_surrender(&context.target))
+        {
+            return Err("The surrendered opponent has nothing more to say.".into());
+        }
         let mut staged = world.cache.scripts.clone();
         staged.written = None;
         staged.interaction =
@@ -543,6 +550,7 @@ impl super::inventory::InventoryReader {
         // that determines whether this NPC will offer their normal dialogue.
         let staged_score = staged.interaction.as_ref().and_then(|i| i.reaction);
         let hostile = !controlled
+            && !surrendered
             && spell & 0x00800000 == 0
             && !staged.following(&context.target)
             && social.hostile(world, &staged, &context.stats, staged_score);

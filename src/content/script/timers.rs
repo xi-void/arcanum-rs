@@ -1,6 +1,62 @@
 //! CE standalone script calls use a fresh SCR header and the scheduled game time.
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::content) struct Mobile {
+    pub id: crate::sector::objects::OriginalId,
+    pub name: Option<u32>,
+    pub destroy: Option<(i32, Local)>,
+}
+
+impl Mobile {
+    /// object_destroy dispatches SAP_DESTROY with the object as both participants.
+    pub(super) fn run_destroy(
+        self,
+        input: &Invocation,
+        state: &mut State,
+        calls: &mut Calls,
+    ) -> Result<bool, String> {
+        let Some((number, initial)) = self.destroy else {
+            return Ok(true);
+        };
+        if calls.depth >= 32 {
+            return Err("Nested script call depth exhausted".into());
+        }
+        let script = Script::load(
+            calls
+                .vfs
+                .as_deref_mut()
+                .ok_or("Destroy script resources unavailable")?,
+            number,
+        )?;
+        let attachment = Attachment {
+            owner: self.id.key(),
+            event: Event::Destroy,
+            script: number,
+            initial,
+        };
+        let invocation = Invocation {
+            attachment: &attachment,
+            position: 0,
+            triggerer: Actor::Npc(self.id, self.name),
+            locations: [input.locations[1]; 2],
+            ..*input
+        };
+        calls.depth += 1;
+        let result =
+            script
+                .code
+                .run_with(&invocation, View::Writable(state), &script.source, calls);
+        calls.depth -= 1;
+        Ok(matches!(
+            result
+                .map_err(|e| format!("{}: {e}", script.source))?
+                .outcome,
+            Outcome::Return { run_default: true }
+        ))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::content) struct Call {
     pub(super) script: i32,
@@ -10,9 +66,20 @@ pub(in crate::content) struct Call {
     pub(in crate::content) map: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) scenery: Option<SceneryObject>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mobile: Option<Mobile>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) surrender: bool,
 }
 
 impl State {
+    pub(in crate::content) fn resolving_surrender(&self, owner: &str) -> bool {
+        self.calls
+            .values()
+            .flatten()
+            .any(|call| call.surrender && call.owner == owner)
+    }
+
     pub(in crate::content) fn next_call(&self) -> Option<u64> {
         self.calls.first_key_value().map(|(&second, _)| second)
     }
@@ -44,6 +111,7 @@ impl State {
                 staged.game_second = due;
                 staged.game_minute = due / 60;
                 staged.scenery_object = call.scenery.clone().map(SceneryObject::invocation);
+                staged.timer_mobile = call.mobile;
                 let attachment = Attachment {
                     owner: call.owner.clone(),
                     event: Event::Standalone,
@@ -75,7 +143,18 @@ impl State {
                 staged.game_second = now;
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
+                if let Some(id) = staged.destroyed_mobile {
+                    // CE invalidates queued object handles when their object is destroyed.
+                    staged.calls.retain(|_, batch| {
+                        batch.retain(|c| {
+                            c.owner != call.owner
+                                && !matches!(c.triggerer, Actor::Npc(actor, _) if actor == id)
+                        });
+                        !batch.is_empty()
+                    });
+                }
                 commit(vfs, &mut staged, self, &call)?;
+                staged.timer_mobile = None;
                 *self = staged;
                 Ok(script.source.to_string())
             });

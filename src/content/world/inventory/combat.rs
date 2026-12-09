@@ -701,6 +701,21 @@ impl InteractiveWorld {
             return false;
         }
         if !self.force_attack
+            && self.cache.npc(key).is_some_and(|(r, _)| {
+                r.prototype.as_ref().is_some_and(|p| {
+                    self.cache
+                        .inventory
+                        .npc_vitals(r.id, &p.defaults, &r.instance())
+                        .0
+                        .critter_flags
+                        & mobile::SURRENDERED
+                        != 0
+                })
+            })
+        {
+            return false;
+        }
+        if !self.force_attack
             && let Some(id) = actor_at(&self.cache, key)
             && self.friendly_actor(id)
             && self.corpse_tile(id).is_none()
@@ -923,6 +938,9 @@ impl InventoryReader {
             let o = r.instance();
             let (character, s) = w.cache.inventory.npc_vitals(id, d, &o);
             let spell = character.spell_flags;
+            if character.critter_flags & mobile::SURRENDERED != 0 && s.current_health > 0 {
+                continue;
+            }
             let ally = spell & 0x08000000 != 0 || w.cache.scripts.following(&id.key());
             if s.current_health <= 0 {
                 // A placed flat corpse already supplies its exact ART pose and frame.
@@ -1325,6 +1343,9 @@ impl InventoryReader {
                 .min_by_key(|v| (preferred.is_some() && preferred != v.1, v.0))
                 .map(|v| v.1);
             acted = true;
+            if !ally && target == Some(None) && self.surrender_to_player(w, id, &t) {
+                continue;
+            }
             let result = target
                 .ok_or_else(|| "No hostile target".to_owned())
                 .and_then(|victim| self.act(w, actor, victim, now));

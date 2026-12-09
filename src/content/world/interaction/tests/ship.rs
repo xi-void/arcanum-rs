@@ -2,29 +2,6 @@ use super::*;
 use crate::content::{map_atlas::Atlas, quest::Status, save, travel::Clock};
 use npc::tests::{actors, reply, restored_scene};
 
-fn save_at(w: &InteractiveWorld, state: &mut save::State, store: &save::Store, name: &str) {
-    state.map = w.map.clone();
-    state.tile = w.player_map_position().unwrap().0;
-    state.scripts = w.script_state().clone();
-    state.objects = w.save_objects();
-    state
-        .doors
-        .insert(w.map.clone(), w.door_states().for_save());
-    state.facing = w.player_facing().unwrap();
-    store
-        .quicksave(
-            save::Metadata {
-                name: name.into(),
-                location: w.map.clone(),
-                hours: state.clock.0,
-                saved_at_ms: 0,
-            },
-            state,
-            &[],
-        )
-        .unwrap();
-}
-
 fn write_dock_slot(user: &save::Store, state: &save::State, city: &str) {
     user.write(
         None,
