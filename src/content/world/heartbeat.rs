@@ -88,6 +88,7 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Scheduler {
     generation: Option<u64>,
+    recorded_second: Option<u64>,
     random: crate::random::Random,
     activated: BTreeSet<OriginalId>,
     pending: BTreeMap<OriginalId, Pending>,
@@ -132,10 +133,37 @@ impl InteractiveWorld {
             .map(|p| p.due.saturating_sub(now))
             .min()
     }
-    fn register_heartbeats(&mut self, now: Duration) {
+    fn record_active_sectors(&mut self) {
+        let second = self.cache.scripts.game_second;
+        let history = &mut self.cache.scripts.recent_ai_sectors;
+        history.retain(|_, sectors| {
+            sectors.retain(|_, last| second.checked_sub(*last).is_some_and(|age| age < 3));
+            !sectors.is_empty()
+        });
+        history
+            .entry(self.map.clone())
+            .or_default()
+            .extend(self.cache.active.iter().map(|&id| (id, second)));
+        self.heartbeats.recorded_second = Some(second);
+    }
+
+    fn register_heartbeats(&mut self, now: Duration) -> BTreeSet<u64> {
         if self.heartbeats.generation == Some(self.cache.step) {
-            return;
+            return BTreeSet::new();
         }
+        let history = self.cache.scripts.recent_ai_sectors.get(&self.map);
+        let settle: BTreeSet<_> = self
+            .cache
+            .active
+            .iter()
+            .copied()
+            .filter(|id| {
+                history
+                    .and_then(|m| m.get(id))
+                    .and_then(|last| self.cache.scripts.game_second.checked_sub(*last))
+                    .is_none_or(|age| age >= 3)
+            })
+            .collect();
         self.heartbeats.generation = Some(self.cache.step);
         let mut present = BTreeSet::new();
         // Keep initially-off actors eligible for their activating callback. Once
@@ -162,17 +190,15 @@ impl InteractiveWorld {
                 continue;
             };
             let obj = resident.instance();
-            let Some(scripts) =
-                mobile::population::Effective::new(&obj, resident.prototype.as_deref())
-                    .appearance
-                    .heartbeat
-            else {
-                continue;
-            };
+            let scripts = mobile::population::Effective::new(&obj, resident.prototype.as_deref())
+                .appearance
+                .heartbeat
+                .unwrap_or_default();
             let removed = self.cache.scripts.detached.get(&id.key());
             present.insert(id);
             let first = self.heartbeats.activated.insert(id);
-            if resident.single_generator().is_none()
+            if !(first && settle.contains(&tile_sector_id(target.tile)))
+                && resident.single_generator().is_none()
                 && ![Event::FirstHeartbeat, Event::Heartbeat]
                     .into_iter()
                     .zip(scripts)
@@ -197,6 +223,8 @@ impl InteractiveWorld {
         }
         self.heartbeats.activated.retain(|id| present.contains(id));
         self.heartbeats.pending.retain(|id, _| present.contains(id));
+        self.record_active_sectors();
+        settle
     }
 }
 
@@ -433,10 +461,15 @@ impl InventoryReader {
         now: Duration,
         viewport: (u32, u32),
     ) -> bool {
+        if w.heartbeats.generation == Some(w.cache.step)
+            && w.heartbeats.recorded_second != Some(w.cache.scripts.game_second)
+        {
+            w.record_active_sectors();
+        }
         if w.heartbeat_wait(now) != Some(Duration::ZERO) {
             return false;
         }
-        w.register_heartbeats(now);
+        let settle = w.register_heartbeats(now);
         let pc = w.cache.player.as_ref().unwrap().tile();
         let due: Vec<_> = w
             .heartbeats
@@ -448,9 +481,21 @@ impl InventoryReader {
         let mut changed = false;
         for id in due {
             let p = w.heartbeats.pending.get_mut(&id).unwrap();
-            let key = p.key;
+            let mut key = p.key;
             let scripts = p.scripts;
             let first = std::mem::take(&mut p.first);
+            if first && settle.contains(&tile_sector_id((key.1.2, key.1.1))) {
+                match self.settle_npc_schedule(w, key) {
+                    Ok(Some(next)) => {
+                        key = next;
+                        changed = true;
+                    }
+                    Ok(None) => {}
+                    Err(error) => w
+                        .heartbeats
+                        .record(json!({"event":"schedule","actor":id.key(),"error":error})),
+                }
+            }
             let Some((r, tile)) = w.cache.npc(key) else {
                 w.heartbeats.pending.remove(&id);
                 continue;

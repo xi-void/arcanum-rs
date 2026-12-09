@@ -314,6 +314,7 @@ impl Conversation {
             }
         };
         let mut turn = Turn {
+            floating: false,
             line: self.turn.line,
             text,
             responses: choices,

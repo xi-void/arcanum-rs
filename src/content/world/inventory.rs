@@ -1788,7 +1788,7 @@ impl InteractiveWorld {
             None
         };
         use crate::content::script::Event::{InsertItem, RemoveItem};
-        let mut callbacks = None;
+        let mut callbacks = ItemCallbacks::default();
         if !incoming && current != destination {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &current, RemoveItem)?;
         }
@@ -1807,6 +1807,8 @@ impl InteractiveWorld {
         }
         let event_base = &self.cache.scripts;
         let pc = self.cache.player.as_ref().map(Player::tile);
+        let key_containers = matches!(item.category, 11 | 12)
+            .then(|| self.item_event_containers(&item, &destination));
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
@@ -1848,6 +1850,8 @@ impl InteractiveWorld {
                 base: event_base,
                 hour: self.cache.hour,
                 pc,
+                containers: key_containers.as_deref().unwrap_or_default(),
+                rules: &session.rules.progression,
             };
             layout.insert_with(
                 &mut session.state,
@@ -1903,15 +1907,13 @@ impl InteractiveWorld {
         for clothing in removed_clothing.into_iter().chain(added_clothing) {
             clothing.commit(session);
         }
-        if let Some(scripts) = callbacks {
-            self.cache.replace_scripts(scripts);
-        }
+        let changed_art = callbacks.commit(&mut self.cache);
         self.cache.update_character_movement();
         self.capture_npc_wield(moved_id);
         self.present_wield(vfs, moved_id);
         if let Some(collapse) = collapse {
             collapse.commit(self);
-        } else if world_changed {
+        } else if world_changed || changed_art {
             self.cache.activate(&self.cache.active.clone());
         }
         self.queue_sound(super::SoundEvent::Inventory(sound));
@@ -1921,17 +1923,100 @@ impl InteractiveWorld {
     fn stage_inventory_event(
         &self,
         vfs: &mut Vfs,
-        staged: &mut Option<crate::content::script::State>,
+        staged: &mut ItemCallbacks,
         item: &mut Item,
         place: &Place,
         event: crate::content::script::Event,
     ) -> Result<(), String> {
+        if !item.scripted && event != script::Event::Destroy {
+            return Ok(());
+        }
         InventoryEvents {
             base: &self.cache.scripts,
             hour: self.cache.hour,
             pc: self.cache.player.as_ref().map(Player::tile),
+            containers: &self.item_event_containers(item, place),
+            rules: self.progression_rules(),
         }
         .stage(vfs, staged, item, place, event)
+    }
+
+    fn item_event_containers(&self, item: &Item, place: &Place) -> Vec<ScriptContainer> {
+        // object_list_vicinity reads the attachee's location. Inserting an
+        // authored inventory item does not move it to the recipient's tile.
+        let tile = match self
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&item.id)
+            .map(|c| &c.place)
+        {
+            Some(Place::Ground(_, tile)) => Some(*tile),
+            _ => self
+                .mobile_index
+                .get()
+                .and_then(|index| index.tile(item.id)),
+        }
+        .or_else(|| match place {
+            Place::Equipped(_) | Place::Owned(Owner::Player) => {
+                self.cache.player.as_ref().map(Player::tile)
+            }
+            Place::Owned(Owner::OriginalObject(_, id)) | Place::WornBy(_, id, _) => self
+                .actor_order(*id)
+                .and_then(|k| self.cache.npc(k))
+                .map(|(_, at)| at),
+            Place::Owned(Owner::Container(_, id)) => {
+                self.mobile_index.get().and_then(|index| index.tile(*id))
+            }
+            Place::Ground(_, at) => Some(*at),
+            _ => None,
+        });
+        tile.map(|at| self.script_containers(at).take(100).collect())
+            .unwrap_or_default()
+    }
+
+    fn script_containers(&self, at: Tile) -> impl Iterator<Item = ScriptContainer> + '_ {
+        self.cache.ordered.iter().filter_map(move |row| {
+            let s = self.cache.structure(row.key)?;
+            let super::destruction::ObjectId::Container(id) = s.id else {
+                return None;
+            };
+            if !self.in_script_vicinity(at, s.tile) || s.state(&self.cache.door_states).busted {
+                return None;
+            }
+            let art = self
+                .cache
+                .inventory
+                .container_art
+                .get(&id)
+                .map(|a| a.0)
+                .or_else(|| self.cache.original_mobile(row.key, id)?.current_art.value());
+            Some((id, s.fields.name.unwrap_or_default(), art))
+        })
+    }
+}
+
+type ScriptContainer = (OriginalId, u32, Option<u32>);
+
+#[derive(Default)]
+struct ItemCallbacks {
+    scripts: Option<script::State>,
+    art: BTreeMap<OriginalId, mobile::PropArt>,
+    xp: Vec<i32>,
+}
+
+impl ItemCallbacks {
+    fn commit(self, cache: &mut SectorCache) -> bool {
+        let changed_art = !self.art.is_empty();
+        cache.inventory.container_art.extend(self.art);
+        for xp in self.xp {
+            cache.inventory.gain_experience(xp);
+        }
+        if let Some(scripts) = self.scripts {
+            cache.replace_scripts(scripts);
+        }
+        changed_art
     }
 }
 
@@ -1939,13 +2024,15 @@ struct InventoryEvents<'a> {
     base: &'a crate::content::script::State,
     hour: u8,
     pc: Option<Tile>,
+    containers: &'a [ScriptContainer],
+    rules: &'a crate::content::character::progression::ProgressionRules,
 }
 
 impl InventoryEvents<'_> {
     fn stage(
         &self,
         vfs: &mut Vfs,
-        staged: &mut Option<crate::content::script::State>,
+        callbacks: &mut ItemCallbacks,
         item: &mut Item,
         place: &Place,
         event: crate::content::script::Event,
@@ -1973,7 +2060,8 @@ impl InventoryEvents<'_> {
             _ => return Ok(()),
         };
         let owner = item.id.key();
-        if staged
+        if callbacks
+            .scripts
             .as_ref()
             .unwrap_or(self.base)
             .detached
@@ -1982,7 +2070,7 @@ impl InventoryEvents<'_> {
         {
             return Ok(());
         }
-        let staged = staged.get_or_insert_with(|| self.base.clone());
+        let staged = callbacks.scripts.get_or_insert_with(|| self.base.clone());
         let program = Script::load(vfs, script)?;
         let attachment = Attachment {
             owner,
@@ -2004,6 +2092,10 @@ impl InventoryEvents<'_> {
             met: None,
         };
         staged.item_hidden = Some(item.flags & ITEM_NO_DISPLAY != 0);
+        staged.item_event = Some(script::ItemEvent {
+            container_names: self.containers.iter().map(|c| c.1).collect(),
+            ..Default::default()
+        });
         staged.item_off = item.effective.flags.value().map(|flags| flags & 2 != 0);
         staged.item_written_start = (item.category == 13).then_some(item.stats.written_start);
         let execution = program
@@ -2011,6 +2103,28 @@ impl InventoryEvents<'_> {
             .map_err(|e| format!("{}: {e}", program.source))?;
         if event == Event::Destroy && execution.outcome != (Outcome::Return { run_default: true }) {
             return Err(format!("{} prevented key consolidation", program.source));
+        }
+        let effects = staged
+            .item_event
+            .take()
+            .expect("installed inventory callback context");
+        for level in effects.quest_experience {
+            callbacks.xp.push(self.rules.reward(level)?);
+        }
+        let mut frames = FrameCache::default();
+        for (index, number) in effects.art_numbers {
+            let (id, _, art) = self.containers[index];
+            let current = callbacks
+                .art
+                .get(&id)
+                .map(|a| a.0)
+                .or(art)
+                .ok_or("Missing container ART")?;
+            if let Some(art) = mobile::changed_prop_art(vfs, &mut frames, 2, current, number)
+                .map_err(|e| e.to_string())?
+            {
+                callbacks.art.insert(id, art);
+            }
         }
         if staged.item_hidden.take() == Some(true) {
             item.flags |= ITEM_NO_DISPLAY;

@@ -680,7 +680,7 @@ impl InteractiveWorld {
         Ok(())
     }
 
-    // Only owned items and currency participate. Ground art and sector state are untouched.
+    // Include item callback effects in the same rollback as payment and ownership.
     pub(in crate::content::world) fn exchange<T>(
         &mut self,
         apply: impl FnOnce(&mut Self) -> Result<T, String>,
@@ -692,6 +692,7 @@ impl InteractiveWorld {
         let pending_level_sounds = self.cache.inventory.pending_level_sounds;
         let skill_random = self.cache.inventory.skill_random;
         let accounts = self.cache.inventory.accounts.clone();
+        let container_art = self.cache.inventory.container_art.clone();
         let revision = self.cache.inventory.revision;
         let sounds = self.sounds.len();
         let result = apply(self);
@@ -704,6 +705,17 @@ impl InteractiveWorld {
             self.cache.inventory.pending_level_sounds = pending_level_sounds;
             self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
+            if self
+                .cache
+                .inventory
+                .container_art
+                .iter()
+                .map(|(id, art)| (id, art.0))
+                .ne(container_art.iter().map(|(id, art)| (id, art.0)))
+            {
+                self.cache.inventory.container_art = container_art;
+                self.cache.activate(&self.cache.active.clone());
+            }
             self.cache.inventory.revision = revision;
             self.sounds.truncate(sounds);
             self.cache.update_character_movement();
@@ -889,19 +901,10 @@ impl InteractiveWorld {
         let values = stats.script_values();
         let resident = self.actor_order(id).and_then(|key| self.cache.npc(key));
         let actor_tile = resident.map(|(_, tile)| tile);
-        let containers = self
-            .cache
-            .ordered
-            .iter()
-            .filter_map(|row| {
-                let s = self.cache.structure(row.key)?;
-                let super::super::destruction::ObjectId::Container(container) = s.id else {
-                    return None;
-                };
-                (self.in_script_vicinity(actor_tile?, s.tile)
-                    && !s.state(&self.cache.door_states).busted)
-                    .then_some((container.key(), s.fields.name.unwrap_or_default()))
-            })
+        let containers = actor_tile
+            .into_iter()
+            .flat_map(|at| self.script_containers(at))
+            .map(|(id, name, _)| (id.key(), name))
             .collect();
         let vitals = resident.and_then(|(r, _)| {
             Some(self.cache.inventory.npc_vitals(
