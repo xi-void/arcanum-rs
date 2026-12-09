@@ -1939,6 +1939,30 @@ pub(super) fn neighbor((x, y): Tile, direction: u8) -> Option<Tile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::save;
+
+    fn save_at(w: &InteractiveWorld, state: &mut save::State, store: &save::Store, name: &str) {
+        state.map = w.map.clone();
+        state.tile = w.player_map_position().unwrap().0;
+        state.scripts = w.script_state().clone();
+        state.objects = w.save_objects();
+        state
+            .doors
+            .insert(w.map.clone(), w.door_states().for_save());
+        state.facing = w.player_facing().unwrap();
+        store
+            .quicksave(
+                save::Metadata {
+                    name: name.into(),
+                    location: w.map.clone(),
+                    hours: state.clock.0,
+                    saved_at_ms: 0,
+                },
+                state,
+                &[],
+            )
+            .unwrap();
+    }
 
     fn use_scenery(w: &mut InteractiveWorld, reader: &mut InventoryReader, key: WorldOrder) {
         w.approach_interaction(key, false);
@@ -1952,6 +1976,10 @@ mod tests {
     }
 
     fn check_pickable_frame(w: &InteractiveWorld, key: WorldOrder, expected: &str) {
+        assert_eq!(pickable_frame(w, key), expected);
+    }
+
+    fn pickable_frame(w: &InteractiveWorld, key: WorldOrder) -> &str {
         let index = w.cache.raster_index(key).unwrap();
         let raster = &w.cache.ordered[index];
         let camera = w.region.camera(w.reference).unwrap();
@@ -1963,7 +1991,6 @@ mod tests {
                 Duration::ZERO,
             )
             .unwrap();
-        assert_eq!(draw.asset.source.virtual_path, expected);
         let sprite = raster.frame_draw(draw.asset);
         let ((left, top), (width, height)) = scaled_sprite_rect(sprite, raster.scale);
         let pickable = (0..height).any(|y| {
@@ -1972,7 +1999,8 @@ mod tests {
                 hits(sprite, point) && w.cache.pick(point, w.reference, Duration::ZERO) == Some(key)
             })
         });
-        assert!(pickable, "{expected} has no pickable pixels");
+        assert!(pickable, "{} has no pickable pixels", draw.asset.source);
+        &draw.asset.source.virtual_path
     }
 
     fn placed_scene(map: i32, tile: Tile) -> (InteractiveWorld, InventoryReader) {
@@ -1985,6 +2013,7 @@ mod tests {
 
     mod doors;
     mod pillar;
+    mod pit;
     mod ship;
 
     #[test]

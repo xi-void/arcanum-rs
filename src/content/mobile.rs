@@ -27,6 +27,7 @@ pub(super) const MAP: &str = "bates mansion lev 1";
 pub(super) const SECTOR: u64 = 67_108_865;
 pub(super) const VERIFIED_SHADOW: u32 = 0x9030_0001;
 pub(super) const CONCEALED: u32 = 1;
+pub(super) const SURRENDERED: u32 = 0x4000;
 pub(super) const MOVING_SILENTLY: u32 = 2;
 const CONCEAL_FIDGET: u32 = 5;
 

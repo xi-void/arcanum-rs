@@ -683,6 +683,18 @@ impl InventoryReader {
     }
 }
 
+impl super::super::Session {
+    pub(in crate::content::world::inventory) fn remove_mobile(&mut self, id: OriginalId) {
+        let key = id.key();
+        let d = self.magick.actors.entry(key.clone()).or_default();
+        d.decayed = true;
+        d.decay_at = None;
+        self.magick.moved.remove(&id);
+        self.magick.offsets.remove(&key);
+        self.combat.clear_actor_pose(id);
+    }
+}
+
 impl State {
     pub(in crate::content::world::inventory) fn following_summons(
         &self,
@@ -736,15 +748,9 @@ impl InventoryReader {
             match self.decay_body(w, id, tile) {
                 Ok(()) => {
                     let key = id.key();
-                    let magick = &mut w.cache.inventory.magick;
-                    let d = magick.actors.get_mut(&key).unwrap();
-                    d.decayed = true;
-                    d.decay_at = None;
-                    magick.moved.remove(&id);
-                    magick.offsets.remove(&key);
+                    w.cache.inventory.remove_mobile(id);
                     w.cache.scripts.walk_targets.remove(&key);
                     w.cache.scripts.followers.remove(&key);
-                    w.cache.inventory.combat.clear_actor_pose(id);
                     changed = true;
                 }
                 Err(reason) => w

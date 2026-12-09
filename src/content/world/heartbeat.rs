@@ -153,7 +153,9 @@ impl InteractiveWorld {
             let interaction::Action::Npc(id) = target.action else {
                 continue;
             };
-            if self.cache.inventory.magick.down(id) {
+            if self.cache.inventory.magick.down(id)
+                || self.cache.inventory.magick.decayed(&id.key())
+            {
                 continue;
             }
             let Some((resident, _)) = self.cache.npc(key) else {

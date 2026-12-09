@@ -3,6 +3,80 @@ use super::*;
 use crate::content::script::{Actor as Trigger, Attachment, Event, Invocation, Script};
 
 impl InventoryReader {
+    /// CE ai_should_flee and SF_SURRENDER_SPEECH for a scripted opponent facing the PC.
+    pub(super) fn surrender_to_player(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        t: &Target,
+    ) -> bool {
+        const NO_FLEE: u32 = 0x0800_0000;
+        if t.critter & (NO_FLEE | mobile::SURRENDERED) != 0
+            || t.spell & 0x0800_0000 != 0
+            || t.maximum <= 0
+        {
+            return false;
+        }
+        let Some((r, _)) = t.key.and_then(|key| w.cache.npc(key)) else {
+            return false;
+        };
+        let instance = r.instance();
+        let Some(d) = r.prototype.as_ref().map(|p| &p.defaults) else {
+            return false;
+        };
+        let packet = instance
+            .field(130)
+            .and_then(FieldValue::scalar)
+            .unwrap_or(d.ai_packet);
+        let Some(ai) = w.progression_rules().ai_packets.get(&packet) else {
+            return false;
+        };
+        let Some(script) = mobile::population::Effective::new(&instance, r.prototype.as_deref())
+            .appearance
+            .dialog_script
+            .filter(|&s| s > 0)
+        else {
+            return false;
+        };
+        let allowed = self.surrender_scripts.entry(script).or_insert_with(|| {
+            Script::load(&mut self.vfs, script).is_ok_and(|s| s.surrender_speech())
+        });
+        if !*allowed {
+            return false;
+        }
+        let player = w.character_statistics();
+        if player.current_health * 100 < i64::from(ai[3]) * player.max_health {
+            return false;
+        }
+        let followers = w
+            .cache
+            .scripts
+            .followers
+            .values()
+            .filter(|f| !f.waiting && !f.dead)
+            .count() as i32;
+        let level = t.stats.as_ref().map_or(1, |s| s.level);
+        if i64::from(t.maximum - t.hp) * 100 / i64::from(t.maximum) > i64::from(ai[0])
+            && followers < ai[1]
+            && i64::from(player.level) * (1 + i64::from(followers)) - i64::from(level)
+                < i64::from(ai[2])
+        {
+            return false;
+        }
+        w.cache.inventory.permanent_flags(
+            &Subject::Mobile(id),
+            crate::content::magick::Field::Critter,
+            mobile::SURRENDERED,
+            true,
+        );
+        w.cache
+            .inventory
+            .combat
+            .log(json!({"event":"surrender","actor":id}));
+        self.remove_fighter(w, Some(id));
+        true
+    }
+
     pub(in crate::content::world::inventory) fn allow_npc_examine(
         &mut self,
         w: &mut InteractiveWorld,
@@ -160,7 +234,11 @@ impl InventoryReader {
             attachment: &attachment,
             triggerer: match &killer {
                 Some(Subject::Player) => Trigger::Player,
-                Some(Subject::Mobile(_)) => Trigger::Mobile,
+                Some(Subject::Mobile(actor)) => Trigger::Npc(
+                    *actor,
+                    w.actor_order(*actor)
+                        .and_then(|key| w.cache.npc(key)?.0.script_name()),
+                ),
                 Some(Subject::Item(id)) => w
                     .cache
                     .inventory

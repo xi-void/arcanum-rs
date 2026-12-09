@@ -871,10 +871,8 @@ impl InteractiveWorld {
         let state = &self.cache.inventory.state;
         let stats = self.character_statistics();
         let values = stats.script_values();
-        let actor_tile = self.cache.ordered.iter().find_map(|row| {
-            let (r, t) = self.cache.npc(row.key)?;
-            (r.id == id).then_some(t)
-        });
+        let resident = self.actor_order(id).and_then(|key| self.cache.npc(key));
+        let actor_tile = resident.map(|(_, tile)| tile);
         let containers = self
             .cache
             .ordered
@@ -889,21 +887,41 @@ impl InteractiveWorld {
                     .then_some((container.key(), s.fields.name.unwrap_or_default()))
             })
             .collect();
+        let vitals = resident.and_then(|(r, _)| {
+            Some(self.cache.inventory.npc_vitals(
+                id,
+                &r.prototype.as_ref()?.defaults,
+                &r.instance(),
+            ))
+        });
         let mut facts = Interaction {
+            mobile: resident.map(|(r, _)| {
+                let props =
+                    mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
+                crate::content::script::TimerMobile {
+                    id,
+                    name: r.script_name(),
+                    destroy: props
+                        .appearance
+                        .structure
+                        .scripts
+                        .map(|s| s[2])
+                        .filter(|(n, _)| *n > 0),
+                }
+            }),
+            surrendered: vitals
+                .as_ref()
+                .is_some_and(|(actor, _)| actor.critter_flags & mobile::SURRENDERED != 0),
             containers,
             player_armor: self.player_armor(),
             weapon_types: [Some(1); 2], // TIG_ART_WEAPON_TYPE_UNARMED.
             attachee_dead: actor_tile.map(|_| self.corpse_tile(id).is_some()),
             bad_associates: self.cache.inventory.magick.bad_associates(),
-            candidate: self.cache.ordered.iter().find_map(|r| {
-                let (resident, _) = self.cache.npc(r.key)?;
-                if resident.id != id {
-                    return None;
-                }
+            candidate: resident.and_then(|(resident, _)| {
                 let obj = resident.instance();
                 let d = &resident.prototype.as_ref()?.defaults;
                 let field = |i| obj.field(i).and_then(FieldValue::scalar);
-                let (_, npc) = self.cache.inventory.npc_vitals(id, d, &obj);
+                let (_, npc) = vitals.as_ref()?;
                 Some(crate::content::script::party::Candidate {
                     name: field(21).unwrap_or(d.object_name),
                     level: npc.level,

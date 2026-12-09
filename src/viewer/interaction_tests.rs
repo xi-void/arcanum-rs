@@ -78,6 +78,31 @@ impl InteractionUpdate {
 }
 
 #[test]
+#[ignore = "requires installed data and ARCANUM_PIT_CHAMPION_SLOT after the five original bouts"]
+fn installed_pit_classic_reputations() {
+    let slot = std::env::var("ARCANUM_PIT_CHAMPION_SLOT").unwrap();
+    let saved = save::Store::user().unwrap().load(&slot).unwrap();
+    let mut world = scene(saved.tile, Some(&saved));
+    let mut reader = InventoryReader::new(resources());
+    let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+    hud.layout((1280, 720));
+    hud.toggle_journal(&mut world).unwrap();
+    hud.select_journal(hud::Action::JournalReputations).unwrap();
+    hud.refresh_journal(&reader.quest_catalog, &world);
+    let diagnostic = hud.diagnostics();
+    let rows = diagnostic["journal"]["entries"].as_array().unwrap();
+    assert_eq!(
+        rows.iter()
+            .filter(|r| r
+                .as_str()
+                .unwrap()
+                .contains("Champion of the Pit on the Isle of Despair."))
+            .count(),
+        1
+    );
+}
+
+#[test]
 #[ignore = "requires installed data and ARCANUM_TARANT_SLOT with Virgil at the docks"]
 fn installed_stationary_dialogue_virgil_opens_inventory_once() {
     let s = campaign();

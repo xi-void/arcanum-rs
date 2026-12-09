@@ -16,6 +16,7 @@ use std::{
 mod coverage;
 pub(super) mod party;
 mod timers;
+pub(super) use timers::Mobile as TimerMobile;
 mod wield;
 
 const STEP_BUDGET: usize = 1000;
@@ -99,6 +100,10 @@ pub struct State {
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
     pub(super) npc_teleport: Option<super::jumps::Destination>,
+    #[serde(skip)]
+    timer_mobile: Option<TimerMobile>,
+    #[serde(skip)]
+    pub(super) destroyed_mobile: Option<crate::sector::objects::OriginalId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) disabled_generators: BTreeSet<u8>,
     #[serde(skip)]
@@ -266,6 +271,8 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub mobile: Option<TimerMobile>,
+    pub surrendered: bool,
     pub speaker: Option<Speaker>,
     pub player_armor: Option<u32>,
     pub containers: Vec<(String, u32)>,
@@ -467,6 +474,17 @@ impl Slot {
 }
 
 impl State {
+    fn queue_journey(&mut self, journey: Journey) -> Result<(), String> {
+        if self.journey.is_some() {
+            return Err("A party teleport is already pending".into());
+        }
+        self.journey = Some(journey);
+        // A subsequent CALL_SCRIPT_IN in this invocation is relative to arrival.
+        self.game_second = self.game_second.saturating_add(journey.seconds);
+        self.game_minute = self.game_second / 60;
+        Ok(())
+    }
+
     pub(super) fn has_reputation(&self, id: i32) -> bool {
         self.reputations.iter().any(|award| award.id == id)
     }
@@ -714,6 +732,9 @@ impl State {
             batch.is_empty()
                 || batch.iter().any(|c| {
                     c.script <= 0
+                        || c.mobile.is_some_and(|m| {
+                            m.id.key() != c.owner || m.destroy.is_some_and(|(s, _)| s <= 0)
+                        })
                         || c.scenery.as_ref().is_some_and(|s| {
                             s.owner() != c.owner
                                 || sector_operand(
@@ -966,6 +987,10 @@ pub(super) fn path(vfs: &Vfs, id: i32) -> Result<String, String> {
 }
 
 impl Script {
+    pub(super) fn surrender_speech(&self) -> bool {
+        self.code.flags & 0x10 != 0
+    }
+
     pub(crate) fn load(vfs: &mut Vfs, id: i32) -> Result<Self, String> {
         Self::load_path(vfs, &path(vfs, id)?)
     }
@@ -1498,12 +1523,16 @@ impl Code {
                     .as_ref()
                     .and_then(|i| i.stats[15])
                     .map(|limit| view.state().follower_count() >= limit.max(0) as usize),
+                25 if cond.focus(0) == 1 => view.state().interaction.as_ref().map(|i| i.surrendered),
                 52 if cond.focus(0) == 1 => Some(
                     view.state()
                         .followers
                         .get(&attachment.owner)
                         .is_some_and(|f| f.waiting),
                 ),
+                52 if cond.focus(0) == 10 => current_actor.map(|object| {
+                    matches!(object, Actor::Npc(id, _) if view.state().followers.get(&id.key()).is_some_and(|f| f.waiting))
+                }),
                 46 => value(cond, 0)
                     .and_then(|n| u8::try_from(n).ok())
                     .map(|id| view.state().disabled_generators.contains(&id)),
@@ -1911,24 +1940,16 @@ impl Code {
                     if value(action, 2).ok_or_else(unresolved)? > 0 {
                         return Err(fault("Teleport movie playback unavailable".into()));
                     }
-                    let seconds = value(action, 0).ok_or_else(unresolved)?.max(0) as u64;
-                    let sound = value(action, 1).ok_or_else(unresolved)?;
-                    let destination =
-                        script_destination(|i| value(action, i), 4).ok_or_else(unresolved)?;
+                    let journey = Journey {
+                        destination: script_destination(|i| value(action, i), 4)
+                            .ok_or_else(unresolved)?,
+                        seconds: value(action, 0).ok_or_else(unresolved)?.max(0) as u64,
+                        sound: value(action, 1).ok_or_else(unresolved)?,
+                    };
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    if state.journey.is_some() {
-                        return Err(fault("A party teleport is already pending".into()));
-                    }
-                    state.journey = Some(Journey {
-                        destination,
-                        seconds,
-                        sound,
-                    });
-                    // The following CALL_SCRIPT_IN runs relative to arrival.
-                    state.game_second = state.game_second.saturating_add(seconds);
-                    state.game_minute = state.game_second / 60;
+                    state.queue_journey(journey).map_err(fault)?;
                     None
                 }
                 44 if action.focus(0) == 1 && attachment.event == Event::Standalone => {
@@ -1942,14 +1963,25 @@ impl Code {
                     None
                 }
                 44 if actor(action.focus(0)) == Some(0)
-                    && view.state().scenery_object.is_some() =>
+                    && (view.state().scenery_object.is_some()
+                        || matches!(attachment.event, Event::Dialogue | Event::Standalone)) =>
                 {
                     let destination =
                         script_destination(|i| value(action, i), 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state.scenery_object.as_mut().unwrap().destination = Some(destination);
+                    if let Some(scenery) = &mut state.scenery_object {
+                        scenery.destination = Some(destination);
+                    } else {
+                        state
+                            .queue_journey(Journey {
+                                destination,
+                                seconds: 0,
+                                sound: 0,
+                            })
+                            .map_err(fault)?;
+                    }
                     None
                 }
                 59 if action.focus(0) == 1 => {
@@ -2304,9 +2336,7 @@ impl Code {
                         .ok_or_else(unresolved)?;
                     let triggerer = match action.focus(2) {
                         21 => Actor::Player,
-                        0 if matches!(input.triggerer, Actor::Player | Actor::None) => {
-                            input.triggerer
-                        }
+                        0 => input.triggerer,
                         _ => return Err(unresolved()),
                     };
                     let View::Writable(state) = &mut view else {
@@ -2326,6 +2356,14 @@ impl Code {
                         .push_back(timers::Call {
                             script,
                             line,
+                            surrender: attachment.event == Event::Dialogue
+                                && state.interaction.as_ref().is_some_and(|i| i.surrendered),
+                            mobile: state
+                                .interaction
+                                .as_ref()
+                                .and_then(|i| i.mobile)
+                                .or(state.timer_mobile)
+                                .filter(|m| m.id.key() == owner),
                             scenery: state
                                 .scenery_object
                                 .as_ref()
@@ -2495,6 +2533,21 @@ impl Code {
                         &mut temporaries,
                     )
                     .ok_or_else(unresolved)?;
+                    None
+                }
+                68 if action.focus(0) == 1 && view.state().timer_mobile.is_some() => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let mobile = state
+                        .timer_mobile
+                        .filter(|m| m.id.key() == attachee)
+                        .ok_or_else(unresolved)?;
+                    if state.destroyed_mobile.is_none()
+                        && mobile.run_destroy(&input, state, calls).map_err(fault)?
+                    {
+                        state.destroyed_mobile = Some(mobile.id);
+                    }
                     None
                 }
                 68 | 120 | 128 => {
