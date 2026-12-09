@@ -159,11 +159,7 @@ impl InventoryReader {
         {
             let tile = w.cache.player.as_ref().ok_or("Missing reader")?.tile();
             let program = script::Script::load(&mut self.vfs, number)?;
-            if program.code().statements.iter().any(|r| {
-                [&r.action, &r.otherwise]
-                    .iter()
-                    .any(|op| op.opcode == 18 && op.focus(0) == 15)
-            }) {
+            if program.code().loops_over_scenery() {
                 let (names, tiles) = w
                     .cache
                     .ordered
@@ -177,7 +173,7 @@ impl InventoryReader {
                 staged.scenery = Some(script::SceneryContext {
                     names,
                     tiles,
-                    actions: Vec::new(),
+                    ..Default::default()
                 });
             }
             let attachment = script::Attachment {

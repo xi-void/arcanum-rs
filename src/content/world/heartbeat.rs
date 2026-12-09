@@ -335,6 +335,31 @@ impl InventoryReader {
                 let mut staged = w.cache.scripts.clone();
                 let player_stats = matches!(triggerer, Actor::Player)
                     .then(|| w.character_statistics().script_values());
+                if program
+                    .code()
+                    .statements
+                    .iter()
+                    .any(|r| r.condition.opcode == 21)
+                {
+                    staged.tile_worn = Some(w.tile_worn_names(&mut self.vfs, triggerer)?);
+                }
+                if program.code().loops_over_scenery() {
+                    let mut vicinity = crate::content::script::SceneryContext::default();
+                    for s in w
+                        .cache
+                        .ordered
+                        .iter()
+                        .filter_map(|row| w.cache.structure(row.key))
+                        .filter(|s| s.category == 3 && w.in_script_vicinity(tile, s.tile))
+                        .take(100)
+                    {
+                        let object = s.script_object(&w.map).ok_or("Missing scenery record")?;
+                        vicinity.names.push(s.fields.name.unwrap_or(0));
+                        vicinity.tiles.push(s.tile);
+                        vicinity.objects.push(object.invocation());
+                    }
+                    staged.scenery = Some(vicinity);
+                }
                 let input = Invocation {
                     attachment: &a,
                     position: 0,
@@ -348,7 +373,15 @@ impl InventoryReader {
                 let result = program
                     .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
+                staged.tile_worn = None;
+                let effects = w.cache.inventory.commit_object_script(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    &mut staged,
+                    &w.cache.scripts,
+                )?;
                 w.cache.replace_scripts(staged);
+                effects.apply(w);
                 Ok::<_, String>(
                     json!({"execution":result,"source":super::super::diagnostics::source(&program.source)}),
                 )
@@ -368,18 +401,7 @@ impl InventoryReader {
         };
         w.cache.scripts.speeches.remove(0);
         let result = (|| {
-            let id = OriginalId::parse_key(&speech.owner).ok_or("Invalid speech actor")?;
-            let key = w
-                .cache
-                .ordered
-                .iter()
-                .find_map(|r| {
-                    w.cache
-                        .npc(r.key)
-                        .filter(|(n, _)| n.id == id)
-                        .map(|_| r.key)
-                })
-                .ok_or("Speech actor is outside the loaded scene")?;
+            let key = w.active_npc(&speech.owner)?;
             if speech.dialogue {
                 self.open_dialogue_event(
                     w,
@@ -579,6 +601,7 @@ impl InventoryReader {
         }
         staged.heartbeat = Some(HeartbeatContext {
             attachee_in_combat: Some(w.cache.inventory.combat.contains_actor(id)),
+            player_in_combat: Some(w.combat_ready()),
             vicinity,
             initially_off: r.initially_off,
             ..Default::default()

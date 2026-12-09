@@ -708,6 +708,18 @@ impl InventoryReader {
     pub fn present_spell_arrival(&mut self, w: &mut InteractiveWorld, entry: i32, now: Duration) {
         self.spell_eye(w, entry, None, now, Cue::Silent);
     }
+    pub(in crate::content::world) fn present_script_eyes(&mut self, w: &mut InteractiveWorld) {
+        for (id, eye) in std::mem::take(&mut w.cache.scripts.spell_eyes) {
+            let key = match id {
+                Some(id) => match w.actor_order(id) {
+                    Some(key) => Some(key),
+                    None => continue,
+                },
+                None => None,
+            };
+            self.spell_eye(w, eye, key, w.cache.effect_time, Cue::Forward);
+        }
+    }
     pub(super) fn spell_eye(
         &mut self,
         w: &mut InteractiveWorld,

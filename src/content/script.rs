@@ -96,6 +96,8 @@ impl TrapState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
+    #[serde(skip)]
+    pub(super) spell_eyes: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
@@ -163,6 +165,8 @@ pub struct State {
     #[serde(skip)]
     pub(super) scenery: Option<SceneryContext>,
     #[serde(skip)]
+    pub(super) tile_worn: Option<BTreeSet<u32>>,
+    #[serde(skip)]
     pub(super) scenery_object: Option<SceneryInvocation>,
     flags: BTreeMap<i32, bool>,
     variables: BTreeMap<i32, i32>,
@@ -198,6 +202,7 @@ pub(super) struct SceneryContext {
     pub names: Vec<u32>,
     pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
+    pub objects: Vec<SceneryInvocation>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SceneryAction {
@@ -247,6 +252,7 @@ pub(super) struct Journey {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
     pub attachee_in_combat: Option<bool>,
+    pub player_in_combat: Option<bool>,
     pub vicinity: Vec<Actor>,
     pub action: Option<ActorAction>,
     pub initially_off: bool,
@@ -271,6 +277,8 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub follower_fatigue: BTreeMap<crate::sector::objects::OriginalId, [i32; 2]>,
+    pub fatigue_hits: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
     pub mobile: Option<TimerMobile>,
     pub surrendered: bool,
     pub speaker: Option<Speaker>,
@@ -928,6 +936,13 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    pub(super) fn loops_over_scenery(&self) -> bool {
+        self.statements
+            .iter()
+            .flat_map(|r| [&r.action, &r.otherwise])
+            .any(|op| op.opcode == 18 && op.focus(0) == 15)
+    }
+
     pub(super) fn trap_flags(&self) -> Option<u32> {
         (self.flags & 3 != 0).then_some(self.flags)
     }
@@ -1163,7 +1178,7 @@ impl ObjectLoop {
                     };
                 LoopTargets::Actors(nearby.iter().copied().take(100).collect())
             }
-            13 if triggerer == Actor::Player => {
+            2 | 13 if triggerer == Actor::Player => {
                 let mut group = state
                     .followers
                     .iter()
@@ -1176,7 +1191,9 @@ impl ObjectLoop {
                     })
                     .take(100)
                     .collect::<Vec<_>>();
-                group.push(triggerer);
+                if focus == 13 {
+                    group.push(triggerer);
+                }
                 LoopTargets::Actors(group)
             }
             15 => LoopTargets::Scenery(state.scenery.as_ref()?.names.len().min(100)),
@@ -1303,6 +1320,15 @@ impl Code {
             };
             let cond = &row.condition;
             let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
+            let dialogue_target = |focus| match focus {
+                10 => match current_actor? {
+                    Actor::Npc(id, _) => Some(Some(id)),
+                    Actor::Player => Some(None),
+                    _ => None,
+                },
+                0 | 21 if actor(focus) == Some(0) => Some(None),
+                _ => None,
+            };
             // NPCs and items can be valid focus objects but cannot hold player awards.
             let local_pc = |focus, condition: bool| match focus {
                 21 => Some(true),
@@ -1368,6 +1394,12 @@ impl Code {
                             }
                             != 0
                     }),
+                21 if cond.focus(0) == 0 && attachment.event == Event::Tile => {
+                    value(cond, 1).and_then(|name| {
+                        let worn = view.state().tile_worn.as_ref()?;
+                        Some(worn.contains(&u32::try_from(name).ok()?))
+                    })
+                }
                 21 => actor(cond.focus(0))
                     .zip(value(cond, 1))
                     .and_then(|(side, name)| {
@@ -1444,6 +1476,8 @@ impl Code {
                     .heartbeat
                     .as_ref()
                     .and_then(|h| h.attachee_in_combat),
+                31 if actor(cond.focus(0)) == Some(0) => view.state().heartbeat.as_ref()
+                    .and_then(|h| h.player_in_combat),
                 20 if cond.focus(0) == 12
                     && view.state().interaction.as_ref().is_some_and(|i| {
                         i.item_use.as_ref().is_some_and(|u| u.extra.is_some())
@@ -1830,9 +1864,12 @@ impl Code {
                 }
                 15 if action.focus(0) == 1
                     && action.focus(1) == 0
-                    && input.triggerer == Actor::Player =>
+                    && matches!(input.triggerer, Actor::Player | Actor::Npc(..)) =>
                 {
-                    attachee = "player".to_owned();
+                    attachee = match input.triggerer {
+                        Actor::Npc(id, _) => id.key(),
+                        _ => "player".to_owned(),
+                    };
                     input.locations[1] = input.locations[0];
                     None
                 }
@@ -1877,7 +1914,7 @@ impl Code {
                     None
                 }
                 18 if loop_state.is_none() => {
-                    let active = ObjectLoop::new(
+                    let mut active = ObjectLoop::new(
                         pc + 1,
                         action.focus(0),
                         &attachee,
@@ -1885,6 +1922,13 @@ impl Code {
                         view.state(),
                     )
                     .ok_or_else(unresolved)?;
+                    if attachment.event == Event::Tile
+                        && attachee == attachment.owner
+                        && matches!(active.targets, LoopTargets::Scenery(_))
+                    {
+                        // A tile has no attachee until its script assigns one.
+                        active.targets = LoopTargets::Scenery(0);
+                    }
                     if active.len() == 0 {
                         pc = self.loop_end(active.start).ok_or_else(unresolved)?;
                     } else {
@@ -1982,6 +2026,25 @@ impl Code {
                             })
                             .map_err(fault)?;
                     }
+                    None
+                }
+                59 if action.focus(0) == 10 => {
+                    let index = loop_state
+                        .as_ref()
+                        .filter(|l| matches!(l.targets, LoopTargets::Scenery(_)))
+                        .ok_or_else(unresolved)?
+                        .index;
+                    let number = value(action, 1).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .scenery
+                        .as_mut()
+                        .and_then(|s| s.objects.get_mut(index))
+                        .ok_or_else(unresolved)?
+                        .art_numbers
+                        .push(number);
                     None
                 }
                 59 if action.focus(0) == 1 => {
@@ -2581,8 +2644,35 @@ impl Code {
                     }
                     None
                 }
+                138 if attachment.event == Event::Dialogue && value(action, 2) == Some(4) => {
+                    let target = dialogue_target(action.focus(0)).ok_or_else(unresolved)?;
+                    let amount = value(action, 1)
+                        .filter(|n| *n >= 0)
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
+                    let pool = match target {
+                        Some(id) => facts.follower_fatigue.get_mut(&id).ok_or_else(unresolved)?,
+                        None => &mut facts.vitals[1],
+                    };
+                    pool[0] = pool[0].saturating_sub(amount);
+                    facts.fatigue_hits.push((target, amount));
+                    None
+                }
+                104 if attachment.event == Event::Dialogue => {
+                    let target = dialogue_target(action.focus(1)).ok_or_else(unresolved)?;
+                    let eye = value(action, 0).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.spell_eyes.push((target, eye));
+                    None
+                }
                 107 | 108
-                    if extra_target(action.focus(0))
+                    if (action.opcode == 108 && action.focus(0) == 10)
+                        || extra_target(action.focus(0))
                         || (actor(action.focus(0)) == Some(0)
                             && view
                                 .state()
@@ -2590,12 +2680,14 @@ impl Code {
                                 .as_ref()
                                 .is_none_or(|i| i.item_use.is_none())) =>
                 {
-                    let pair = view
-                        .state()
-                        .interaction
-                        .as_ref()
-                        .ok_or_else(unresolved)?
-                        .vitals[usize::from(action.opcode == 108)];
+                    let facts = view.state().interaction.as_ref().ok_or_else(unresolved)?;
+                    let pair = if action.focus(0) == 10
+                        && let Some(id) = dialogue_target(10).ok_or_else(unresolved)?
+                    {
+                        *facts.follower_fatigue.get(&id).ok_or_else(unresolved)?
+                    } else {
+                        facts.vitals[usize::from(action.opcode == 108)]
+                    };
                     for (i, n) in pair.into_iter().enumerate() {
                         view.assign(
                             attachment,
@@ -3880,7 +3972,7 @@ mod tests {
                 scenery: Some(SceneryContext {
                     names: vec![name],
                     tiles: vec![tile],
-                    actions: Vec::new(),
+                    ..Default::default()
                 }),
                 ..Default::default()
             };

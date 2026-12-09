@@ -43,6 +43,20 @@ pub(super) struct Structure {
 }
 
 impl Structure {
+    pub(super) fn script_object(&self, map: &str) -> Option<crate::content::script::SceneryObject> {
+        let (authored_art, script, local) = self.scenery_script?;
+        let ObjectId::Record(record) = self.id else {
+            return None;
+        };
+        Some(crate::content::script::SceneryObject {
+            map: map.to_owned(),
+            record,
+            tile: self.tile,
+            authored_art,
+            on_use: (script, local),
+        })
+    }
+
     pub(super) fn marks_townmap(&self) -> bool {
         self.category == 3 && self.subtype & 8 != 0
     }
