@@ -116,6 +116,7 @@ impl InteractiveWorld {
             .values()
             .filter_map(|lock| lock.relock_at.first().copied())
             .chain(self.cache.scripts.next_call())
+            .chain((!self.cache.scripts.spell_requests.is_empty()).then_some(self.game_second))
             .chain(self.fuse_deadline())
             .chain(
                 self.cache

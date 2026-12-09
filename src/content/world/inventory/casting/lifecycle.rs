@@ -390,6 +390,9 @@ impl InventoryReader {
                 if t.kind != Kind::Actor && (t.item.is_none() || t.maximum <= 0) {
                     continue;
                 }
+                if !self.allow_actor_damage(w, &mut t, Some(&Subject::Mobile(emitter))) {
+                    continue;
+                }
                 let damage =
                     (if fire { 3 } else { 1 }) + if apt > 0 { 5 * apt / 100 - 1 } else { 0 };
                 let channel = if fire { Channel::Fire } else { Channel::Normal };
@@ -406,6 +409,33 @@ impl InventoryReader {
         changed
     }
     pub fn tick_magick(&mut self, w: &mut InteractiveWorld, now: u64, elapsed: Duration) -> bool {
+        let requests = std::mem::take(&mut w.cache.scripts.spell_requests);
+        let ran_scripts = !requests.is_empty();
+        for request in requests {
+            use crate::content::script::SpellRequest;
+            match request {
+                SpellRequest::Sound(sound) => w.queue_sound(SoundEvent::Effect(sound)),
+                SpellRequest::Cast {
+                    spell,
+                    target,
+                    during_damage,
+                } => {
+                    // CE combat_dmg suppresses nested TakingDamage during the script's immediate cast.
+                    self.resolving_damage_spell = during_damage;
+                    let result = (|| {
+                        let subject = target.map_or(Subject::Player, Subject::Mobile);
+                        let aim = Self::subject_aim(w, &subject)
+                            .ok_or("Script spell target is outside the loaded map")?;
+                        let tile = self.target(w, aim)?.tile;
+                        self.run_program(w, spell, aim, elapsed, true, Method::ScriptSpell(tile))
+                    })();
+                    self.resolving_damage_spell = false;
+                    if let Err(reason) = result {
+                        w.cache.inventory.combat.log(json!({"event":"script_spell_rejected","spell":spell,"target":target,"reason":reason}));
+                    }
+                }
+            }
+        }
         let dt = w
             .cache
             .inventory
@@ -422,7 +452,7 @@ impl InventoryReader {
                 }
             }
         }
-        let mut changed = false;
+        let mut changed = ran_scripts;
         // The reader can lose consciousness between two maintenance intervals.
         let inv = &w.cache.inventory;
         if inv

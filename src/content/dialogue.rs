@@ -535,6 +535,22 @@ impl Conversation {
         scripts: &mut State,
         line: i32,
     ) -> Result<(), String> {
+        self.apply_line_effects(writes, scripts, line, &mut Vec::new())
+    }
+
+    fn apply_line_effects(
+        &self,
+        writes: &[Effect],
+        scripts: &mut State,
+        line: i32,
+        path: &mut Vec<i32>,
+    ) -> Result<(), String> {
+        if path.contains(&line) || path.len() >= 32 {
+            return Err(format!(
+                "Floating dialogue cycle or nesting limit at line {line}"
+            ));
+        }
+        path.push(line);
         let attachment = &self.context.attachment;
         let source = &self.dialogue.source;
         for &effect in writes {
@@ -546,6 +562,17 @@ impl Conversation {
                     continue;
                 }
                 Effect::Float(id) => {
+                    // DIALOG_ACTION_FL visits the speaker line synchronously in CE.
+                    let target = self
+                        .dialogue
+                        .lines
+                        .get(&id)
+                        .filter(|l| l.iq == 0)
+                        .ok_or_else(|| format!("Missing floating dialogue line {id}"))?;
+                    let actions = effects(&target.effect).ok_or_else(|| {
+                        format!("Unsupported effect on floating dialogue line {id}")
+                    })?;
+                    self.apply_line_effects(&actions, scripts, id, path)?;
                     scripts.speeches.push(super::script::Speech {
                         owner: attachment.owner.clone(),
                         script: attachment.script,
@@ -658,6 +685,7 @@ impl Conversation {
             };
             applied.ok_or("invalid dialogue state write")?;
         }
+        path.pop();
         Ok(())
     }
 
@@ -1573,7 +1601,9 @@ mod tests {
 ",
                 "{20}{Continue again}{Continue again}{}{}{}{gv3 10}
 ",
-                "{21}{Done}{}{1}{gv3 10, gf7 1, qu1010 2, qa1010 2, qb1010 2}{}{lf2 0}
+                "{21}{Done}{}{1}{gv3 10, gf7 1, qu1010 2, qa1010 2, qb1010 2}{}{lf2 0, fl 30}
+",
+                "{30}{Farewell}{Farewell}{}{}{}{lc1 1, gf9 1}
 "
             ),
         )
@@ -1700,6 +1730,9 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(scripts.read(local, Slot::LocalFlag(2)), Some(0));
+        assert_eq!(scripts.read(local, Slot::Counter(1)), Some(1));
+        assert!(scripts.global_flag(9));
+        assert_eq!(scripts.speeches.last().unwrap().line, 30);
         drop(vfs);
         fs::remove_dir_all(root).unwrap();
     }

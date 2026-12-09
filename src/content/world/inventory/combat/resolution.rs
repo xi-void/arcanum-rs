@@ -100,6 +100,17 @@ impl Weapon {
             && self.bounds.iter().all(|p| p[0] >= 0 && p[1] >= 0)
     }
 }
+pub(super) struct AttackRoll {
+    pub hit: bool,
+    pub critical: bool,
+    pub critical_impact: bool,
+    location: Location,
+    dodge: bool,
+    chance: i64,
+    roll: i64,
+    crit_roll: i64,
+}
+
 impl Session {
     pub(super) fn worn(&self, actor: Actor, slot: EquipmentSlot) -> Option<&Item> {
         self.equipment_change(actor, slot).map(|c| &c.item)
@@ -317,6 +328,7 @@ impl Session {
         };
     }
 
+    #[cfg(test)]
     pub(super) fn strike(
         &mut self,
         a: &mut Target,
@@ -325,6 +337,17 @@ impl Session {
         ammunition: u32,
         light_color: Option<[u8; 3]>,
     ) -> (Value, Effects, Location) {
+        let roll = self.roll_strike(a, t, w, light_color);
+        self.finish_strike(a, t, w, ammunition, roll, true)
+    }
+
+    pub(super) fn roll_strike(
+        &mut self,
+        a: &Target,
+        t: &Target,
+        w: &Weapon,
+        light_color: Option<[u8; 3]>,
+    ) -> AttackRoll {
         let d = t.stats.as_ref().unwrap();
         let skill = a.stats.as_ref().unwrap().skills[w.skill];
         let (effectiveness, chance) = self.attack_rating(a, t, w, light_color);
@@ -371,21 +394,55 @@ impl Session {
             hit = fate == CriticalOutcome::Hit;
             critical = true;
         }
+        let location = Location::roll(&mut self.skill_random);
+        // combat_process_crit_miss retargets the hit to the attacker.
+        // Half of these self-hits also use the critical-hit chart and attachment.
+        let critical_impact = critical && (hit || self.skill_random.below(100) < 50);
+        AttackRoll {
+            hit,
+            critical,
+            critical_impact,
+            location,
+            dodge,
+            chance,
+            roll,
+            crit_roll,
+        }
+    }
+
+    pub(super) fn finish_strike(
+        &mut self,
+        a: &mut Target,
+        t: &mut Target,
+        w: &Weapon,
+        ammunition: u32,
+        result: AttackRoll,
+        allow_damage: bool,
+    ) -> (Value, Effects, Location) {
+        let AttackRoll {
+            hit,
+            critical,
+            critical_impact,
+            location,
+            dodge,
+            chance,
+            roll,
+            crit_roll,
+        } = result;
         let before = t.hp;
         let source_before = a.hp;
         let mut values = [0; 5];
         let player_attack = a.subject == Subject::Player;
         let fumble = !hit && critical;
-        let location = Location::roll(&mut self.skill_random);
         let mut messages = Vec::new();
         let mut effects = Effects::default();
-        if hit || fumble {
+        if (hit || fumble) && allow_damage {
             let source_spell = a.spell;
             let victim = if fumble { &*a } else { &*t };
             let protected = victim.object_flags & 0x00400000 != 0
                 || victim.critter2 & 0x200 != 0
                 || victim.subject == Subject::Player && self.combat.god_mode;
-            if critical && !protected {
+            if critical_impact && !protected {
                 effects = self.critical_effects(a, victim, w, location, fumble);
             }
             let receiver = if fumble { &mut *a } else { &mut *t };

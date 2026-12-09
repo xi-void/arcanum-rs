@@ -343,6 +343,7 @@ pub(crate) struct ItemStats {
     pub written_type: i32,
     pub written_start: i32,
     pub wield_scripts: [(i32, crate::content::script::Local); 2],
+    pub hit_scripts: [(i32, crate::content::script::Local); 2],
     pub quantity: Option<u32>,
     pub ammo_type: Option<u32>,
     pub spells: [Option<u32>; 5],
@@ -417,6 +418,7 @@ impl ItemStats {
                 };
                 self.carry_scripts = [21, 28].map(attachment);
                 self.wield_scripts = [24, 25].map(attachment);
+                self.hit_scripts = [7, 34].map(attachment);
             }
             (_, 21) => self.name = scalar.unwrap_or_default(),
             (_, 26..=28) => self.hp[field - 26] = signed.unwrap_or_default(),

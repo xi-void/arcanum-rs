@@ -397,6 +397,15 @@ impl super::inventory::InventoryReader {
         let mut follows_player = leader.is_none().then_some(false);
         let script = external
             .map(|(id, _)| id)
+            .or_else(|| {
+                world
+                    .cache
+                    .scripts
+                    .replacements
+                    .get(&resident.id.key())?
+                    .get(&Event::Dialogue)
+                    .copied()
+            })
             .or(effective.appearance.dialog_script)
             .filter(|&n| n > 0)
             .ok_or("NPC has no dialogue attachment")?;

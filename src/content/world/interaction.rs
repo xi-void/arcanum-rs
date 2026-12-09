@@ -2018,6 +2018,7 @@ mod tests {
     }
 
     mod doors;
+    mod falcons_ache;
     mod pillar;
     mod pit;
     mod qintarra;

@@ -33,6 +33,8 @@ pub(crate) enum Event {
     InsertItem,
     RemoveItem,
     TakingDamage,
+    Hit,
+    CriticalHit,
     Bust,
     Destroy,
     Unlock,
@@ -96,6 +98,10 @@ impl TrapState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
+    #[serde(skip)]
+    pub(super) player_context: Option<PlayerContext>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) spell_requests: Vec<SpellRequest>,
     #[serde(skip)]
     pub(super) spell_eyes: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -273,6 +279,23 @@ pub(super) struct HeartbeatContext {
     pub attack_player: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct PlayerContext {
+    pub tile: Option<(u32, u32)>,
+    pub vicinity: Vec<Actor>,
+    pub dead: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum SpellRequest {
+    Cast {
+        spell: usize,
+        target: Option<crate::sector::objects::OriginalId>,
+        during_damage: bool,
+    },
+    Sound(i32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActorAction {
     Kill,
@@ -290,6 +313,7 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub kill_owner: bool,
     pub follower_fatigue: BTreeMap<crate::sector::objects::OriginalId, [i32; 2]>,
     pub fatigue_hits: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
     pub mobile: Option<TimerMobile>,
@@ -1080,6 +1104,7 @@ impl Script {
             &self.source,
             &mut Calls {
                 vfs: Some(vfs),
+                event: invocation.attachment.event,
                 player_stats,
                 areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
@@ -1160,6 +1185,7 @@ fn read(
 
 struct Calls<'a> {
     vfs: Option<&'a mut Vfs>,
+    event: Event,
     player_stats: Option<&'a [Option<i32>; 28]>,
     areas: BTreeMap<(u32, u32), i32>,
     remaining: usize,
@@ -1183,12 +1209,14 @@ impl ObjectLoop {
     fn new(start: usize, focus: u8, owner: &str, triggerer: Actor, state: &State) -> Option<Self> {
         let targets = match focus {
             8 => {
-                let nearby =
-                    if let Some(s) = state.interaction.as_ref().and_then(|i| i.speaker.as_ref()) {
-                        (s.owner == owner).then_some(&s.vicinity)?
-                    } else {
-                        &state.heartbeat.as_ref()?.vicinity
-                    };
+                let nearby = if owner == "player" {
+                    &state.player_context.as_ref()?.vicinity
+                } else if let Some(s) = state.interaction.as_ref().and_then(|i| i.speaker.as_ref())
+                {
+                    (s.owner == owner).then_some(&s.vicinity)?
+                } else {
+                    &state.heartbeat.as_ref()?.vicinity
+                };
                 LoopTargets::Actors(nearby.iter().copied().take(100).collect())
             }
             2 | 13 if triggerer == Actor::Player => {
@@ -1262,6 +1290,7 @@ impl Code {
             source,
             &mut Calls {
                 vfs: None,
+                event: input.attachment.event,
                 player_stats: None,
                 areas: BTreeMap::new(),
                 remaining: STEP_BUDGET,
@@ -1512,6 +1541,13 @@ impl Code {
                 }
                 22 if cond.focus(0) == 10 => current_actor.and_then(|actor| {
                     let state = view.state();
+                    if let Some(context) = &state.player_context {
+                        return match actor {
+                            Actor::Player => Some(context.dead.contains("player")),
+                            Actor::Npc(id, _) => Some(context.dead.contains(&id.key())),
+                            _ => None,
+                        };
+                    }
                     let Actor::Npc(id, _) = actor else {
                         return None;
                     };
@@ -1782,12 +1818,19 @@ impl Code {
                     let position = value(action, 1)
                         .and_then(|n| usize::try_from(n).ok())
                         .ok_or_else(unresolved)?;
-                    let triggerer = match action.focus(2) {
-                        0 => input.triggerer,
-                        21 => Actor::Player,
+                    let player_tile =
+                        if input.triggerer == Actor::Player && input.locations[0].is_some() {
+                            input.locations[0]
+                        } else {
+                            view.state().player_context.as_ref().and_then(|p| p.tile)
+                        };
+                    let (triggerer, trigger_tile) = match action.focus(2) {
+                        0 => (input.triggerer, input.locations[0]),
+                        21 => (Actor::Player, player_tile),
                         _ => return Err(unresolved()),
                     };
                     let (owner, tile) = match (action.focus(3), input.triggerer) {
+                        (21, _) | (0, Actor::Player) => ("player".into(), player_tile),
                         (1, _) => (attachee.clone(), input.locations[1]),
                         (0, Actor::Npc(id, _)) => (id.key(), input.locations[0]),
                         _ => return Err(unresolved()),
@@ -1815,7 +1858,7 @@ impl Code {
                         attachment: &nested,
                         position,
                         triggerer,
-                        locations: [input.locations[0], tile],
+                        locations: [trigger_tile, tile],
                         ..input
                     };
                     calls.depth += 1;
@@ -1865,6 +1908,9 @@ impl Code {
                         || matches!(
                             attachment.event,
                             Event::Tile
+                                | Event::TakingDamage
+                                | Event::Hit
+                                | Event::CriticalHit
                                 | Event::NewSector
                                 | Event::Sector
                                 | Event::InsertItem
@@ -2100,6 +2146,18 @@ impl Code {
                         .extra_art_number = Some(n);
                     None
                 }
+                99 if action.focus(0) == 1 && value(action, 1) == Some(9) => {
+                    let script = value(action, 2).filter(|n| *n > 0).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .replacements
+                        .entry(attachee.clone())
+                        .or_default()
+                        .insert(Event::Dialogue, script);
+                    None
+                }
                 99 if action.focus(0) == 1
                     && value(action, 1) == Some(19)
                     && value(action, 2) == Some(0) =>
@@ -2278,6 +2336,17 @@ impl Code {
                     }
                     None
                 }
+                58 if action.focus(0) == 1 && attachment.event == Event::TakingDamage => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .interaction
+                        .as_mut()
+                        .ok_or_else(unresolved)?
+                        .kill_owner = true;
+                    None
+                }
                 58 | 81 if action.focus(0) == 1 && view.state().heartbeat.is_some() => {
                     let effect = if action.opcode == 58 {
                         ActorAction::Kill
@@ -2406,14 +2475,14 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                54 | 55 if action.focus(3) == 1 || action.focus(3) == 10 => {
-                    let owner = if action.focus(3) == 1 {
-                        attachee.clone()
-                    } else {
-                        match current_actor {
+                54 | 55 if matches!(action.focus(3), 1 | 10 | 21) => {
+                    let owner = match action.focus(3) {
+                        1 => attachee.clone(),
+                        21 => "player".to_owned(),
+                        _ => match current_actor {
                             Some(Actor::Npc(id, _)) => id.key(),
                             _ => return Err(unresolved()),
-                        }
+                        },
                     };
                     let script = value(action, 0).filter(|&n| n > 0).ok_or_else(unresolved)?;
                     let line = value(action, 1)
@@ -2901,17 +2970,43 @@ impl Code {
                     }
                     None
                 }
+                136 => {
+                    let spell = value(action, 0)
+                        .and_then(|s| usize::try_from(s).ok())
+                        .ok_or_else(unresolved)?;
+                    let target = match action.focus(1) {
+                        1 if attachee == "player" => None,
+                        1 => Some(
+                            crate::sector::objects::OriginalId::parse_key(&attachee)
+                                .ok_or_else(unresolved)?,
+                        ),
+                        0 => match input.triggerer {
+                            Actor::Player => None,
+                            Actor::Npc(id, _) => Some(id),
+                            _ => return Err(unresolved()),
+                        },
+                        focus => dialogue_target(focus).ok_or_else(unresolved)?,
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.spell_requests.push(SpellRequest::Cast {
+                        spell,
+                        target,
+                        during_damage: calls.event == Event::TakingDamage,
+                    });
+                    None
+                }
                 82 => {
                     let sound = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .interaction
-                        .as_mut()
-                        .ok_or_else(unresolved)?
-                        .operations
-                        .push(Transfer::Sound(sound));
+                    if let Some(facts) = state.interaction.as_mut() {
+                        facts.operations.push(Transfer::Sound(sound));
+                    } else {
+                        state.spell_requests.push(SpellRequest::Sound(sound));
+                    }
                     None
                 }
                 117 => {

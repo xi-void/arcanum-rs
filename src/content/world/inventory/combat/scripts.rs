@@ -3,6 +3,104 @@ use super::*;
 use crate::content::script::{Actor as Trigger, Attachment, Event, Invocation, Script};
 
 impl InventoryReader {
+    pub(in crate::content::world::inventory) fn allow_actor_damage(
+        &mut self,
+        w: &mut InteractiveWorld,
+        target: &mut Target,
+        source: Option<&Subject>,
+    ) -> bool {
+        if self.resolving_damage_spell {
+            return true;
+        }
+        let Some((r, _)) = target.key.and_then(|key| w.cache.npc(key)) else {
+            return true;
+        };
+        let slots = r
+            .instance()
+            .appearance()
+            .structure
+            .scripts
+            .or_else(|| r.prototype.as_ref()?.defaults.appearance.structure.scripts);
+        if slots.is_none_or(|a| a[0].0 <= 0) {
+            return true;
+        }
+        let id = r.id;
+        let allowed = self.dispatch_actor_event(w, id, source.cloned(), Event::TakingDamage);
+        if w.cache.inventory.magick.down(id) {
+            if let Ok(current) = self.fighter(w, Some(id)) {
+                *target = current;
+            }
+            return false;
+        }
+        allowed
+    }
+
+    pub(super) fn weapon_hit_scripts(
+        &mut self,
+        w: &mut InteractiveWorld,
+        weapon: OriginalId,
+        attacker: &Target,
+        critical: bool,
+    ) {
+        let Some(change) = w.cache.inventory.state.changes.get(&weapon) else {
+            return;
+        };
+        let slots = change.item.stats.hit_scripts;
+        for (index, event) in [Event::Hit, Event::CriticalHit].into_iter().enumerate() {
+            let (script, initial) = slots[index];
+            if script <= 0 || index == 1 && !critical {
+                continue;
+            }
+            let attachment = Attachment {
+                owner: weapon.key(),
+                event,
+                script,
+                initial,
+            };
+            if w.cache
+                .scripts
+                .detached
+                .get(&attachment.owner)
+                .is_some_and(|events| events.contains(&event))
+            {
+                continue;
+            }
+            let result = (|| {
+                let program = Script::load(&mut self.vfs, script)?;
+                let triggerer = match attacker.subject {
+                    Subject::Player => Trigger::Player,
+                    Subject::Mobile(id) => Trigger::Npc(
+                        id,
+                        attacker
+                            .key
+                            .filter(|_| attacker.spell & 0x0800_0000 == 0)
+                            .and_then(|k| w.cache.npc(k)?.0.script_name()),
+                    ),
+                    _ => return Err("Missing weapon wielder".to_owned()),
+                };
+                let input = Invocation {
+                    attachment: &attachment,
+                    triggerer,
+                    position: 0,
+                    hour: w.cache.hour,
+                    follows_player: None,
+                    npc_flags: None,
+                    locations: [Some(attacker.tile); 2],
+                    met: None,
+                };
+                let mut staged = w.cache.scripts.clone();
+                staged.player_context = Some(w.player_script_context());
+                let execution = program
+                    .execute_in(&mut self.vfs, &input, &mut staged)
+                    .map_err(|e| format!("{}: {e}", program.source))?;
+                staged.player_context = None;
+                w.cache.replace_scripts(staged);
+                Ok(execution)
+            })();
+            w.cache.inventory.combat.log(json!({"event":"weapon_script","attachment":event,"actor":attacker.subject,"weapon":weapon,"script":script,"result":result}));
+        }
+    }
+
     /// CE ai_should_flee and SF_SURRENDER_SPEECH for a scripted opponent facing the PC.
     pub(super) fn surrender_to_player(
         &mut self,
@@ -145,6 +243,7 @@ impl InventoryReader {
     ) -> bool {
         let label = match event {
             Event::Dying => "dying_script",
+            Event::TakingDamage => "taking_damage_script",
             Event::Resurrect => "resurrect_script",
             Event::LeaderKilling => "leader_killing_script",
             _ => return false,
@@ -184,6 +283,7 @@ impl InventoryReader {
         let Some((script, initial)) = (match event {
             Event::Examine => props.appearance.structure.examine,
             Event::Dying => props.appearance.dying,
+            Event::TakingDamage => props.appearance.structure.scripts.map(|a| a[0]),
             Event::Resurrect => props.appearance.party_events.map(|a| a[0]),
             Event::LeaderKilling => props.appearance.party_events.map(|a| a[1]),
             _ => None,
@@ -201,12 +301,11 @@ impl InventoryReader {
             .field(128)
             .and_then(FieldValue::scalar)
             .or_else(|| resident.prototype.as_ref()?.defaults.npc_flags);
-        if event == Event::Examine
-            && w.cache
-                .scripts
-                .detached
-                .get(&attachment.owner)
-                .is_some_and(|events| events.contains(&event))
+        if w.cache
+            .scripts
+            .detached
+            .get(&attachment.owner)
+            .is_some_and(|events| events.contains(&event))
         {
             return Ok(None);
         }
@@ -219,6 +318,9 @@ impl InventoryReader {
             None
         };
         staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), reaction)?);
+        if event == Event::TakingDamage {
+            staged.player_context = Some(w.player_script_context());
+        }
         let loc = match &killer {
             Some(Subject::Player) => w.cache.player.as_ref().map(Player::tile),
             Some(k) => Self::subject_aim(w, k).and_then(|a| {
@@ -255,15 +357,17 @@ impl InventoryReader {
             locations: [loc, Some(tile)],
             met: Some(w.cache.scripts.met_npcs.contains(&id.key())),
         };
-        let result = if event == Event::Examine {
-            program.execute_in(&mut self.vfs, &input, &mut staged)
-        } else {
-            program.execute(&input, &mut staged)
-        }
-        .map_err(|e| format!("{}: {e}", program.source))?;
+        let result = program
+            .execute_in(&mut self.vfs, &input, &mut staged)
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        staged.player_context = None;
         let feedback = self.script_feedback(&mut staged, &program, w)?;
+        let kill_owner = staged.interaction.as_ref().is_some_and(|i| i.kill_owner);
         w.commit_script_inventory(&mut self.vfs, &id.key(), &mut staged)?;
         w.cache.replace_scripts(staged);
+        if kill_owner {
+            self.script_kill(w, id, w.cache.effect_time)?;
+        }
         if let Some(message) = feedback {
             w.ability.message = message;
         }

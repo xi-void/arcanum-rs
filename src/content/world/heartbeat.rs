@@ -55,6 +55,28 @@ impl mobile::population::Resident {
 }
 
 impl InteractiveWorld {
+    pub(super) fn player_script_context(&self) -> crate::content::script::PlayerContext {
+        let tile = self.cache.player.as_ref().map(Player::tile);
+        let vicinity =
+            self.script_actor_vicinity(|at| tile.is_some_and(|pc| self.in_script_vicinity(pc, at)));
+        let mut dead = BTreeSet::new();
+        if self.character_statistics().current_health <= 0 {
+            dead.insert("player".into());
+        }
+        for actor in &vicinity {
+            if let Actor::Npc(id, _) = actor
+                && (self.cache.inventory.magick.down(*id) || self.corpse_tile(*id).is_some())
+            {
+                dead.insert(id.key());
+            }
+        }
+        crate::content::script::PlayerContext {
+            tile,
+            vicinity,
+            dead,
+        }
+    }
+
     pub(super) fn script_actor_vicinity(&self, inside: impl Fn(Tile) -> bool) -> Vec<Actor> {
         self.cache
             .active_actors
