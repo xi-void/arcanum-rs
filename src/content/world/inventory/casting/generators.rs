@@ -64,28 +64,45 @@ impl InventoryReader {
             let frame = raster.frame.clone();
             // Read the immutable source's authored items. Each duplicate gets
             // distinct inventory identities, equipment slots and script locals.
-            let layout =
+            let mut layout =
                 w.records(&mut self.vfs)
                     .layout(&Default::default(), &w.actor_owner(id), None)?;
+            // CE item_wield_get uses the first match in the actor's list.
+            // Some generators have two original weapons in the same slot.
+            let index = w.mobile_index.get().ok_or("Missing generator index")?;
+            let mut originals: Vec<_> = layout.items.into_values().collect();
+            originals.sort_by_key(|i| index.inventory_position(id, i.id).unwrap_or(u64::MAX));
+            let owner = Owner::OriginalObject(w.map.clone(), child);
+            let mut equipped = BTreeSet::new();
             let mut items = Vec::new();
-            for (original, item) in layout.items {
+            for item in originals {
                 let worn = item
                     .authored_slot
                     .and_then(|n| EquipmentSlot::ALL.get(n.checked_sub(1000)? as usize))
-                    .copied();
+                    .copied()
+                    .filter(|s| {
+                        s.accepts(
+                            item.category,
+                            item.inventory_art,
+                            item.stats.equipment_flags.unwrap_or_default(),
+                        ) && equipped.insert(*s)
+                    });
                 let (place, slot) = if let Some(slot) = worn {
                     (Place::WornBy(w.map.clone(), child, slot), None)
                 } else {
-                    let cell = layout
-                        .grid
-                        .items
-                        .get(&original)
-                        .ok_or("Unsupported generator inventory slot")?
-                        .0;
-                    (
-                        Place::Owned(Owner::OriginalObject(w.map.clone(), child)),
-                        Some(cell),
-                    )
+                    let cells = item.footprint.cells;
+                    let cell = match layout.grid.items.get(&item.id) {
+                        Some(&(cell, _)) => cell,
+                        None => {
+                            let cell = layout
+                                .grid
+                                .fit(item.id, cells, owner.rows(), None)
+                                .ok_or("No room for generated creature inventory")?;
+                            layout.grid.items.insert(item.id, (cell, cells));
+                            cell
+                        }
+                    };
+                    (Place::Owned(owner.clone()), Some(cell))
                 };
                 items.push((item, place, slot));
             }

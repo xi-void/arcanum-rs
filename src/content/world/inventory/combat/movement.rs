@@ -5,7 +5,131 @@ fn location(n: u64) -> Tile {
     (n as u32, (n >> 32) as u32)
 }
 
+struct Schedule {
+    goal: Tile,
+    waypoint: Option<usize>,
+    standpoint: bool,
+    range: u32,
+}
+
+impl InteractiveWorld {
+    fn npc_schedule(&self, resident: &mobile::population::Resident, at: Tile) -> Option<Schedule> {
+        let obj = resident.instance();
+        if obj.field(129).and_then(FieldValue::reference).is_some() {
+            return None;
+        }
+        let day = (6..21).contains(&self.cache.hour);
+        let flags = obj
+            .field(128)
+            .and_then(FieldValue::scalar)
+            .or_else(|| resident.prototype.as_ref()?.defaults.npc_flags)
+            .unwrap_or(0);
+        if flags & (if day { 2 } else { 4 }) != 0
+            && let Some(points) = obj.field(135)
+        {
+            let point = |n| {
+                Some(location(u64::from_le_bytes(
+                    points.array_entry(n)?.try_into().ok()?,
+                )))
+            };
+            let index = self
+                .cache
+                .inventory
+                .magick
+                .waypoint(resident.id)
+                .or_else(|| obj.field(136)?.scalar().map(|n| n as usize))
+                .unwrap_or(0);
+            if let Some(goal) = point(index).or_else(|| point(0)) {
+                let next = (distance(at, goal) <= 3).then(|| {
+                    let next = index.saturating_add(1);
+                    if point(next).is_some() { next } else { 0 }
+                });
+                return Some(Schedule {
+                    goal: next.and_then(point).unwrap_or(goal),
+                    waypoint: next,
+                    standpoint: false,
+                    range: 3,
+                });
+            }
+        }
+        let goal = self
+            .cache
+            .scripts
+            .standpoints
+            .get(&resident.id.key())
+            .and_then(|pair| pair[usize::from(!day)])
+            .or_else(|| match obj.field(if day { 137 } else { 138 }) {
+                Some(FieldValue::Wide(n)) if n != 0 => Some(location(n)),
+                _ => None,
+            })?;
+        Some(Schedule {
+            goal,
+            waypoint: None,
+            standpoint: true,
+            range: if flags & 0x3000 == 0 { 1 } else { 4 },
+        })
+    }
+}
+
 impl InventoryReader {
+    // CE ai_timeevent_process settles independent actors at their current
+    // shift before running the first heartbeat. Ordinary shift changes walk.
+    pub(in crate::content::world) fn settle_npc_schedule(
+        &mut self,
+        w: &mut InteractiveWorld,
+        key: WorldOrder,
+    ) -> Result<Option<WorldOrder>, String> {
+        let Some((r, at)) = w.cache.npc(key) else {
+            return Ok(None);
+        };
+        let id = r.id;
+        if w.cache
+            .inventory
+            .combat
+            .party
+            .iter()
+            .any(|p| p.actor == Some(id))
+            || w.cache.scripts.followers.contains_key(&id.key())
+            || w.cache.scripts.walk_targets.contains_key(&id.key())
+            || w.cache.inventory.magick.down(id)
+            || w.cache
+                .raster_index(key)
+                .is_none_or(|i| w.cache.ordered[i].hidden)
+            || w.cache.scripts.actor_off(&id.key(), r.initially_off)
+            || r.single_generator().is_some()
+        {
+            return Ok(None);
+        }
+        let Some(schedule) = w.npc_schedule(r, at) else {
+            return Ok(None);
+        };
+        if distance(at, schedule.goal) <= schedule.range
+            || !w.cache.active.contains(&tile_sector_id(schedule.goal))
+        {
+            return Ok(None);
+        }
+        if r.prototype.as_ref().is_none_or(|p| {
+            w.cache
+                .inventory
+                .npc_vitals(id, &p.defaults, &r.instance())
+                .1
+                .current_health
+                <= 0
+        }) {
+            return Ok(None);
+        }
+        let dir = w
+            .cache
+            .inventory
+            .magick
+            .facing(id)
+            .unwrap_or_else(|| ((r.current_art.value().unwrap_or_default() >> 11) & 7) as u8);
+        let moved = self.place_actor_facing(w, id, key, at, schedule.goal, dir)?;
+        if let Some(next) = schedule.waypoint {
+            w.cache.inventory.magick.set_waypoint(id, next);
+        }
+        Ok(moved)
+    }
     /// CE ai_action_perform_combat occasionally withdraws to the packet's minimum range.
     pub(super) fn follower_withdrawal(
         &self,
@@ -62,7 +186,6 @@ impl InventoryReader {
             w.cache.inventory.combat.next_loyalty = now + Duration::from_secs(2);
         }
         let mut departures = Vec::new();
-        let day = (6..21).contains(&w.cache.hour);
         let mut routes = Vec::new();
         let mut changing_shift = BTreeSet::new();
         let mut arrived = Vec::new();
@@ -131,66 +254,13 @@ impl InventoryReader {
             if distance(at, pc) > 16 {
                 continue;
             }
-            let o = resident.instance();
-            if o.field(129).and_then(FieldValue::reference).is_some() {
-                continue;
-            }
-            let defaults = resident.prototype.as_ref().map(|p| &p.defaults);
-            let flags = o
-                .field(128)
-                .and_then(FieldValue::scalar)
-                .or_else(|| defaults?.npc_flags)
-                .unwrap_or(0);
-            let mut waypoint = None;
-            let goal = if flags & (if day { 2 } else { 4 }) != 0
-                && let Some(points) = o.field(135)
-            {
-                let idx = w
-                    .cache
-                    .inventory
-                    .magick
-                    .waypoint(resident.id)
-                    .or_else(|| o.field(136)?.scalar().map(|n| n as usize))
-                    .unwrap_or(0);
-                let get = |n| {
-                    Some(location(u64::from_le_bytes(
-                        points.array_entry(n)?.try_into().ok()?,
-                    )))
-                };
-                let Some(goal) = get(idx).or_else(|| get(0)) else {
-                    continue;
-                };
-                if distance(at, goal) <= 3 {
-                    let next = if get(idx.saturating_add(1)).is_some() {
-                        idx + 1
-                    } else {
-                        0
-                    };
-                    waypoint = Some(next);
-                    get(next).unwrap_or(goal)
-                } else {
-                    goal
+            if let Some(s) = w.npc_schedule(resident, at) {
+                if s.standpoint && matches!(w.cache.hour, 6 | 21) {
+                    changing_shift.insert((resident.id, s.goal));
                 }
-            } else if let Some(goal) = w
-                .cache
-                .scripts
-                .standpoints
-                .get(&resident.id.key())
-                .and_then(|pair| pair[usize::from(!day)])
-                .or_else(|| match o.field(if day { 137 } else { 138 }) {
-                    Some(FieldValue::Wide(n)) if n != 0 => Some(location(n)),
-                    _ => None,
-                })
-            {
-                if matches!(w.cache.hour, 6 | 21) {
-                    changing_shift.insert((resident.id, goal));
+                if distance(at, s.goal) > s.range {
+                    routes.push((resident.id, at, s.goal, s.waypoint, false))
                 }
-                goal
-            } else {
-                continue;
-            };
-            if distance(at, goal) > 1 {
-                routes.push((resident.id, at, goal, waypoint, false))
             }
         }
         for (id, tile) in w

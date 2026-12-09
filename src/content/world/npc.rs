@@ -604,6 +604,7 @@ impl super::inventory::InventoryReader {
         world.cache.speaking_pose = Some((key, asset));
         world.dialogue = Some(conversation);
         world.dialogue_status = None;
+        world.finish_floating_greeting();
         Ok(())
     }
 
@@ -725,6 +726,8 @@ impl super::inventory::InventoryReader {
                 world.dialogue_status = None;
                 if !open {
                     world.close_dialogue("completed");
+                } else {
+                    world.finish_floating_greeting();
                 }
                 true
             }
@@ -733,6 +736,17 @@ impl super::inventory::InventoryReader {
                 world.dialogue = Some(session);
                 false
             }
+        }
+    }
+}
+
+impl InteractiveWorld {
+    fn finish_floating_greeting(&mut self) {
+        if let Some(turn) = self.dialogue.as_ref().map(|s| &s.turn)
+            && turn.floating
+        {
+            self.ability.message.clone_from(&turn.text);
+            self.close_dialogue("completed");
         }
     }
 }

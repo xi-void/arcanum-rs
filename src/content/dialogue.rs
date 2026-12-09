@@ -157,6 +157,8 @@ pub struct Dependency {
 
 #[derive(Serialize)]
 pub struct Turn {
+    #[serde(skip)]
+    pub(super) floating: bool,
     pub line: i32,
     pub text: String,
     pub responses: Vec<Response>,
@@ -294,6 +296,7 @@ impl Conversation {
             tile: context.tile,
             facing: context.facing,
             turn: Turn {
+                floating: false,
                 line: 0,
                 text: String::new(),
                 responses: Vec::new(),
@@ -759,12 +762,15 @@ impl Conversation {
                 ];
                 checks
                     .into_iter()
-                    .find(|&(i, yes)| yes && branches[i] != Some(0))
+                    .find(|&(i, yes)| yes && branches[i] != GreetingBranch::Disabled)
                     .ok_or_else(|| format!("No enabled greeting at dialogue line {id}"))?
                     .0
             };
-            if let Some(next) = branches[case] {
-                return self.build_greeting_turn(vfs, next, stats, gold, scripts, visited);
+            if let GreetingBranch::Line(next, floating) = branches[case] {
+                let mut turn =
+                    self.build_greeting_turn(vfs, next, stats, gold, scripts, visited)?;
+                turn.floating |= floating;
+                return Ok(turn);
             }
             self.greeting(vfs, stats, scripts, condition_state.reaction, case)
                 .ok_or_else(|| {
@@ -780,6 +786,7 @@ impl Conversation {
             (raw.clone(), true)
         };
         let mut turn = Turn {
+            floating: false,
             line: id,
             text: String::new(),
             responses: vec![],
@@ -1142,8 +1149,15 @@ fn directive(text: &str) -> Option<char> {
     (code.is_ascii_alphabetic() && chars.next() == Some(':')).then_some(code)
 }
 
-fn greeting_branches(args: &str) -> Result<[Option<i32>; 10], String> {
-    let mut branches = [None; 10];
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GreetingBranch {
+    Generic,
+    Disabled,
+    Line(i32, bool),
+}
+
+fn greeting_branches(args: &str) -> Result<[GreetingBranch; 10], String> {
+    let mut branches = [GreetingBranch::Generic; 10];
     for pair in args.split(',').filter(|p| !p.trim().is_empty()) {
         let invalid = || format!("Invalid greeting branch {pair:?}");
         let mut words = pair.split_ascii_whitespace();
@@ -1151,14 +1165,22 @@ fn greeting_branches(args: &str) -> Result<[Option<i32>; 10], String> {
             .next()
             .and_then(|v| v.parse().ok())
             .ok_or_else(invalid)?;
-        let line: i32 = words
-            .next()
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(invalid)?;
+        let value = words.next().ok_or_else(invalid)?;
+        let float = value.strip_prefix("fl");
+        let value = match float {
+            Some("") => words.next().ok_or_else(invalid)?,
+            Some(number) => number,
+            None => value,
+        };
+        let line: i32 = value.parse().map_err(|_| invalid())?;
         if line < 0 || words.next().is_some() {
             return Err(invalid());
         }
-        *branches.get_mut(index).ok_or_else(invalid)? = Some(line);
+        *branches.get_mut(index).ok_or_else(invalid)? = if line == 0 && float.is_none() {
+            GreetingBranch::Disabled
+        } else {
+            GreetingBranch::Line(line, float.is_some())
+        };
     }
     Ok(branches)
 }
@@ -1394,11 +1416,12 @@ fn conditions(
                         return Some(scripts.has_reputation(n.checked_abs()?) == (n > 0));
                     }
                     "ch" => stats.attributes[7],
-                    "ps" => {
+                    "ha" | "ps" => {
+                        let skill = if code == "ha" { 9 } else { 11 };
                         scripts
                             .interaction
                             .as_ref()
-                            .map_or(stats.skills[11], |f| f.skills[11])
+                            .map_or(stats.skills[skill], |f| f.skills[skill])
                             .level
                     }
                     "re" => state.reaction?,

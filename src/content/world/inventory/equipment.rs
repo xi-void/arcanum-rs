@@ -1038,7 +1038,7 @@ impl InteractiveWorld {
             .as_ref()
             .map(|(item, cell)| (item.id.key(), *cell));
         use crate::content::script::Event::{InsertItem, RemoveItem};
-        let mut callbacks = None;
+        let mut callbacks = ItemCallbacks::default();
         if let Some(item) = &mut incoming {
             self.stage_inventory_event(vfs, &mut callbacks, item, &backpack, RemoveItem)?;
         }
@@ -1068,8 +1068,8 @@ impl InteractiveWorld {
                 .appearance = appearance;
         }
         inventory.revision += 1;
-        if let Some(staged) = callbacks {
-            self.cache.replace_scripts(staged);
+        if callbacks.commit(&mut self.cache) {
+            self.cache.activate(&self.cache.active.clone());
         }
         self.cache.update_character_movement();
         if let Some(id) = equipped {

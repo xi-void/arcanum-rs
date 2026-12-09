@@ -120,6 +120,8 @@ pub struct State {
     pub(super) item_hidden: Option<bool>,
     #[serde(skip)]
     pub(super) item_off: Option<bool>,
+    #[serde(skip)]
+    pub(super) item_event: Option<ItemEvent>,
     #[serde(default)]
     pub(super) story_state: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -154,6 +156,10 @@ pub struct State {
     pub(super) followers: BTreeMap<String, party::Follower>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) sector_toggles: BTreeMap<String, BTreeSet<u64>>,
+    // CE's sector history only needs the last three game seconds to decide
+    // whether reactivation should settle an NPC's schedule.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) recent_ai_sectors: BTreeMap<String, BTreeMap<u64, u64>>,
     #[serde(skip)]
     pub(super) sector_map: Option<Arc<(String, BTreeSet<u64>)>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -203,6 +209,13 @@ pub(super) struct SceneryContext {
     pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
     pub objects: Vec<SceneryInvocation>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ItemEvent {
+    pub container_names: Vec<u32>,
+    pub art_numbers: Vec<(usize, i32)>,
+    pub quest_experience: Vec<i32>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SceneryAction {
@@ -1197,7 +1210,14 @@ impl ObjectLoop {
                 LoopTargets::Actors(group)
             }
             15 => LoopTargets::Scenery(state.scenery.as_ref()?.names.len().min(100)),
-            17 => LoopTargets::Containers(state.interaction.as_ref()?.containers.len().min(100)),
+            17 => {
+                let count = if let Some(item) = &state.item_event {
+                    item.container_names.len()
+                } else {
+                    state.interaction.as_ref()?.containers.len()
+                };
+                LoopTargets::Containers(count.min(100))
+            }
             _ => return None,
         };
         Some(Self {
@@ -1516,12 +1536,11 @@ impl Code {
                         LoopTargets::Scenery(_) => {
                             state.scenery.as_ref()?.names.get(active.index).copied()
                         }
-                        LoopTargets::Containers(_) => state
-                            .interaction
-                            .as_ref()?
-                            .containers
-                            .get(active.index)
-                            .map(|c| c.1),
+                        LoopTargets::Containers(_) => if let Some(event) = &state.item_event {
+                            event.container_names.get(active.index).copied()
+                        } else {
+                            Some(state.interaction.as_ref()?.containers.get(active.index)?.1)
+                        },
                     };
                     Some(name == u32::try_from(value(cond, 1)?).ok() && name.is_some())
                 }),
@@ -2029,22 +2048,28 @@ impl Code {
                     None
                 }
                 59 if action.focus(0) == 10 => {
-                    let index = loop_state
-                        .as_ref()
-                        .filter(|l| matches!(l.targets, LoopTargets::Scenery(_)))
-                        .ok_or_else(unresolved)?
-                        .index;
+                    let active = loop_state.as_ref().ok_or_else(unresolved)?;
+                    let index = active.index;
                     let number = value(action, 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .scenery
-                        .as_mut()
-                        .and_then(|s| s.objects.get_mut(index))
-                        .ok_or_else(unresolved)?
-                        .art_numbers
-                        .push(number);
+                    match active.targets {
+                        LoopTargets::Containers(_) => state
+                            .item_event
+                            .as_mut()
+                            .ok_or_else(unresolved)?
+                            .art_numbers
+                            .push((index, number)),
+                        LoopTargets::Scenery(_) => state
+                            .scenery
+                            .as_mut()
+                            .and_then(|s| s.objects.get_mut(index))
+                            .ok_or_else(unresolved)?
+                            .art_numbers
+                            .push(number),
+                        _ => return Err(unresolved()),
+                    }
                     None
                 }
                 59 if action.focus(0) == 1 => {
@@ -2738,12 +2763,16 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .interaction
-                        .as_mut()
-                        .ok_or_else(unresolved)?
-                        .operations
-                        .push(Transfer::QuestExperience(amount));
+                    if let Some(event) = &mut state.item_event {
+                        event.quest_experience.push(amount);
+                    } else {
+                        state
+                            .interaction
+                            .as_mut()
+                            .ok_or_else(unresolved)?
+                            .operations
+                            .push(Transfer::QuestExperience(amount));
+                    }
                     None
                 }
                 36 if matches!(

@@ -2020,6 +2020,7 @@ mod tests {
     mod doors;
     mod pillar;
     mod pit;
+    mod qintarra;
     mod ship;
     mod wheel;
 
