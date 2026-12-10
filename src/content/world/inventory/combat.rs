@@ -914,7 +914,8 @@ impl InventoryReader {
         if pc.current_health <= 0 {
             return;
         }
-        let invisible = w.player_flags().0 & 1 != 0;
+        let player_spell = w.player_flags().0;
+        let invisible = player_spell & 1 != 0;
         let perception_range = (pc.attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
         let actors: Vec<_> = w.cache.active_actors.keys().copied().collect();
@@ -948,6 +949,10 @@ impl InventoryReader {
                 if o.appearance().flags.or(d.appearance.flags).unwrap_or(0) & 4 == 0 {
                     candidates.push((id, false, true));
                 }
+                continue;
+            }
+            // CE skips a stoned actor's AI update and excludes stoned critters as KOS targets.
+            if spell & mobile::OSF_STONED != 0 || !ally && player_spell & mobile::OSF_STONED != 0 {
                 continue;
             }
             let faction = o
@@ -1694,7 +1699,7 @@ impl Target {
     pub(super) fn unable(&self) -> bool {
         self.hp >= self.maximum
             || self.critter & 0x60 != 0
-            || self.spell & 0x10000 != 0
+            || self.spell & mobile::OSF_STONED != 0
             || self.critter & 4 == 0 && self.stats.as_ref().is_some_and(|s| s.current_fatigue <= 0)
     }
 }

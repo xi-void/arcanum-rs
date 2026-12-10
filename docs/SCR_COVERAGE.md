@@ -6,6 +6,14 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M131 movement scripts
+
+The Tulla exterior and interior scripts (2341 and 2346) rebind their attachee to the stepping PC, iterate the triggerer's followers (focus 2), and test each loop object's leader with condition 18. A saved follower now supplies that fact during a tile event. Action 104 targets the PC, original NPCs and named scenery in the loop. It plays through the same spell EyeCandy and audio system as dialogue. A missing speaker previously faulted at statement 11 outside, or statement 4 inside. A solo PC also needed the new tile effect targets.
+
+Action 54 retains the rebound PC as callback owner. Action 44 then goes through the normal party travel transaction. The tile path also supports an immediate teleport of the stepping NPC, as in Albert's guarded branch of 2341. Ordinary drops, click targets and camera visibility do not dispatch these crossings. Other installed users of action 104 on a loop object include SCR 2296 (Kendrick Wales tile, EyeCandy 42) and SCR 1864 (first Kerghan interaction, EyeCandy 236). Those sites are static coverage only. [Placed objects and script sequence](ORIGINAL_TRANSITIONS.md#tulla-admission)
+
+The city student's SCR 2727 exposed another operand case at statement 2. Condition 10 passes the PC first and the NPC second here. CE's `reaction_met_before` returns true for identical objects, otherwise it requires the NPC first and the PC second. The reversed check therefore takes the false branch even on a later visit. The student then uses the character's aptitude or alignment to select a floating greeting. This is the only installed site with this reversed pair.
+
 ## M130 scripted fades and movies
 
 The census found 21 action-103 sites in 13 scripts. The interpreter now reads four numeric operands in CE order. A blocking fade to black takes two seconds in 48 steps. Positive operand 0 advances the game clock in seconds. With a positive movie ID in operand 2, the player resolves `movies/movies.mes` through the VFS and uses operand 1 to select a Bink soundtrack. Zero selects the default track. With no movie, positive operand 1 plays a sound effect. Zero delay fades the scene back in immediately over two seconds. A positive operand 3 schedules restoration in **game seconds** and lets the script and world timers proceed under black. [CE script dispatch](https://github.com/alexbatalov/arcanum-ce/blob/main/src/game/script.c#L2444-L2507) · [CE movie binding](https://github.com/alexbatalov/arcanum-ce/blob/main/src/game/gmovie.c)

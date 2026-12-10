@@ -36,6 +36,28 @@ map, sector, and record. Initial destination preparation is synchronous.
 Large maps use a streaming rectangle around the arrival instead of
 loading the entire overworld.
 
+## Tulla admission
+
+The overworld places gatekeeper 17142 at (28453,31168) with Dialogue 2348 and Dying 2342. SCR 2348 opens line 1. In the winning DLG from `Arcanum3.dat`, knowing quest 1051 (`qa1051 1`, Mentioned or higher) unlocks the Jorian greeting at line 33. A first inquiry sets local flag 1. An unknown quest leads to refusal at 17, then at 42 on a repeat visit. For a known quest, 33 sets global flag 2527 immediately and the final reply floats the directions at 41. On return, permission leads to 16. The dialogue checks neither alignment nor aptitude, faction, story state or quest 1027. The K’an Hua assignment alone does not qualify.
+
+| Crossing on map 5000 | Stepping condition | Effects and callback | Arrival on map 5000 |
+|---|---|---|---|
+| Exterior, X 28450, Y 31168–31174 | PC, with flag 2527 or reputation 1045 | SCR 2341 plays EyeCandy 1202 on followers and PC, 1200/1201 on named scenery 1655/1666, then schedules statement 23 | (28432,31167) |
+| City side, X 28437, Y 31168–31173 | PC | SCR 2346 plays the same effects with scenery names 1653/1654, then schedules statement 16 | (28454,31171) |
+
+These are sector tile attachments in `32614908348.sec` and `32682017212.sec`. The two exterior pillar assemblies stand at Y 31167 and 31175. Their component scenery supplies visual anchors. The floor strip fires on a committed step independently of picking or rendering the pillars. Each callback uses action 44 with the PC and literal destination after one real-time second (eight game seconds). Party travel preserves the crossing facing and places accompanying followers around the player. There is no separate fade, movie, arrival effect or explicit sound instruction. Both arrivals are clear of the trigger strips. As in CE, stepping onto a second scripted tile is another invocation.
+
+Albert (object name 6671) has a separate immediate crossing when flag 2395 is set. His branch plays EyeCandy 42 and teleports him alone. The guard’s death script awards the PC reputation 1045 and orders Albert toward the strip if he was the killer. Killing a Tulla citizen invokes a different script, 2728, which sets 2635 as well as granting that reputation. The guardian heartbeat 2729 tests 2635. It does not read the gatekeeper's permission.
+
+**Native acceptance.** Launch from the repository with the isolated copy:
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m131-playtest" \
+  ./target/release/arcanum-rs play --windowed --load-slot 000000000000000018efe7ab1d867ce9000263de00000000
+```
+
+Ask the guard “What is this place?”, hear the Jorian greeting, then thank him. Walk across the gap by selecting ground. Check both pillar effects and the party’s arrival. Walk past the statues, talk to a resident, save in a new slot and reload. Walk through the city-side pillars to exit, then re-enter. The tower farther west has a separate entrance to map 5031. For a visual discrepancy, capture the pillar effects during crossing and the party immediately after arrival, with corresponding vanilla frames if available.
+
 ## Doors
 
 Door use uses the sector object's original tile, rotation, flags,
