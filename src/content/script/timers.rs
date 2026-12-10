@@ -12,6 +12,7 @@ impl Mobile {
     /// object_destroy dispatches SAP_DESTROY with the object as both participants.
     pub(super) fn run_destroy(
         self,
+        tile: Option<(u32, u32)>,
         input: &Invocation,
         state: &mut State,
         calls: &mut Calls,
@@ -19,16 +20,6 @@ impl Mobile {
         let Some((number, initial)) = self.destroy else {
             return Ok(true);
         };
-        if calls.depth >= 32 {
-            return Err("Nested script call depth exhausted".into());
-        }
-        let script = Script::load(
-            calls
-                .vfs
-                .as_deref_mut()
-                .ok_or("Destroy script resources unavailable")?,
-            number,
-        )?;
         let attachment = Attachment {
             owner: self.id.key(),
             event: Event::Destroy,
@@ -39,19 +30,11 @@ impl Mobile {
             attachment: &attachment,
             position: 0,
             triggerer: Actor::Npc(self.id, self.name),
-            locations: [input.locations[1]; 2],
+            locations: [tile; 2],
             ..*input
         };
-        calls.depth += 1;
-        let result =
-            script
-                .code
-                .run_with(&invocation, View::Writable(state), &script.source, calls);
-        calls.depth -= 1;
         Ok(matches!(
-            result
-                .map_err(|e| format!("{}: {e}", script.source))?
-                .outcome,
+            calls.execute_attached(&invocation, state)?.outcome,
             Outcome::Return { run_default: true }
         ))
     }
@@ -111,7 +94,7 @@ impl State {
                 staged.game_second = due;
                 staged.game_minute = due / 60;
                 staged.scenery_object = call.scenery.clone().map(SceneryObject::invocation);
-                staged.timer_mobile = call.mobile;
+                staged.event_mobile = call.mobile;
                 let attachment = Attachment {
                     owner: call.owner.clone(),
                     event: Event::Standalone,
@@ -143,18 +126,8 @@ impl State {
                 staged.game_second = now;
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
-                if let Some(id) = staged.destroyed_mobile {
-                    // CE invalidates queued object handles when their object is destroyed.
-                    staged.calls.retain(|_, batch| {
-                        batch.retain(|c| {
-                            c.owner != call.owner
-                                && !matches!(c.triggerer, Actor::Npc(actor, _) if actor == id)
-                        });
-                        !batch.is_empty()
-                    });
-                }
                 commit(vfs, &mut staged, self, &call)?;
-                staged.timer_mobile = None;
+                staged.event_mobile = None;
                 *self = staged;
                 Ok(script.source.to_string())
             });

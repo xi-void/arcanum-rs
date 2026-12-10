@@ -4402,12 +4402,36 @@ impl WindowSurface {
             .as_deref_mut()
             .and_then(|hud| hud.object_context(examination.as_ref()));
         if let Some(hud) = hud.as_deref_mut() {
-            let ground_item = if !hud.inventory_open()
+            let ground_visible = !hud.inventory_open()
                 && !hud.sheet_open()
                 && !hud.journal_open()
                 && !hud.written_open()
                 && world.conversation().is_none()
-            {
+                && menu.is_none();
+            let mut allow_item = true;
+            let mut item_message = None;
+            if let Some(reader) = inventory_reader.as_deref_mut() {
+                let ground = ground_visible
+                    .then(|| reader.hovered_ground_item(world))
+                    .flatten();
+                let selected = if hud.inventory_open() && !hud.written_open() && menu.is_none() {
+                    hud.hovered_inventory_item()
+                } else {
+                    ground.as_deref()
+                };
+                let (allow, message) = reader.hovered_item_script(world, selected);
+                allow_item = allow;
+                item_message = message.map(str::to_owned);
+                if hud.inventory_open() && !allow {
+                    hud.item_examination(None);
+                }
+                if hud.inventory_open()
+                    && let Some(message) = &item_message
+                {
+                    hud.set_label(hud::Binding::InventoryHover, message);
+                }
+            }
+            let ground_item = if ground_visible && allow_item {
                 inventory_reader
                     .as_deref_mut()
                     .and_then(|r| r.examined_ground_item(world))
@@ -4440,9 +4464,8 @@ impl WindowSurface {
                     );
                 }
             } else {
-                let mut context = ground_item
-                    .as_ref()
-                    .map(|item| hud.item_context_text(item))
+                let mut context = item_message
+                    .or_else(|| ground_item.as_ref().map(|item| hud.item_context_text(item)))
                     .or(object_text)
                     .or(npc_text)
                     .or_else(|| inventory_reader.and_then(|r| r.forced_structure_hint(world)));

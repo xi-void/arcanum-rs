@@ -129,24 +129,7 @@ fn provocation_and_hand_in() {
     );
     reply(&mut reader, &mut town, 121);
     assert_eq!(town.character_statistics().base[18], rewarded);
-    let gate = town
-        .cache
-        .ordered
-        .iter()
-        .find_map(|r| {
-            let target = town.cache.target(r.key)?;
-            match &target.action {
-                Action::SceneryUse(h) if h.0.script == 1410 => Some(r.key),
-                _ => None,
-            }
-        })
-        .expect("scripted entrance to the queen's chambers");
-    use_scenery(&mut town, &mut reader, gate);
-    let dest = town
-        .take_transition_with_effect()
-        .expect("Raven's introduction opens the chambers")
-        .0;
-    assert_eq!(dest.map, Some(5019));
+    let dest = chamber_entrance(&mut town, &mut reader);
     let (mut chambers, mut reader) = placed_scene(dest.map.unwrap(), dest.tile);
     chambers.inherit_object_state(&mut town);
     let lady = actors(&chambers, Event::Dialogue, 1073);
@@ -159,6 +142,31 @@ fn provocation_and_hand_in() {
     assert_eq!(chambers.conversation().unwrap().turn.line, 63);
     assert!(chambers.script_state().global_flag(1083));
     std::fs::remove_dir_all(store.directory()).unwrap();
+}
+
+pub(super) fn chamber_entrance(
+    town: &mut InteractiveWorld,
+    reader: &mut InventoryReader,
+) -> Destination {
+    let gate = town
+        .cache
+        .ordered
+        .iter()
+        .find_map(|r| {
+            let target = town.cache.target(r.key)?;
+            match &target.action {
+                Action::SceneryUse(h) if h.0.script == 1410 => Some(r.key),
+                _ => None,
+            }
+        })
+        .expect("scripted entrance to the queen's chambers");
+    use_scenery(town, reader, gate);
+    let dest = town
+        .take_transition_with_effect()
+        .expect("Raven's introduction opens the chambers")
+        .0;
+    assert_eq!(dest.map, Some(5019));
+    dest
 }
 
 fn encounter(

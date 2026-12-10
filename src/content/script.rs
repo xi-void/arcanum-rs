@@ -109,7 +109,7 @@ pub struct State {
     #[serde(skip)]
     pub(super) npc_teleport: Option<super::jumps::Destination>,
     #[serde(skip)]
-    timer_mobile: Option<TimerMobile>,
+    pub(super) event_mobile: Option<TimerMobile>,
     #[serde(skip)]
     pub(super) destroyed_mobile: Option<crate::sector::objects::OriginalId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -152,6 +152,8 @@ pub struct State {
     pub(super) standpoints: BTreeMap<String, [Option<(u32, u32)>; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) walk_targets: BTreeMap<String, (u32, u32)>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) running_to_tile: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) last_sector: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -178,6 +180,8 @@ pub struct State {
     pub(super) scenery: Option<SceneryContext>,
     #[serde(skip)]
     pub(super) tile_worn: Option<BTreeSet<u32>>,
+    #[serde(skip)]
+    pub(super) examiner_items: Option<BTreeSet<u32>>,
     #[serde(skip)]
     pub(super) scenery_object: Option<SceneryInvocation>,
     flags: BTreeMap<i32, bool>,
@@ -270,6 +274,7 @@ pub(super) struct Journey {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
+    pub player_tile: Option<(u32, u32)>,
     pub attachee_in_combat: Option<bool>,
     pub player_in_combat: Option<bool>,
     pub vicinity: Vec<Actor>,
@@ -313,6 +318,7 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub dialogue_handler: Option<(i32, Local)>,
     pub kill_owner: bool,
     pub follower_fatigue: BTreeMap<crate::sector::objects::OriginalId, [i32; 2]>,
     pub fatigue_hits: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
@@ -503,7 +509,9 @@ impl Slot {
             "gf" if (0..GLOBAL_FLAGS).contains(&index) => Self::GlobalFlag(index),
             "gv" if (0..GLOBAL_VARIABLES).contains(&index) => Self::GlobalVariable(index),
             "lf" if (0..32).contains(&index) => Self::LocalFlag(index),
-            "lc" if (0..4).contains(&index) => Self::Counter(index),
+            // CE shifts the packed 32-bit word by 8 * index. Its x86 shift
+            // count wraps at 32; original DLG files also address byte 0 as lc4.
+            "lc" if index >= 0 => Self::Counter(index % 4),
             _ => return None,
         })
     }
@@ -1192,6 +1200,42 @@ struct Calls<'a> {
     depth: usize,
 }
 
+impl Calls<'_> {
+    fn execute_attached(
+        &mut self,
+        invocation: &Invocation<'_>,
+        state: &mut State,
+    ) -> Result<Execution, String> {
+        if self.depth >= 32 {
+            return Err("Nested script call depth exhausted".into());
+        }
+        let script = Script::load(
+            self.vfs
+                .as_deref_mut()
+                .ok_or("Nested script resources unavailable")?,
+            invocation.attachment.script,
+        )?;
+        // CE checks the target's speech permissions even when an SCR calls Dialog.
+        if invocation.attachment.event == Event::Dialogue
+            && state.interaction.as_ref().is_some_and(|facts| {
+                facts.attachee_dead == Some(true) && script.code.flags & 8 == 0
+                    || facts.surrendered && !script.surrender_speech()
+            })
+        {
+            return Ok(Execution {
+                statement: invocation.position,
+                outcome: Outcome::Return { run_default: true },
+            });
+        }
+        self.depth += 1;
+        let result = script
+            .code
+            .run_with(invocation, View::Writable(state), &script.source, self);
+        self.depth -= 1;
+        result.map_err(|e| format!("{}: {e}", script.source))
+    }
+}
+
 /// CE snapshots the selected arm's object list when SAT_LOOP_FOR executes.
 struct ObjectLoop {
     start: usize,
@@ -1460,6 +1504,9 @@ impl Code {
                                 .contains(&(side, u32::try_from(name).ok()?)),
                         )
                     }),
+                17 if actor(cond.focus(0)) == Some(0) && view.state().examiner_items.is_some() => {
+                    value(cond, 1).and_then(|n| Some(view.state().examiner_items.as_ref()?.contains(&u32::try_from(n).ok()?)))
+                }
                 17 => {
                     actor(cond.focus(0))
                         .zip(value(cond, 1))
@@ -1956,23 +2003,37 @@ impl Code {
                     *state.item_written_start.as_mut().ok_or_else(unresolved)? = start;
                     None
                 }
-                71 if action.focus(0) == 10 && actor(action.focus(1)) == Some(0) => {
-                    let active = loop_state.as_ref().ok_or_else(unresolved)?;
-                    if !matches!(active.targets, LoopTargets::Scenery(_)) {
-                        return Err(unresolved());
-                    }
-                    let &(x, y) = view
-                        .state()
-                        .scenery
-                        .as_ref()
-                        .and_then(|s| s.tiles.get(active.index))
-                        .ok_or_else(unresolved)?;
-                    let (px, py) = input.locations[0].ok_or_else(unresolved)?;
-                    let distance = x.abs_diff(px).max(y.abs_diff(py)) as i32;
+                71 => {
+                    let location = |focus| match focus {
+                        0 | 1 => input.location(focus),
+                        21 if input.triggerer == Actor::Player => input.locations[0],
+                        21 => view
+                            .state()
+                            .heartbeat
+                            .as_ref()
+                            .and_then(|h| h.player_tile)
+                            .or_else(|| view.state().player_context.as_ref()?.tile),
+                        10 => {
+                            let active = loop_state.as_ref()?;
+                            if !matches!(active.targets, LoopTargets::Scenery(_)) {
+                                return None;
+                            }
+                            view.state()
+                                .scenery
+                                .as_ref()?
+                                .tiles
+                                .get(active.index)
+                                .copied()
+                        }
+                        _ => None,
+                    };
+                    let a = location(action.focus(0)).ok_or_else(unresolved)?;
+                    let b = location(action.focus(1)).ok_or_else(unresolved)?;
+                    let distance = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
                     view.assign(
                         attachment,
                         action.operand(2).ok_or_else(unresolved)?,
-                        distance,
+                        i32::try_from(distance).map_err(|_| unresolved())?,
                         &mut temporaries,
                     )
                     .ok_or_else(unresolved)?;
@@ -2347,6 +2408,53 @@ impl Code {
                         .kill_owner = true;
                     None
                 }
+                81 if attachment.event == Event::Dying
+                    && action.focus(0) == 1
+                    && value(action, 1) == Some(9)
+                    && action.focus(3) == 0 =>
+                {
+                    let (number, initial) = view
+                        .state()
+                        .interaction
+                        .as_ref()
+                        .and_then(|i| i.dialogue_handler)
+                        .ok_or_else(unresolved)?;
+                    let position = usize::try_from(value(action, 2).ok_or_else(unresolved)?)
+                        .map_err(|_| unresolved())?;
+                    if number > 0
+                        && !view
+                            .state()
+                            .detached
+                            .get(&attachee)
+                            .is_some_and(|events| events.contains(&Event::Dialogue))
+                    {
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        let nested = Attachment {
+                            owner: attachee.clone(),
+                            event: Event::Dialogue,
+                            script: number,
+                            initial,
+                        };
+                        let invocation = Invocation {
+                            attachment: &nested,
+                            position,
+                            ..input
+                        };
+                        let result = calls.execute_attached(&invocation, state).map_err(fault)?;
+                        if let Outcome::Dialogue { line } = result.outcome {
+                            state.speeches.push(Speech {
+                                owner: attachee.clone(),
+                                script: number,
+                                statement: result.statement,
+                                line,
+                                dialogue: true,
+                            });
+                        }
+                    }
+                    None
+                }
                 58 | 81 if action.focus(0) == 1 && view.state().heartbeat.is_some() => {
                     let effect = if action.opcode == 58 {
                         ActorAction::Kill
@@ -2519,7 +2627,7 @@ impl Code {
                                 .interaction
                                 .as_ref()
                                 .and_then(|i| i.mobile)
-                                .or(state.timer_mobile)
+                                .or(state.event_mobile)
                                 .filter(|m| m.id.key() == owner),
                             scenery: state
                                 .scenery_object
@@ -2692,18 +2800,37 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                68 if action.focus(0) == 1 && view.state().timer_mobile.is_some() => {
+                68 if view.state().event_mobile.is_some()
+                    && (action.focus(0) == 1
+                        || action.focus(0) == 0 && attachment.event == Event::Tile) =>
+                {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
                     let mobile = state
-                        .timer_mobile
-                        .filter(|m| m.id.key() == attachee)
+                        .event_mobile
+                        .filter(|m| {
+                            if action.focus(0) == 0 {
+                                matches!(input.triggerer, Actor::Npc(id, _) if id == m.id)
+                            } else {
+                                m.id.key() == attachee
+                            }
+                        })
                         .ok_or_else(unresolved)?;
                     if state.destroyed_mobile.is_none()
-                        && mobile.run_destroy(&input, state, calls).map_err(fault)?
+                        && mobile
+                            .run_destroy(input.location(action.focus(0)), &input, state, calls)
+                            .map_err(fault)?
                     {
                         state.destroyed_mobile = Some(mobile.id);
+                        let owner = mobile.id.key();
+                        state.calls.retain(|_, batch| {
+                            batch.retain(|c| {
+                                c.owner != owner
+                                    && !matches!(c.triggerer, Actor::Npc(id, _) if id == mobile.id)
+                            });
+                            !batch.is_empty()
+                        });
                     }
                     None
                 }
@@ -2947,7 +3074,7 @@ impl Code {
                     state.story_state = state.story_state.max(n);
                     None
                 }
-                45 | 46 | 69
+                45 | 46 | 69 | 74
                     if action.focus(0) == 1
                         || matches!((action.focus(0), input.triggerer), (0, Actor::Npc(..))) =>
                 {
@@ -2962,7 +3089,12 @@ impl Code {
                         (0, Actor::Npc(id, _)) => id.key(),
                         _ => attachment.owner.clone(),
                     };
-                    if action.opcode == 69 {
+                    if matches!(action.opcode, 69 | 74) {
+                        if action.opcode == 74 {
+                            state.running_to_tile.insert(owner.clone());
+                        } else {
+                            state.running_to_tile.remove(&owner);
+                        }
                         state.walk_targets.insert(owner, tile);
                     } else {
                         state.standpoints.entry(owner).or_default()

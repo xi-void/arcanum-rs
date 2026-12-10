@@ -278,6 +278,7 @@ impl InventoryReader {
         }
         for id in arrived {
             if w.cache.scripts.walk_targets.remove(&id.key()).is_some() {
+                w.cache.scripts.running_to_tile.remove(&id.key());
                 continue;
             }
             if let Some(orders) = w.follower_orders_mut(id) {

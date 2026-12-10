@@ -714,7 +714,7 @@ impl InventoryReader {
 }
 
 impl super::super::Session {
-    pub(in crate::content::world::inventory) fn remove_mobile(&mut self, id: OriginalId) {
+    pub(in crate::content::world) fn remove_mobile(&mut self, id: OriginalId) {
         let key = id.key();
         let d = self.magick.actors.entry(key.clone()).or_default();
         d.decayed = true;
@@ -780,6 +780,7 @@ impl InventoryReader {
                     let key = id.key();
                     w.cache.inventory.remove_mobile(id);
                     w.cache.scripts.walk_targets.remove(&key);
+                    w.cache.scripts.running_to_tile.remove(&key);
                     w.cache.scripts.followers.remove(&key);
                     changed = true;
                 }

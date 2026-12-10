@@ -33,6 +33,7 @@ pub enum Request {
     Walk((u32, u32)),
     Attack(String, bool),
     UseItem(String),
+    ExamineItem(String),
     Identify(String),
     HotkeyAssign(
         usize,
@@ -585,6 +586,15 @@ const COMMANDS: &[Command] = &[
         }
     ),
     command!(
+        "examineitem",
+        "examineitem ITEM_ID",
+        "Examine a carried item as in the inventory.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::ExamineItem(id.clone()))
+        }
+    ),
+    command!(
         "useitem",
         "useitem ITEM_ID",
         "Use a backpack item on the player.",
@@ -925,6 +935,7 @@ impl Command {
                 "found_schematics",
                 "sources",
             ],
+            "examineitem" => &["item", "run_default", "message"],
             "useitem" => &["item", "message", "written"],
             "itemowner" => &[
                 "id",

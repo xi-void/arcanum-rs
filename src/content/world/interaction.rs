@@ -90,7 +90,12 @@ fn check_handler_as(
     Ok(())
 }
 
-fn invocation(attachment: &Attachment, hour: u8, tile: Tile, from: Option<Tile>) -> Invocation<'_> {
+pub(super) fn invocation(
+    attachment: &Attachment,
+    hour: u8,
+    tile: Tile,
+    from: Option<Tile>,
+) -> Invocation<'_> {
     Invocation {
         attachment,
         triggerer: Actor::Player,
@@ -433,6 +438,14 @@ impl inventory::Session {
             }
         }
         self.apply_quest_rewards(&staged.quests, &previous.quests)?;
+        if let Some(id) = staged.destroyed_mobile.take() {
+            let key = id.key();
+            self.remove_mobile(id);
+            staged.followers.remove(&key);
+            staged.walk_targets.remove(&key);
+            staged.running_to_tile.remove(&key);
+            effects.redraw = true;
+        }
         for (object, art, frame) in changes {
             let changes = self.scenery_art.entry(object.map).or_default();
             if art == object.authored_art {
@@ -2023,6 +2036,7 @@ mod tests {
     mod pit;
     mod qintarra;
     mod ship;
+    mod tsen_ang;
     mod wheel;
 
     #[test]
