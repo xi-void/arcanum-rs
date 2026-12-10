@@ -236,6 +236,9 @@ impl InteractiveWorld {
     pub(super) fn install_script_state(&mut self, mut state: State) {
         let magick = &self.cache.inventory.magick;
         state.walk_targets.retain(|id, _| !magick.decayed(id));
+        state
+            .running_to_tile
+            .retain(|id| state.walk_targets.contains_key(id));
         state.followers.retain(|id, _| !magick.decayed(id));
         state.start_hour = self.cache.scripts.start_hour;
         state.sector_map = self.cache.scripts.sector_map.take();

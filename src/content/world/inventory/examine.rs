@@ -34,6 +34,126 @@ impl ItemExamination {
 }
 
 impl InventoryReader {
+    pub fn examine_backpack_item(
+        &mut self,
+        world: &mut InteractiveWorld,
+        key: &str,
+    ) -> Result<(bool, Option<String>), String> {
+        let id = parse_id(key)?;
+        if !world
+            .cache
+            .inventory
+            .state
+            .changes
+            .get(&id)
+            .is_some_and(|c| c.place == Place::Owned(Owner::Player))
+        {
+            return Err("Item must be in your backpack".into());
+        }
+        self.examine_selected_item(world, key)
+    }
+
+    /// CE's inventory and world hover both dispatch SAP_EXAMINE for the selected item.
+    /// Building the inventory grid itself must never run these scripts.
+    pub fn examine_selected_item(
+        &mut self,
+        world: &mut InteractiveWorld,
+        key: &str,
+    ) -> Result<(bool, Option<String>), String> {
+        let id = parse_id(key)?;
+        let item = world
+            .records(&mut self.vfs)
+            .item(id, &world.cache.inventory.state)?;
+        let state = &world.cache.scripts;
+        let Some((number, initial)) = item_examine_handler(state, key, &item) else {
+            return Ok((true, None));
+        };
+        let program = script::Script::load(&mut self.vfs, number)?;
+        let attachment = script::Attachment {
+            owner: id.key(),
+            event: script::Event::Examine,
+            script: number,
+            initial,
+        };
+        let pc = world.player_map_position().ok_or("Missing examiner")?.0;
+        let tile = match world.cache.inventory.state.place(&item) {
+            Place::Ground(_, at) => *at,
+            _ => pc,
+        };
+        let invocation = interaction::invocation(&attachment, world.cache.hour, tile, Some(pc));
+        let mut staged = state.clone();
+        staged.print_lines = Some(Vec::new());
+        // Examine handlers can condition their description on what the PC carries.
+        staged.examiner_items = Some(
+            world
+                .cache
+                .inventory
+                .state
+                .changes
+                .values()
+                .filter(|c| matches!(c.place, Place::Owned(Owner::Player) | Place::Equipped(_)))
+                .map(|c| c.item.stats.name)
+                .collect(),
+        );
+        let execution = program
+            .execute_in(&mut self.vfs, &invocation, &mut staged)
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        let script::Outcome::Return { run_default } = execution.outcome else {
+            return Err("Unexpected item Examine outcome".into());
+        };
+        let feedback = self.script_feedback(&mut staged, &program, world)?;
+        staged.examiner_items = None;
+        let effects = world.cache.inventory.commit_object_script(
+            &mut self.vfs,
+            &mut self.frames,
+            &mut staged,
+            state,
+        )?;
+        staged.last_item_event = Some(
+            json!({"attachment":attachment,"source":program.source.to_string(),"execution":execution}),
+        );
+        world.cache.replace_scripts(staged);
+        effects.apply(world);
+        Ok((run_default, feedback))
+    }
+
+    pub fn hovered_item_script<'a>(
+        &mut self,
+        world: &'a mut InteractiveWorld,
+        key: Option<&str>,
+    ) -> (bool, Option<&'a str>) {
+        let Some(key) = key else {
+            world.examined_item = None;
+            return (true, None);
+        };
+        if world
+            .examined_item
+            .as_ref()
+            .is_none_or(|(last, ..)| last != key)
+        {
+            let (allowed, message) = self
+                .examine_selected_item(world, key)
+                .unwrap_or_else(|reason| (false, Some(reason)));
+            world.examined_item = Some((key.into(), allowed, message));
+        }
+        let (_, allowed, message) = world.examined_item.as_ref().unwrap();
+        (*allowed, message.as_deref())
+    }
+
+    pub fn hovered_ground_item(&self, world: &InteractiveWorld) -> Option<String> {
+        Self::ground_examiner_target(world).map(OriginalId::key)
+    }
+
+    fn ground_examiner_target(world: &InteractiveWorld) -> Option<OriginalId> {
+        if world.ability.selected.is_some() || world.force_attack && world.combat_ready() {
+            return None;
+        }
+        let interaction::Action::Pickup(id) = world.cache.target(world.cache.hover?)?.action else {
+            return None;
+        };
+        Some(id)
+    }
+
     pub(super) fn item_name(&self, item: &Item) -> &str {
         let text = if item.category == 11 {
             item.stats
@@ -178,12 +298,7 @@ impl InventoryReader {
     }
 
     pub fn examined_ground_item(&mut self, world: &InteractiveWorld) -> Option<ItemExamination> {
-        if world.ability.selected.is_some() || world.force_attack && world.combat_ready() {
-            return None;
-        }
-        let interaction::Action::Pickup(id) = world.cache.target(world.cache.hover?)?.action else {
-            return None;
-        };
+        let id = Self::ground_examiner_target(world)?;
         let rev = world.inventory_revision();
         if let Some((map, last, revision, view)) = &self.ground_examination
             && map == &world.map
@@ -200,6 +315,34 @@ impl InventoryReader {
         self.ground_examination = Some((world.map.clone(), id, rev, view.clone()));
         Some(view)
     }
+}
+
+pub(super) fn item_examine_handler(
+    state: &script::State,
+    key: &str,
+    item: &Item,
+) -> Option<(i32, script::Local)> {
+    let event = script::Event::Examine;
+    if state
+        .detached
+        .get(key)
+        .is_some_and(|events| events.contains(&event))
+    {
+        return None;
+    }
+    let (authored, initial) = item
+        .effective
+        .appearance
+        .structure
+        .examine
+        .unwrap_or_default();
+    let number = state
+        .replacements
+        .get(key)
+        .and_then(|events| events.get(&event))
+        .copied()
+        .unwrap_or(authored);
+    (number > 0).then_some((number, initial))
 }
 
 // CE format_weapon_stats / format_armor_stats show stored bonuses before aptitude scaling.

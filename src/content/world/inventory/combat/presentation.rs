@@ -525,12 +525,13 @@ impl InventoryReader {
             } else {
                 0
             };
-            let run = w.cache.scripts.following(&id.key())
-                && !w.cache.inventory.combat.active()
-                && w.cache
-                    .player
-                    .as_ref()
-                    .is_some_and(|pc| distance(t.tile, pc.tile()) > 4 || pc.is_running());
+            let run = !w.cache.inventory.combat.active()
+                && (w.cache.scripts.running_to_tile.contains(&id.key())
+                    || w.cache.scripts.following(&id.key())
+                        && w.cache
+                            .player
+                            .as_ref()
+                            .is_some_and(|pc| distance(t.tile, pc.tile()) > 4 || pc.is_running()));
             let clip =
                 self.actor_clip(w, Some(id), weapon, dir, if run { &[6, 1] } else { &[1] })?;
             let running = run && clip.frames[0].source.virtual_path.ends_with("g.art");

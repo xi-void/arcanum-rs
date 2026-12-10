@@ -24,6 +24,7 @@ pub(super) struct InventoryPanel {
     container: Option<InventoryContents>,
     scroll: [usize; 2],
     hovered: Option<String>,
+    hovered_script: bool,
     identification_press: Option<String>,
     error: Option<String>,
     vertical: bool,
@@ -240,6 +241,13 @@ impl Hud {
 
     pub(in crate::viewer) fn inventory_open(&self) -> bool {
         self.inventory.view.is_some()
+    }
+
+    pub(in crate::viewer) fn hovered_inventory_item(&self) -> Option<&str> {
+        self.inventory
+            .hovered
+            .as_deref()
+            .filter(|_| self.inventory.hovered_script)
     }
 
     pub(in crate::viewer) fn container_sound(&self) -> Option<(&str, i32)> {
@@ -1137,6 +1145,9 @@ impl Hud {
             })
         };
         let id = item.map(|item| item.id.clone());
+        let scripted = item.is_some_and(|i| i.has_examine_script)
+            && self.inventory.quantity.is_none()
+            && self.inventory.error.is_none();
         let detailed = self.bound(Binding::ItemName).is_some();
         let examination = item
             .filter(|_| {
@@ -1218,6 +1229,7 @@ impl Hud {
         }
         let item_changed = self.inventory.hovered != id;
         self.inventory.hovered = id;
+        self.inventory.hovered_script = scripted;
         self.item_examination(examination.as_ref());
         let changed = self
             .bound(Binding::InventoryHover)

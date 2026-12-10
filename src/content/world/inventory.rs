@@ -875,6 +875,7 @@ impl InventoryContents {
 }
 
 pub struct InventoryEntry {
+    pub has_examine_script: bool,
     pub name: String,
     pub examination: ItemExamination,
     pub identification_offer: Option<String>,
@@ -1175,7 +1176,10 @@ impl InventoryReader {
                     }
                 }
             }
+            let id = item.id.key();
             let entry = InventoryEntry {
+                has_examine_script: examine::item_examine_handler(&world.cache.scripts, &id, item)
+                    .is_some(),
                 name: examination.name.clone(),
                 identification_offer: world
                     .identification
@@ -1183,7 +1187,7 @@ impl InventoryReader {
                     .map(|s| s.offer(item).to_owned()),
                 examination,
                 pickup_sound: item.handling_sound(true, world.cache.inventory.aptitude()),
-                id: item.id.key(),
+                id,
                 equipment: equipped,
                 quantity: item.stats.quantity,
                 detail,

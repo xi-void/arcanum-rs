@@ -91,6 +91,7 @@ and counts of ordered and object rasters in `result.streaming.cache`.
 - In `pos.result.ui.hud`, `weapon_counter` is the displayed lower-left count and `hud_help` is the visible button-help text. `spell_panel` and `skill_panel` are true while their respective faces are visible. Both are false while the pointer is over the world and the latched face is hidden.
 - `pos.result.player.navigation.ability` reports targeting, pending work and the last resolution. `spell_effects` alongside it reports active caster and target ART layers, frames and placement.
 - `hotkey 6 use self` activates slot six with the same self-use request as Shift in the HUD. Use `help hotkey` for assignment, swapping and removal.
+- `examineitem ITEM_ID` examines one item in the player's backpack. It runs the same Examine attachment as hovering over that item and returns the script's message and whether the default description is allowed.
 - `useitem ITEM_ID` returns the selected document kind and starting resource entry in `result.written`. Once the panel opens, `pos.result.ui.hud.written` reports the winning resource and paper artwork, the zero-based current spread, total spreads, and laid-out text on the visible spread.
 - `identify ITEM_ID` uses the active dialogue service and returns the paid item's owner report. The `identified` field uses the same complexity and instance flag rules as examination.
 - `itemowner ITEM_ID` reports current placement, quantity, equipment fields

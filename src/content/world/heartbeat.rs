@@ -383,6 +383,27 @@ impl InventoryReader {
             let result = (|| {
                 let program = Script::load(&mut self.vfs, script)?;
                 let mut staged = w.cache.scripts.clone();
+                if let Actor::Npc(id, name) = triggerer {
+                    if w.cache.inventory.magick.decayed(&id.key()) {
+                        return Ok(json!({"status":"triggerer_removed"}));
+                    }
+                    if let Some((r, _)) = w.actor_order(id).and_then(|k| w.cache.npc(k)) {
+                        let props = mobile::population::Effective::new(
+                            &r.instance(),
+                            r.prototype.as_deref(),
+                        );
+                        staged.event_mobile = Some(crate::content::script::TimerMobile {
+                            id,
+                            name,
+                            destroy: props
+                                .appearance
+                                .structure
+                                .scripts
+                                .map(|s| s[2])
+                                .filter(|(n, _)| *n > 0),
+                        });
+                    }
+                }
                 let player_stats = matches!(triggerer, Actor::Player)
                     .then(|| w.character_statistics().script_values());
                 if program
@@ -424,6 +445,7 @@ impl InventoryReader {
                     .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 staged.tile_worn = None;
+                staged.event_mobile = None;
                 let effects = w.cache.inventory.commit_object_script(
                     &mut self.vfs,
                     &mut self.frames,
@@ -667,6 +689,7 @@ impl InventoryReader {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
         }
         staged.heartbeat = Some(HeartbeatContext {
+            player_tile: w.cache.player.as_ref().map(Player::tile),
             attachee_in_combat: Some(w.cache.inventory.combat.contains_actor(id)),
             player_in_combat: Some(w.combat_ready()),
             vicinity,

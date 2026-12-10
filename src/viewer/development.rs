@@ -818,6 +818,15 @@ impl Viewer<'_> {
                     .map_err(|e| Failure::new("item_use_rejected", e))?;
                 json!({"item":id,"message":world.ability_message(),"written":world.script_state().written})
             }
+            Request::ExamineItem(id) => {
+                let reader = inventory_reader
+                    .as_mut()
+                    .ok_or("Gameplay reader unavailable")?;
+                let (allowed, message) = reader
+                    .examine_backpack_item(world, &id)
+                    .map_err(|e| Failure::new("item_examine_rejected", e))?;
+                json!({"item":id, "run_default":allowed, "message":message})
+            }
             Request::HotkeyAssign(slot, ability, item) => {
                 inventory_reader
                     .as_mut()

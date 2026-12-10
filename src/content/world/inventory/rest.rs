@@ -135,12 +135,6 @@ impl InventoryReader {
                     apply(&mut w.cache.inventory);
                     effects.redraw = true;
                 }
-                if let Some(id) = new.destroyed_mobile.take() {
-                    w.cache.inventory.remove_mobile(id);
-                    new.followers.remove(&id.key());
-                    new.walk_targets.remove(&id.key());
-                    effects.redraw = true;
-                }
                 awards_changed |= w.cache.inventory.update_awards(new, old);
                 effects.redraw |= result.redraw;
                 effects.destination = result
