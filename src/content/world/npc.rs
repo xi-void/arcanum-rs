@@ -22,6 +22,22 @@ pub struct HoveredVitals {
 }
 
 type Tile = (u32, u32);
+pub(super) const SPOKEN_WITH_DEAD: u32 = 0x0200_0000;
+
+impl SectorCache {
+    pub(super) fn npc_can_receive_talk(&self, key: WorldOrder) -> bool {
+        let Some((r, _)) = self.npc(key) else {
+            return false;
+        };
+        let Some(proto) = &r.prototype else {
+            return false;
+        };
+        let (actor, vitals) = self
+            .inventory
+            .npc_vitals(r.id, &proto.defaults, &r.instance());
+        vitals.current_health > 0 || actor.spell_flags & SPOKEN_WITH_DEAD != 0
+    }
+}
 
 pub(super) fn in_range(a: Tile, b: Tile) -> bool {
     // CE AG_TALK uses location_dist < ai_max_dialog_distance(local PC).
@@ -371,22 +387,7 @@ impl super::inventory::InventoryReader {
         ]
         .into_iter()
         .flatten()
-        .find_map(|id| {
-            let table = if id < 30000 {
-                "mes/description.mes"
-            } else {
-                "mes/gamedesc.mes"
-            };
-            self.descriptions
-                .iter()
-                .find(|t| t.source.virtual_path == table)
-                .and_then(|t| t.mes.get(id as i32))
-                .or_else(|| {
-                    (known && id >= 30000)
-                        .then(|| self.older_actor_names.iter().find_map(|m| m.get(id as i32)))
-                        .flatten()
-                })
-        })
+        .find_map(|id| self.description_text(id, known))
         .unwrap_or("NPC")
         .to_owned()
     }
@@ -399,6 +400,7 @@ impl super::inventory::InventoryReader {
         if let Some(interaction::Action::Npc(id) | interaction::Action::Summon(id)) =
             world.cache.target(key).map(|t| &t.action)
             && world.corpse_tile(*id).is_some()
+            && !world.cache.npc_can_receive_talk(key)
         {
             return Some(self.open_corpse(world, *id));
         }
@@ -477,7 +479,6 @@ impl super::inventory::InventoryReader {
             .value()
             .ok_or("NPC standing ART unavailable")?;
         let original_facing = ((art >> 11) & 7) as u8;
-        let npc_facing = facing(tile, player.tile()).unwrap_or(original_facing);
         let player_facing = facing(player.tile(), tile).unwrap_or_else(|| player.facing());
         let attribute = |index| {
             object.field(66).map_or_else(
@@ -495,7 +496,13 @@ impl super::inventory::InventoryReader {
             .npc_vitals(resident.id, defaults, &object);
         let critter = actor.critter_flags;
         let spell = actor.spell_flags;
-        let spirit = spell & 0x02000000 != 0;
+        let spirit = spell & SPOKEN_WITH_DEAD != 0;
+        let dead = vitals.current_health <= 0;
+        let npc_facing = if dead {
+            original_facing
+        } else {
+            facing(tile, player.tile()).unwrap_or(original_facing)
+        };
         let controlled = spell & 0x08000000 != 0;
         if controlled {
             follows_player = Some(true)
@@ -514,7 +521,9 @@ impl super::inventory::InventoryReader {
             || spell & 0x10000 != 0
             || npc_flags.is_some_and(|flags| flags & 0x80001 != 0)
             || !spirit && (damage >= 32_000 || hp.is_some_and(|max| i64::from(damage) >= max))
-            || critter & 4 == 0 && fatigue.is_some_and(|max| i64::from(fatigue_damage) >= max)
+            || !dead
+                && critter & 4 == 0
+                && fatigue.is_some_and(|max| i64::from(fatigue_damage) >= max)
         {
             return Err(format!(
                 "NPC cannot speak in its current state (critter flags {critter:#x}, NPC flags {npc_flags:?}, HP {hp:?}/{damage}, fatigue {fatigue:?}/{fatigue_damage})"
@@ -564,6 +573,9 @@ impl super::inventory::InventoryReader {
             },
         };
         let script = Script::load(&mut self.vfs, script)?;
+        if dead && external.is_none() && !script.death_speech() {
+            return Err("The dead actor has no death speech.".into());
+        }
         let surrendered = critter & mobile::SURRENDERED != 0;
         if surrendered
             && (!script.surrender_speech()

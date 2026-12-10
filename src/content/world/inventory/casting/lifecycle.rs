@@ -297,10 +297,12 @@ impl InventoryReader {
         if !run.ending {
             transformation::restore(w, &mut self.vfs, &run.bindings);
         }
-        w.ability.message = w.progression_rules().spells.get(run.spell).map_or_else(
-            || "Item effect ended".to_owned(),
-            |s| format!("{} ended", s.name),
-        );
+        if run.trap_origin.is_none() {
+            w.ability.message = w.progression_rules().spells.get(run.spell).map_or_else(
+                || "Item effect ended".to_owned(),
+                |s| format!("{} ended", s.name),
+            );
+        }
     }
     pub fn dismiss_spell(&mut self, w: &mut InteractiveWorld, slot: usize, now: Duration) {
         let Some((index, _)) = w
@@ -415,10 +417,28 @@ impl InventoryReader {
             use crate::content::script::SpellRequest;
             match request {
                 SpellRequest::Sound(sound) => w.queue_sound(SoundEvent::Effect(sound)),
+                SpellRequest::ScriptEye { eye, target } => {
+                    if let Some(key) = target.map_or(Some(None), |id| w.actor_order(id).map(Some)) {
+                        self.script_eye(w, eye, key, elapsed);
+                    }
+                }
+                SpellRequest::Stop { spell, target } => {
+                    let subject = target.map_or(Subject::Player, Subject::Mobile);
+                    if let Some(index) = w.cache.inventory.magick.active.iter().position(|run| {
+                        run.spell == spell
+                            && !run.ending
+                            && (run.bindings.iter().any(|b| b.target == subject)
+                                || run.summons.iter().any(|s| Some(s.id) == target))
+                    }) {
+                        self.end_spell(w, index, elapsed);
+                        w.refresh_spell_state();
+                    }
+                }
                 SpellRequest::Cast {
                     spell,
                     target,
                     during_damage,
+                    resistible,
                 } => {
                     // CE combat_dmg suppresses nested TakingDamage during the script's immediate cast.
                     self.resolving_damage_spell = during_damage;
@@ -427,7 +447,14 @@ impl InventoryReader {
                         let aim = Self::subject_aim(w, &subject)
                             .ok_or("Script spell target is outside the loaded map")?;
                         let tile = self.target(w, aim)?.tile;
-                        self.run_program(w, spell, aim, elapsed, true, Method::ScriptSpell(tile))
+                        self.run_program(
+                            w,
+                            spell,
+                            aim,
+                            elapsed,
+                            true,
+                            Method::ScriptSpell { tile, resistible },
+                        )
                     })();
                     self.resolving_damage_spell = false;
                     if let Err(reason) = result {

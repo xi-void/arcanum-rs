@@ -59,7 +59,7 @@ pub(super) enum Method {
     Consumable(OriginalId),
     Explosive(OriginalId),
     Trap(Tile),
-    ScriptSpell(Tile),
+    ScriptSpell { tile: Tile, resistible: bool },
     ScriptItem(OriginalId),
     Skill(usize),
     Scroll(OriginalId, usize),

@@ -166,22 +166,35 @@ impl InventoryReader {
             } else {
                 item.stats.unknown_description
             };
-            id.and_then(|id| {
-                let path = if id < 30000 {
-                    "mes/description.mes"
-                } else {
-                    "mes/gamedesc.mes"
-                };
-                self.descriptions
-                    .iter()
-                    .find(|t| t.source.virtual_path == path)?
-                    .mes
-                    .get(id as i32)
-            })
+            id.and_then(|id| self.description_text(id, true))
         };
         text.filter(|n| !n.is_empty())
             .or_else(|| objects::category_name(item.category))
             .unwrap_or("Item")
+    }
+
+    pub(in crate::content::world) fn description_text(
+        &self,
+        id: u32,
+        allow_older: bool,
+    ) -> Option<&str> {
+        let path = if id < 30000 {
+            "mes/description.mes"
+        } else {
+            "mes/gamedesc.mes"
+        };
+        let text = self
+            .descriptions
+            .iter()
+            .find(|t| t.source.virtual_path == path)
+            .and_then(|t| t.mes.get(id as i32));
+        if text.is_none() && allow_older && id >= 30000 {
+            return self
+                .older_game_descriptions
+                .iter()
+                .find_map(|m| m.get(id as i32));
+        }
+        text
     }
 
     pub(super) fn examine_item(

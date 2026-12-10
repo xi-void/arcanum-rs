@@ -2,6 +2,8 @@ use super::*;
 use crate::content::script::{Slot, SpellRequest};
 use crate::content::travel::Clock;
 
+mod pool;
+
 struct Circuit {
     first: i32,
     variable: i32,

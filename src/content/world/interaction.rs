@@ -1929,15 +1929,7 @@ impl SectorCache {
         let from = self.player.as_ref()?.route_origin();
         if matches!(target.action, Action::Npc(_))
             && npc::in_range(from, target.tile)
-            && self.npc(key).is_some_and(|(r, _)| {
-                r.prototype.as_ref().is_some_and(|p| {
-                    self.inventory
-                        .npc_vitals(r.id, &p.defaults, &r.instance())
-                        .1
-                        .current_health
-                        > 0
-                })
-            })
+            && self.npc_can_receive_talk(key)
         {
             return Some(0);
         }
