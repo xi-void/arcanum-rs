@@ -118,6 +118,8 @@ pub struct State {
     #[serde(skip)]
     pub(super) event_mobile: Option<TimerMobile>,
     #[serde(skip)]
+    timer_owner_dead: Option<bool>,
+    #[serde(skip)]
     pub(super) destroyed_mobile: Option<crate::sector::objects::OriginalId>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) disabled_generators: BTreeSet<u8>,
@@ -189,6 +191,8 @@ pub struct State {
     pub(super) portals: Option<Vec<PortalTarget>>,
     #[serde(skip)]
     pub(super) tile_worn: Option<BTreeSet<u32>>,
+    #[serde(skip)]
+    pub(super) player_worn: Option<BTreeSet<u32>>,
     #[serde(skip)]
     pub(super) examiner_items: Option<BTreeSet<u32>>,
     #[serde(skip)]
@@ -340,6 +344,17 @@ pub(super) enum SpellRequest {
         spell: usize,
         target: Option<crate::sector::objects::OriginalId>,
         during_damage: bool,
+        // Older saved requests were exclusively SAT_CAST_UNRESISTABLE_SPELL.
+        #[serde(default)]
+        resistible: bool,
+    },
+    Stop {
+        spell: usize,
+        target: Option<crate::sector::objects::OriginalId>,
+    },
+    ScriptEye {
+        eye: i32,
+        target: Option<crate::sector::objects::OriginalId>,
     },
     Sound(i32),
 }
@@ -360,7 +375,8 @@ pub(super) enum ActorAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Speech {
     pub owner: String,
-    pub script: i32,
+    /// None dispatches the target's current Dialog attachment at the given statement.
+    pub script: Option<i32>,
     pub statement: usize,
     pub line: i32,
     pub dialogue: bool,
@@ -1128,6 +1144,10 @@ impl Script {
         self.code.flags & 0x10 != 0
     }
 
+    pub(super) fn death_speech(&self) -> bool {
+        self.code.flags & 8 != 0
+    }
+
     pub(crate) fn load(vfs: &mut Vfs, id: i32) -> Result<Self, String> {
         Self::load_path(vfs, &path(vfs, id)?)
     }
@@ -1295,7 +1315,7 @@ impl Calls<'_> {
         // CE checks the target's speech permissions even when an SCR calls Dialog.
         if invocation.attachment.event == Event::Dialogue
             && state.interaction.as_ref().is_some_and(|facts| {
-                facts.attachee_dead == Some(true) && script.code.flags & 8 == 0
+                facts.attachee_dead == Some(true) && !script.death_speech()
                     || facts.surrendered && !script.surrender_speech()
             })
         {
@@ -1443,7 +1463,7 @@ impl Code {
         // Death/surrender speech flags grant permission to talk to additional
         // actors in CE. Normal talk eligibility is checked before dispatch.
         let allowed_flags = match input.attachment.event {
-            Event::Dialogue => 8 | 16,
+            Event::Dialogue | Event::Standalone => 8 | 16,
             Event::Tile => 0x100,
             Event::Use if self.trap_flags().is_some() => 0xe7,
             _ => 0,
@@ -1588,9 +1608,13 @@ impl Code {
                             }
                             != 0
                     }),
-                21 if cond.focus(0) == 0 && attachment.event == Event::Tile => {
+                21 if matches!(cond.focus(0), 0 | 21) && attachment.event == Event::Tile => {
                     value(cond, 1).and_then(|name| {
-                        let worn = view.state().tile_worn.as_ref()?;
+                        let worn = if cond.focus(0) == 21 {
+                            view.state().player_worn.as_ref()?
+                        } else {
+                            view.state().tile_worn.as_ref()?
+                        };
                         Some(worn.contains(&u32::try_from(name).ok()?))
                     })
                 }
@@ -1650,6 +1674,8 @@ impl Code {
                 10 if actor(cond.focus(0)) == Some(0) && matches!(cond.focus(1), 0 | 1 | 21) =>
                     Some(actor(cond.focus(1)) == Some(0)),
                 10 if cond.focus(0) == 1 && matches!(cond.focus(1), 0 | 21) => input.met,
+                22 if cond.focus(0) == 1 && attachment.event == Event::Standalone
+                    && attachee == attachment.owner => view.state().timer_owner_dead,
                 22 if cond.focus(0) == 1 => view
                     .state()
                     .interaction
@@ -1948,7 +1974,7 @@ impl Code {
                         };
                         state.speeches.push(Speech {
                             owner: attachee.clone(),
-                            script: attachment.script,
+                            script: Some(attachment.script),
                             statement: pc,
                             line,
                             dialogue: true,
@@ -1966,7 +1992,7 @@ impl Code {
                     };
                     state.speeches.push(Speech {
                         owner: id.key(),
-                        script: attachment.script,
+                        script: Some(attachment.script),
                         statement: pc,
                         line,
                         dialogue: false,
@@ -1980,7 +2006,7 @@ impl Code {
                     };
                     state.speeches.push(Speech {
                         owner: attachee.clone(),
-                        script: attachment.script,
+                        script: Some(attachment.script),
                         statement: pc,
                         line,
                         dialogue: false,
@@ -2066,7 +2092,7 @@ impl Code {
                     if let Outcome::Dialogue { line } = result.outcome {
                         state.speeches.push(Speech {
                             owner: nested.owner,
-                            script,
+                            script: Some(script),
                             statement: result.statement,
                             line,
                             dialogue: true,
@@ -2678,13 +2704,36 @@ impl Code {
                         if let Outcome::Dialogue { line } = result.outcome {
                             state.speeches.push(Speech {
                                 owner: attachee.clone(),
-                                script: number,
+                                script: Some(number),
                                 statement: result.statement,
                                 line,
                                 dialogue: true,
                             });
                         }
                     }
+                    None
+                }
+                81 if action.focus(0) == 10
+                    && value(action, 1) == Some(9)
+                    && action.focus(3) == 21
+                    && view.state().heartbeat.is_some() =>
+                {
+                    let Some(Actor::Npc(target, _)) = current_actor else {
+                        return Err(unresolved());
+                    };
+                    let statement = value(action, 2)
+                        .and_then(|v| usize::try_from(v).ok())
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.speeches.push(Speech {
+                        owner: target.key(),
+                        script: None,
+                        statement,
+                        line: 0,
+                        dialogue: true,
+                    });
                     None
                 }
                 58 | 81 if action.focus(0) == 1 && view.state().heartbeat.is_some() => {
@@ -3082,6 +3131,17 @@ impl Code {
                     }
                     None
                 }
+                120 if action.focus(1) == 10 && current_actor.is_some() => {
+                    let target = dialogue_target(10).ok_or_else(unresolved)?;
+                    let eye = value(action, 0).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .spell_requests
+                        .push(SpellRequest::ScriptEye { eye, target });
+                    None
+                }
                 68 | 120 | 128 => {
                     let amount = match action.opcode {
                         68 if action.focus(0) == 1 => 0,
@@ -3370,7 +3430,7 @@ impl Code {
                     }
                     None
                 }
-                136 => {
+                61 | 130 | 136 => {
                     let spell = value(action, 0)
                         .and_then(|s| usize::try_from(s).ok())
                         .ok_or_else(unresolved)?;
@@ -3390,10 +3450,15 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state.spell_requests.push(SpellRequest::Cast {
-                        spell,
-                        target,
-                        during_damage: calls.event == Event::TakingDamage,
+                    state.spell_requests.push(if action.opcode == 130 {
+                        SpellRequest::Stop { spell, target }
+                    } else {
+                        SpellRequest::Cast {
+                            spell,
+                            target,
+                            during_damage: calls.event == Event::TakingDamage,
+                            resistible: action.opcode == 61,
+                        }
                     });
                     None
                 }
@@ -4214,6 +4279,48 @@ mod tests {
         bytes
     }
 
+    #[test]
+    fn tile_equipment_tests_distinguish_the_player_from_the_triggerer() {
+        let tile = attachment("tile", Event::Tile);
+        let state = State {
+            player_worn: Some([2848].into()),
+            tile_worn: Some([2100].into()),
+            ..Default::default()
+        };
+        for (focus, item, expected) in [(21, 2848, true), (0, 2848, false), (0, 2100, true)] {
+            let code = Code::decode(&original_rows(
+                1,
+                &[
+                    (64, 21),
+                    (68, focus | 0x300),
+                    (80, item),
+                    (108, 2),
+                    (152, 1),
+                ],
+            ))
+            .unwrap();
+            let result = code
+                .run(&invocation(&tile), View::ReadOnly(&state), &source())
+                .unwrap();
+            assert_eq!(
+                result.outcome,
+                Outcome::Return {
+                    run_default: expected
+                }
+            );
+        }
+        let saved = r#"{"Cast":{"spell":56,"target":null,"during_damage":false}}"#;
+        assert_eq!(
+            serde_json::from_str::<SpellRequest>(saved).unwrap(),
+            SpellRequest::Cast {
+                spell: 56,
+                target: None,
+                during_damage: false,
+                resistible: false
+            }
+        );
+    }
+
     fn attachment(owner: &str, event: Event) -> Attachment {
         Attachment {
             owner: owner.into(),
@@ -4709,7 +4816,7 @@ mod tests {
         let speech = loaded.speeches.pop().unwrap();
         assert_eq!(
             (speech.script, speech.line, speech.owner.as_str()),
-            (1687, 1, id.key().as_str())
+            (Some(1687), 1, id.key().as_str())
         );
         assert!(speech.dialogue);
         loaded.write(&tile, Slot::GlobalFlag(2301), 1).unwrap();
@@ -4744,23 +4851,29 @@ mod tests {
         assert!(!state.tick_calls(
             &mut vfs,
             7199,
+            &mut (),
             |_, _, _| unreachable!(),
-            |_, _, _, _| Ok(())
+            |_, _, _| unreachable!(),
+            |_, _, _, _, _| Ok(())
         ));
         assert!(!state.global_flag(2069));
         assert!(state.tick_calls(
             &mut vfs,
             10000,
+            &mut (),
             |_, _, _| unreachable!(),
-            |_, _, _, _| Ok(())
+            |_, _, _| unreachable!(),
+            |_, _, _, _, _| Ok(())
         ));
         assert!(state.global_flag(2069));
         assert_eq!(state.next_call(), None);
         assert!(!state.tick_calls(
             &mut vfs,
             11000,
+            &mut (),
             |_, _, _| unreachable!(),
-            |_, _, _, _| Ok(())
+            |_, _, _| unreachable!(),
+            |_, _, _, _, _| Ok(())
         ));
     }
 

@@ -1933,9 +1933,10 @@ impl SectorCache {
         range.flat_map(move |index| {
             let draw = self.visible_raster(index, viewport, elapsed);
             let raster = &self.ordered[index];
-            let overlay = move |front| {
+            let overlay = move |front: bool| {
                 self.effects
                     .range((Some(raster.key), i32::MIN)..=(Some(raster.key), i32::MAX))
+                    .filter(move |_| !front || raster.key.1.0)
                     .filter(move |_| self.raster_revealed(raster))
                     .filter_map(move |(_, fx)| fx.draw(front, elapsed, viewport, None))
             };
@@ -1944,9 +1945,16 @@ impl SectorCache {
                     .combat
                     .indicator(self, raster, viewport, elapsed)
             });
+            let flat_hover = draw.as_ref().and_then(|draw| {
+                (!raster.key.1.0 && self.hover == Some(raster.key)).then_some(WorldDraw {
+                    modulation: Modulation::AdditiveTint([200; 3]),
+                    ..*draw
+                })
+            });
             ring.into_iter()
                 .chain(overlay(false))
                 .chain(draw)
+                .chain(flat_hover)
                 .chain(overlay(true))
         })
     }
@@ -2273,7 +2281,7 @@ impl SectorCache {
             .ordered
             .partition_point(|raster| !raster.key.0 || !raster.key.1.0);
         let player = self.player_draw(viewport, elapsed);
-        let hover = self.hover.and_then(|key| {
+        let hover = self.hover.filter(|key| key.1.0).and_then(|key| {
             let index = self
                 .ordered
                 .binary_search_by_key(&key, |raster| raster.key)
@@ -2282,7 +2290,16 @@ impl SectorCache {
             draw.modulation = Modulation::AdditiveTint([200; 3]);
             Some(draw)
         });
-        let roof_start = if hover.is_some() {
+        // A foreground overlay on a flat object is above normal scenery
+        // (CE overlay_order). The flat body and its tint stay below it.
+        let flat_effects = self.effects.iter().filter_map(move |((owner, _), fx)| {
+            let key = owner.filter(|key| !key.1.0)?;
+            let index = self.raster_index(key)?;
+            self.raster_revealed(&self.ordered[index])
+                .then(|| fx.draw(true, elapsed, viewport, None))
+                .flatten()
+        });
+        let roof_start = if hover.is_some() || !self.effects.is_empty() {
             self.ordered
                 .partition_point(|raster| raster.key < roof_key((0, 0)))
         } else {
@@ -2323,6 +2340,7 @@ impl SectorCache {
             .chain(player.map(|(_, draw)| draw))
             .chain(caster_layer(true))
             .chain(self.visible_rasters(insertion..roof_start, viewport, elapsed))
+            .chain(flat_effects)
             .chain(hover)
             .chain(self.visible_rasters(roof_start..self.ordered.len(), viewport, elapsed))
     }

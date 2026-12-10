@@ -471,7 +471,7 @@ impl Conversation {
                                 && staged.speeches.get(speech).is_some_and(|s| {
                                     s.dialogue
                                         && s.owner == self.target
-                                        && s.script == self.context.attachment.script
+                                        && s.script == Some(self.context.attachment.script)
                                 }) =>
                         {
                             staged.speeches.remove(speech).line
@@ -620,7 +620,7 @@ impl Conversation {
                     self.apply_line_effects(&actions, scripts, id, path)?;
                     scripts.speeches.push(super::script::Speech {
                         owner: attachment.owner.clone(),
-                        script: attachment.script,
+                        script: Some(attachment.script),
                         statement: self.entry_statement,
                         line: id,
                         dialogue: false,

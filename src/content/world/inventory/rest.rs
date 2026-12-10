@@ -96,6 +96,57 @@ impl InteractiveWorld {
     }
 }
 
+impl Session {
+    fn timer_owner_dead(
+        &mut self,
+        vfs: &mut Vfs,
+        owner: &str,
+        origin: &str,
+        current_index: Option<&Arc<std::sync::OnceLock<Index>>>,
+    ) -> Result<bool, String> {
+        if owner == "player" {
+            return Ok(self.statistics().current_health <= 0);
+        }
+        let Ok(id) = parse_id(owner) else {
+            return Ok(false);
+        };
+        if let Some(resident) = self.displaced_actor(id) {
+            let proto = resident
+                .prototype
+                .as_ref()
+                .ok_or("Missing timer actor prototype")?;
+            return Ok(self
+                .npc_vitals(id, &proto.defaults, &resident.instance())
+                .1
+                .current_health
+                <= 0);
+        }
+        if self.magick.has_spawn(id) {
+            return Ok(self.magick.down(id));
+        }
+        // A persisted callback can outlive the sector containing its original owner.
+        let index = current_index.cloned().unwrap_or_else(|| {
+            Arc::clone(self.origin_indices.entry(origin.to_owned()).or_default())
+        });
+        let index = index.get_or_init(|| Index::load(vfs, origin));
+        if index.category(id) != Some(16) {
+            return Ok(false);
+        }
+        let mut records = save::records(vfs, origin, Some(index));
+        let (_, bytes) = records.read(id)?;
+        let object = objects::decode_instance(&bytes).map_err(|e| e.to_string())?;
+        let proto = records
+            .prototypes
+            .get(records.vfs, &object)
+            .map_err(|e| e.to_string())?;
+        Ok(self
+            .npc_vitals(id, &proto.defaults, &object)
+            .1
+            .current_health
+            <= 0)
+    }
+}
+
 impl InventoryReader {
     pub fn tick_script_calls(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
         self.tick_script_calls_with_doors(w, now, &mut BTreeMap::new())
@@ -115,6 +166,16 @@ impl InventoryReader {
         let changed = w.cache.scripts.tick_calls(
             &mut self.vfs,
             now,
+            &mut w.cache.inventory,
+            |inv, vfs, call| {
+                let map = call.map.as_deref().unwrap_or(&w.map);
+                inv.timer_owner_dead(
+                    vfs,
+                    &call.owner,
+                    map,
+                    (map == w.map).then_some(&w.mobile_index),
+                )
+            },
             |map, portal, set| {
                 if map == w.map {
                     w.cache.door_states.script_pose(portal, set)
@@ -124,14 +185,14 @@ impl InventoryReader {
                         .script_pose(portal, set)
                 }
             },
-            |vfs, new, old, call| {
+            |inv, vfs, new, old, call| {
                 let teleport = new
                     .npc_teleport
                     .take()
                     .map(|dst| {
                         let origin = call.map.as_deref().ok_or("Timer actor has no source map")?;
                         let index = (origin == w.map).then_some(&w.mobile_index);
-                        w.cache.inventory.prepare_actor_teleport(
+                        inv.prepare_actor_teleport(
                             vfs,
                             &mut self.frames,
                             origin,
@@ -141,15 +202,12 @@ impl InventoryReader {
                         )
                     })
                     .transpose()?;
-                let result =
-                    w.cache
-                        .inventory
-                        .commit_object_script(vfs, &mut self.frames, new, old)?;
+                let result = inv.commit_object_script(vfs, &mut self.frames, new, old)?;
                 if let Some(apply) = teleport {
-                    apply(&mut w.cache.inventory);
+                    apply(inv);
                     effects.redraw = true;
                 }
-                awards_changed |= w.cache.inventory.update_awards(new, old);
+                awards_changed |= inv.update_awards(new, old);
                 effects.redraw |= result.redraw;
                 effects.portals.extend(result.portals);
                 effects.destination = result.destination.or(effects.destination);

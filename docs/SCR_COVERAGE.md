@@ -6,6 +6,14 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M133 equipment, spell targets and death speech
+
+The five pool tile scripts are the only installed uses of condition 21 with local-PC focus 21. CE checks the equipped object's name. Tile dispatch supplies the PC's equipment independently of the stepping actor's equipment (focus 0). On the M132 release the ordinary walk entered SCR 2226 and faulted at statement 5 even with the original amulet equipped. The fault discarded the tile transaction. [Placed objects and ritual](ORIGINAL_TRANSITIONS.md#pelojians-pool)
+
+The winning controller 3022 uses action 61 for a resistible casterless cast and action 130 to stop the first active instance of that spell affecting the focused object. Action 136 retains its unresistible cast. All three use the spell runtime's original target and bindings. The 2,426-script census includes 13 action-61 loop-object sites in 12 scripts, including Winston Schuyler 1049 and Speak With Dead tile 2768. Another 28 sites use focus 12, which this change does not implement. The other three action-130 users, Pelonious Schuyler 1054, Brehgo 2789 and Fahrkus 2792, target their attachee.
+
+Action 120 resolves a looped actor through the script EyeCandy table. Nine such sites occur in seven installed scripts, including Hellfire Medallion timer 2712. Action 81 on a heartbeat's current NPC can dispatch its Dialog attachment with the local PC as triggerer. The same operands appear at 152 sites in 63 scripts across all contexts. This count includes other paths, such as Nasrudin 1108, with different enclosing events. Action 54's standalone callback can read the original owner's current death state (condition 22), including after reload. The attached Dialog path respects the SCR death-speech flag. Both routes use the common dialogue presentation queue.
+
 ## M132 portal loops and scenery heartbeats
 
 The winning Tulla tile scripts are SCR 2210–2225 in `Arcanum5.dat`. In each final script, row 14 runs action 18 with focus 19 (`SFO_EVERY_PORTAL_IN_VICINITY`) after row 2 assigns the stepping PC as attachee. Row 15 compares the loop object's name (condition 20), then row 16 reads its open state (condition 36). Row 17 opens the leaf with action 88 in SCR 2213, 2217 and 2225. SCR 2221 instead switches the portal off with action 56. Both operations preserve the lock bits. Pre-M132, the missing portal list rejected row 14 and discarded the already staged rune ART. [Placements, counter rules and doors](ORIGINAL_TRANSITIONS.md#tulla-pressure-plates)

@@ -918,7 +918,7 @@ pub struct InventoryReader {
     pub(super) vfs: Vfs,
     pub(super) frames: FrameCache,
     pub(super) descriptions: Vec<super::super::LoadedMes>,
-    pub(super) older_actor_names: Vec<crate::mes::Mes>,
+    pub(super) older_game_descriptions: Vec<crate::mes::Mes>,
     item_effects: [Option<super::super::LoadedMes>; 2],
     ammo_names: Option<super::super::LoadedMes>,
     msr_label: String,
@@ -979,7 +979,7 @@ impl InventoryReader {
         &mut self.vfs
     }
     pub fn new(mut vfs: Vfs) -> Self {
-        let older_actor_names = vfs
+        let older_game_descriptions = vfs
             .older_archive_files("mes/gamedesc.mes", crate::mes::MAX_INPUT_BYTES)
             .into_iter()
             .filter_map(|b| crate::mes::Mes::parse(&b).ok())
@@ -1006,7 +1006,7 @@ impl InventoryReader {
             vfs,
             frames: FrameCache::default(),
             descriptions,
-            older_actor_names,
+            older_game_descriptions,
             msr_label,
             summon_defaults: BTreeMap::new(),
             encounter_rules: None,

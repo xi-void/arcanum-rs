@@ -79,12 +79,14 @@ impl State {
         self.calls.first_key_value().map(|(&second, _)| second)
     }
 
-    pub(in crate::content) fn tick_calls(
+    pub(in crate::content) fn tick_calls<C>(
         &mut self,
         vfs: &mut Vfs,
         now: u64,
+        context: &mut C,
+        mut owner_dead: impl FnMut(&mut C, &mut Vfs, &Call) -> Result<bool, String>,
         mut portal_pose: impl FnMut(&str, &Portal, Option<bool>) -> bool,
-        mut commit: impl FnMut(&mut Vfs, &mut State, &State, &Call) -> Result<(), String>,
+        mut commit: impl FnMut(&mut C, &mut Vfs, &mut State, &State, &Call) -> Result<(), String>,
     ) -> bool {
         self.game_second = now;
         let mut changed = false;
@@ -111,6 +113,14 @@ impl State {
                 staged.game_minute = due / 60;
                 staged.scenery_object = call.scenery.clone().map(SceneryObject::invocation);
                 staged.event_mobile = call.mobile;
+                if script
+                    .code
+                    .statements
+                    .iter()
+                    .any(|r| r.condition.opcode == 22 && r.condition.focus(0) == 1)
+                {
+                    staged.timer_owner_dead = Some(owner_dead(context, vfs, &call)?);
+                }
                 let initial_pose = call.portal.as_ref().map(|p| {
                     let open = portal_pose(&p.map, p, None);
                     staged.lockable_use = Some(LockableUse {
@@ -157,7 +167,8 @@ impl State {
                 staged.game_second = now;
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
-                commit(vfs, &mut staged, self, &call)?;
+                staged.timer_owner_dead = None;
+                commit(context, vfs, &mut staged, self, &call)?;
                 if let Some(context) = staged.lockable_use.take()
                     && Some(context.open) != initial_pose
                     && let Some(p) = &call.portal

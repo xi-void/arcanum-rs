@@ -318,7 +318,7 @@ impl Vfs {
     }
 
     /// Eligible installed archive revisions below a winning installed archive,
-    /// in priority order. Used only to recover omitted original NPC names.
+    /// in priority order. Used to recover omitted original description rows.
     pub(crate) fn older_archive_files(&mut self, path: &str, limit: usize) -> Vec<Vec<u8>> {
         let Ok(resolution) = self.resolve(path) else {
             return Vec::new();

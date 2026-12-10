@@ -920,9 +920,9 @@ impl InventoryReader {
         };
         let mut stats = w.character_statistics();
         let caster_aptitude = stats.aptitude;
-        let scripted = matches!(method, Method::ScriptSpell(_));
+        let scripted = matches!(method, Method::ScriptSpell { .. });
         // Both have a location for targeting, with no critter as caster.
-        let trap = if let Method::Trap(tile) | Method::ScriptSpell(tile) = method {
+        let trap = if let Method::Trap(tile) | Method::ScriptSpell { tile, .. } = method {
             Some(tile)
         } else {
             None
@@ -1467,7 +1467,13 @@ impl InventoryReader {
                 result["reflected_by"] = json!(t.subject);
                 *t = self.target(w, Aim::Player)?;
             }
-            let (passed, resistance) = if scripted {
+            let (passed, resistance) = if matches!(
+                method,
+                Method::ScriptSpell {
+                    resistible: false,
+                    ..
+                }
+            ) {
                 (true, 0)
             } else {
                 saving_throw(

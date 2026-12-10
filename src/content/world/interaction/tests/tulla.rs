@@ -178,7 +178,12 @@ fn installed_tulla_admission_and_return() {
     let student = inventory::parse_id("2:534cd1ed1d9b774abdd74d257dc4b0f9").unwrap();
     let key = w.actor_order(student).unwrap();
     pillar::approach(&mut w, &mut r, key);
-    assert!(w.script_state().speeches.iter().any(|s| s.script == 2727));
+    assert!(
+        w.script_state()
+            .speeches
+            .iter()
+            .any(|s| s.script == Some(2727))
+    );
     r.tick_combat(&mut w, Duration::from_secs(2));
     assert!(!w.combat_blocks_travel(), "{}", w.combat_report());
     // Shorten the separate tower route to check Jorian's ordinary first meeting.

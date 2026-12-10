@@ -104,6 +104,61 @@ The on/off ART pairs each have a single frame. Fire changes from a 64×38 neutra
 
 **Native acceptance.** Load the isolated `firedoesnotactivate` slot. Walk onto Fire, then step aside to see the red rune and open leaf. Listen for the heavy wooden door and enter to pick up Pelojian's Amulet and read Canto 1. Save in a new slot, leave the map and return, then reload and check the same doorway and inventory. The other fourth-step fixtures start beside their final rune. Phantasm removes its door and plays the door sound, Nature opens silently, and Temporal opens with the sound. Check that the plate and passage both change during play.
 
+## Pelojian's Pool
+
+Map 5000 places five rune sceneries around (28388,31169). Their tile SCRs in `Arcanum5.dat` check that the stepping critter is the PC and the local PC wears an item named 2848. Five switched-off NPCs running heartbeat 2231 restore the off ART when their respective reset flags are set. The four written cantos and mural give clues. The tile scripts check neither the books nor their reading history, the college circuits, game time or quest status.
+
+| Symbol | Tile | Sector record | Tile SCR | Scenery name | ART off → on | Reset GF |
+|---|---|---|---:|---:|---|---:|
+| Star (Truth, Temporal) | 28393,31167 | 32614908347:277 | 2226 | 1647 | 65 → 66 | 2513 |
+| Spiral (Power, Phantasm) | 28384,31169 | 32682017211:1 | 2227 | 1648 | 67 → 68 | 2514 |
+| Stick figure (Spirit, Nature) | 28387,31174 | 32682017211:12 | 2228 | 1649 | 69 → 70 | 2515 |
+| Cross-circle (Material, Fire) | 28387,31165 | 32614908347:275 | 2229 | 1650 | 71 → 72 | 2516 |
+| Magick (Pelojian) | 28393,31173 | 32682017211:11 | 2230 | 1651 | 73 → 74 | 2517 |
+
+GV 1071 counts correct entries. An already counted rune returns immediately. A later rune out of sequence lights itself, resets the counter to zero and requests that the other four go dark. Star also requests those resets on a fresh start. Correct final entry raises GF 2552 and leaves the counter at five. The tile scripts emit no sound. Removing the amulet preserves progress. The hidden controller can finish the encounter after the amulet is removed.
+
+The campaign's placed item `2:4c8de83dcc171c4b8da1a798de089c06` is armor prototype 8181, medallion slot, name 2848. Both its inventory and paper-doll ART resolve to `art/item/i_dorianamulet.art`. It starts unidentified and uses original game description 30864. The winning archive table in `modules/Arcanum.PATCH6` omits this row. The earlier module patch 1 and base module table contain “Pelojian's Amulet”. The existing archive-only missing-row lookup restores that label while retaining loose and mod override precedence. It has no Wield or Unwield SCR.
+
+**The center contains two different NPCs.** The original dead dwarf (prototype 17092, name 6721, GUID `2:997bb4f5c89ee54c95e6594ab93192da`) has 32000 damage, a flat death pose and no decay. The fountainwater scenery covers his body. Highlighting the flat body over the completed scene exposed its horizontal silhouette. Its hover tint belongs in the body's draw layer. The pool's Examine SCR 3031 supplies its own time- and distance-dependent label. The separate switched-off controller (prototype 17087, GUID `2:fea5308663912f4dbcdfe3be4300187f`) runs SCR 3022 from `Arcanum2.dat`.
+
+| Active controller state | Authored behavior |
+|---|---|
+| 00:00 through 01:59 | Within four tiles, play script EyeCandy 28 and cast spell 136 on the dead actor. Within five tiles, invoke his Dialog attachment. An unsolved pool floats line 52 once per appearance. Completion permits the greeting even after a silent visit. |
+| From 02:00 through 23:59 | Clean up an active midnight visit first. With GF 2552 set, cast spell 136 on the same actor, play EyeCandy 28 and schedule SCR 1921 with him as owner and the PC as triggerer. Its delay is one real second, eight game seconds. This branch has the controller's vicinity search and no separate PC distance test. |
+| After the farewell | GF 2553 sends the next heartbeat to cleanup. Stop spell 136 on its target, play EyeCandy 28 and remove the controller's heartbeat. |
+
+Spell 136, Conjure Spirit II, sets the sustained spoken-with-dead flag. The apparition uses additive ART 384 on appearance, loops ART 385 while present, and plays 384 in reverse on disappearance. Water EyeCandy 28 uses ART 383 and SFX 9010. This is a casterless scripted effect on the existing body. CE's `script_execute_action`, spell target/termination logic and `object.c` overlay ordering provide the execution and presentation references.
+
+SCR 1921 accepts a dead owner and checks GF 2552 and its farewell local. DLG 1921 opens automatically on line 1 and completes quest 1139. The original level-28 award is 9,900 base XP with zero alignment change. Normal response 17 and low-intelligence response 22 lead to line 25, whose `mm 22` marks Vendigroth Ruins. Normal speech can return to the menu, ask about the device, the player's role, the future and Vendigroth's history, then leave after obtaining the location. Low-intelligence characters also have an early exit. Farewell line 48 sets LF 2 and response 49 sets GF 2553. The installed dialogue supplies no voice IDs, rumours, story-state change or additional journal note. Area 22 in the winning `mes/gamearea.mes` is at tile **(19704,37452)**, displayed as **307 W, 585 S**.
+
+### M133 campaign verification
+
+The daytime replay started from a copy of **M132 - Amulet and four cantos**, used ordinary equipment and pathfinding, and checked the counter and installed ART after each crossing. Loading checkpoints preserved the original spirit binding and its pending dialogue call. Normal responses covered the optional question branches. A separate disposable replay tested the midnight window, both follower equipment states, a follower crossing while the PC wore the amulet, removal during and after the sequence, and the low-intelligence dialogue tree. That replay left the cantos on the ground.
+
+The final campaign save retains both followers and all 1,262 item identities from the starting save. Only the two medallions changed inventory slots. The PC stayed at level 35 and went from 515,759 to 525,659 XP. The only changes to global variables, global flags and quest statuses were GV 1071, GFs 2552/2553 and quest 1139. A comparison also found normal clock, NPC schedule and heartbeat activity. The replay selected the new destination through the atlas, routed from an eligible exterior sector, advanced one journey step, and tested the tower round trip.
+
+On the 1280×720 Intel HD 520 Vulkan release the before-final frame shows four illuminated symbols and dark Magick. Walking the final tile via RPC turned it purple, played SFX 9010 through the effects channel, and opened line 1 over the glowing figure in the pool. The original response advanced to line 25, which marked area 22. In a fresh process the revealed save retained the quest, XP, marker, party and detached controller. Walking through the east pillar exited at (28454,31171), still in Tulla town map 12. At (28484,31171) the live map interface reported town map 0 and travel eligible.
+
+**Native acceptance passed.** Using ordinary inventory and movement controls, the player equipped the amulet, activated all five plates in order, saw Pelojian appear and spoke with him to discover Vendigroth Ruins. The ritual and its visual presentation matched the player’s recollection of vanilla. In the same campaign the player traveled to the ruins, recovered the Device and returned to the Ring of Brodgar near Roseborough. The banishment sequence transported the player into the Void, where onward portal travel was blocked. [Void portal finding and reference saves](KNOWN_ISSUES.md#findings-in-the-void)
+
+The acceptance store is separate from the M132 and campaign stores. From the repository directory, start at Star with the following command.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m133-playtest" \
+  target/release/arcanum-rs play --windowed --no-rpc \
+  --load-slot 000000000000000018eff7ae2a9f58f40002fb4300000001
+```
+
+| Save menu label | Slot |
+|---|---|
+| M133 - Before Pelojian ritual | `000000000000000018eff7ae2a9f58f40002fb4300000001` |
+| M133 - Before final pressure plate | `000000000000000018eff7b2e6d365a20002fb4300000007` |
+| M133 - Pelojian apparition | `000000000000000018eff7b4168432900002fb430000000a` |
+| M133 - Vendigroth Ruins revealed | `000000000000000018eff7b5482164190002fb430000000c` |
+
+For native comparison, hover over the water before equipping the amulet. Equip it in the medallion slot and walk the five carvings in the order above. Watch the water, listen at the final rune, and wait for Pelojian's greeting. Ask where the ruins are, finish the farewell, then check the world map and the party. The before-final save starts one tile from Magick. The apparition save resumes with its timed greeting pending.
+
 ## Doors
 
 Door use uses the sector object's original tile, rotation, flags,

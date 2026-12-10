@@ -462,9 +462,17 @@ impl InventoryReader {
                     .code()
                     .statements
                     .iter()
-                    .any(|r| r.condition.opcode == 21)
+                    .any(|r| r.condition.opcode == 21 && r.condition.focus(0) == 0)
                 {
                     staged.tile_worn = Some(w.tile_worn_names(&mut self.vfs, triggerer)?);
+                }
+                if program
+                    .code()
+                    .statements
+                    .iter()
+                    .any(|r| r.condition.opcode == 21 && r.condition.focus(0) == 21)
+                {
+                    staged.player_worn = Some(w.tile_worn_names(&mut self.vfs, Actor::Player)?);
                 }
                 w.prepare_script_vicinity(&program, tile, &mut staged)?;
                 let input = Invocation {
@@ -481,6 +489,7 @@ impl InventoryReader {
                     .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 staged.tile_worn = None;
+                staged.player_worn = None;
                 staged.event_mobile = None;
                 let teleport = staged
                     .npc_teleport
@@ -537,14 +546,19 @@ impl InventoryReader {
                     w,
                     key,
                     Some(speech.statement),
-                    Some((speech.script, speech.line)),
+                    speech.script.map(|id| (id, speech.line)),
                 )?;
-                w.cancel_player_route();
+                if w.conversation().is_some() {
+                    w.cancel_player_route();
+                }
                 Ok(None)
             } else {
-                let path = super::super::script::path(&self.vfs, speech.script)?
-                    .replace("scr/", "dlg/")
-                    .replace(".scr", ".dlg");
+                let path = super::super::script::path(
+                    &self.vfs,
+                    speech.script.ok_or("Missing floating dialogue source")?,
+                )?
+                .replace("scr/", "dlg/")
+                .replace(".scr", ".dlg");
                 let dlg = super::super::dialogue::Dialogue::load(&mut self.vfs, &path)?;
                 let line = dlg
                     .printed_line(speech.line, w.character_statistics().gender == 0)
