@@ -28,6 +28,7 @@ pub(super) const SECTOR: u64 = 67_108_865;
 pub(super) const VERIFIED_SHADOW: u32 = 0x9030_0001;
 pub(super) const CONCEALED: u32 = 1;
 pub(super) const SURRENDERED: u32 = 0x4000;
+pub(super) const OSF_STONED: u32 = 0x10000;
 pub(super) const MOVING_SILENTLY: u32 = 2;
 const CONCEAL_FIDGET: u32 = 5;
 
@@ -668,7 +669,7 @@ fn load_critter(
         let diagnostic =
             format!("{diagnostic}; critter flags {critter:#x}/{flags2:#x}, spell flags {spell:#x}");
         let start = Instant::now();
-        let sequence = if critter & 0x60 == 0 && spell & 0x10000 == 0 {
+        let sequence = if critter & 0x60 == 0 && spell & OSF_STONED == 0 {
             DirectionalFidget::load(vfs, cache, pose.clone(), &asset)
         } else {
             Err("stunned, paralyzed or stoned mobile cannot fidget".into())

@@ -27,20 +27,6 @@ fn installed_wheel_entrance() {
     }
 }
 
-fn walk(w: &mut InteractiveWorld, reader: &mut InventoryReader, tile: Tile, tick: &mut u64) {
-    w.walk_to_tile(tile, false)
-        .unwrap_or_else(|e| panic!("Walk from {:?} to {tile:?}: {e}", w.player_map_position()));
-    for _ in 0..180 {
-        *tick += 1;
-        w.advance_player(Duration::from_millis(*tick * 500), None);
-        reader.tick_tile_scripts(w);
-        if w.player_map_position().unwrap().0 == tile && !w.player_moving() {
-            return;
-        }
-    }
-    panic!("Could not walk to {tile:?}: {}", w.debug_navigation());
-}
-
 fn entrance(already_equipped: bool) {
     use crate::content::character::EquipmentSlot;
     let (mut s, mut w, mut reader, _) = reference("ARCANUM_WHEEL_SLOT");

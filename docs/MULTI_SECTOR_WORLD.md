@@ -97,12 +97,13 @@ At the authored arrival, wall records 131 in `32614908348.sec` and 56 in
 `32682017212.sec` use `0x11e1d811`, piece 7. CE's
 `build_wall_file_name` maps pieces 7 and 8 to `uec` and `lec`. These
 end caps now use the ordinary wall palette, pivot, mirror and depth rules.
-The palace approach contains tile trigger 2341 at X 28450, which checks
-global flag 2395 and other quest state. The tower door farther west is
+The palace approach contains tile trigger 2341 at X 28450. For the PC
+it checks gatekeeper permission or the Enemy of Tulla reputation. Flag
+2395 controls Albert's separate crossing. The tower door farther west is
 scenery record 9 in `32682017211.sec`, prototype 4026 at `(28376,31171)`.
 Its original Use script 2356 points to Tulla Interior (map 5031) at
-`(507,221)`. The alpha still lacks general tile-script execution and
-additional portal and scenery appearances.
+`(507,221)`. The two pillar strips use the shared movement and tile-script
+dispatcher. [Tulla admission](ORIGINAL_TRANSITIONS.md#tulla-admission)
 
 The Vendigroth bell-tower entry is scenery record 256, prototype 4047,
 at `(19689,37486)` in `39258685747.sec`. The instance's Use script 2379

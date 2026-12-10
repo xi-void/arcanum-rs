@@ -127,10 +127,6 @@ impl InventoryReader {
                 }
             },
             |vfs, new, old, call| {
-                let journey = new.journey.filter(|_| old.journey.is_none());
-                if let Some(journey) = journey {
-                    journey.destination.resolve_map(vfs)?;
-                }
                 let teleport = new
                     .npc_teleport
                     .take()
@@ -157,10 +153,7 @@ impl InventoryReader {
                 }
                 awards_changed |= w.cache.inventory.update_awards(new, old);
                 effects.redraw |= result.redraw;
-                effects.destination = result
-                    .destination
-                    .or(journey.map(|j| j.destination))
-                    .or(effects.destination);
+                effects.destination = result.destination.or(effects.destination);
                 Ok(())
             },
         );

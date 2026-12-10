@@ -709,13 +709,17 @@ impl InventoryReader {
         self.spell_eye(w, entry, None, now, Cue::Silent);
     }
     pub(in crate::content::world) fn present_script_eyes(&mut self, w: &mut InteractiveWorld) {
-        for (id, eye) in std::mem::take(&mut w.cache.scripts.spell_eyes) {
-            let key = match id {
-                Some(id) => match w.actor_order(id) {
-                    Some(key) => Some(key),
-                    None => continue,
-                },
-                None => None,
+        use crate::content::script::EyeTarget;
+        for (target, eye) in std::mem::take(&mut w.cache.scripts.spell_eyes) {
+            let subject = match target {
+                EyeTarget::Player => Subject::Player,
+                EyeTarget::Mobile(id) => Subject::Mobile(id),
+                EyeTarget::Scenery(record) => Subject::Scenery(w.map.clone(), record),
+            };
+            let key = match Self::subject_aim(w, &subject) {
+                Some(Aim::Player) => None,
+                Some(Aim::Object(key)) => Some(key),
+                _ => continue,
             };
             self.spell_eye(w, eye, key, w.cache.effect_time, Cue::Forward);
         }

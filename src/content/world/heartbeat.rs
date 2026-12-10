@@ -453,14 +453,36 @@ impl InventoryReader {
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 staged.tile_worn = None;
                 staged.event_mobile = None;
-                let effects = w.cache.inventory.commit_object_script(
+                let teleport = staged
+                    .npc_teleport
+                    .take()
+                    .map(|destination| {
+                        let Actor::Npc(id, _) = triggerer else {
+                            return Err("Missing stepping NPC for tile teleport".to_owned());
+                        };
+                        w.cache.inventory.prepare_actor_teleport(
+                            &mut self.vfs,
+                            &mut self.frames,
+                            &w.map,
+                            Some(&w.mobile_index),
+                            &id.key(),
+                            destination,
+                        )
+                    })
+                    .transpose()?;
+                let mut effects = w.cache.inventory.commit_object_script(
                     &mut self.vfs,
                     &mut self.frames,
                     &mut staged,
                     &w.cache.scripts,
                 )?;
+                if let Some(relocate) = teleport {
+                    relocate(&mut w.cache.inventory);
+                    effects.redraw = true;
+                }
                 w.cache.replace_scripts(staged);
                 effects.apply(w);
+                self.present_script_eyes(w);
                 Ok::<_, String>(
                     json!({"execution":result,"source":super::super::diagnostics::source(&program.source)}),
                 )

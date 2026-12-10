@@ -106,7 +106,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) spell_requests: Vec<SpellRequest>,
     #[serde(skip)]
-    pub(super) spell_eyes: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
+    pub(super) spell_eyes: Vec<(EyeTarget, i32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
@@ -331,6 +331,13 @@ pub(super) enum SpellRequest {
         during_damage: bool,
     },
     Sound(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EyeTarget {
+    Player,
+    Mobile(crate::sector::objects::OriginalId),
+    Scenery((u64, usize)),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1602,6 +1609,10 @@ impl Code {
                             .status(id, true)
                             .map(|status| status as i32 == expected)
                     }),
+                // reaction_met_before returns true for identical objects, then
+                // requires an NPC first and a PC second. The order matters.
+                10 if actor(cond.focus(0)) == Some(0) && matches!(cond.focus(1), 0 | 1 | 21) =>
+                    Some(actor(cond.focus(1)) == Some(0)),
                 10 if cond.focus(0) == 1 && matches!(cond.focus(1), 0 | 21) => input.met,
                 22 if cond.focus(0) == 1 => view
                     .state()
@@ -1715,16 +1726,16 @@ impl Code {
                 ),
                 18 if cond.focus(0) == 10 && actor(cond.focus(1)) == Some(0) => match current_actor
                 {
-                    Some(Actor::Npc(id, _)) => view
-                        .state()
-                        .interaction
-                        .as_ref()
-                        .and_then(|i| i.speaker.as_ref())
-                        .map(|s| {
-                            let key = id.key();
-                            s.player_controlled.contains(&key)
-                                || view.state().followers.contains_key(&key)
-                        }),
+                    Some(Actor::Npc(id, _)) => {
+                        let key = id.key();
+                        if view.state().followers.contains_key(&key) {
+                            Some(true)
+                        } else {
+                            view.state().interaction.as_ref()
+                                .and_then(|i| i.speaker.as_ref())
+                                .map(|s| s.player_controlled.contains(&key))
+                        }
+                    }
                     Some(Actor::Player) => Some(false),
                     _ => None,
                 },
@@ -2249,7 +2260,13 @@ impl Code {
                     state.queue_journey(journey).map_err(fault)?;
                     None
                 }
-                44 if action.focus(0) == 1 && attachment.event == Event::Standalone => {
+                44 if (action.focus(0) == 1
+                    && attachment.event == Event::Standalone
+                    && attachee != "player")
+                    || (action.focus(0) == 0
+                        && attachment.event == Event::Tile
+                        && matches!(input.triggerer, Actor::Npc(..))) =>
+                {
                     let dst = script_destination(|i| value(action, i), 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2261,7 +2278,10 @@ impl Code {
                 }
                 44 if actor(action.focus(0)) == Some(0)
                     && (view.state().scenery_object.is_some()
-                        || matches!(attachment.event, Event::Dialogue | Event::Standalone)) =>
+                        || matches!(
+                            attachment.event,
+                            Event::Dialogue | Event::Standalone | Event::Tile
+                        )) =>
                 {
                     let destination =
                         script_destination(|i| value(action, i), 1).ok_or_else(unresolved)?;
@@ -3053,8 +3073,28 @@ impl Code {
                     facts.fatigue_hits.push((target, amount));
                     None
                 }
-                104 if attachment.event == Event::Dialogue => {
-                    let target = dialogue_target(action.focus(1)).ok_or_else(unresolved)?;
+                104 if matches!(attachment.event, Event::Dialogue | Event::Tile) => {
+                    let focus = action.focus(1);
+                    let target = if focus == 10
+                        && let Some(active) = &loop_state
+                        && matches!(active.targets, LoopTargets::Scenery(_))
+                    {
+                        let object = view
+                            .state()
+                            .scenery
+                            .as_ref()
+                            .and_then(|s| s.objects.get(active.index))
+                            .ok_or_else(unresolved)?;
+                        EyeTarget::Scenery(object.object.record)
+                    } else if focus == 0
+                        && let Actor::Npc(id, _) = input.triggerer
+                    {
+                        EyeTarget::Mobile(id)
+                    } else {
+                        dialogue_target(focus)
+                            .ok_or_else(unresolved)?
+                            .map_or(EyeTarget::Player, EyeTarget::Mobile)
+                    };
                     let eye = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
