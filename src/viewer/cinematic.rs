@@ -16,6 +16,8 @@ use std::{
     io::{Cursor, Read, Seek, SeekFrom},
     sync::mpsc::{self, Receiver, TryRecvError},
 };
+mod fade;
+pub(super) use fade::CampaignFade;
 
 trait ClipReader: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ClipReader for T {}
@@ -52,7 +54,7 @@ struct Stream {
     track: usize,
 }
 impl Stream {
-    fn resource(vfs: &mut Vfs, path: &str, track: usize) -> Result<(String, Self), String> {
+    fn resource(vfs: &mut Vfs, path: &str, track: u32) -> Result<(String, Self), String> {
         let resolution = vfs.resolve(path).map_err(|e| e.to_string())?;
         let winner = resolution
             .winner()
@@ -69,7 +71,7 @@ impl Stream {
         Ok((source, Self::open(input, track)?))
     }
 
-    fn open(mut input: Box<dyn ClipReader>, track: usize) -> Result<Self, String> {
+    fn open(mut input: Box<dyn ClipReader>, track_id: u32) -> Result<Self, String> {
         let length = input.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
         input.rewind().map_err(|e| e.to_string())?;
         let mut fixed = [0; 44];
@@ -78,6 +80,22 @@ impl Stream {
         if 44 + u64::from(tracks) * 12 > length || tracks > 256 {
             return Err("Invalid Bink track table".into());
         }
+        // BinkSetSoundTrack takes an ID, which need not be the packet index.
+        // The decoder exposes channel formats but skips the third track table.
+        let track = if track_id == 0 {
+            0
+        } else {
+            input
+                .seek(SeekFrom::Start(44 + u64::from(tracks) * 8))
+                .map_err(|e| e.to_string())?;
+            let mut ids = vec![0; tracks as usize * 4];
+            input.read_exact(&mut ids).map_err(|e| e.to_string())?;
+            ids.as_chunks::<4>()
+                .0
+                .iter()
+                .position(|id| u32::from_le_bytes(*id) == track_id)
+                .ok_or_else(|| format!("Missing Bink track ID {track_id}"))?
+        };
         let header = parse_header(&mut input).map_err(|e| e.to_string())?;
         if u64::from(header.width) * u64::from(header.height) > MAX_SURFACE_PIXELS as u64
             || header.max_frame_size > 128 * 1024 * 1024
@@ -88,9 +106,6 @@ impl Stream {
                 .any(|f| u64::from(f.pos) + u64::from(f.size) > length)
         {
             return Err("Invalid Bink frame dimensions or index".into());
-        }
-        if track >= header.audio_tracks.len() && !header.audio_tracks.is_empty() {
-            return Err(format!("Missing Bink track {track}"));
         }
         let video = VideoDecoder::new(&header).map_err(|e| e.to_string())?;
         let audio = header
@@ -153,11 +168,12 @@ impl Stream {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Destination {
     Menu,
     Game,
     Credits,
+    Campaign { track: u32 },
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
@@ -276,7 +292,16 @@ impl Slide {
 }
 
 impl Playback {
-    fn open(vfs: &mut Vfs, id: Clip, audio: Option<&Audio>) -> Result<Self, String> {
+    fn open(
+        vfs: &mut Vfs,
+        id: Clip,
+        after: Destination,
+        audio: Option<&Audio>,
+    ) -> Result<Self, String> {
+        let track = match after {
+            Destination::Campaign { track } => track,
+            _ => 0,
+        };
         let path = match id {
             Clip::Number(number) => {
                 let table = load_mes(vfs, "movies/movies.mes").map_err(|e| e.to_string())?;
@@ -288,14 +313,14 @@ impl Playback {
             }
             Clip::Path(path) => path.to_owned(),
         };
-        let (source, stream) = Stream::resource(vfs, &path, 0)?;
+        let (source, stream) = Stream::resource(vfs, &path, track)?;
         let (w, h) = (stream.header.width, stream.header.height);
         let period = Duration::from_secs_f64(1. / stream.header.fps());
         let count = stream.header.frame_count;
         let (rate, channels) = stream
             .header
             .audio_tracks
-            .first()
+            .get(stream.track)
             .map_or((0, 0), |t| (u32::from(t.sample_rate), t.flags.channels()));
         let (audio, pcm) = audio
             .filter(|_| rate > 0)
@@ -332,7 +357,7 @@ impl Playback {
             source,
             id,
             pending: Default::default(),
-            after: Destination::Menu,
+            after,
             packets,
             buffer: Default::default(),
             asset,
@@ -389,7 +414,10 @@ impl Playback {
                 .map_or_else(|| start.elapsed(), |sink| sink.get_pos())
         })
     }
-    fn update(&mut self, renderer: &mut gpu::WindowRenderer) -> Result<bool, String> {
+    fn update(
+        &mut self,
+        upload: impl FnOnce(&Arc<LoadedFrame>, &[u8]) -> Result<(), String>,
+    ) -> Result<bool, String> {
         while self.buffer.len() < 3 && !self.ended {
             match self.packets.try_recv() {
                 Ok(packet) => {
@@ -449,7 +477,7 @@ impl Playback {
             self.presented += 1;
         }
         if let Some(frame) = current {
-            renderer.stream_rgba(&self.asset, &frame)?;
+            upload(&self.asset, &frame)?;
             if self.clock.is_none() {
                 self.clock = Some(Instant::now());
                 if let Some(sink) = &self.audio {
@@ -481,8 +509,12 @@ impl Playback {
             return None;
         }
         let frame = &self.asset.decoded.frame;
-        let scale = (size.0 as f32 / frame.width as f32).min(size.1 as f32 / frame.height as f32);
-        let (w, h) = (frame.width as f32 * scale, frame.height as f32 * scale);
+        let scale = (f64::from(size.0) / f64::from(frame.width))
+            .min(f64::from(size.1) / f64::from(frame.height));
+        let (w, h) = (
+            (f64::from(frame.width) * scale) as f32,
+            (f64::from(frame.height) * scale) as f32,
+        );
         let rect = [(size.0 as f32 - w) * 0.5, (size.1 as f32 - h) * 0.5, w, h];
         Some(OverlayDraw {
             asset: &self.asset,
@@ -494,6 +526,20 @@ impl Playback {
     }
     pub(super) fn diagnostic(&self) -> serde_json::Value {
         serde_json::json!({"id":self.id,"resource":self.source,"frame":self.presented,"frame_count":self.count,"elapsed_ms":self.elapsed().as_millis(),"audio_output":self.audio.is_some(),"pcm_samples":self.samples,"sample_rate":self.rate,"channels":self.channels,"pending":self.pending})
+    }
+
+    fn key(&mut self, key: &Key, state: ElementState, repeat: bool) -> Option<&'static str> {
+        if !state.is_pressed() || repeat {
+            return None;
+        }
+        if *key == Key::Named(NamedKey::Escape) {
+            if self.after == Destination::Credits {
+                self.pending.clear();
+            }
+            Some("skipped")
+        } else {
+            (self.after == Destination::Credits).then_some("advanced")
+        }
     }
 }
 
@@ -537,12 +583,11 @@ impl Viewer<'_> {
                     (Destination::Credits, Clip::Number(n)) => {
                         Playback::slide(reader.resources(), n, self.audio.as_ref())
                     }
-                    _ => Playback::open(reader.resources(), id, self.audio.as_ref()),
+                    _ => Playback::open(reader.resources(), id, after, self.audio.as_ref()),
                 };
                 match opened {
                     Ok(mut movie) => {
                         movie.pending = ids;
-                        movie.after = after;
                         self.movie = Some(movie);
                         if let Some(view) = &self.view {
                             view.window.set_cursor_visible(false);
@@ -554,6 +599,10 @@ impl Viewer<'_> {
                     Err(e) => eprintln!("Skipping cinematic {id}: {e}"),
                 }
             }
+        }
+        if matches!(after, Destination::Campaign { .. }) {
+            self.end_script_media(events);
+            return;
         }
         if let Some(view) = &self.view {
             view.window.set_cursor_visible(true);
@@ -575,34 +624,30 @@ impl Viewer<'_> {
                 events.exit();
                 return;
             }
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state.is_pressed()
-                    && !event.repeat
-                    && event.logical_key == Key::Named(NamedKey::Escape) =>
-            {
-                if movie.after == Destination::Credits {
-                    movie.pending.clear();
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } => {
+                let Some(reason) = movie.key(&event.logical_key, event.state, event.repeat) else {
+                    return;
+                };
+                if matches!(movie.after, Destination::Campaign { .. }) {
+                    self.dismiss_key = Some(event.physical_key);
                 }
-                "skipped"
+                reason
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 ..
             } if movie.after == Destination::Credits => "advanced",
-            WindowEvent::KeyboardInput { event, .. }
-                if movie.after == Destination::Credits
-                    && event.state.is_pressed()
-                    && !event.repeat =>
-            {
-                "advanced"
-            }
             WindowEvent::Resized(_) => {
                 view.window.request_redraw();
                 return;
             }
             WindowEvent::RedrawRequested => {
                 let size = view.window.inner_size();
-                match movie.update(&mut view.renderer) {
+                match movie.update(|asset, pixels| view.renderer.stream_rgba(asset, pixels)) {
                     Ok(false) => {
                         if size.width > 0 && size.height > 0 {
                             let size = (size.width, size.height);
@@ -644,6 +689,129 @@ impl Viewer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn play_banishment_movie(vfs: &mut Vfs, id: i32, track: u32, skip: bool) {
+        let escape = Key::Named(NamedKey::Escape);
+        let after = Destination::Campaign { track };
+        let mut movie = Playback::open(vfs, Clip::Number(id), after, None).unwrap();
+        assert!(movie.source.to_lowercase().contains("movies/02112.bik"));
+        assert_eq!((movie.count, movie.rate, movie.channels), (2100, 44100, 2));
+        let mut uploaded = 0;
+        let deadline = Instant::now() + Duration::from_secs(300);
+        loop {
+            assert!(Instant::now() < deadline, "decoder did not finish");
+            let done = movie
+                .update(|_, rgba| {
+                    assert_eq!(rgba.len(), 800 * 400 * 4);
+                    uploaded += 1;
+                    Ok(())
+                })
+                .unwrap();
+            if uploaded > 0 {
+                assert_eq!(
+                    movie.draw((1280, 720)).unwrap().rect,
+                    [0., 40., 1280., 640.]
+                );
+                assert_eq!(
+                    movie.draw((1920, 1080)).unwrap().rect,
+                    [0., 60., 1920., 960.]
+                );
+                if skip {
+                    assert!(!done && movie.presented < movie.count);
+                    assert!(movie.key(&escape, ElementState::Released, false).is_none());
+                    assert!(movie.key(&escape, ElementState::Pressed, true).is_none());
+                    assert_eq!(
+                        movie.key(&escape, ElementState::Pressed, false),
+                        Some("skipped")
+                    );
+                    break;
+                }
+                // Advance the silent clock. Decode and upload still follow
+                // the production bounded packet queue and final-frame checks.
+                movie.clock = Instant::now().checked_sub(movie.period * movie.count);
+            }
+            if done {
+                assert_eq!(movie.presented, movie.count);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(movie.samples > 0);
+        assert_eq!(movie.after, after);
+        assert!(movie.pending.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires installed original cinematic resources and the nasrudin campaign slot"]
+    fn installed_campaign_movie_completion_and_skip() {
+        use super::super::interaction_tests::{reply, resources, scene};
+        let store = save::Store::user().unwrap();
+        let slot = store
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == "nasrudin"))
+            .unwrap();
+        let state = store.load(&slot.id).unwrap();
+        let npc = "2:b0eb1aa3e0bea14fa7f89347b763f681";
+        for skip in [false, true] {
+            let mut world = scene((46191, 120878), Some(&state));
+            let mut reader = InventoryReader::new(resources());
+            let clock = Clock::from_save(state.clock);
+            world.set_game_hour(clock.hour(Duration::ZERO));
+            world.set_quest_time(clock.hours(Duration::ZERO), clock.minute(Duration::ZERO));
+            reader.tick_script_calls(&mut world, clock.game_second(Duration::ZERO));
+            let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+            reader.talk_to_actor(&mut world, npc).unwrap();
+            for id in [3, 27, 108, 113, 47, 55, 60, 66, 71, 77, 84, 1506, 1508] {
+                reply(&mut world, &mut reader, &mut hud, id).assert_idle();
+            }
+            let fade = world.take_script_fade().unwrap();
+            play_banishment_movie(reader.resources(), fade.movie, fade.sound, skip);
+            assert!(reader.finish_script_fade(&mut world).unwrap());
+            assert!(!reader.finish_script_fade(&mut world).unwrap());
+            let resumed = world.conversation().unwrap();
+            assert_eq!(resumed.target, npc);
+            assert_eq!(resumed.turn.line, 90);
+            for id in [95, 500, 505, 510, 515, 525] {
+                reply(&mut world, &mut reader, &mut hud, id).assert_idle();
+            }
+            assert!(world.script_state().marked_areas.contains(&52));
+            assert!(world.conversation().is_none());
+            assert!(!world.script_fade_pending());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed original cinematic resources"]
+    fn installed_frontend_movies_and_alternate_track() {
+        let mut vfs = super::super::interaction_tests::resources();
+        let escape = Key::Named(NamedKey::Escape);
+        play_banishment_movie(&mut vfs, 4, 1, true);
+        let tracks = [0, 1].map(|track| {
+            let (_, stream) = Stream::resource(&mut vfs, "movies/02112.bik", track).unwrap();
+            let mut pcm = Vec::new();
+            stream
+                .decode(|packet| {
+                    pcm.extend(packet.samples);
+                    pcm.len() < 2 * 2 * 44100
+                })
+                .unwrap();
+            pcm
+        });
+        assert!(
+            tracks[0] != tracks[1],
+            "same decoded audio for both track IDs"
+        );
+        for (id, after) in [(8, Destination::Menu), (1, Destination::Game)] {
+            let mut movie = Playback::open(&mut vfs, Clip::Number(id), after, None).unwrap();
+            assert_eq!(
+                movie.key(&escape, ElementState::Pressed, false),
+                Some("skipped")
+            );
+            assert_eq!(movie.after, after);
+        }
+    }
     #[test]
     #[ignore = "requires the installed original Bink movies"]
     fn installed_bink_movies_decode_to_the_end_with_audio() {

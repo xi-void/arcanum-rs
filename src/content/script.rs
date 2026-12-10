@@ -110,6 +110,10 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
+    pub(super) fades: std::collections::VecDeque<Fade>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_fade_at: Option<u64>,
+    #[serde(skip)]
     pub(super) npc_teleport: Option<super::jumps::Destination>,
     #[serde(skip)]
     pub(super) event_mobile: Option<TimerMobile>,
@@ -289,6 +293,15 @@ pub(super) struct Journey {
     pub destination: super::jumps::Destination,
     pub seconds: u64,
     pub sound: i32,
+}
+
+/// CE SAT_FADE. With a movie, sound selects its Bink track. Otherwise it is an SFX ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Fade {
+    pub seconds: u64,
+    pub sound: u32,
+    pub movie: i32,
+    pub delay: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -553,9 +566,13 @@ impl State {
         }
         self.journey = Some(journey);
         // A subsequent CALL_SCRIPT_IN in this invocation is relative to arrival.
-        self.game_second = self.game_second.saturating_add(journey.seconds);
-        self.game_minute = self.game_second / 60;
+        self.advance_seconds(journey.seconds);
         Ok(())
+    }
+
+    fn advance_seconds(&mut self, seconds: u64) {
+        self.game_second = self.game_second.saturating_add(seconds);
+        self.game_minute = self.game_second / 60;
     }
 
     pub(super) fn has_reputation(&self, id: i32) -> bool {
@@ -1400,11 +1417,15 @@ impl Code {
         let mut pc = input.position;
         let attachment = input.attachment;
         let mut input = Invocation { ..*input };
+        let initial_hour = input.hour;
+        let initial_game_hour = view.state().game_second / 3600;
         let mut attachee = attachment.owner.clone();
         let mut extra_is_written = false;
         let mut temporaries = [0; 10];
         let mut loop_state: Option<ObjectLoop> = None;
         while calls.remaining > 0 {
+            let hours = (view.state().game_second / 3600).saturating_sub(initial_game_hour);
+            input.hour = ((u64::from(initial_hour) + hours) % 24) as u8;
             calls.remaining -= 1;
             let fault = |reason| Fault {
                 statement: Some(pc),
@@ -2194,6 +2215,22 @@ impl Code {
                         .ok_or_else(unresolved)?
                         .attackers
                         .insert(id);
+                    None
+                }
+                103 => {
+                    let fade = Fade {
+                        seconds: value(action, 0).ok_or_else(unresolved)?.max(0) as u64,
+                        sound: value(action, 1).ok_or_else(unresolved)?.max(0) as u32,
+                        movie: value(action, 2).ok_or_else(unresolved)?.max(0),
+                        delay: value(action, 3).ok_or_else(unresolved)?.max(0) as u64,
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if fade.seconds != 0 {
+                        state.advance_seconds(fade.seconds);
+                    }
+                    state.fades.push_back(fade);
                     None
                 }
                 102 if actor(action.focus(3)) == Some(0) && view.state().interaction.is_some() => {
@@ -4047,6 +4084,75 @@ mod tests {
             npc_flags: None,
             locations: [None; 2],
             met: None,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed original SCR files"]
+    fn installed_fade_time_sound_and_track_operands() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        for (number, position, fade) in [
+            (
+                2015,
+                0,
+                Fade {
+                    seconds: 300,
+                    sound: 21010,
+                    movie: 0,
+                    delay: 60,
+                },
+            ),
+            (
+                1098,
+                12,
+                Fade {
+                    seconds: 3000,
+                    sound: 0,
+                    movie: 0,
+                    delay: 5,
+                },
+            ),
+            (
+                1093,
+                0,
+                Fade {
+                    seconds: 0,
+                    sound: 1,
+                    movie: 4,
+                    delay: 0,
+                },
+            ),
+        ] {
+            let program = Script::load(&mut vfs, number).unwrap();
+            let mut a = attachment("speaker", Event::Dialogue);
+            a.script = number;
+            let mut state = State {
+                game_second: 3600,
+                game_minute: 60,
+                ..State::default()
+            };
+            program
+                .execute_in(
+                    &mut vfs,
+                    &Invocation {
+                        position,
+                        ..invocation(&a)
+                    },
+                    &mut state,
+                )
+                .unwrap();
+            assert_eq!(state.fades.into_iter().collect::<Vec<_>>(), [fade]);
+            assert_eq!(state.game_second, 3600 + fade.seconds);
+            if number == 1098 {
+                assert!(
+                    state.calls.keys().all(|due| *due >= state.game_second)
+                        && !state.calls.is_empty()
+                );
+            }
         }
     }
 

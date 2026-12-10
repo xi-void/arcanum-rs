@@ -582,6 +582,13 @@ impl developer::Runtime for Viewer<'_> {
         if mutating && self.death.is_some() {
             return Err(Failure::new("busy", "Player death presentation is active"));
         }
+        if mutating
+            && !matches!(request, Request::Quit)
+            && (self.fade.is_some()
+                || matches!(&self.content, ViewContent::Stream { world, .. } if world.script_fade_pending()))
+        {
+            return Err(Failure::new("busy", "Scripted fade is active"));
+        }
         let result = self.execute_developer(request);
         if result.is_ok()
             && mutating
@@ -737,7 +744,9 @@ impl Viewer<'_> {
                     "ui":{"hud_theme":hud_theme,"map_theme":map_theme,"console_theme":console_theme,
                         "hud":hud.as_ref().map(|hud|hud.diagnostics()),"scale_percent":scale,"console_open":dev.console.open,
                         "paused":self.pause.is_some(),
-                        "cinematic":self.movie.as_ref().map(|m|m.diagnostic()),"pause_menu":self.pause.as_ref().zip(self.pause_theme.as_ref())
+                        "cinematic":self.movie.as_ref().map(|m|m.diagnostic()),
+                        "script_fade":self.fade.as_ref().map(|f| f.diagnostic()), "fade_restore_second":world.script_state().restore_fade_at,
+                        "pause_menu":self.pause.as_ref().zip(self.pause_theme.as_ref())
                             .map(|((menu, _), theme)| menu.diagnostic(theme, [viewport.0,viewport.1], scale)),
                         "save_directory":self.saves.as_ref().ok().map(|store| store.directory()),"reload_generation":dev.reloads,"reload_status":dev.reload_status,
                         "selected":dev.selected.map(InteractiveWorld::debug_selection_id)},

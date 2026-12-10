@@ -472,7 +472,7 @@ impl InventoryReader {
     }
 
     pub fn present_script_speech(&mut self, w: &mut InteractiveWorld) -> bool {
-        if w.dialogue.is_some() {
+        if w.dialogue.is_some() || w.script_fade_pending() {
             return false;
         }
         let Some(speech) = w.cache.scripts.speeches.first().cloned() else {

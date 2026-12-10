@@ -51,6 +51,8 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 
 In the `combat` history, `spell_started` gives the action marker and clip duration in milliseconds. A `spell` entry records a committed cast, its game second, caster, target, `self_cast`, resistance outcome, fatigue, item mana, AP spent and the patient's damage before and after the cast. A decrease in damage means HP increased. `spell_interrupted` includes the reason and whether Begin already ran. `spell_rejected` identifies candidates declined by the AI's failure estimate.
 
+During a scripted movie, `pos` includes the `script_fade` phase and operands alongside the existing `cinematic` frame and audio counters. A scheduled fade-in exposes its absolute game second in `fade_restore_second`. Gameplay commands return `busy` during the blocking presentation. Escape dismisses the movie through the gameplay window.
+
 ## Player testing commands
 
 Enable developer mode and press **F10**. With local RPC enabled, the same commands accept the same arguments, for example `arcanum-rs rpc SOCKET player additem basic:8132 2`. Use `help player` to list the group and `help player additem` for individual usage. Quote names containing spaces.
