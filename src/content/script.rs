@@ -186,6 +186,8 @@ pub struct State {
     #[serde(skip)]
     pub(super) scenery: Option<SceneryContext>,
     #[serde(skip)]
+    pub(super) portals: Option<Vec<PortalTarget>>,
+    #[serde(skip)]
     pub(super) tile_worn: Option<BTreeSet<u32>>,
     #[serde(skip)]
     pub(super) examiner_items: Option<BTreeSet<u32>>,
@@ -228,6 +230,15 @@ pub(super) struct SceneryContext {
     pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
     pub objects: Vec<SceneryInvocation>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PortalTarget {
+    pub object: TimerPortal,
+    pub name: Option<u32>,
+    pub open: bool,
+    pub toggled: bool,
+    pub off: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1047,6 +1058,13 @@ impl Code {
             .any(|op| op.opcode == 18 && op.focus(0) == 15)
     }
 
+    pub(super) fn loops_over_portals(&self) -> bool {
+        self.statements
+            .iter()
+            .flat_map(|r| [&r.action, &r.otherwise])
+            .any(|op| op.opcode == 18 && op.focus(0) == 19)
+    }
+
     pub(super) fn trap_flags(&self) -> Option<u32> {
         (self.flags & 3 != 0).then_some(self.flags)
     }
@@ -1306,6 +1324,7 @@ enum LoopTargets {
     Actors(Vec<Actor>),
     Scenery(usize),
     Containers(usize),
+    Portals(Vec<usize>),
 }
 
 impl ObjectLoop {
@@ -1343,6 +1362,16 @@ impl ObjectLoop {
                 LoopTargets::Actors(group)
             }
             15 => LoopTargets::Scenery(state.scenery.as_ref()?.names.len().min(100)),
+            19 => LoopTargets::Portals(
+                state
+                    .portals
+                    .as_ref()?
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, p)| (!p.off).then_some(i))
+                    .take(100)
+                    .collect(),
+            ),
             17 => {
                 let count = if let Some(item) = &state.item_event {
                     item.container_names.len()
@@ -1363,6 +1392,7 @@ impl ObjectLoop {
     fn len(&self) -> usize {
         match &self.targets {
             LoopTargets::Actors(actors) => actors.len(),
+            LoopTargets::Portals(indices) => indices.len(),
             LoopTargets::Scenery(n) | LoopTargets::Containers(n) => *n,
         }
     }
@@ -1478,6 +1508,12 @@ impl Code {
             };
             let cond = &row.condition;
             let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
+            let portal_index = loop_state
+                .as_ref()
+                .and_then(|active| match &active.targets {
+                    LoopTargets::Portals(indices) => indices.get(active.index).copied(),
+                    _ => None,
+                });
             let dialogue_target = |focus| match focus {
                 10 => match current_actor? {
                     Actor::Npc(id, _) => Some(Some(id)),
@@ -1657,6 +1693,10 @@ impl Code {
                     value(cond, 1).map(|n| name.is_some_and(|name| i64::from(name) == i64::from(n)))
                 }
                 36 if cond.focus(0)==1 && calls.depth==0 => view.state().lockable_use.as_ref().and_then(|u|u.portal.as_ref().map(|_|u.open)),
+                36 if cond.focus(0) == 10 => portal_index.and_then(|i| {
+                    let p = view.state().portals.as_ref()?.get(i)?;
+                    Some(p.open ^ p.toggled)
+                }),
                 26 if view.state().lockable_use.is_some() => {
                     let talking = &view.state().lockable_use.as_ref().unwrap().talking;
                     match dialogue_target(cond.focus(0)) {
@@ -1705,6 +1745,7 @@ impl Code {
                         LoopTargets::Scenery(_) => {
                             state.scenery.as_ref()?.names.get(active.index).copied()
                         }
+                        LoopTargets::Portals(_) => state.portals.as_ref()?.get(portal_index?)?.name,
                         LoopTargets::Containers(_) => if let Some(event) = &state.item_event {
                             event.container_names.get(active.index).copied()
                         } else {
@@ -2140,7 +2181,7 @@ impl Code {
                     None
                 }
                 18 if loop_state.is_none() => {
-                    let mut active = ObjectLoop::new(
+                    let active = ObjectLoop::new(
                         pc + 1,
                         action.focus(0),
                         &attachee,
@@ -2148,14 +2189,14 @@ impl Code {
                         view.state(),
                     )
                     .ok_or_else(unresolved)?;
-                    if attachment.event == Event::Tile
+                    // A tile has no vicinity origin until its script assigns an attachee.
+                    let no_origin = attachment.event == Event::Tile
                         && attachee == attachment.owner
-                        && matches!(active.targets, LoopTargets::Scenery(_))
-                    {
-                        // A tile has no attachee until its script assigns one.
-                        active.targets = LoopTargets::Scenery(0);
-                    }
-                    if active.len() == 0 {
+                        && matches!(
+                            active.targets,
+                            LoopTargets::Scenery(_) | LoopTargets::Portals(_)
+                        );
+                    if no_origin || active.len() == 0 {
                         pc = self.loop_end(active.start).ok_or_else(unresolved)?;
                     } else {
                         loop_state = Some(active);
@@ -2357,7 +2398,23 @@ impl Code {
                         .as_mut()
                         .filter(|u| u.portal.is_some())
                         .ok_or_else(unresolved)?;
-                    portal.open = !portal.open;
+                    if !portal.portal.as_ref().unwrap().fixed {
+                        portal.open = !portal.open;
+                    }
+                    None
+                }
+                56 | 88 if action.focus(0) == 10 && portal_index.is_some() => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let portal = portal_index
+                        .and_then(|i| state.portals.as_mut()?.get_mut(i))
+                        .ok_or_else(unresolved)?;
+                    if action.opcode == 56 {
+                        portal.off = !portal.off;
+                    } else if !portal.object.fixed {
+                        portal.toggled = !portal.toggled;
+                    }
                     None
                 }
                 53 if action.focus(0) == 1 && attachee == attachment.owner && calls.depth == 0 => {
@@ -3658,6 +3715,58 @@ fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn portal_loops_read_staged_pose_and_exclude_switched_off_targets() {
+        let code = Code::decode(&original_rows(
+            6,
+            &[
+                (108, 18),
+                (112, 19), // for every portal
+                (240, 88),
+                (244, 10), // toggle the current portal
+                (328, 36),
+                (332, 10),
+                (372, 56),
+                (376, 10), // if open, switch off
+                (504, 19),
+                (636, 18),
+                (640, 19),
+                (768, 19),
+            ],
+        ))
+        .unwrap();
+        let portal = |fixed| PortalTarget {
+            object: TimerPortal {
+                map: "fixture".into(),
+                record: (1, usize::from(fixed)),
+                tile: (3, 5),
+                originally_open: false,
+                fixed,
+            },
+            open: false,
+            toggled: false,
+            off: false,
+            name: None,
+        };
+        let mut state = State {
+            portals: Some(vec![portal(false), portal(true)]),
+            ..Default::default()
+        };
+        // A sector tile without an assigned attachee has an empty vicinity.
+        let tile = attachment("tile", Event::Tile);
+        code.run(&invocation(&tile), View::Writable(&mut state), &source())
+            .unwrap();
+        assert!(!state.portals.as_ref().unwrap()[0].toggled);
+        let object = attachment("owner", Event::Use);
+        code.run(&invocation(&object), View::Writable(&mut state), &source())
+            .unwrap();
+        let targets = state.portals.as_ref().unwrap();
+        assert!(targets[0].toggled && targets[0].off);
+        assert!(!targets[1].toggled && !targets[1].off);
+        let remaining = ObjectLoop::new(0, 19, "owner", Actor::Player, &state).unwrap();
+        assert!(matches!(remaining.targets, LoopTargets::Portals(indices) if indices == [1]));
+    }
 
     #[test]
     fn scenery_use_takes_the_authored_branch_and_resolves_art_and_travel_operands() {

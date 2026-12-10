@@ -117,13 +117,11 @@ impl InventoryReader {
             now,
             |map, portal, set| {
                 if map == w.map {
-                    w.cache
-                        .door_states
-                        .script_pose(portal, set, Some(w.cache.effect_time))
+                    w.cache.door_states.script_pose(portal, set)
                 } else {
                     away.entry(map.to_owned())
                         .or_default()
-                        .script_pose(portal, set, None)
+                        .script_pose(portal, set)
                 }
             },
             |vfs, new, old, call| {
@@ -153,6 +151,7 @@ impl InventoryReader {
                 }
                 awards_changed |= w.cache.inventory.update_awards(new, old);
                 effects.redraw |= result.redraw;
+                effects.portals.extend(result.portals);
                 effects.destination = result.destination.or(effects.destination);
                 Ok(())
             },

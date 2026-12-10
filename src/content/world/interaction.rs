@@ -360,14 +360,7 @@ impl InventoryReader {
             };
             if let Some(Action::Door(d)) = world.cache.target(key).map(|t| &t.action) {
                 context.open = world.cache.door_states.is_open(d);
-                context.portal = Some(crate::content::script::TimerPortal {
-                    map: world.map.clone(),
-                    record: d.id,
-                    tile: d.tile,
-                    originally_open: d.originally_open,
-                    auto_close: PendingClose::after_open(d.kind, d.flags, d.period, Duration::ZERO)
-                        .map(|p| p.delay),
-                });
+                context.portal = Some(d.script_object(&world.map));
             }
             if program.code().loops_over_actors() {
                 context.vicinity =
@@ -389,9 +382,7 @@ impl InventoryReader {
             }
             staged.lockable_use = Some(context);
         }
-        if program.code().loops_over_scenery() {
-            staged.scenery = Some(world.script_scenery_vicinity(tile)?);
-        }
+        world.prepare_script_vicinity(program, tile, &mut staged)?;
         staged.scenery_object = world
             .cache
             .structure(key)
@@ -446,11 +437,10 @@ impl InventoryReader {
             world.cache.inventory.combat.provoked = Some(id);
         }
         if let Some(portal) = context.portal {
-            world.cache.door_states.script_pose(
-                &portal,
-                Some(context.open),
-                Some(world.cache.effect_time),
-            );
+            world
+                .cache
+                .door_states
+                .script_pose(&portal, Some(context.open));
         }
         if let Some((id, art)) = container_art {
             world.cache.inventory.container_art.insert(id, art);
@@ -521,10 +511,34 @@ pub(super) fn printed_feedback(
 pub(super) struct ObjectScriptEffects {
     pub(super) redraw: bool,
     pub(super) destination: Option<Destination>,
+    pub(super) portals: Vec<crate::content::script::PortalTarget>,
+    scenery: Vec<(crate::content::script::SceneryObject, u32, Arc<LoadedFrame>)>,
 }
 
 impl ObjectScriptEffects {
-    pub(super) fn apply(self, world: &mut InteractiveWorld) {
+    fn apply_art(&mut self, inventory: &mut inventory::Session) {
+        for (object, art, frame) in self.scenery.drain(..) {
+            let changes = inventory.scenery_art.entry(object.map).or_default();
+            if art == object.authored_art {
+                changes.remove(&object.record);
+            } else {
+                changes.insert(object.record, (art, frame));
+            }
+        }
+    }
+
+    pub(super) fn apply(mut self, world: &mut InteractiveWorld) {
+        self.apply_art(&mut world.cache.inventory);
+        for portal in self.portals {
+            let doors = &mut world.cache.door_states;
+            if portal.toggled {
+                doors.script_pose(&portal.object, Some(!portal.open));
+            }
+            if portal.off {
+                doors.switched_off.insert(portal.object.record);
+                doors.pending.remove(&portal.object.record);
+            }
+        }
         if self.redraw {
             world.examined = None;
             world.cache.activate(&world.cache.active.clone());
@@ -536,19 +550,28 @@ impl ObjectScriptEffects {
 }
 
 impl inventory::Session {
-    pub(super) fn commit_object_script(
-        &mut self,
+    pub(super) fn prepare_object_effects(
+        &self,
         vfs: &mut Vfs,
         frames: &mut FrameCache,
         staged: &mut State,
         previous: &State,
     ) -> Result<ObjectScriptEffects, String> {
         let mut effects = ObjectScriptEffects::default();
+        for portal in staged
+            .portals
+            .take()
+            .into_iter()
+            .flatten()
+            .filter(|p| p.toggled || p.off)
+        {
+            effects.portals.push(portal);
+            effects.redraw = true;
+        }
         if let Some(journey) = staged.journey.filter(|_| previous.journey.is_none()) {
             journey.destination.resolve_map(vfs)?;
             effects.destination = Some(journey.destination);
         }
-        let mut changes = Vec::new();
         let scenery = staged.scenery.take().unwrap_or_default();
         if !scenery.actions.is_empty() {
             return Err("Unsupported scenery effect for this attachment".into());
@@ -576,12 +599,24 @@ impl inventory::Session {
                 }
             }
             if let Some(frame) = final_frame {
-                changes.push((object, current, frame));
+                effects.scenery.push((object, current, frame));
+                effects.redraw = true;
             }
             if invocation.destination.is_some() {
                 effects.destination = invocation.destination;
             }
         }
+        Ok(effects)
+    }
+
+    pub(super) fn commit_object_script(
+        &mut self,
+        vfs: &mut Vfs,
+        frames: &mut FrameCache,
+        staged: &mut State,
+        previous: &State,
+    ) -> Result<ObjectScriptEffects, String> {
+        let mut effects = self.prepare_object_effects(vfs, frames, staged, previous)?;
         self.apply_quest_rewards(&staged.quests, &previous.quests)?;
         if let Some(id) = staged.destroyed_mobile.take() {
             let key = id.key();
@@ -591,15 +626,7 @@ impl inventory::Session {
             staged.running_to_tile.remove(&key);
             effects.redraw = true;
         }
-        for (object, art, frame) in changes {
-            let changes = self.scenery_art.entry(object.map).or_default();
-            if art == object.authored_art {
-                changes.remove(&object.record);
-            } else {
-                changes.insert(object.record, (art, frame));
-            }
-            effects.redraw = true;
-        }
+        effects.apply_art(self);
         Ok(effects)
     }
 }
@@ -765,6 +792,7 @@ pub(super) struct Vacancy {
 /// Keyed by original sector and record index; never evicted with raster data.
 #[derive(Clone, Default)]
 pub struct DoorStates {
+    pub(super) switched_off: BTreeSet<Id>,
     pub(super) structures: BTreeMap<destruction::ObjectId, destruction::Damage>,
     poses: BTreeMap<Id, Change>,
     pending: BTreeMap<Id, PendingClose>,
@@ -779,6 +807,8 @@ pub struct DoorStates {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SavedDoors {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    switched_off: BTreeSet<Id>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     structures: Vec<(destruction::ObjectId, destruction::Damage)>,
     changed: Vec<(Id, bool)>,
@@ -848,6 +878,7 @@ impl SavedDoors {
             .iter()
             .map(|(id, _)| id)
             .chain(&self.unlocked)
+            .chain(&self.switched_off)
             .chain(portals)
         {
             if let std::collections::btree_map::Entry::Vacant(entry) = sectors.entry(sector) {
@@ -870,7 +901,6 @@ impl DoorStates {
         &mut self,
         portal: &crate::content::script::TimerPortal,
         set: Option<bool>,
-        now: Option<Duration>,
     ) -> bool {
         let open = self
             .poses
@@ -881,26 +911,19 @@ impl DoorStates {
                 portal.record,
                 Change {
                     open: next,
-                    started: now,
+                    started: None,
                 },
             );
             self.pending.remove(&portal.record);
-            if next && let Some(delay) = portal.auto_close {
-                self.pending.insert(
-                    portal.record,
-                    PendingClose {
-                        delay,
-                        clear: false,
-                        since: now,
-                    },
-                );
-            }
+            // CE portal_toggle moves the leaf directly. Only an ordinary door
+            // animation goal schedules AG_PEND_CLOSING_DOOR.
         }
         open
     }
 
     pub fn for_save(&self) -> SavedDoors {
         SavedDoors {
+            switched_off: self.switched_off.clone(),
             pending: Some(
                 self.pending
                     .iter()
@@ -978,6 +1001,7 @@ impl DoorStates {
             return Err("Invalid saved object damage".into());
         }
         Ok(Self {
+            switched_off: saved.switched_off.clone(),
             structures,
             actor_occupancy: BTreeMap::new(),
             vacated: BTreeMap::new(),
@@ -1093,6 +1117,10 @@ impl DoorStates {
             let Action::Door(door) = &sector.interactions[key].action else {
                 continue;
             };
+            if self.switched_off.contains(&door.id) {
+                cell = cell.portal_state(door.direction, door.originally_open, true);
+                continue;
+            }
             if self
                 .structures
                 .get(&destruction::ObjectId::Record(door.id))
@@ -1169,6 +1197,30 @@ impl DoorStates {
 }
 
 impl Door {
+    pub(super) fn script_target(
+        &self,
+        world: &InteractiveWorld,
+        key: WorldOrder,
+    ) -> crate::content::script::PortalTarget {
+        crate::content::script::PortalTarget {
+            object: self.script_object(&world.map),
+            name: world.cache.structure(key).and_then(|s| s.fields.name),
+            open: world.cache.door_states.is_open(self),
+            toggled: false,
+            off: false,
+        }
+    }
+
+    fn script_object(&self, map: &str) -> crate::content::script::TimerPortal {
+        crate::content::script::TimerPortal {
+            map: map.to_owned(),
+            record: self.id,
+            tile: self.tile,
+            originally_open: self.originally_open,
+            fixed: self.frames.len() <= 1,
+        }
+    }
+
     pub(super) fn has_destination(&self) -> bool {
         self.destination.is_some()
     }
@@ -1522,6 +1574,7 @@ impl SectorCache {
                     continue;
                 };
                 if door.direction == edge
+                    && !self.door_states.switched_off.contains(&door.id)
                     && door.frames.len() > 1
                     && !self.door_states.is_open(door)
                     && collision::step(tile, direction, |at| {
@@ -1746,10 +1799,12 @@ impl SectorCache {
             return None;
         }
         if self.structure(key).is_some_and(|s| {
-            self.door_states
-                .structures
-                .get(&s.id)
-                .is_some_and(|v| v.busted)
+            s.switched_off(&self.door_states)
+                || self
+                    .door_states
+                    .structures
+                    .get(&s.id)
+                    .is_some_and(|v| v.busted)
         }) {
             return None;
         }
@@ -1930,6 +1985,7 @@ impl SectorCache {
         tick: Duration,
         sound: &mut Option<i32>,
     ) -> Option<Result<Option<Destination>, String>> {
+        self.target(key)?;
         let (sector, _) = self.entries.get(&tile_sector_id((key.1.2, key.1.1)))?;
         let target = sector.interactions.get(&key)?;
         let player = self.player.as_ref()?;
@@ -2242,6 +2298,7 @@ mod tests {
     mod temple;
     mod tsen_ang;
     mod tulla;
+    mod tulla_runes;
     mod wheel;
 
     #[test]

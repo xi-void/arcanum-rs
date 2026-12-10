@@ -3,6 +3,7 @@
 use super::*;
 use crate::content::script::{
     Actor, ActorAction, Attachment, Event, HeartbeatContext, Invocation, Local, Outcome, Script,
+    State,
 };
 use crate::sector::objects::OriginalId;
 use serde_json::{Value, json};
@@ -55,6 +56,35 @@ impl mobile::population::Resident {
 }
 
 impl InteractiveWorld {
+    pub(super) fn prepare_script_vicinity(
+        &self,
+        program: &Script,
+        at: Tile,
+        staged: &mut State,
+    ) -> Result<(), String> {
+        if program.code().loops_over_scenery() {
+            staged.scenery = Some(self.script_scenery_vicinity(at)?);
+        }
+        if program.code().loops_over_portals() {
+            staged.portals = Some(
+                self.cache
+                    .ordered
+                    .iter()
+                    .filter(|row| self.in_script_vicinity(at, (row.key.1.2, row.key.1.1)))
+                    .filter_map(|row| {
+                        let target = self.cache.target(row.key)?;
+                        let interaction::Action::Door(d) = &target.action else {
+                            return None;
+                        };
+                        Some(d.script_target(self, row.key))
+                    })
+                    .take(100)
+                    .collect(),
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn script_scenery_vicinity(
         &self,
         tile: Tile,
@@ -64,8 +94,9 @@ impl InteractiveWorld {
             .cache
             .ordered
             .iter()
+            .filter(|row| self.in_script_vicinity(tile, (row.key.1.2, row.key.1.1)))
             .filter_map(|row| self.cache.structure(row.key))
-            .filter(|s| s.category == 3 && self.in_script_vicinity(tile, s.tile))
+            .filter(|s| s.category == 3)
             .take(100)
         {
             let object = s.script_object(&self.map).ok_or("Missing scenery record")?;
@@ -435,9 +466,7 @@ impl InventoryReader {
                 {
                     staged.tile_worn = Some(w.tile_worn_names(&mut self.vfs, triggerer)?);
                 }
-                if program.code().loops_over_scenery() {
-                    staged.scenery = Some(w.script_scenery_vicinity(tile)?);
-                }
+                w.prepare_script_vicinity(&program, tile, &mut staged)?;
                 let input = Invocation {
                     attachment: &a,
                     position: 0,
@@ -698,17 +727,13 @@ impl InventoryReader {
     ) -> Result<(bool, bool), String> {
         let (r, tile) = w.cache.npc(key).ok_or("NPC callback owner unavailable")?;
         let id = r.id;
-        let vicinity = if program
-            .code()
-            .statements
-            .iter()
-            .any(|r| r.action.opcode == 18 || r.otherwise.opcode == 18)
-        {
+        let vicinity = if program.code().loops_over_actors() {
             w.script_actor_vicinity(|at| in_vicinity(viewport, tile, at))
         } else {
             Vec::new()
         };
         let mut staged = w.cache.scripts.clone();
+        w.prepare_script_vicinity(program, tile, &mut staged)?;
         let needs_party = program.code().statements.iter().any(|r| {
             matches!(r.action.opcode, 21 | 22 | 67)
                 || matches!(r.otherwise.opcode, 21 | 22 | 67)
@@ -747,6 +772,12 @@ impl InventoryReader {
             return Err("Unexpected NPC callback outcome".into());
         };
         let heartbeat = staged.heartbeat.take().unwrap();
+        let effects = w.cache.inventory.prepare_object_effects(
+            &mut self.vfs,
+            &mut self.frames,
+            &mut staged,
+            &w.cache.scripts,
+        )?;
         let action = heartbeat.action;
         staged.interaction = None;
         let party_changed = staged.followers != w.cache.scripts.followers;
@@ -785,9 +816,13 @@ impl InventoryReader {
             }
             return Err(e);
         }
+        let redraw = effects.redraw;
+        effects.apply(w);
         Ok((
             run_default,
-            off || party_changed
+            redraw
+                || off
+                || party_changed
                 || journal_changed
                 || action.is_some()
                 || heartbeat.attack_player

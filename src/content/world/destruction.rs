@@ -43,6 +43,10 @@ pub(super) struct Structure {
 }
 
 impl Structure {
+    pub(super) fn switched_off(&self, states: &DoorStates) -> bool {
+        matches!(self.id, ObjectId::Record(record) if states.switched_off.contains(&record))
+    }
+
     pub(super) fn script_object(&self, map: &str) -> Option<crate::content::script::SceneryObject> {
         let (authored_art, script, local) = self.scenery_script?;
         let ObjectId::Record(record) = self.id else {
@@ -82,7 +86,9 @@ impl Structure {
     }
     pub(super) fn effective_flags(&self, cache: &SectorCache) -> u32 {
         use super::super::scenery::{NOCTURNAL, OFF};
-        if self.category == 3 && self.subtype & NOCTURNAL != 0 {
+        if self.switched_off(&cache.door_states) {
+            self.flags | OFF
+        } else if self.category == 3 && self.subtype & NOCTURNAL != 0 {
             let active =
                 lighting::nocturnal_active(cache.hour, cache.outdoor_at(self.tile) == Some(true))
                     && self.state(&cache.door_states).respawn.is_none();
@@ -229,7 +235,10 @@ impl SectorCache {
             .inventory_context
             .as_ref()
             .and_then(|(map, _)| self.inventory.scenery_art.get(map));
-        if self.door_states.structures.is_empty() && changed_art.is_none_or(BTreeMap::is_empty) {
+        if self.door_states.structures.is_empty()
+            && self.door_states.switched_off.is_empty()
+            && changed_art.is_none_or(BTreeMap::is_empty)
+        {
             return;
         }
         let entries = &self.entries;
@@ -240,6 +249,9 @@ impl SectorCache {
             else {
                 return true;
             };
+            if s.switched_off(&self.door_states) {
+                return false;
+            }
             let state = s.state(&self.door_states);
             if !state.busted {
                 if let ObjectId::Record(record) = s.id

@@ -58,6 +58,52 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m131-playtest" 
 
 Ask the guard “What is this place?”, hear the Jorian greeting, then thank him. Walk across the gap by selecting ground. Check both pillar effects and the party’s arrival. Walk past the statues, talk to a resident, save in a new slot and reload. Walk through the city-side pillars to exit, then re-enter. The tower farther west has a separate entrance to map 5031. For a visual discrepancy, capture the pillar effects during crossing and the party immediately after arrival, with corresponding vanilla frames if available.
 
+## Tulla pressure plates
+
+In the installed campaign the four buildings are on the overworld, map 5000. The decorated objects use scenery prototype 4040. The **sector tile**, independently of the visible object, owns the activation SCR. CE's movement path calls `tile_script_exec` for critters. It starts at row 0 with the stepping critter as triggerer and an empty attachee. Rows 0–1 of all sixteen SCRs obtain the triggerer's type (action 34) and return immediately unless it equals 15 (PC). Row 2 assigns the triggerer to the attachee (action 15), establishing the origin for the vicinity searches. Followers are eligible for the movement event and fail the authored PC check.
+
+| Circuit and GV | Plate | Tile (X, Y) | Sector:record | Tile SCR | Scenery name | ART off → on | Reset flag |
+|---|---|---|---|---:|---:|---|---:|
+| Elemental · 1070 | Earth | 28434,31194 | 32682017212:122 | 2214 | 1635 | 41 → 42 | 2501 |
+| | Air | 28437,31142 | 32614908348:36 | 2215 | 1636 | 43 → 44 | 2502 |
+| | Water | 28369,31138 | 32614908347:69 | 2216 | 1637 | 45 → 46 | 2503 |
+| | Fire | 28389,31142 | 32614908347:124 | 2217 | 1638 | 47 → 48 | 2504 |
+| Phantasm · 1067 | Conveyance | 28423,31142 | 32614908348:35 | 2218 | 1639 | 49 → 50 | 2505 |
+| | Force | 28391,31134 | 32614908347:51 | 2219 | 1640 | 51 → 52 | 2506 |
+| | Morph | 28437,31154 | 32614908348:75 | 2220 | 1641 | 53 → 54 | 2507 |
+| | Phantasm | 28385,31154 | 32614908347:251 | 2221 | 1642 | 55 → 56 | 2508 |
+| Nature · 1068 | Necromantic White | 28426,31197 | 32682017212:129 | 2222 | 1643 | 57 → 58 | 2509 |
+| | Necromantic Black | 28365,31145 | 32614908347:156 | 2223 | 1644 | 59 → 60 | 2510 |
+| | Summoning | 28370,31199 | 32682017211:152 | 2224 | 1645 | 61 → 62 | 2511 |
+| | Nature | 28385,31186 | 32682017211:43 | 2225 | 1646 | 63 → 64 | 2512 |
+| Temporal · 1069 | Divination | 28437,31186 | 32682017212:104 | 2210 | 1631 | 33 → 34 | 2497 |
+| | Meta | 28394,31205 | 32682017211:202 | 2211 | 1632 | 35 → 36 | 2498 |
+| | Mental | 28365,31190 | 32682017211:52 | 2212 | 1633 | 37 → 38 | 2499 |
+| | Temporal | 28389,31198 | 32682017211:134 | 2213 | 1634 | 39 → 40 | 2500 |
+
+Row numbers are zero-based. Row 3 skips the first, second or third plate when its stage has already been reached. Otherwise rows 4–7 run the scenery loop (18, focus 15), name check (20), change ART number (59) and end loop (19). This can illuminate a plate even when approached out of order. The first plate sets the other three reset flags at rows 8–10 and increments its GV at 11. Plates two and three compare their GV with 1 or 2 at row 8. A match jumps to the increment at 14. On a mismatch rows 9–12 set the other three reset flags and zero this circuit's GV. A premature fourth plate does the same. Untouched circuits keep their own progress.
+
+On the fourth plate a GV of 3 branches from row 8 to the portal loop at 14. Row 15 filters by object name and 16 skips an already open leaf. Row 17 changes the matching portal. In three scripts row 18 plays SFX 8065 (`sound/door_wooden_heavy_open.wav`), then 19 ends the loop and 20 returns. Nature ends the loop at 18 and returns at 19. The successful scripts leave the GV at **3**. The resulting world object state represents access. Revisiting a completed final plate skips an open door, or finds no switched-off door, so it leaves the entrance accessible.
+
+The unmodified windowed executable reported the same row-14 fault separately for all four final tiles. Fire was reproduced from the supplied slot. Phantasm, Nature and Temporal were reproduced by loading isolated saves taken after their first three successful steps and walking the PC onto the fourth.
+
+| Final plate | Portal name | Tile | Sector:record | Row 17 | Contents |
+|---|---:|---|---|---|---|
+| Fire | 811 | 28386,31142 | 32614908347:123 | Open | Pelojian's Amulet (8181) and Canto 1 |
+| Phantasm | 808 | 28382,31154 | 32614908347:250 | Switch off | Canto 3 |
+| Nature | 809 | 28382,31186 | 32682017211:42 | Open | Canto 4 |
+| Temporal | 810 | 28386,31198 | 32682017211:133 | Open | Canto 2 |
+
+All four doors use portal prototype 2031, placed portal flags 0, key 0, no Unlock attachment, and Use SCR 1893, which skips the default interaction. Access therefore comes from opening the leaf or removing it from the passage. Lockpicking and Unlocking Cantrip act on the separate lock bits. The four books are placed written objects (14082) with descriptions 31139–31142. Items retain their original identities on pickup.
+
+The on/off ART pairs each have a single frame. Fire changes from a 64×38 neutral carving to a 107×62 red rune, expanding around its ART hotspot. The user's vanilla captures show the closed leaf and dark symbol before crossing, then the open doorway and red symbol after stepping away. The sixteen invisible NPC controllers (prototype 17087) run SCR 2231 on their normal heartbeat. Counter 0 plus 1600 selects the scenery name. Counter 1 plus 2495 selects its reset flag. Fire's four counter bytes are 38, 9, 5 and 47. Flags request asynchronous art restoration and are cleared only after finding the named object. There is no delayed SCR call or extra HUD indicator in these circuits.
+
+**Supplied save.** At (28391,31146), GV 1070 is 3, the other three circuit GVs are zero, and Earth/Air/Water have saved on-ART overrides. Fire has its original off artwork and the door has no changed pose. Flags 2502–2504 are outstanding from the previously failing controller path. Loading an old save lets the authored controllers consume those requests as they become active. Art can therefore go dark while the saved sequence remains valid. Walk onto Fire to finish it directly.
+
+**Vanilla Phantasm comparison.** The player's second pair of screenshots shows a dark rune and a closed leaf before activation. After the character steps away, the rune is purple and the doorway is empty. This matches the installed fourth-step script's switch-off operation.
+
+**Native acceptance.** Load the isolated `firedoesnotactivate` slot. Walk onto Fire, then step aside to see the red rune and open leaf. Listen for the heavy wooden door and enter to pick up Pelojian's Amulet and read Canto 1. Save in a new slot, leave the map and return, then reload and check the same doorway and inventory. The other fourth-step fixtures start beside their final rune. Phantasm removes its door and plays the door sound, Nature opens silently, and Temporal opens with the sound. Check that the plate and passage both change during play.
+
 ## Doors
 
 Door use uses the sector object's original tile, rotation, flags,

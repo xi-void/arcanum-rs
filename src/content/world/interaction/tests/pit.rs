@@ -32,7 +32,7 @@ fn write_playtest(s: &save::State, name: &str) {
     eprintln!("{name}: {}", user.recent().unwrap());
 }
 
-fn arrive(
+pub(super) fn arrive(
     from: &mut InteractiveWorld,
     s: &mut save::State,
     clock: &mut Clock,

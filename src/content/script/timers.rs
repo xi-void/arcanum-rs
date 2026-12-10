@@ -46,7 +46,8 @@ pub(in crate::content) struct Portal {
     pub record: (u64, usize),
     pub tile: (u32, u32),
     pub originally_open: bool,
-    pub auto_close: Option<std::time::Duration>,
+    #[serde(default)]
+    pub fixed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
