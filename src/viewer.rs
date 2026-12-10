@@ -394,6 +394,8 @@ fn run_content(
         title,
         size,
         movie: None,
+        fade: None,
+        dismiss_key: None,
         death: None,
         startup_movie: startup.main_menu,
         load_slot: startup.load_slot,
@@ -447,6 +449,8 @@ fn run_content(
 struct Viewer<'a> {
     death: Option<death::Presentation>,
     movie: Option<cinematic::Playback>,
+    fade: Option<cinematic::CampaignFade>,
+    dismiss_key: Option<winit::keyboard::PhysicalKey>,
     startup_movie: bool,
     load_slot: Option<String>,
     gameplay_hud: Option<Option<Box<Hud>>>,
@@ -665,6 +669,7 @@ impl Viewer<'_> {
     }
 
     fn play_elapsed(&self, now: Instant) -> Duration {
+        let now = self.fade.as_ref().map_or(now, |f| f.paused_at);
         self.pause
             .as_ref()
             .map_or(self.map_since.unwrap_or(now), |(_, paused)| *paused)
@@ -678,6 +683,7 @@ impl Viewer<'_> {
     }
 
     fn wall_game_elapsed(&self, now: Instant) -> Duration {
+        let now = self.fade.as_ref().map_or(now, |f| f.paused_at);
         self.pause
             .as_ref()
             .map_or(now, |(_, paused)| *paused)
@@ -2265,6 +2271,10 @@ impl Viewer<'_> {
     }
 
     fn update_control_flow(&self, event_loop: &ActiveEventLoop) {
+        if self.view.is_none() {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         let real_now = Instant::now();
         if let Some(death) = &self.death
             && !death.world_active()
@@ -2274,6 +2284,10 @@ impl Viewer<'_> {
         }
         if let Some(movie) = &self.movie {
             event_loop.set_control_flow(ControlFlow::WaitUntil(real_now + movie.next_tick()));
+            return;
+        }
+        if let Some(fade) = &self.fade {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(fade.next_tick(real_now)));
             return;
         }
         let clock = self
@@ -2382,6 +2396,16 @@ impl Viewer<'_> {
             .chain(clock)
             .chain(stock)
             .chain(ability_deadline)
+            .chain(
+                self.fade_restore()
+                    .zip(self.clock.as_ref())
+                    .filter(|_| {
+                        self.turn_clock.is_none()
+                            && self.pause.is_none()
+                            && self.map_since.is_none()
+                    })
+                    .map(|(due, c)| real_now + c.until_second(due, self.game_elapsed(real_now))),
+            )
             .chain(travel)
             .chain(
                 self.view
@@ -2496,10 +2520,15 @@ impl Viewer<'_> {
 
 impl ApplicationHandler for Viewer<'_> {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-        if !matches!(cause, StartCause::ResumeTimeReached { .. }) {
+        if self.view.is_none() || !matches!(cause, StartCause::ResumeTimeReached { .. }) {
             return;
         }
         let now = Instant::now();
+        self.observe_script_fade(event_loop, now);
+        if self.fade.is_some() && self.movie.is_none() {
+            self.tick_script_fade(event_loop, now);
+            return;
+        }
         if self.death.is_some() {
             self.tick_death(event_loop, now);
             if !self
@@ -2616,6 +2645,9 @@ impl ApplicationHandler for Viewer<'_> {
                         } else {
                             reader.tick_script_calls(world, second)
                         };
+                        if world.script_fade_pending() {
+                            return self.observe_script_fade(event_loop, now);
+                        }
                         redraw |= reader.tick_fuses(world, second, elapsed);
                         redraw |= reader.tick_magick(world, second, elapsed);
                     }
@@ -2643,12 +2675,18 @@ impl ApplicationHandler for Viewer<'_> {
                     {
                         let talking = world.conversation().is_some();
                         redraw |= reader.tick_tile_scripts(world);
+                        if world.script_fade_pending() {
+                            return self.observe_script_fade(event_loop, now);
+                        }
                         redraw |= reader.present_script_speech(world);
                         redraw |= reader.tick_heartbeats(
                             world,
                             elapsed,
                             logical_size(view.window.inner_size(), self.settings.zoom),
                         );
+                        if world.script_fade_pending() {
+                            return self.observe_script_fade(event_loop, now);
+                        }
                         if !talking && world.conversation().is_some() {
                             if let Some(hud) = hud.as_mut().filter(|h| h.supports_dialogue()) {
                                 hud.show_rest(None);
@@ -2666,6 +2704,9 @@ impl ApplicationHandler for Viewer<'_> {
                             }
                         }
                         redraw |= reader.tick_combat(world, elapsed);
+                        if world.script_fade_pending() {
+                            return self.observe_script_fade(event_loop, now);
+                        }
                         if world.player_moving() && self.player_deadline.is_none() {
                             self.player_deadline = Some(now)
                         }
@@ -2801,7 +2842,8 @@ impl ApplicationHandler for Viewer<'_> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.movie.is_some() {
+        self.observe_script_fade(event_loop, Instant::now());
+        if self.movie.is_some() || self.fade.is_some() {
             return;
         }
         if self.death.is_none() {
@@ -2925,6 +2967,7 @@ impl ApplicationHandler for Viewer<'_> {
                 Ok(view) => {
                     view.window.request_redraw();
                     self.view = Some(view);
+                    self.update_control_flow(event_loop);
                     if let Some(id) = self.load_slot.take()
                         && let Err(error) = self.restore_game(&id, event_loop)
                     {
@@ -2956,8 +2999,8 @@ impl ApplicationHandler for Viewer<'_> {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         self.navigation = Navigation::default();
         self.player_deadline = None;
-        self.schedule_animation(event_loop, None);
         self.view = None;
+        self.schedule_animation(event_loop, None);
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -2970,12 +3013,41 @@ impl ApplicationHandler for Viewer<'_> {
         if self.view.as_ref().is_none_or(|view| view.window.id() != id) {
             return;
         }
+        if let WindowEvent::KeyboardInput { event: key, .. } = &event
+            && self.dismiss_key == Some(key.physical_key)
+        {
+            if !key.state.is_pressed() {
+                self.dismiss_key = None;
+            }
+            return;
+        }
+        if matches!(event, WindowEvent::Focused(false)) {
+            self.dismiss_key = None;
+        }
+        self.observe_script_fade(event_loop, Instant::now());
+        if (self.fade.is_some() || self.movie.is_some())
+            && matches!(event, WindowEvent::Occluded(_))
+        {
+            return self.render_event(event_loop, id, event, self.play_elapsed(Instant::now()));
+        }
         if self.death.is_some() {
             self.death_event(event_loop, id, event);
             return;
         }
         if self.movie.is_some() {
             self.movie_event(event, event_loop);
+            return;
+        }
+        if self.fade.is_some() {
+            match event {
+                WindowEvent::CloseRequested => event_loop.exit(),
+                WindowEvent::RedrawRequested
+                | WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. } => {
+                    self.render_event(event_loop, id, event, self.play_elapsed(Instant::now()))
+                }
+                _ => {}
+            }
             return;
         }
         if self.pause.as_ref().is_some_and(|(m, _)| m.front.is_some()) {
@@ -3703,7 +3775,10 @@ impl Viewer<'_> {
             }
             _ => false,
         };
-        if sync_voice && let Some(audio) = &self.audio {
+        if sync_voice
+            && !world.script_fade_pending()
+            && let Some(audio) = &self.audio
+        {
             audio.voice(world.conversation().and_then(|s| s.turn.voice.as_deref()));
         }
         if handled {
@@ -3719,6 +3794,11 @@ impl Viewer<'_> {
         event: WindowEvent,
         play_elapsed: Duration,
     ) {
+        let game_elapsed = self.game_elapsed(Instant::now());
+        let delayed_black = self.fade.is_none()
+            && self.death.is_none()
+            && self.pause.is_none()
+            && self.fade_restore().is_some();
         let Some(view) = self.view.as_mut().filter(|view| view.window.id() == id) else {
             return;
         };
@@ -4016,17 +4096,14 @@ impl Viewer<'_> {
             }
 
             WindowEvent::RedrawRequested if !view.occluded => {
+                if self.fade.is_none() && self.death.is_none() {
+                    view.renderer.set_fade(if delayed_black { 255 } else { 0 });
+                }
                 let size = view.window.inner_size();
-                let clock_hours = self.clock.as_ref().map(|clock| {
-                    let now = self
-                        .pause
-                        .as_ref()
-                        .map_or_else(Instant::now, |(_, paused)| *paused);
-                    clock.game_second(self.turn_clock.unwrap_or_else(|| {
-                        now.saturating_duration_since(self.epoch)
-                            .saturating_sub(self.clock_paused_for)
-                    }))
-                });
+                let clock_hours = self
+                    .clock
+                    .as_ref()
+                    .map(|clock| clock.game_second(game_elapsed));
                 let mut deadline = None;
                 let result = match &mut self.content {
                     ViewContent::Fixed(layers) => {

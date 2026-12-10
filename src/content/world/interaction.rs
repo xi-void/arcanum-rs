@@ -2216,6 +2216,7 @@ mod tests {
 
     mod doors;
     mod falcons_ache;
+    mod nasrudin;
     mod pillar;
     mod pit;
     mod qintarra;

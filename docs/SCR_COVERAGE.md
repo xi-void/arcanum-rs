@@ -6,6 +6,23 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M130 scripted fades and movies
+
+The census found 21 action-103 sites in 13 scripts. The interpreter now reads four numeric operands in CE order. A blocking fade to black takes two seconds in 48 steps. Positive operand 0 advances the game clock in seconds. With a positive movie ID in operand 2, the player resolves `movies/movies.mes` through the VFS and uses operand 1 to select a Bink soundtrack. Zero selects the default track. With no movie, positive operand 1 plays a sound effect. Zero delay fades the scene back in immediately over two seconds. A positive operand 3 schedules restoration in **game seconds** and lets the script and world timers proceed under black. [CE script dispatch](https://github.com/alexbatalov/arcanum-ce/blob/main/src/game/script.c#L2444-L2507) · [CE movie binding](https://github.com/alexbatalov/arcanum-ce/blob/main/src/game/gmovie.c)
+
+| Installed SCR | Action-103 operands | Consequence |
+|---|---|---|
+| 1109, Nasrudin | `0, 0, 4, 0` | Movie 4 with its default narration, then SCR 1108 requests DLG 90 for the same speaker. |
+| 1093, K’an Hua | `0, 1, 4, 0` | The same movie with soundtrack ID 1. |
+| 1098, Lillian Misk, statement 12 | `3000, 0, 0, 5` | Advances time by 50 minutes. The following SCR timer uses the advanced clock. |
+| 2015, bordello fade | `300, 21010, 0, 60` | Advances five minutes, plays SFX 21010 and schedules restoration after another game minute. |
+
+The interpreter validates subsequent instructions in the same gameplay transaction. During a dialogue movie, the current turn stays active. The viewer publishes the prepared continuation and its effects once after the blocking presentation, including on Escape. Non-dialogue scripts issue ordered presentation requests as part of their existing transaction. A later unsupported instruction can still reject that transaction, including endgame action 132. Action 102 retains its separate teleport handler. Delayed fades currently retain one outstanding restoration deadline. Negative delays and overlapping delayed fades have no installed acceptance case.
+
+The installed `installed_fade_time_sound_and_track_operands` regression executes the K’an Hua, Lillian Misk and bordello cases above. The windowed-build regressions decoded all eight installed movies to the end and confirmed that the two narration tracks of movie 4 produce different PCM. In the headless Classic dialogue replay, both natural completion and the Escape handler returned to Nasrudin at line 90 and reached area 52. The 800×400 image occupied a centered 1280×640 or 1920×960 rectangle at the two target resolutions. The campaign regression separately verified the one-time reward and a fresh-process reload.
+
+**M130 native acceptance passed.** The player experienced the original movie, continued Nasrudin’s conversation, took on the Bogaroth assignment, defeated the creature and travelled to Tulla’s exterior entrance. The player’s report covers that campaign route. The separate evidence for Escape handling, timing, framing and audio decoding comes from automated checks. [Campaign evidence and Tulla entrance report](KNOWN_ISSUES.md#findings-after-the-temple)
+
 ## M105 results
 
 | Operation | Installed exposure | Change |
@@ -142,7 +159,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 100 | SET_GLOBAL_FLAG | Handler | 3 | 3 |
 | 101 | CLEAR_GLOBAL_FLAG | Handler | 4 | 2 |
 | 102 | FADE_AND_TELEPORT | Gap | 29 | 14 |
-| 103 | FADE | Gap | 21 | 13 |
+| 103 | FADE | Gap at M105, implemented in M130 (see above) | 21 | 13 |
 | 104 | PLAY_SPELL_EYE_CANDY | Partial | 22 | 13 |
 | 105 | GET_HOURS_SINCE_STARTUP | Handler | 15 | 9 |
 | 106 | TOGGLE_SECTOR_BLOCKED | Handler | 34 | 10 |

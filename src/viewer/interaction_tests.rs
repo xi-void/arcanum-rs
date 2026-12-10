@@ -7,7 +7,7 @@ use arcanum_rs::{
 const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
 const TEACH: &str = "2:dea47a1ed25bd4118f1d00a0cc6511c6";
 
-fn resources() -> Vfs {
+pub(super) fn resources() -> Vfs {
     Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap()
 }
 
@@ -18,7 +18,7 @@ fn campaign() -> save::State {
         .unwrap()
 }
 
-fn scene(tile: (u32, u32), saved: Option<&save::State>) -> InteractiveWorld {
+pub(super) fn scene(tile: (u32, u32), saved: Option<&save::State>) -> InteractiveWorld {
     let mut vfs = resources();
     let maps = Catalog::load(&mut vfs).unwrap();
     let map = maps.find("5000").unwrap();
@@ -48,7 +48,7 @@ fn scene(tile: (u32, u32), saved: Option<&save::State>) -> InteractiveWorld {
 
 /// Dispatch the visible choice through the Classic HUD. The subsequent
 /// end-of-event-batch update receives neither a pointer event nor a walk order.
-fn reply(
+pub(super) fn reply(
     world: &mut InteractiveWorld,
     reader: &mut InventoryReader,
     hud: &mut Hud,
@@ -72,7 +72,7 @@ fn reply(
 }
 
 impl InteractionUpdate {
-    fn assert_idle(self) {
+    pub(super) fn assert_idle(self) {
         assert!(self.inventory.is_none() && self.transition.is_none());
     }
 }

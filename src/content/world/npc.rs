@@ -199,6 +199,18 @@ impl InteractiveWorld {
         &self.cache.scripts
     }
 
+    pub fn script_fade_pending(&self) -> bool {
+        !self.cache.scripts.fades.is_empty()
+    }
+
+    pub fn take_script_fade(&mut self) -> Option<crate::content::script::Fade> {
+        self.cache.scripts.fades.pop_front()
+    }
+
+    pub fn set_fade_restore(&mut self, second: Option<u64>) {
+        self.cache.scripts.restore_fade_at = second;
+    }
+
     pub fn logbook_notice(&self) -> bool {
         self.cache.scripts.logbook_notice.pending
     }
@@ -674,7 +686,44 @@ impl super::inventory::InventoryReader {
     }
 
     pub fn choose_dialogue_response(&mut self, world: &mut InteractiveWorld, index: usize) -> bool {
+        if world.script_fade_pending()
+            || world
+                .dialogue
+                .as_ref()
+                .is_some_and(|s| s.after_fade.is_some())
+        {
+            return false;
+        }
         self.advance_dialogue(world, index, None)
+    }
+
+    /// Publish the suspended response once the final blocking presentation returns.
+    pub fn finish_script_fade(&mut self, world: &mut InteractiveWorld) -> Result<bool, String> {
+        if world.script_fade_pending() {
+            return Ok(false);
+        }
+        let Some(reply) = world.dialogue.as_mut().and_then(|s| s.after_fade.take()) else {
+            return Ok(false);
+        };
+        let mut session = world.dialogue.take().unwrap();
+        let npc = session.target.clone();
+        let balance = world.inventory_counters()[0];
+        let mut scripts = State::default();
+        let result = session.commit_reply(*reply, &mut scripts, |s| {
+            world.commit_script_inventory(&mut self.vfs, &npc, s)
+        });
+        match result {
+            Ok(open) => {
+                self.publish_dialogue(world, session, scripts, balance, open);
+                Ok(true)
+            }
+            Err(error) => {
+                let message = format!("Cannot resume dialogue: {}", error.reason());
+                session.response_feedback = Some(message.clone());
+                world.dialogue = Some(session);
+                Err(message)
+            }
+        }
     }
 
     pub fn finish_trade(&mut self, world: &mut InteractiveWorld) -> bool {
@@ -781,19 +830,7 @@ impl super::inventory::InventoryReader {
             });
         match result {
             Ok(open) => {
-                world.cache.replace_scripts(staged);
-                self.present_script_eyes(world);
-                session.paid |= world.inventory_counters()[0] < balance;
-                if let Some(journey) = world.cache.scripts.journey {
-                    world.queue_transition(journey.destination, None);
-                }
-                world.dialogue = Some(session);
-                world.dialogue_status = None;
-                if !open {
-                    world.close_dialogue("completed");
-                } else {
-                    world.finish_floating_greeting();
-                }
+                self.publish_dialogue(world, session, staged, balance, open);
                 true
             }
             Err(error) => {
@@ -801,6 +838,29 @@ impl super::inventory::InventoryReader {
                 world.dialogue = Some(session);
                 false
             }
+        }
+    }
+
+    fn publish_dialogue(
+        &mut self,
+        world: &mut InteractiveWorld,
+        mut session: Conversation,
+        scripts: State,
+        balance: u64,
+        open: bool,
+    ) {
+        world.cache.replace_scripts(scripts);
+        self.present_script_eyes(world);
+        session.paid |= world.inventory_counters()[0] < balance;
+        if let Some(journey) = world.cache.scripts.journey {
+            world.queue_transition(journey.destination, None);
+        }
+        world.dialogue = Some(session);
+        world.dialogue_status = None;
+        if open {
+            world.finish_floating_greeting();
+        } else {
+            world.close_dialogue("completed");
         }
     }
 }

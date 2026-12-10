@@ -149,22 +149,22 @@ impl WindowRenderer {
     }
 
     pub(super) fn set_fade(&mut self, opacity: u8) {
-        if self.fade.as_ref().map_or(0, |(alpha, _)| *alpha) != opacity {
-            self.fade = (opacity != 0).then(|| {
-                (
-                    opacity,
-                    super::hud::generated_frame(
-                        "fade",
-                        arcanum_rs::art::SpriteFrame {
-                            width: 1,
-                            height: 1,
-                            hotspot: (0, 0),
-                            offset: (0, 0),
-                            pixels: vec![[0, 0, 0, opacity]],
-                        },
-                    ),
-                )
-            });
+        if let Some((alpha, _)) = &mut self.fade {
+            *alpha = opacity;
+        } else if opacity != 0 {
+            self.fade = Some((
+                opacity,
+                super::hud::generated_frame(
+                    "fade",
+                    arcanum_rs::art::SpriteFrame {
+                        width: 1,
+                        height: 1,
+                        hotspot: (0, 0),
+                        offset: (0, 0),
+                        pixels: vec![[0, 0, 0, 255]],
+                    },
+                ),
+            ));
         }
     }
 
@@ -252,16 +252,20 @@ impl WindowRenderer {
             Err(error) => return Err(format!("cannot acquire GPU frame: {error}")),
         };
         let acquire = start.elapsed();
-        let fade = self.fade.as_ref().map(|(_, asset)| {
-            let rect = [0., 0., size.0 as f32, size.1 as f32];
-            gpu::OverlayDraw {
-                asset,
-                rect,
-                clip: rect,
-                additive: false,
-                opacity: 255,
-            }
-        });
+        let fade = self
+            .fade
+            .as_ref()
+            .filter(|(alpha, _)| *alpha != 0)
+            .map(|(alpha, asset)| {
+                let rect = [0., 0., size.0 as f32, size.1 as f32];
+                gpu::OverlayDraw {
+                    asset,
+                    rect,
+                    clip: rect,
+                    additive: false,
+                    opacity: *alpha,
+                }
+            });
         let stats =
             self.compositor
                 .prepare_with_overlay(size, zoom, draws, hud.into_iter().chain(fade))?;

@@ -184,6 +184,7 @@ pub struct Conversation {
     entry_statement: usize,
     entry_line: i32,
     continuation: Option<super::script::Execution>,
+    pub(super) after_fade: Option<Box<PreparedReply>>,
     npc_gender: Option<i32>,
     npc_intelligence: Option<i32>,
     npc_race: Option<i32>,
@@ -195,6 +196,15 @@ pub struct Conversation {
     generic: Option<mes::Mes>,
     voice_map: Option<mes::Mes>,
     voice_map_error: Option<String>,
+}
+
+/// One validated response transaction. During a blocking movie the original
+/// turn stays on screen and the world receives only its presentation requests.
+pub(super) struct PreparedReply {
+    turn: Option<Turn>,
+    scripts: State,
+    previous: Conditions,
+    continuation: Option<super::script::Execution>,
 }
 
 #[derive(Debug)]
@@ -218,7 +228,7 @@ impl ResponseRejection {
         }
     }
 
-    fn reason(&self) -> String {
+    pub(super) fn reason(&self) -> String {
         match self {
             Self::Selection => "response unavailable".into(),
             Self::Condition => "response conditions no longer pass".into(),
@@ -312,6 +322,7 @@ impl Conversation {
             entry_statement,
             entry_line,
             continuation: None,
+            after_fade: None,
             npc_gender: context.npc_gender,
             npc_intelligence: context.npc_intelligence,
             npc_race: context.npc_race,
@@ -405,6 +416,9 @@ impl Conversation {
         finish: impl FnOnce(&mut Vfs, &mut State) -> Result<(), String>,
         hour: u8,
     ) -> Result<bool, ResponseRejection> {
+        if self.after_fade.is_some() {
+            return Err(ResponseRejection::Selection);
+        }
         let mut staged = scripts.clone();
         let previous = self.state.clone();
         let service = match selection {
@@ -420,7 +434,6 @@ impl Conversation {
             Selection::AfterBarter(line) => line,
         };
         let result = (|| {
-            let mut continuation = None;
             if let Some(service) = service {
                 if let training::Service::Expert {
                     skill,
@@ -434,10 +447,10 @@ impl Conversation {
                     let turn = self
                         .service_turn(vfs, service, destination, stats, &mut staged)
                         .map_err(ResponseRejection::Effect)?;
-                    finish(vfs, &mut staged).map_err(ResponseRejection::Effect)?;
-                    return Ok(Some(turn));
+                    return Ok((Some(turn), None));
                 }
             }
+            let mut continuation = None;
             let next = match destination {
                 ..0 => {
                     let mut context = self.context.invocation(
@@ -449,7 +462,20 @@ impl Conversation {
                         .script
                         .execute_in(vfs, &context, &mut staged)
                         .map_err(ResponseRejection::Script)?;
+                    // A nested SAT_DIALOG targeting this same attachment can
+                    // continue the current conversation after its movie.
+                    let speech = scripts.speeches.len();
                     let line = match execution.outcome {
+                        Outcome::Return { .. }
+                            if staged.fades.len() > scripts.fades.len()
+                                && staged.speeches.get(speech).is_some_and(|s| {
+                                    s.dialogue
+                                        && s.owner == self.target
+                                        && s.script == self.context.attachment.script
+                                }) =>
+                        {
+                            staged.speeches.remove(speech).line
+                        }
                         Outcome::Return { .. } => 0,
                         Outcome::Dialogue { line } => line,
                     };
@@ -466,27 +492,46 @@ impl Conversation {
                         .map_err(ResponseRejection::Destination)?,
                 )
             };
-            finish(vfs, &mut staged).map_err(ResponseRejection::Effect)?;
-            self.continuation = continuation;
-            Ok(turn)
+            Ok((turn, continuation))
         })();
-        match result {
-            Ok(Some(turn)) => {
-                self.response_feedback = None;
-                self.state = turn.conditions.clone();
-                self.turn = turn;
-                *scripts = staged;
-                Ok(true)
-            }
-            Ok(None) => {
-                *scripts = staged;
-                Ok(false)
-            }
-            Err(error) => {
-                self.state = previous;
-                Err(error)
-            }
+        let (turn, continuation) = result.inspect_err(|_| self.state = previous.clone())?;
+        let defer = staged.fades.len() > scripts.fades.len();
+        if defer {
+            scripts.fades = std::mem::take(&mut staged.fades);
+            scripts.interaction = None;
         }
+        let reply = PreparedReply {
+            turn,
+            scripts: staged,
+            previous,
+            continuation,
+        };
+        if defer {
+            self.after_fade = Some(Box::new(reply));
+            return Ok(true);
+        }
+        self.commit_reply(reply, scripts, |s| finish(vfs, s))
+    }
+
+    pub(super) fn commit_reply(
+        &mut self,
+        mut reply: PreparedReply,
+        scripts: &mut State,
+        finish: impl FnOnce(&mut State) -> Result<(), String>,
+    ) -> Result<bool, ResponseRejection> {
+        if let Err(error) = finish(&mut reply.scripts) {
+            self.state = reply.previous;
+            return Err(ResponseRejection::Effect(error));
+        }
+        *scripts = reply.scripts;
+        self.continuation = reply.continuation;
+        let Some(turn) = reply.turn else {
+            return Ok(false);
+        };
+        self.response_feedback = None;
+        self.state = turn.conditions.clone();
+        self.turn = turn;
+        Ok(true)
     }
 
     pub(crate) fn record_rejection(
