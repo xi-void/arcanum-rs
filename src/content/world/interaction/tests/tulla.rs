@@ -7,7 +7,7 @@ const EXIT: Tile = (28437, 31171);
 const INSIDE: Tile = (28432, 31167);
 const OUTSIDE: Tile = (28454, 31171);
 
-fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
+pub(super) fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
     let doors = s
         .doors
         .get(&s.map)

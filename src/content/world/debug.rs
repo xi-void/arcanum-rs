@@ -83,10 +83,17 @@ impl InteractiveWorld {
     pub fn debug_door_at(&self, tile: Tile) -> Option<DebugObject> {
         let sector = tile_sector_id(tile);
         let (cached, _) = self.cache.entries.get(&sector)?;
-        let [key] = cached.doors_at.get(&tile)?.as_slice() else {
-            return None;
-        };
-        Some(DebugObject { sector, key: *key })
+        let mut visible = cached
+            .doors_at
+            .get(&tile)?
+            .iter()
+            .copied()
+            .filter(|&key| self.cache.target(key).is_some());
+        let key = visible.next()?;
+        visible
+            .next()
+            .is_none()
+            .then_some(DebugObject { sector, key })
     }
 
     pub fn debug_selection_id(object: DebugObject) -> (u64, usize) {
@@ -190,6 +197,11 @@ impl InteractiveWorld {
         {
             result["structure"] = s.report(&self.cache);
             result["effective"]["flags"] = json!(s.effective_flags(&self.cache));
+            if s.switched_off(&self.cache.door_states) {
+                result["collision"] = json!(self.debug_collision(s.tile));
+                result["rendering"] = json!({"state":"switched_off"});
+                return result;
+            }
             if s.state(&self.cache.door_states).busted {
                 result["collision"] = json!(self.debug_collision(s.tile));
                 result["rendering"] = json!({"state":"removed"});
@@ -442,6 +454,9 @@ impl InteractiveWorld {
     }
 
     pub fn debug_unlock(&mut self, vfs: &mut Vfs, object: DebugObject) -> Result<bool, String> {
+        self.cache
+            .target(object.key)
+            .ok_or("Selected lock is unavailable")?;
         let target = self
             .cache
             .entries

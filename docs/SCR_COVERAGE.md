@@ -6,6 +6,16 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M132 portal loops and scenery heartbeats
+
+The winning Tulla tile scripts are SCR 2210–2225 in `Arcanum5.dat`. In each final script, row 14 runs action 18 with focus 19 (`SFO_EVERY_PORTAL_IN_VICINITY`) after row 2 assigns the stepping PC as attachee. Row 15 compares the loop object's name (condition 20), then row 16 reads its open state (condition 36). Row 17 opens the leaf with action 88 in SCR 2213, 2217 and 2225. SCR 2221 instead switches the portal off with action 56. Both operations preserve the lock bits. Pre-M132, the missing portal list rejected row 14 and discarded the already staged rune ART. [Placements, counter rules and doors](ORIGINAL_TRANSITIONS.md#tulla-pressure-plates)
+
+Tile, ordinary world-object Use and NPC heartbeat invocations can supply nearby portals. A loop snapshots up to 100 effective targets, reads earlier pose changes in the same execution and commits through the map's door state. A switched-off portal disappears from subsequent lists, picking and collision. CE's `portal_toggle` advances the leaf to its final frame before returning. It issues no ordinary Use/Unlock callback or automatic closing goal. Single-frame portals retain their pose. Previously scripted opens could inherit the closing goal from ordinary door use.
+
+The installed census found **21 focus-19 loop sites in 17 SCRs**, **13 loop-object open tests in 11 SCRs**, and **14 loop-object action-88 sites in 12 SCRs**. Other users include the Caladon throne room tile (2974), Bates's captain (1060), Pollock's guards (1462) and the prison warden (2900). These counts establish exposure. Dialogue, arbitrary nested target rebinding and other unsupported operations in those scripts still depend on their respective execution contexts. Vicinity uses the existing active-sector and viewport approximation. Ordering at the 100-object cap is not guaranteed to match CE.
+
+The invisible rune controllers use heartbeat 2231. Row 2 checks a computed global flag (condition 43). Rows 3–7 enumerate scenery, match the name computed from attachment counter 0, restore the ART number from counter 3 (action 59) and clear the flag (action 101). NPC heartbeats previously lacked the scenery list and its commit path. This correction also reaches the five placements of 2231 near Pelojian's Pool. The ritual itself is outside M132.
+
 ## M131 movement scripts
 
 The Tulla exterior and interior scripts (2341 and 2346) rebind their attachee to the stepping PC, iterate the triggerer's followers (focus 2), and test each loop object's leader with condition 18. A saved follower now supplies that fact during a tile event. Action 104 targets the PC, original NPCs and named scenery in the loop. It plays through the same spell EyeCandy and audio system as dialogue. A missing speaker previously faulted at statement 11 outside, or statement 4 inside. A solo PC also needed the new tile effect targets.
@@ -152,7 +162,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 85 | QUEUE_NEWSPAPER | Gap | 12 | 9 |
 | 86 | FLOAT_NEWSPAPER_HEADLINE | Gap | 1 | 1 |
 | 87 | PLAY_SOUND_SCHEME | Gap | 3 | 2 |
-| 88 | TOGGLE_OPEN_CLOSED | Gap | 20 | 17 |
+| 88 | TOGGLE_OPEN_CLOSED | Gap at M105. Attached portal and M132 loop-object portal supported | 20 | 17 |
 | 89 | GET_FACTION | Gap | 2 | 2 |
 | 90 | GET_SCROLL_DISTANCE | Gap | 7 | 7 |
 | 91 | GET_MAGICTECH_ADJUSTMENT_EX | Partial | 420 | 163 |

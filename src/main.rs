@@ -1656,7 +1656,7 @@ fn show_world(
                                 world.with_arriving_player(previous)?
                             }
                             viewer::LocationMode::Save { state, doors } => {
-                                world.with_saved_player(doors, &state.objects, &catalog)?
+                                world.with_saved_player(*doors, &state.objects, &catalog)?
                             }
                         };
                         world.reuse_mobile_discovery(previous);

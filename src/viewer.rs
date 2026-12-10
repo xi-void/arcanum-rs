@@ -235,7 +235,7 @@ pub(crate) enum LocationMode<'a> {
     },
     Save {
         state: &'a save::State,
-        doors: DoorStates,
+        doors: Box<DoorStates>,
     },
 }
 
@@ -1740,7 +1740,7 @@ impl Viewer<'_> {
             state.facing,
             LocationMode::Save {
                 state: &state,
-                doors: active_doors,
+                doors: Box::new(active_doors),
             },
         )?;
 
