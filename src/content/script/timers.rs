@@ -41,6 +41,15 @@ impl Mobile {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::content) struct Portal {
+    pub map: String,
+    pub record: (u64, usize),
+    pub tile: (u32, u32),
+    pub originally_open: bool,
+    pub auto_close: Option<std::time::Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(in crate::content) struct Call {
     pub(super) script: i32,
     pub(super) line: usize,
@@ -51,6 +60,8 @@ pub(in crate::content) struct Call {
     pub(super) scenery: Option<SceneryObject>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) mobile: Option<Mobile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) portal: Option<Portal>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) surrender: bool,
 }
@@ -71,6 +82,7 @@ impl State {
         &mut self,
         vfs: &mut Vfs,
         now: u64,
+        mut portal_pose: impl FnMut(&str, &Portal, Option<bool>) -> bool,
         mut commit: impl FnMut(&mut Vfs, &mut State, &State, &Call) -> Result<(), String>,
     ) -> bool {
         self.game_second = now;
@@ -95,6 +107,15 @@ impl State {
                 staged.game_minute = due / 60;
                 staged.scenery_object = call.scenery.clone().map(SceneryObject::invocation);
                 staged.event_mobile = call.mobile;
+                let initial_pose = call.portal.as_ref().map(|p| {
+                    let open = portal_pose(&p.map, p, None);
+                    staged.lockable_use = Some(LockableUse {
+                        portal: Some(p.clone()),
+                        open,
+                        ..Default::default()
+                    });
+                    open
+                });
                 let attachment = Attachment {
                     owner: call.owner.clone(),
                     event: Event::Standalone,
@@ -106,7 +127,13 @@ impl State {
                     triggerer: call.triggerer,
                     position: call.line,
                     hour: ((due / 3600) % 24) as u8,
-                    locations: [None, call.scenery.as_ref().map(|s| s.tile)],
+                    locations: [
+                        None,
+                        call.scenery
+                            .as_ref()
+                            .map(|s| s.tile)
+                            .or_else(|| call.portal.as_ref().map(|p| p.tile)),
+                    ],
                     npc_flags: None,
                     follows_player: None,
                     met: None,
@@ -127,6 +154,12 @@ impl State {
                 staged.game_minute = self.game_minute;
                 staged.sector_map = sector;
                 commit(vfs, &mut staged, self, &call)?;
+                if let Some(context) = staged.lockable_use.take()
+                    && Some(context.open) != initial_pose
+                    && let Some(p) = &call.portal
+                {
+                    portal_pose(&p.map, p, Some(context.open));
+                }
                 staged.event_mobile = None;
                 *self = staged;
                 Ok(script.source.to_string())

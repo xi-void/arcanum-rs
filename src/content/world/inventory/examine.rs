@@ -465,7 +465,7 @@ impl InventoryReader {
         }
         let stats = target.stats.as_ref()?;
         let id_key = id.key();
-        let known = in_dialogue || world.cache.scripts.met_npcs.contains(&id_key);
+        let known = world.cache.scripts.met_npcs.contains(&id_key);
         let (name, object, defaults) = if let Some((r, _)) = world.cache.npc(key) {
             (
                 self.npc_name(r, known),

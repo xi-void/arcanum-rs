@@ -63,7 +63,7 @@ pub(super) struct Session {
     encounter: casting::encounters::Schedule,
     recharges: BTreeMap<String, use_action::Recharge>,
     state: State,
-    container_art: BTreeMap<OriginalId, mobile::PropArt>,
+    pub(super) container_art: BTreeMap<OriginalId, mobile::PropArt>,
     pub(super) scenery_art: BTreeMap<String, SceneryArtChanges>,
     pub(super) revision: u64,
     pub(super) character: Character,
@@ -545,6 +545,10 @@ impl Records<'_> {
             .value()
             .ok_or("Unresolved container visibility flags")?;
         let subtype = |slot, default| object.field(slot).and_then(FieldValue::scalar).or(default);
+        let scripts = object.field(31);
+        let transfer = scripts.map_or(proto.defaults.transfer_script, |field| {
+            objects::script_attachment(field, 32)
+        });
         Ok(Container {
             tile,
             flags,
@@ -574,6 +578,7 @@ impl Records<'_> {
                     .unwrap_or_default(),
                 effective.appearance.use_local.unwrap_or_default(),
             ),
+            transfer: (transfer.0 > 0).then_some(transfer),
             key_id: effective
                 .appearance
                 .lock_key_id
@@ -587,9 +592,9 @@ impl Records<'_> {
             subtype_flags: subtype(64, proto.defaults.subtype_flags)
                 .ok_or("Unresolved container flags")?,
             inventory_source: subtype(69, proto.defaults.inventory_source),
-            scripted: object.field(31).map_or(
-                proto.defaults.inventory_scripts,
-                objects::has_inventory_scripts,
+            scripted: scripts.map_or(
+                proto.defaults.container_inventory_scripts,
+                objects::has_container_inventory_scripts,
             ),
             provenance: json!({
                 "prototype":object.prototype.0,
@@ -719,6 +724,7 @@ struct Container {
     key_id: i32,
     unlock: interaction::Handler,
     on_use: interaction::Handler,
+    transfer: Option<(i32, script::Local)>,
     inventory_source: Option<u32>,
     scripted: bool,
     sound_effect: Option<i32>,
@@ -735,18 +741,21 @@ impl Container {
     ) -> Result<(), String> {
         self.check_open(world, id, hour)?;
         if let Some(trap) = self.trap() {
-            if trap.state(&world.cache.scripts).armed() && world.open_trapped_container != Some(id)
+            if trap.state(&world.cache.scripts).armed() && world.open_scripted_container != Some(id)
             {
                 return Err("The container's Use trap is armed".into());
             }
-        } else {
+        } else if world.open_scripted_container != Some(id) {
+            // Existing direct transfers may pass a pure Use check. A Use with
+            // effects must first open the container through the gameplay operation.
             interaction::check_handler(
                 &self.on_use,
                 hour,
                 &world.cache.scripts,
                 self.tile,
                 world.cache.player.as_ref().map(Player::tile),
-            )?;
+            )
+            .map_err(|_| "Open the container first")?;
         }
         if self.scripted {
             return Err("Container requires unsupported inventory scripts".into());
@@ -800,7 +809,7 @@ impl Container {
 
     fn report(&self) -> Value {
         json!({"tile":self.tile,"flags":self.subtype_flags,"inventory_source":self.inventory_source,
-            "key_id":self.key_id,"scripted":self.scripted || self.unlock.is_some() || self.on_use.is_some(),"provenance":self.provenance})
+            "key_id":self.key_id,"scripted":self.scripted || self.unlock.is_some() || self.on_use.is_some() || self.transfer.is_some(),"provenance":self.provenance})
     }
 }
 
@@ -909,6 +918,7 @@ pub struct InventoryReader {
     pub(super) vfs: Vfs,
     pub(super) frames: FrameCache,
     pub(super) descriptions: Vec<super::super::LoadedMes>,
+    pub(super) older_actor_names: Vec<crate::mes::Mes>,
     item_effects: [Option<super::super::LoadedMes>; 2],
     ammo_names: Option<super::super::LoadedMes>,
     msr_label: String,
@@ -931,8 +941,17 @@ impl InventoryReader {
             }
             if trap.state(&world.cache.scripts).armed() {
                 // A repeatable custom trap may explicitly return and run the default Use.
-                world.open_trapped_container = Some(id);
+                world.open_scripted_container = Some(id);
             }
+        } else if let Some(handler) = &container.on_use {
+            let (attachment, program) = handler.as_deref().map_err(Clone::clone)?;
+            let key = world.cache.ordered.iter().find_map(|r| {
+                matches!(world.cache.target(r.key)?.action, interaction::Action::Container(c) if c == id).then_some(r.key)
+            }).ok_or("Container is outside the active scene")?;
+            if !self.execute_object_script(world, key, attachment, program)? {
+                return Ok(());
+            }
+            world.open_scripted_container = Some(id);
         }
         if container.subtype_flags & OCOF_INVEN_SPAWN_ONCE != 0
             && let Some(source) = container.inventory_source.filter(|&s| s != 0)
@@ -960,6 +979,11 @@ impl InventoryReader {
         &mut self.vfs
     }
     pub fn new(mut vfs: Vfs) -> Self {
+        let older_actor_names = vfs
+            .older_archive_files("mes/gamedesc.mes", crate::mes::MAX_INPUT_BYTES)
+            .into_iter()
+            .filter_map(|b| crate::mes::Mes::parse(&b).ok())
+            .collect();
         let descriptions = ["mes/gamedesc.mes", "mes/description.mes"]
             .into_iter()
             .filter_map(|path| super::super::load_mes(&mut vfs, path).ok())
@@ -982,6 +1006,7 @@ impl InventoryReader {
             vfs,
             frames: FrameCache::default(),
             descriptions,
+            older_actor_names,
             msr_label,
             summon_defaults: BTreeMap::new(),
             encounter_rules: None,
@@ -1574,6 +1599,7 @@ impl InteractiveWorld {
             None
         };
         let mut ground = None;
+        let mut callbacks = ItemCallbacks::default();
         let mut layout = match &destination {
             Place::Owned(owner) => {
                 let container = if let Owner::Container(_, target) = owner {
@@ -1583,6 +1609,56 @@ impl InteractiveWorld {
                     let container = records.container(*target)?;
                     if !authorized {
                         container.check_access(self, *target, hour)?;
+                    }
+                    let parent = match &current {
+                        Place::Owned(Owner::Player) | Place::Equipped(_) => {
+                            Some(script::Actor::Player)
+                        }
+                        Place::Owned(Owner::Container(..)) => Some(script::Actor::Container),
+                        Place::Owned(Owner::OriginalObject(_, id)) | Place::WornBy(_, id, _) => {
+                            Some(script::Actor::Npc(
+                                *id,
+                                self.actor_order(*id)
+                                    .and_then(|k| self.cache.npc(k)?.0.script_name()),
+                            ))
+                        }
+                        _ => None,
+                    };
+                    if let (Some((number, initial)), Some(triggerer)) = (container.transfer, parent)
+                    {
+                        let a = script::Attachment {
+                            owner: target.key(),
+                            event: script::Event::Transfer,
+                            script: number,
+                            initial,
+                        };
+                        let input = script::Invocation {
+                            triggerer,
+                            ..interaction::invocation(
+                                &a,
+                                hour,
+                                container.tile,
+                                self.cache.player.as_ref().map(Player::tile),
+                            )
+                        };
+                        let program = script::Script::load(records.vfs, number)?;
+                        let mut staged = self.cache.scripts.clone();
+                        staged.print_lines = Some(Vec::new());
+                        let result = program
+                            .execute_in(records.vfs, &input, &mut staged)
+                            .map_err(|e| format!("{}: {e}", program.source))?;
+                        let feedback = interaction::printed_feedback(
+                            records.vfs,
+                            &mut staged,
+                            &program,
+                            self,
+                        )?;
+                        if result.outcome != (script::Outcome::Return { run_default: true }) {
+                            return Err(feedback.unwrap_or_else(|| {
+                                "The container will not accept this item".into()
+                            }));
+                        }
+                        callbacks.scripts = Some(staged);
                     }
                     Some(container)
                 } else {
@@ -1794,7 +1870,6 @@ impl InteractiveWorld {
             None
         };
         use crate::content::script::Event::{InsertItem, RemoveItem};
-        let mut callbacks = ItemCallbacks::default();
         if !incoming && current != destination {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &current, RemoveItem)?;
         }

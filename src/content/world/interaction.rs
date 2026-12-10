@@ -74,6 +74,13 @@ fn check_handler_as(
         return Ok(());
     };
     let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
+    if scripts
+        .detached
+        .get(&attachment.owner)
+        .is_some_and(|events| events.contains(&attachment.event))
+    {
+        return Ok(());
+    }
     let input = portal_invocation(attachment, hour, at, from, actor, scripts);
     let result = script.inspect(&input, scripts).map_err(|fault| {
         format!(
@@ -262,9 +269,15 @@ impl InventoryReader {
                         Actor::Player,
                     )?;
                 }
-                if let Some(trap) = self.object_trap(world, key)?
-                    && !self.use_trap(world, &trap)?
-                {
+                let handler = d.on_use.clone().transpose()?;
+                let allowed = if let Some(trap) = self.object_trap(world, key)? {
+                    self.use_trap(world, &trap)?
+                } else if let Some(h) = handler {
+                    self.execute_object_script(world, key, &h.0, &h.1)?
+                } else {
+                    true
+                };
+                if !allowed {
                     world.route_goal = None;
                     return Ok(());
                 }
@@ -283,6 +296,7 @@ impl InventoryReader {
                 if let Some(sound) = sound {
                     world.queue_sound(SoundEvent::Effect(sound));
                 }
+                world.continue_after_door(key, world.cache.effect_time);
                 return Ok(());
             }
             let Action::SceneryUse(handler) = &target.action else {
@@ -301,12 +315,13 @@ impl InventoryReader {
             Ok(())
         })();
         if let Err(reason) = result {
+            world.route_goal = None;
             world.written_error(reason);
         }
         true
     }
 
-    fn execute_object_script(
+    pub(super) fn execute_object_script(
         &mut self,
         world: &mut InteractiveWorld,
         key: WorldOrder,
@@ -315,7 +330,68 @@ impl InventoryReader {
     ) -> Result<bool, String> {
         let from = world.cache.player.as_ref().map(Player::tile);
         let tile = (key.1.2, key.1.1);
+        if world
+            .cache
+            .scripts
+            .detached
+            .get(&attachment.owner)
+            .is_some_and(|events| events.contains(&attachment.event))
+        {
+            return Ok(true);
+        }
         let mut staged = world.cache.scripts.clone();
+        let lock = (attachment.event == Event::Use)
+            .then(|| world.cache.structure(key))
+            .flatten()
+            .and_then(|s| match s.id {
+                destruction::ObjectId::Container(id) => {
+                    Some((abilities::LockId::Container(id), s.subtype))
+                }
+                destruction::ObjectId::Record(record) if s.category == 1 => {
+                    Some((abilities::LockId::Door(record), s.subtype))
+                }
+                _ => None,
+            });
+        if let Some((id, _)) = lock {
+            let mut context = crate::content::script::LockableUse {
+                container: matches!(id, abilities::LockId::Container(_)),
+                talking: world.conversation().map(|d| d.target.clone()),
+                ..Default::default()
+            };
+            if let Some(Action::Door(d)) = world.cache.target(key).map(|t| &t.action) {
+                context.open = world.cache.door_states.is_open(d);
+                context.portal = Some(crate::content::script::TimerPortal {
+                    map: world.map.clone(),
+                    record: d.id,
+                    tile: d.tile,
+                    originally_open: d.originally_open,
+                    auto_close: PendingClose::after_open(d.kind, d.flags, d.period, Duration::ZERO)
+                        .map(|p| p.delay),
+                });
+            }
+            if program.code().loops_over_actors() {
+                context.vicinity =
+                    world.script_actor_vicinity(|at| world.in_script_vicinity(tile, at));
+                for actor in &context.vicinity {
+                    if let Actor::Npc(id, _) = actor {
+                        if world.corpse_tile(*id).is_some() {
+                            context.dead.insert(id.key());
+                        }
+                        if let Some(at) = world
+                            .actor_order(*id)
+                            .and_then(|k| world.cache.npc(k))
+                            .map(|(_, t)| t)
+                        {
+                            context.tiles.insert(id.key(), at);
+                        }
+                    }
+                }
+            }
+            staged.lockable_use = Some(context);
+        }
+        if program.code().loops_over_scenery() {
+            staged.scenery = Some(world.script_scenery_vicinity(tile)?);
+        }
         staged.scenery_object = world
             .cache
             .structure(key)
@@ -337,12 +413,62 @@ impl InventoryReader {
         if let Some(request) = staged.written {
             self.written_document(request)?;
         }
-        let effects = world.cache.inventory.commit_object_script(
+        let context = staged.lockable_use.take().unwrap_or_default();
+        let mut container_art = None;
+        if let Some((abilities::LockId::Container(id), _)) = lock
+            && !context.art_numbers.is_empty()
+        {
+            let mut current = world
+                .cache
+                .inventory
+                .container_art
+                .get(&id)
+                .map(|a| a.0)
+                .or_else(|| world.cache.original_mobile(key, id)?.current_art.value())
+                .ok_or("Missing container ART")?;
+            for number in context.art_numbers {
+                if let Some(art) =
+                    mobile::changed_prop_art(&mut self.vfs, &mut self.frames, 2, current, number)
+                        .map_err(|e| e.to_string())?
+                {
+                    current = art.0;
+                    container_art = Some((id, art));
+                }
+            }
+        }
+        let mut effects = world.cache.inventory.commit_object_script(
             &mut self.vfs,
             &mut self.frames,
             &mut staged,
             &world.cache.scripts,
         )?;
+        if let Some(id) = context.attacker {
+            world.cache.inventory.combat.provoked = Some(id);
+        }
+        if let Some(portal) = context.portal {
+            world.cache.door_states.script_pose(
+                &portal,
+                Some(context.open),
+                Some(world.cache.effect_time),
+            );
+        }
+        if let Some((id, art)) = container_art {
+            world.cache.inventory.container_art.insert(id, art);
+            effects.redraw = true;
+        }
+        if let (Some((id, flags)), Some(locked)) = (lock, context.locked) {
+            let states = &mut world.cache.door_states;
+            let was_locked = states.flags(id, flags) & 1 != 0;
+            if was_locked != locked {
+                let change = states.locks.entry(id).or_default();
+                change.locked = Some(locked);
+                if !locked {
+                    change
+                        .relock_at
+                        .insert(staged.game_second.saturating_add(3600));
+                }
+            }
+        }
         world.cache.replace_scripts(staged);
         effects.apply(world);
         if attachment.event == Event::Use || feedback.is_some() {
@@ -357,22 +483,37 @@ impl InventoryReader {
         program: &Script,
         world: &InteractiveWorld,
     ) -> Result<Option<String>, String> {
-        if let Some(line) = staged.print_lines.take().and_then(|v| v.last().copied()) {
-            let path = program
-                .source
-                .virtual_path
-                .replace("scr/", "dlg/")
-                .replace(".scr", ".dlg");
-            let table = crate::content::dialogue::Dialogue::load(&mut self.vfs, &path)?;
-            Ok(Some(
-                table
-                    .printed_line(line, world.character_statistics().gender == 0)
-                    .ok_or_else(|| format!("{path} lacks printed line {line}"))?
-                    .to_owned(),
-            ))
-        } else {
-            Ok(None)
+        printed_feedback(&mut self.vfs, staged, program, world)
+    }
+}
+
+pub(super) fn printed_feedback(
+    vfs: &mut Vfs,
+    staged: &mut State,
+    program: &Script,
+    world: &InteractiveWorld,
+) -> Result<Option<String>, String> {
+    if let Some(line) = staged.print_lines.take().and_then(|v| v.last().copied()) {
+        let path = program
+            .source
+            .virtual_path
+            .replace("scr/", "dlg/")
+            .replace(".scr", ".dlg");
+        // CE script_print_line returns when the script has no companion DLG.
+        if vfs
+            .resolve(&path)
+            .map_err(|e| e.to_string())?
+            .winner()
+            .is_none()
+        {
+            return Ok(None);
         }
+        let table = crate::content::dialogue::Dialogue::load(vfs, &path)?;
+        Ok(table
+            .printed_line(line, world.character_statistics().gender == 0)
+            .map(str::to_owned))
+    } else {
+        Ok(None)
     }
 }
 
@@ -721,6 +862,39 @@ impl SavedDoors {
 }
 
 impl DoorStates {
+    pub(super) fn script_pose(
+        &mut self,
+        portal: &crate::content::script::TimerPortal,
+        set: Option<bool>,
+        now: Option<Duration>,
+    ) -> bool {
+        let open = self
+            .poses
+            .get(&portal.record)
+            .map_or(portal.originally_open, |change| change.open);
+        if let Some(next) = set.filter(|&next| next != open) {
+            self.poses.insert(
+                portal.record,
+                Change {
+                    open: next,
+                    started: now,
+                },
+            );
+            self.pending.remove(&portal.record);
+            if next && let Some(delay) = portal.auto_close {
+                self.pending.insert(
+                    portal.record,
+                    PendingClose {
+                        delay,
+                        clear: false,
+                        since: now,
+                    },
+                );
+            }
+        }
+        open
+    }
+
     pub fn for_save(&self) -> SavedDoors {
         SavedDoors {
             pending: Some(
@@ -991,6 +1165,9 @@ impl DoorStates {
 }
 
 impl Door {
+    pub(super) fn has_destination(&self) -> bool {
+        self.destination.is_some()
+    }
     fn staged_use(
         &self,
         hour: u8,
@@ -1000,6 +1177,13 @@ impl Door {
     ) -> Result<Option<State>, String> {
         if let Some(handler) = &self.on_use {
             let (attachment, script) = handler.as_deref().map_err(Clone::clone)?;
+            if scripts
+                .detached
+                .get(&attachment.owner)
+                .is_some_and(|events| events.contains(&attachment.event))
+            {
+                return Ok(None);
+            }
             if script.code().trap_flags().is_some() {
                 if scripts
                     .traps
@@ -2036,6 +2220,7 @@ mod tests {
     mod pit;
     mod qintarra;
     mod ship;
+    mod temple;
     mod tsen_ang;
     mod wheel;
 

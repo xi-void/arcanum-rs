@@ -98,15 +98,35 @@ impl InteractiveWorld {
 
 impl InventoryReader {
     pub fn tick_script_calls(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
+        self.tick_script_calls_with_doors(w, now, &mut BTreeMap::new())
+    }
+
+    pub fn tick_script_calls_with_doors(
+        &mut self,
+        w: &mut InteractiveWorld,
+        now: u64,
+        away: &mut BTreeMap<String, DoorStates>,
+    ) -> bool {
         let mut effects = interaction::ObjectScriptEffects::default();
         let mut awards_changed = false;
         if w.cache.scripts.next_call().is_some_and(|due| due <= now) {
             w.cache.scripts.player_context = Some(w.player_script_context());
         }
-        let changed = w
-            .cache
-            .scripts
-            .tick_calls(&mut self.vfs, now, |vfs, new, old, call| {
+        let changed = w.cache.scripts.tick_calls(
+            &mut self.vfs,
+            now,
+            |map, portal, set| {
+                if map == w.map {
+                    w.cache
+                        .door_states
+                        .script_pose(portal, set, Some(w.cache.effect_time))
+                } else {
+                    away.entry(map.to_owned())
+                        .or_default()
+                        .script_pose(portal, set, None)
+                }
+            },
+            |vfs, new, old, call| {
                 let journey = new.journey.filter(|_| old.journey.is_none());
                 if let Some(journey) = journey {
                     journey.destination.resolve_map(vfs)?;
@@ -142,7 +162,8 @@ impl InventoryReader {
                     .or(journey.map(|j| j.destination))
                     .or(effects.destination);
                 Ok(())
-            });
+            },
+        );
         w.cache.scripts.player_context = None;
         if awards_changed {
             w.cache.update_character_movement();

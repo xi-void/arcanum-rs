@@ -7,7 +7,7 @@ pub(super) mod tests;
 use crate::{
     content::{
         dialogue::{Context, Conversation, EntryContext},
-        script::{Actor, Attachment, Event, Local, Outcome, Script, State},
+        script::{Actor, Attachment, Event, Invocation, Local, Outcome, Script, State},
     },
     sector::objects::FieldValue,
 };
@@ -287,6 +287,42 @@ impl InteractiveWorld {
 }
 
 impl super::inventory::InventoryReader {
+    /// CE ai_check_kos consults the NPC's Will KOS attachment for the actual
+    /// target before applying faction and reaction hostility.
+    fn permits_kos(
+        &mut self,
+        state: &mut State,
+        handler: Option<(i32, Local)>,
+        input: &Invocation,
+    ) -> Result<bool, String> {
+        let Some((number, initial)) = handler.filter(|(n, _)| *n > 0) else {
+            return Ok(true);
+        };
+        let attachment = Attachment {
+            owner: input.attachment.owner.clone(),
+            event: Event::WillKos,
+            script: number,
+            initial,
+        };
+        if state
+            .detached
+            .get(&attachment.owner)
+            .is_some_and(|events| events.contains(&Event::WillKos))
+        {
+            return Ok(true);
+        }
+        let program = Script::load(&mut self.vfs, number)?;
+        let invocation = Invocation {
+            attachment: &attachment,
+            position: 0,
+            ..*input
+        };
+        let result = program
+            .execute_in(&mut self.vfs, &invocation, state)
+            .map_err(|e| format!("{}: {e}", program.source))?;
+        Ok(result.outcome == (Outcome::Return { run_default: true }))
+    }
+
     pub(in crate::content::world) fn npc_name(
         &self,
         resident: &mobile::population::Resident,
@@ -324,9 +360,20 @@ impl super::inventory::InventoryReader {
         .into_iter()
         .flatten()
         .find_map(|id| {
+            let table = if id < 30000 {
+                "mes/description.mes"
+            } else {
+                "mes/gamedesc.mes"
+            };
             self.descriptions
                 .iter()
-                .find_map(|table| table.mes.get(id as i32))
+                .find(|t| t.source.virtual_path == table)
+                .and_then(|t| t.mes.get(id as i32))
+                .or_else(|| {
+                    (known && id >= 30000)
+                        .then(|| self.older_actor_names.iter().find_map(|m| m.get(id as i32)))
+                        .flatten()
+                })
         })
         .unwrap_or("NPC")
         .to_owned()
@@ -391,6 +438,7 @@ impl super::inventory::InventoryReader {
             .as_ref()
             .ok_or("NPC prototype unavailable")?;
         let defaults = &prototype.defaults;
+        let will_kos = object.will_kos(Some(defaults));
         let effective = mobile::population::Effective::new(&object, Some(prototype));
         let scalar = |index| object.field(index).and_then(FieldValue::scalar);
         let npc_flags = scalar(128).or(defaults.npc_flags);
@@ -466,7 +514,7 @@ impl super::inventory::InventoryReader {
         let met = world.cache.scripts.met_npcs.contains(&target);
         let mut context = Context {
             target,
-            speaker: self.npc_name(resident, true),
+            speaker: self.npc_name(resident, met),
             tile,
             facing: npc_facing,
             npc_gender: attribute(26),
@@ -561,12 +609,17 @@ impl super::inventory::InventoryReader {
         }
         // Entry scripts can change the very reputation or personal reaction
         // that determines whether this NPC will offer their normal dialogue.
-        let staged_score = staged.interaction.as_ref().and_then(|i| i.reaction);
         let hostile = !controlled
             && !surrendered
             && spell & 0x00800000 == 0
             && !staged.following(&context.target)
-            && social.hostile(world, &staged, &context.stats, staged_score);
+            && self.permits_kos(&mut staged, will_kos, &invocation)?
+            && social.hostile(
+                world,
+                &staged,
+                &context.stats,
+                staged.interaction.as_ref().and_then(|i| i.reaction),
+            );
         let conversation = (!hostile)
             .then(|| {
                 Conversation::open(

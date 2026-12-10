@@ -306,7 +306,7 @@ pub struct InteractiveWorld {
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
     pub(super) container_request: Option<crate::sector::objects::OriginalId>,
     pub(super) theft: Option<inventory::Theft>,
-    pub(super) open_trapped_container: Option<crate::sector::objects::OriginalId>,
+    pub(super) open_scripted_container: Option<crate::sector::objects::OriginalId>,
     pickup_request: Option<crate::sector::objects::OriginalId>,
     pub(super) route_goal: Option<((u32, u32), bool)>,
     wait_for_door: Option<Duration>,
@@ -404,7 +404,7 @@ impl InteractiveWorld {
             follower_aim: None,
             container_request: None,
             theft: None,
-            open_trapped_container: None,
+            open_scripted_container: None,
             pickup_request: None,
             route_goal: None,
             wait_for_door: None,
@@ -1138,7 +1138,7 @@ impl InteractiveWorld {
     }
 
     pub fn close_container_access(&mut self) {
-        self.open_trapped_container = None;
+        self.open_scripted_container = None;
     }
 
     pub fn take_pickup_request(&mut self) -> Option<String> {
@@ -1389,13 +1389,14 @@ impl InteractiveWorld {
                         .as_ref()
                         .and_then(|h| h.as_ref().ok())
                         .is_some_and(|h| {
-                            h.1.code().trap_flags().is_some()
-                                && self
-                                    .cache
-                                    .scripts
-                                    .traps
-                                    .get(&h.0.owner)
-                                    .is_none_or(|s| s.armed())
+                            if h.1.code().trap_flags().is_none() {
+                                return !d.has_destination();
+                            }
+                            self.cache
+                                .scripts
+                                .traps
+                                .get(&h.0.owner)
+                                .is_none_or(|s| s.armed())
                         }) =>
                 {
                     self.scenery_use = Some(key);
@@ -1434,18 +1435,22 @@ impl InteractiveWorld {
                         };
                         self.notice = Some(format!("{} {state}", door.kind.name()));
                     }
-                    if let Some((tile, run)) = self.route_goal {
-                        if let Some(delay) = self.cache.door_opening_delay(key, now) {
-                            self.wait_for_door = Some(now + delay);
-                        } else {
-                            self.route_to(tile, run);
-                        }
-                    }
+                    self.continue_after_door(key, now);
                 }
             }
             return true;
         }
         changed || (stationary_camera && moving)
+    }
+
+    pub(super) fn continue_after_door(&mut self, key: WorldOrder, now: Duration) {
+        if let Some((tile, run)) = self.route_goal {
+            if let Some(delay) = self.cache.door_opening_delay(key, now) {
+                self.wait_for_door = Some(now + delay);
+            } else {
+                self.route_to(tile, run);
+            }
+        }
     }
 
     /// Start at the current epoch and report whether the viewport needs redraw.

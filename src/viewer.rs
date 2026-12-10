@@ -2590,6 +2590,7 @@ impl ApplicationHandler for Viewer<'_> {
                 waiting,
                 hud,
                 inventory_reader,
+                travel,
                 ..
             } = &mut self.content
             {
@@ -2610,7 +2611,11 @@ impl ApplicationHandler for Viewer<'_> {
                     redraw |= world.set_game_hour(clock.hour(game_elapsed));
                     let second = clock.game_second(game_elapsed);
                     if let Some(reader) = inventory_reader.as_mut() {
-                        redraw |= reader.tick_script_calls(world, second);
+                        redraw |= if let Some(campaign) = travel {
+                            reader.tick_script_calls_with_doors(world, second, &mut campaign.doors)
+                        } else {
+                            reader.tick_script_calls(world, second)
+                        };
                         redraw |= reader.tick_fuses(world, second, elapsed);
                         redraw |= reader.tick_magick(world, second, elapsed);
                     }

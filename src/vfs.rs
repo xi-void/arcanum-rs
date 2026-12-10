@@ -317,6 +317,45 @@ impl Vfs {
         self.read_attempts
     }
 
+    /// Eligible installed archive revisions below a winning installed archive,
+    /// in priority order. Used only to recover omitted original NPC names.
+    pub(crate) fn older_archive_files(&mut self, path: &str, limit: usize) -> Vec<Vec<u8>> {
+        let Ok(resolution) = self.resolve(path) else {
+            return Vec::new();
+        };
+        let Some(winner) = resolution.winner() else {
+            return Vec::new();
+        };
+        if winner.mount.mod_id.is_some() || winner.mount.kind != MountKind::Archive {
+            return Vec::new();
+        }
+        let archives: Vec<_> = resolution
+            .candidates()
+            .iter()
+            .filter(|c| {
+                c.exclusion.is_none()
+                    && c.mount.kind == MountKind::Archive
+                    && c.mount.mod_id.is_none()
+                    && c.mount.id != winner.mount.id
+                    && c.size <= limit as u64
+            })
+            .map(|c| c.mount.id)
+            .collect();
+        let path = resolution.path;
+        archives
+            .into_iter()
+            .filter_map(|id| {
+                let mount = self.mounts.iter_mut().find(|m| m.info.id == id)?;
+                let Contents::Archive { archive, .. } = &mut mount.contents else {
+                    return None;
+                };
+                let mut bytes = Vec::new();
+                archive.extract(&path, &mut bytes).ok()?;
+                Some(bytes)
+            })
+            .collect()
+    }
+
     /// Open the winning loose resource for seekable streaming. Packed resources
     /// remain accessible through `copy`, under the same precedence rules.
     pub fn open_loose(&self, path: &str) -> Result<Option<std::fs::File>, Error> {

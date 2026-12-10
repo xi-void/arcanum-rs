@@ -914,6 +914,34 @@ impl InteractiveWorld {
             ))
         });
         let mut facts = Interaction {
+            sees_player: resident
+                .zip(vitals.as_ref())
+                .and_then(|((r, from), (actor, npc))| {
+                    let player = self.cache.player.as_ref()?.tile();
+                    let rotation = self
+                        .cache
+                        .inventory
+                        .magick
+                        .facing(id)
+                        .or_else(|| r.current_art.value().map(|a| ((a >> 11) & 7) as u8))?;
+                    let facing = npc::facing(from, player)
+                        .is_none_or(|toward| matches!((toward + 8 - rotation) % 8, 0..=2 | 6..=7));
+                    Some(
+                        facing
+                            && actor.critter_flags & 0x10a0 == 0
+                            && npc.current_health > 0
+                            && (npc.current_fatigue > 0 || actor.critter_flags & 4 != 0)
+                            && (self.player_flags().0 & 1 == 0
+                                || npc.attributes[5] >= 20
+                                || actor.spell_flags & 0x200 != 0)
+                            && combat::reachable(
+                                self,
+                                from,
+                                player,
+                                npc.attributes[5].clamp(1, 10) as u32,
+                            ),
+                    )
+                }),
             mobile: resident.map(|(r, _)| {
                 let props =
                     mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
