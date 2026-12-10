@@ -55,6 +55,27 @@ impl mobile::population::Resident {
 }
 
 impl InteractiveWorld {
+    pub(super) fn script_scenery_vicinity(
+        &self,
+        tile: Tile,
+    ) -> Result<crate::content::script::SceneryContext, String> {
+        let mut vicinity = crate::content::script::SceneryContext::default();
+        for s in self
+            .cache
+            .ordered
+            .iter()
+            .filter_map(|row| self.cache.structure(row.key))
+            .filter(|s| s.category == 3 && self.in_script_vicinity(tile, s.tile))
+            .take(100)
+        {
+            let object = s.script_object(&self.map).ok_or("Missing scenery record")?;
+            vicinity.names.push(s.fields.name.unwrap_or(0));
+            vicinity.tiles.push(s.tile);
+            vicinity.objects.push(object.invocation());
+        }
+        Ok(vicinity)
+    }
+
     pub(super) fn player_script_context(&self) -> crate::content::script::PlayerContext {
         let tile = self.cache.player.as_ref().map(Player::tile);
         let vicinity =
@@ -415,21 +436,7 @@ impl InventoryReader {
                     staged.tile_worn = Some(w.tile_worn_names(&mut self.vfs, triggerer)?);
                 }
                 if program.code().loops_over_scenery() {
-                    let mut vicinity = crate::content::script::SceneryContext::default();
-                    for s in w
-                        .cache
-                        .ordered
-                        .iter()
-                        .filter_map(|row| w.cache.structure(row.key))
-                        .filter(|s| s.category == 3 && w.in_script_vicinity(tile, s.tile))
-                        .take(100)
-                    {
-                        let object = s.script_object(&w.map).ok_or("Missing scenery record")?;
-                        vicinity.names.push(s.fields.name.unwrap_or(0));
-                        vicinity.tiles.push(s.tile);
-                        vicinity.objects.push(object.invocation());
-                    }
-                    staged.scenery = Some(vicinity);
+                    staged.scenery = Some(w.script_scenery_vicinity(tile)?);
                 }
                 let input = Invocation {
                     attachment: &a,

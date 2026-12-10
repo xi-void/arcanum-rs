@@ -207,6 +207,16 @@ pub(crate) struct Instance<'a> {
 }
 
 impl<'a> Instance<'a> {
+    pub(crate) fn will_kos(
+        &self,
+        defaults: Option<&PrototypeDefaults>,
+    ) -> Option<(i32, crate::content::script::Local)> {
+        self.field(31)
+            .map(|field| script_attachment(field, 22))
+            .or_else(|| defaults.map(|p| p.will_kos))
+            .filter(|(number, _)| *number > 0)
+    }
+
     pub(crate) fn from_prototype(id: OriginalId, prototype: u32, category: u32) -> Self {
         Self {
             id,
@@ -503,6 +513,9 @@ pub(crate) struct PrototypeDefaults {
     pub inventory_art: Option<u32>,
     pub inventory_source: Option<u32>,
     pub inventory_scripts: bool,
+    pub container_inventory_scripts: bool,
+    pub transfer_script: (i32, crate::content::script::Local),
+    pub will_kos: (i32, crate::content::script::Local),
     pub item: Option<Box<ItemStats>>,
     pub character: Option<Box<[Option<i32>; 28]>>,
     pub portrait: i32,
@@ -542,8 +555,14 @@ pub(crate) struct PrototypeDefaults {
 }
 
 pub(crate) fn purchase_attachment(value: FieldValue<'_>) -> (i32, crate::content::script::Local) {
+    script_attachment(value, 17)
+}
+pub(crate) fn script_attachment(
+    value: FieldValue<'_>,
+    slot: usize,
+) -> (i32, crate::content::script::Local) {
     value
-        .array_entry(17)
+        .array_entry(slot)
         .map_or_else(Default::default, |bytes| {
             (
                 i32::from_le_bytes(bytes[8..12].try_into().unwrap()),
@@ -558,6 +577,11 @@ pub(crate) fn has_inventory_scripts(value: FieldValue<'_>) -> bool {
             .array_entry(slot)
             .is_some_and(|entry| entry[8..12] != [0; 4])
     })
+}
+pub(crate) fn has_container_inventory_scripts(value: FieldValue<'_>) -> bool {
+    [4, 5, 21, 28]
+        .into_iter()
+        .any(|slot| script_attachment(value, slot).0 != 0)
 }
 
 pub(crate) fn prototype_defaults(
@@ -590,6 +614,9 @@ pub(crate) fn prototype_defaults(
     let mut description = None;
     let mut object_name = 0;
     let mut inventory_scripts = false;
+    let mut container_inventory_scripts = false;
+    let mut transfer_script = Default::default();
+    let mut will_kos = Default::default();
     let mut buy_script = Default::default();
     let mut hp = [0; 2];
     let mut xp = [0; 2];
@@ -622,6 +649,9 @@ pub(crate) fn prototype_defaults(
         }
         if index == 31 {
             inventory_scripts = has_inventory_scripts(value);
+            container_inventory_scripts = has_container_inventory_scripts(value);
+            transfer_script = script_attachment(value, 32);
+            will_kos = script_attachment(value, 22);
             buy_script = purchase_attachment(value);
         }
         fields.project(index, category, value);
@@ -777,6 +807,9 @@ pub(crate) fn prototype_defaults(
         inventory_art,
         inventory_source,
         inventory_scripts,
+        container_inventory_scripts,
+        transfer_script,
+        will_kos,
         item: item.map(Box::new),
         character,
         background,

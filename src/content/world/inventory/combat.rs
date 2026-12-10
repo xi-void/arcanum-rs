@@ -108,7 +108,7 @@ pub(in crate::content::world) struct Combat {
     ap: i32,
     focus: Actor,
     #[serde(default)]
-    pub(super) provoked: Actor,
+    pub(in crate::content::world) provoked: Actor,
     #[serde(skip)]
     pub(in crate::content::world) request: Actor,
     #[serde(skip)]
@@ -917,7 +917,8 @@ impl InventoryReader {
         let invisible = w.player_flags().0 & 1 != 0;
         let perception_range = (pc.attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
-        for &key in w.cache.active_actors.keys() {
+        let actors: Vec<_> = w.cache.active_actors.keys().copied().collect();
+        for key in actors {
             let Some((r, tile)) = w.cache.npc(key) else {
                 continue;
             };
@@ -962,9 +963,19 @@ impl InventoryReader {
                     .party
                     .iter()
                     .any(|p| !p.ally && p.faction == faction);
+            let check_kos = !ally && !protects && o.will_kos(Some(d)).is_some();
+            let hostile = |w: &InteractiveWorld| {
+                !ally
+                    && (protects
+                        || social.hostile(
+                            w,
+                            &w.cache.scripts,
+                            &pc,
+                            social.score(w, &pc, &id.key()),
+                        ))
+            };
             if !ally
-                && ((!protects
-                    && !social.hostile(w, &w.cache.scripts, &pc, social.score(w, &pc, &id.key())))
+                && ((!check_kos && !hostile(w))
                     || spell & 0x00800000 != 0
                     || invisible && spell & 0x200 == 0
                     || distance(at, tile) > s.attributes[5].max(1) as u32
@@ -972,7 +983,17 @@ impl InventoryReader {
             {
                 continue;
             }
-            if !ally || !w.cache.inventory.combat.party.is_empty() {
+            if check_kos
+                && !self.dispatch_actor_event(
+                    w,
+                    id,
+                    Some(Subject::Player),
+                    crate::content::script::Event::WillKos,
+                )
+            {
+                continue;
+            }
+            if hostile(w) || ally && !w.cache.inventory.combat.party.is_empty() {
                 candidates.push((id, ally, false))
             }
         }

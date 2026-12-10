@@ -246,6 +246,7 @@ impl InventoryReader {
             Event::TakingDamage => "taking_damage_script",
             Event::Resurrect => "resurrect_script",
             Event::LeaderKilling => "leader_killing_script",
+            Event::WillKos => "will_kos",
             _ => return false,
         };
         match self.actor_script(w, id, source, event, label) {
@@ -259,7 +260,9 @@ impl InventoryReader {
                     .inventory
                     .combat
                     .log(json!({"event":format!("{label}_rejected"),"actor":id,"reason":reason}));
-                false
+                // An unsupported Will KOS attachment cannot establish a veto.
+                // Retain the ordinary faction/reaction decision and its diagnostic.
+                event == Event::WillKos
             }
         }
     }
@@ -286,6 +289,7 @@ impl InventoryReader {
             Event::TakingDamage => props.appearance.structure.scripts.map(|a| a[0]),
             Event::Resurrect => props.appearance.party_events.map(|a| a[0]),
             Event::LeaderKilling => props.appearance.party_events.map(|a| a[1]),
+            Event::WillKos => object.will_kos(resident.prototype.as_ref().map(|p| &p.defaults)),
             _ => None,
         })
         .filter(|(n, _)| *n > 0) else {
@@ -311,13 +315,17 @@ impl InventoryReader {
         }
         let program = Script::load(&mut self.vfs, script)?;
         let mut staged = w.cache.scripts.clone();
-        let reaction = if event == Event::Examine {
+        let reaction = if matches!(event, Event::Examine | Event::WillKos) {
             staged.print_lines = Some(Vec::new());
             w.npc_reaction(&attachment.owner)
         } else {
             None
         };
-        let mut facts = w.script_inventory(&mut self.vfs, &id.key(), reaction)?;
+        let mut facts = if event == Event::WillKos {
+            w.dialogue_inventory(&mut self.vfs, &id.key(), reaction)?
+        } else {
+            w.script_inventory(&mut self.vfs, &id.key(), reaction)?
+        };
         facts.dialogue_handler = Some((
             staged
                 .replacements

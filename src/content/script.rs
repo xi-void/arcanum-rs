@@ -17,6 +17,7 @@ mod coverage;
 pub(super) mod party;
 mod timers;
 pub(super) use timers::Mobile as TimerMobile;
+pub(super) use timers::Portal as TimerPortal;
 mod wield;
 
 const STEP_BUDGET: usize = 1000;
@@ -32,6 +33,8 @@ pub(crate) enum Event {
     NewSector,
     InsertItem,
     RemoveItem,
+    Transfer,
+    WillKos,
     TakingDamage,
     Hit,
     CriticalHit,
@@ -184,6 +187,8 @@ pub struct State {
     pub(super) examiner_items: Option<BTreeSet<u32>>,
     #[serde(skip)]
     pub(super) scenery_object: Option<SceneryInvocation>,
+    #[serde(skip)]
+    pub(super) lockable_use: Option<LockableUse>,
     flags: BTreeMap<i32, bool>,
     variables: BTreeMap<i32, i32>,
     attachments: BTreeMap<String, BTreeMap<Event, Local>>,
@@ -219,6 +224,20 @@ pub(super) struct SceneryContext {
     pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
     pub objects: Vec<SceneryInvocation>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct LockableUse {
+    pub container: bool,
+    pub portal: Option<timers::Portal>,
+    pub open: bool,
+    pub art_numbers: Vec<i32>,
+    pub locked: Option<bool>,
+    pub vicinity: Vec<Actor>,
+    pub tiles: BTreeMap<String, (u32, u32)>,
+    pub dead: BTreeSet<String>,
+    pub talking: Option<String>,
+    pub attacker: Option<crate::sector::objects::OriginalId>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -328,6 +347,7 @@ pub(super) struct Interaction {
     pub player_armor: Option<u32>,
     pub containers: Vec<(String, u32)>,
     pub attachee_dead: Option<bool>,
+    pub sees_player: Option<bool>,
     pub candidate: Option<party::Candidate>,
     pub worn: BTreeSet<(u8, u32)>,
     pub weapon_types: [Option<i32>; 2],
@@ -646,11 +666,12 @@ impl State {
     }
 
     pub fn validate_maps(&self, catalog: &super::maps::Catalog) -> Result<(), String> {
-        let timer_maps = self
-            .calls
-            .values()
-            .flatten()
-            .filter_map(|call| call.scenery.as_ref().map(|s| &s.map));
+        let timer_maps = self.calls.values().flatten().filter_map(|call| {
+            call.scenery
+                .as_ref()
+                .map(|s| &s.map)
+                .or_else(|| call.portal.as_ref().map(|p| &p.map))
+        });
         for map in self.sector_toggles.keys().chain(timer_maps) {
             if !catalog.maps.iter().any(|entry| &entry.directory == map) {
                 return Err(format!("Saved script map {map:?} is unavailable"));
@@ -785,6 +806,13 @@ impl State {
             batch.is_empty()
                 || batch.iter().any(|c| {
                     c.script <= 0
+                        || c.portal.as_ref().is_some_and(|p| {
+                            format!("{}/{}:{}", p.map, p.record.0, p.record.1) != c.owner
+                                || sector_operand(
+                                    i32::try_from(p.tile.0).ok(),
+                                    i32::try_from(p.tile.1).ok(),
+                                ) != Some(p.record.0)
+                        })
                         || c.mobile.is_some_and(|m| {
                             m.id.key() != c.owner || m.destroy.is_some_and(|(s, _)| s <= 0)
                         })
@@ -981,6 +1009,13 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    pub(super) fn loops_over_actors(&self) -> bool {
+        self.statements
+            .iter()
+            .flat_map(|r| [&r.action, &r.otherwise])
+            .any(|op| op.opcode == 18 && op.focus(0) == 8)
+    }
+
     pub(super) fn loops_over_scenery(&self) -> bool {
         self.statements
             .iter()
@@ -1258,6 +1293,8 @@ impl ObjectLoop {
                 } else if let Some(s) = state.interaction.as_ref().and_then(|i| i.speaker.as_ref())
                 {
                     (s.owner == owner).then_some(&s.vicinity)?
+                } else if let Some(object) = &state.lockable_use {
+                    &object.vicinity
                 } else {
                     &state.heartbeat.as_ref()?.vicinity
                 };
@@ -1567,6 +1604,7 @@ impl Code {
                     .heartbeat
                     .as_ref()
                     .map(|h| view.state().actor_off(&attachment.owner, h.initially_off)),
+                28 if cond.focus(0)==1 && actor(cond.focus(1))==Some(0) => view.state().interaction.as_ref().and_then(|i|i.sees_player),
                 31 if cond.focus(0) == 1 => view
                     .state()
                     .heartbeat
@@ -1586,8 +1624,24 @@ impl Code {
                         .and_then(|i| i.item_use.as_ref()?.extra.as_ref()?.1);
                     value(cond, 1).map(|n| name.is_some_and(|name| i64::from(name) == i64::from(n)))
                 }
+                36 if cond.focus(0)==1 && calls.depth==0 => view.state().lockable_use.as_ref().and_then(|u|u.portal.as_ref().map(|_|u.open)),
+                26 if view.state().lockable_use.is_some() => {
+                    let talking = &view.state().lockable_use.as_ref().unwrap().talking;
+                    match dialogue_target(cond.focus(0)) {
+                        Some(None) => Some(talking.is_some()),
+                        Some(Some(id)) => Some(talking.as_ref() == Some(&id.key())),
+                        None => None,
+                    }
+                }
                 22 if cond.focus(0) == 10 => current_actor.and_then(|actor| {
                     let state = view.state();
+                    if let Some(object) = &state.lockable_use {
+                        return match actor {
+                            Actor::Npc(id, _) => Some(object.dead.contains(&id.key())),
+                            Actor::Player => Some(object.dead.contains("player")),
+                            _ => None,
+                        };
+                    }
                     if let Some(context) = &state.player_context {
                         return match actor {
                             Actor::Player => Some(context.dead.contains("player")),
@@ -1877,6 +1931,17 @@ impl Code {
                         _ => return Err(unresolved()),
                     };
                     let (owner, tile) = match (action.focus(3), input.triggerer) {
+                        (10, _) => match current_actor {
+                            Some(Actor::Npc(id, _)) => (
+                                id.key(),
+                                view.state()
+                                    .lockable_use
+                                    .as_ref()
+                                    .and_then(|u| u.tiles.get(&id.key()).copied()),
+                            ),
+                            Some(Actor::Player) => ("player".into(), player_tile),
+                            _ => return Err(unresolved()),
+                        },
                         (21, _) | (0, Actor::Player) => ("player".into(), player_tile),
                         (1, _) => (attachee.clone(), input.locations[1]),
                         (0, Actor::Npc(id, _)) => (id.key(), input.locations[0]),
@@ -1952,9 +2017,12 @@ impl Code {
                 }
                 5 if calls.depth == 0
                     && (view.state().heartbeat.is_some()
+                        || attachment.event == Event::Use
+                            && view.state().lockable_use.is_some()
                         || matches!(
                             attachment.event,
                             Event::Tile
+                                | Event::WillKos
                                 | Event::TakingDamage
                                 | Event::Hit
                                 | Event::CriticalHit
@@ -2090,6 +2158,28 @@ impl Code {
                     }
                     None
                 }
+                36 if action.focus(0) == 10
+                    && actor(action.focus(1)) == Some(0)
+                    && view.state().lockable_use.is_some() =>
+                {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
+                        return Err(unresolved());
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if state
+                        .lockable_use
+                        .as_mut()
+                        .unwrap()
+                        .attacker
+                        .replace(id)
+                        .is_some()
+                    {
+                        return Err(unresolved());
+                    }
+                    None
+                }
                 36 if action.focus(0) == 10 && action.focus(1) == 21 => {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2184,13 +2274,41 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .scenery_object
+                    if let Some(container) = state
+                        .lockable_use
                         .as_mut()
-                        .filter(|s| s.object.owner() == attachee)
-                        .ok_or_else(unresolved)?
-                        .art_numbers
-                        .push(number);
+                        .filter(|o| o.container && attachee == attachment.owner && calls.depth == 0)
+                    {
+                        container.art_numbers.push(number);
+                    } else {
+                        state
+                            .scenery_object
+                            .as_mut()
+                            .filter(|s| s.object.owner() == attachee)
+                            .ok_or_else(unresolved)?
+                            .art_numbers
+                            .push(number);
+                    }
+                    None
+                }
+                88 if action.focus(0) == 1 && calls.depth == 0 => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let portal = state
+                        .lockable_use
+                        .as_mut()
+                        .filter(|u| u.portal.is_some())
+                        .ok_or_else(unresolved)?;
+                    portal.open = !portal.open;
+                    None
+                }
+                53 if action.focus(0) == 1 && attachee == attachment.owner && calls.depth == 0 => {
+                    let locked = value(action, 1).ok_or_else(unresolved)? != 0;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.lockable_use.as_mut().ok_or_else(unresolved)?.locked = Some(locked);
                     None
                 }
                 59 if action.focus(0) == 12 => {
@@ -2614,6 +2732,16 @@ impl Code {
                         (seconds % 86400 + u64::from(state.start_hour) * 3600 + 86400 - now % 86400)
                             % 86400
                     };
+                    let portal = state
+                        .lockable_use
+                        .as_ref()
+                        .and_then(|u| u.portal.as_ref())
+                        .filter(|_| owner == attachment.owner)
+                        .cloned();
+                    let map = portal
+                        .as_ref()
+                        .map(|p| p.map.clone())
+                        .or_else(|| state.sector_map.as_ref().map(|pair| pair.0.clone()));
                     state
                         .calls
                         .entry(now.saturating_add(delay.max(1)))
@@ -2621,6 +2749,7 @@ impl Code {
                         .push_back(timers::Call {
                             script,
                             line,
+                            portal,
                             surrender: attachment.event == Event::Dialogue
                                 && state.interaction.as_ref().is_some_and(|i| i.surrendered),
                             mobile: state
@@ -2636,7 +2765,7 @@ impl Code {
                                 .map(|s| s.object.clone()),
                             owner,
                             triggerer,
-                            map: state.sector_map.as_ref().map(|pair| pair.0.clone()),
+                            map,
                         });
                     None
                 }
@@ -2698,14 +2827,19 @@ impl Code {
                     }
                     None
                 }
-                31 if action.focus(0) == 1 && actor(action.focus(1)) == Some(0) => {
-                    let delta = value(action, 2).ok_or_else(unresolved)?;
+                30 | 31 if action.focus(0) == 1 && actor(action.focus(1)) == Some(0) => {
+                    let value = value(action, 2).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
                     let follower = state.followers.contains_key(&attachee)
                         || input.follows_player == Some(true);
                     let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
+                    let delta = if action.opcode == 30 {
+                        value.saturating_sub(facts.reaction.ok_or_else(unresolved)?)
+                    } else {
+                        value
+                    };
                     let speaker = facts
                         .speaker
                         .as_ref()
@@ -4024,6 +4158,53 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed Bates and Stillwater Will KOS scripts"]
+    fn installed_will_kos_visibility_and_reaction() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let mut guard = attachment("guard", Event::WillKos);
+        guard.script = 1157;
+        let bates = Script::load(&mut vfs, guard.script).unwrap();
+        let mut state = State {
+            interaction: Some(Interaction {
+                speaker: Some(Speaker {
+                    owner: guard.owner.clone(),
+                    vicinity: vec![],
+                    player_controlled: BTreeSet::new(),
+                }),
+                reaction: Some(55),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        // The visibility check precedes the guard's estate permission checks.
+        let mut input = invocation(&guard);
+        input.position = 3;
+        for (visible, stop) in [(false, 3), (true, 5)] {
+            state.interaction.as_mut().unwrap().sees_player = Some(visible);
+            let run = bates.execute_in(&mut vfs, &input, &mut state).unwrap();
+            assert_eq!(run.statement, stop);
+            assert_eq!(run.outcome, Outcome::Return { run_default: false });
+        }
+        guard.script = 2714;
+        state.write(&guard, Slot::GlobalVariable(1008), 6).unwrap();
+        Script::load(&mut vfs, guard.script)
+            .unwrap()
+            .execute_in(&mut vfs, &invocation(&guard), &mut state)
+            .unwrap();
+        let facts = state.interaction.unwrap();
+        assert_eq!(facts.reaction, Some(0));
+        assert_eq!(
+            facts.operations,
+            [Transfer::Reaction(-55), Transfer::Attack]
+        );
+        assert!(state.detached[&guard.owner].contains(&Event::WillKos));
+    }
+
+    #[test]
     #[ignore = "requires installed Praetor and Gilbert Bates entry scripts"]
     fn installed_praetor_follower_and_bates_quest_greetings() {
         let mut vfs = Vfs::from_game(
@@ -4305,12 +4486,27 @@ mod tests {
         assert_eq!(state.next_call(), Some(7200));
         let mut state: State =
             serde_json::from_value(serde_json::to_value(state).unwrap()).unwrap();
-        assert!(!state.tick_calls(&mut vfs, 7199, |_, _, _, _| Ok(())));
+        assert!(!state.tick_calls(
+            &mut vfs,
+            7199,
+            |_, _, _| unreachable!(),
+            |_, _, _, _| Ok(())
+        ));
         assert!(!state.global_flag(2069));
-        assert!(state.tick_calls(&mut vfs, 10000, |_, _, _, _| Ok(())));
+        assert!(state.tick_calls(
+            &mut vfs,
+            10000,
+            |_, _, _| unreachable!(),
+            |_, _, _, _| Ok(())
+        ));
         assert!(state.global_flag(2069));
         assert_eq!(state.next_call(), None);
-        assert!(!state.tick_calls(&mut vfs, 11000, |_, _, _, _| Ok(())));
+        assert!(!state.tick_calls(
+            &mut vfs,
+            11000,
+            |_, _, _| unreachable!(),
+            |_, _, _, _| Ok(())
+        ));
     }
 
     #[test]
