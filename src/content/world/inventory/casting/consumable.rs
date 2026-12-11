@@ -489,7 +489,6 @@ impl InventoryReader {
             || context.action.is_some()
             || context.attack_player
             || context.kill_target.is_some()
-            || !plan.visuals.is_empty()
             || plan.poison_heal != 0
         {
             return Err("Unsupported scripted tool effect".into());
@@ -520,6 +519,9 @@ impl InventoryReader {
         let report = json!({"method":Method::ScriptItem(id),"target":plan.extra,"source":program.source.to_string(),"execution":execution,"ap_spent":w.cache.inventory.pay_combat_ap(None,4)});
         staged.last_item_event = Some(report.clone());
         w.cache.replace_scripts(staged);
+        for eye in plan.visuals {
+            self.script_eye(w, eye, Some(key), w.cache.effect_time);
+        }
         for actor in plan.attackers {
             w.cache.inventory.combat.provoke(actor);
         }

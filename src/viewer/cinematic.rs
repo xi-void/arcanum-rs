@@ -695,7 +695,10 @@ mod tests {
         let after = Destination::Campaign { track };
         let mut movie = Playback::open(vfs, Clip::Number(id), after, None).unwrap();
         let (path, frames) = match id {
+            2 => ("movies/51169.bik", 302),
+            3 => ("movies/91568.bik", 363),
             4 => ("movies/02112.bik", 2100),
+            5 => ("movies/g0021.bik", 414),
             6 => ("movies/a0021.bik", 2432),
             _ => panic!("unexpected campaign movie {id}"),
         };
@@ -827,6 +830,104 @@ mod tests {
         let mut vfs = super::super::interaction_tests::resources();
         for skip in [false, true] {
             play_campaign_movie(&mut vfs, 6, 0, skip);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed original movies and M138's campaign handoff checkpoints"]
+    fn installed_kerghan_ending_movies_and_slides() {
+        use super::super::interaction_tests::{resources, scene};
+        let store = save::Store::user().unwrap();
+        let slots = store.slots().unwrap();
+        for (name, first, skip) in [
+            ("M138 - Shell with Vendigroth Device", 3, false),
+            ("M138 - Device ending", 3, true),
+            ("M138 - Falchion ending", 2, false),
+        ] {
+            let slot = slots
+                .iter()
+                .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+                .unwrap();
+            let state = store.load(&slot.id).unwrap();
+            let mut world = scene(state.tile, Some(&state));
+            let mut reader = InventoryReader::new(resources());
+            if !world.script_state().ending_requested {
+                let objects = serde_json::to_value(&state.objects).unwrap();
+                let shell = objects["magick"]["offsets"]
+                    .as_object()
+                    .unwrap()
+                    .iter()
+                    .find(|(_, o)| o["prototype"] == 27389)
+                    .unwrap()
+                    .0;
+                let device = "2:68edd5cf0317ea489de072b0d07cf444";
+                #[cfg(target_os = "linux")]
+                {
+                    use arcanum_rs::{
+                        developer::dispatch_args,
+                        developer_ipc::{Call, Reply, Server, VERSION, call},
+                    };
+                    let server = Server::bind_automatic(|| {}).unwrap();
+                    let mut runtime = super::super::development::ItemUse {
+                        reader: &mut reader,
+                        world: &mut world,
+                    };
+                    for (n, command, argument) in
+                        [(1, "useitem", device), (2, "itemtarget", shell.as_str())]
+                    {
+                        let path = server.path().to_owned();
+                        let request = Call {
+                            version: VERSION,
+                            id: n,
+                            command: command.into(),
+                            args: vec![argument.into()],
+                        };
+                        let client = std::thread::spawn(move || call(&path, &request).unwrap());
+                        let job = server.jobs.recv_timeout(Duration::from_secs(5)).unwrap();
+                        let (name, result) =
+                            dispatch_args(&job.call.command, &job.call.args, &mut runtime);
+                        job.reply
+                            .send(Reply::result(job.call.id, name, result))
+                            .unwrap();
+                        let response = client.join().unwrap();
+                        assert_eq!(response["status"], "completed", "{response}");
+                    }
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    reader.use_backpack_item(&mut world, device, false).unwrap();
+                    world.target_selected_item(shell).unwrap();
+                }
+                reader.resolve_targeted_action(&mut world, Duration::ZERO);
+            }
+            assert!(world.script_state().ending_requested);
+            let second = Clock::from_save(state.clock).game_second(Duration::ZERO);
+            for id in [first, 5] {
+                assert!(!world.take_ending());
+                let fade = reader
+                    .begin_script_fade(&mut world, Duration::ZERO)
+                    .unwrap();
+                assert_eq!(fade.movie, id);
+                play_campaign_movie(reader.resources(), id, fade.sound, skip);
+                reader.finish_script_fade(&mut world).unwrap();
+                reader.tick_script_calls(&mut world, second + 16);
+            }
+            assert!(world.take_ending() && !world.take_ending());
+            reader.tick_script_calls(&mut world, second + 32);
+            assert!(!world.script_fade_pending());
+            let slides = arcanum_rs::content::script::ending_slides(
+                reader.resources(),
+                world.script_state(),
+            )
+            .unwrap();
+            assert!(!slides.is_empty());
+            for id in slides {
+                let slide = Slide::load(reader.resources(), id, None).unwrap();
+                assert!(
+                    slide.duration > Duration::from_secs(3),
+                    "missing narration for slide {id}"
+                );
+            }
         }
     }
     #[test]

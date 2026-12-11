@@ -24,6 +24,8 @@ pub(super) struct Weapon {
     pub(super) severity: [i32; 2],
     #[serde(default)]
     damages_armor: bool,
+    #[serde(default)]
+    uber: bool,
     pub(super) ignore_resistance: bool,
     #[serde(default)]
     pub(super) aptitude_failure: i32,
@@ -193,6 +195,7 @@ impl Session {
             chart: item.critical_chart,
             severity: item.critical_effect.map(magic),
             damages_armor: flags & 0x100 != 0,
+            uber: weapon.is_some_and(|item| item.flags & 0x40000 != 0),
             aptitude_failure: if skill == 3 {
                 0
             } else {
@@ -439,8 +442,7 @@ impl Session {
         if (hit || fumble) && allow_damage {
             let source_spell = a.spell;
             let victim = if fumble { &*a } else { &*t };
-            let protected = victim.object_flags & 0x00400000 != 0
-                || victim.critter2 & 0x200 != 0
+            let protected = victim.protected_from_damage(w.uber)
                 || victim.subject == Subject::Player && self.combat.god_mode;
             if critical_impact && !protected {
                 effects = self.critical_effects(a, victim, w, location, fumble);
@@ -479,7 +481,6 @@ impl Session {
                 }
                 if protected
                     || receiver.spell & 0x10000 != 0
-                    || receiver.critter2 & 0x200 != 0
                     || i == 4 && receiver.critter & 0x04000000 != 0
                 {
                     amount = 0
@@ -587,9 +588,15 @@ impl Session {
         }
         if t.hp >= t.maximum {
             self.combat.leader_kills.push(id);
-            xp = xp.saturating_add(pool[0] / 5);
-            *pool = [0; 2];
-            self.adjust_alignment(t.alignment, true);
+            if t.has_dying_script {
+                self.combat
+                    .pending_kill_rewards
+                    .insert(id.key(), (pool[0] / 5, t.alignment));
+            } else {
+                xp = xp.saturating_add(pool[0] / 5);
+                *pool = [0; 2];
+                self.adjust_alignment(t.alignment, true);
+            }
         }
         self.gain_experience(xp);
         xp
@@ -1029,6 +1036,7 @@ mod tests {
             chart: [0; 2],
             severity: [0; 2],
             damages_armor: false,
+            uber: false,
             ignore_resistance: false,
             aptitude_failure: 0,
         };

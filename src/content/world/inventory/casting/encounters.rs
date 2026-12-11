@@ -443,6 +443,80 @@ impl InventoryReader {
         })
     }
 
+    pub(in crate::content::world) fn prepare_script_spawns(
+        &mut self,
+        w: &InteractiveWorld,
+        requests: &[(u32, Tile)],
+    ) -> Result<impl FnOnce(&mut InteractiveWorld) + use<>, String> {
+        let mut rng = w.cache.inventory.loot_random;
+        let mut members = Vec::new();
+        let mut count = 0u64;
+        for &(prototype, tile) in requests {
+            let member = self.prepare_script_npc(w, prototype, tile, &mut rng)?;
+            count += 1 + member.gear.count() as u64;
+            members.push(member);
+        }
+        w.cache
+            .inventory
+            .state
+            .next_generated
+            .checked_add(count)
+            .filter(|n| *n <= (usize::MAX / 2 - 2) as u64)
+            .ok_or("Runtime identity overflow")?;
+        Ok(move |w: &mut InteractiveWorld| {
+            if members.is_empty() {
+                return;
+            }
+            for member in members {
+                let id = member.place(w);
+                w.cache.inventory.permanent_flags(
+                    &Subject::Mobile(id),
+                    Field::Critter,
+                    0x20000,
+                    true,
+                );
+            }
+            w.cache.inventory.loot_random = rng;
+            w.refresh_spell_state();
+        })
+    }
+
+    fn prepare_script_npc(
+        &mut self,
+        w: &InteractiveWorld,
+        prototype: u32,
+        at: Tile,
+        rng: &mut Random,
+    ) -> Result<Member, String> {
+        let cell = |tile| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile);
+        let occupied = |tile| {
+            w.cache
+                .active_actors
+                .keys()
+                .any(|key| (key.1.2, key.1.1) == tile)
+        };
+        let tile = (0..10)
+            .find_map(|_| {
+                let distance = 1 + rng.below(3) as i32;
+                displacement(
+                    at,
+                    distance,
+                    cell,
+                    |t| !occupied(t) && collision::can_stand(cell(t)),
+                    rng,
+                )
+            })
+            .unwrap_or(at);
+        self.prepare_npc(
+            w.cache.inventory.state.generated_id(),
+            prototype,
+            tile,
+            npc::facing(tile, at).unwrap_or(0),
+            &mut Prototypes::default(),
+            rng,
+        )
+    }
+
     pub(in crate::content::world::inventory) fn prepare_transformation(
         &mut self,
         w: &InteractiveWorld,
@@ -584,6 +658,18 @@ impl Member {
                 .clamp(0, stats.max_health.saturating_sub(1).max(0)) as i32,
         );
         delta.fatigue = Some((stats.max_fatigue * (100 - ratios[1]) / 100) as i32);
+        for change in inv.state.changes.values_mut() {
+            if matches!(change.place, Place::Owned(Owner::OriginalObject(_, owner)) | Place::WornBy(_, owner, _) if owner == old)
+            {
+                change.place = Place::Retired;
+                change.slot = None;
+            }
+        }
+        inv.magick.active.retain_mut(|run| {
+            let before = run.bindings.len();
+            run.bindings.retain(|b| b.target != Subject::Mobile(old));
+            before == 0 || !run.bindings.is_empty() || !run.summons.is_empty()
+        });
         inv.remove_mobile(old);
         w.refresh_spell_state();
         id

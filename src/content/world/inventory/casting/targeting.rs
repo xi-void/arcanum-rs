@@ -72,6 +72,10 @@ impl InteractiveWorld {
         });
         t.party = self.cache.scripts.following(&r.id.key());
         let f = instance.appearance();
+        t.has_dying_script = f
+            .dying
+            .or(d.appearance.dying)
+            .is_some_and(|(script, _)| script > 0);
         t.sound = f.sound_effect.or(d.appearance.sound_effect);
         t.material = f.material.or(d.appearance.material);
         t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);

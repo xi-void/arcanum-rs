@@ -33,6 +33,7 @@ impl Phase {
 }
 
 pub(super) struct Presentation {
+    ending: bool,
     phase: Phase,
     pending: VecDeque<i32>,
     slide: Option<Slide>,
@@ -53,7 +54,17 @@ impl Presentation {
     }
     fn corpse(final_frame: Instant) -> Self {
         Self {
+            ending: false,
             phase: Phase::Corpse(final_frame),
+            pending: VecDeque::new(),
+            slide: None,
+        }
+    }
+
+    fn ending(now: Instant) -> Self {
+        Self {
+            ending: true,
+            phase: Phase::WorldOut(now),
             pending: VecDeque::new(),
             slide: None,
         }
@@ -154,12 +165,21 @@ impl Viewer<'_> {
         else {
             return;
         };
-        let final_frame = match reader.player_death_frame(world, elapsed) {
-            Ok(Some(end)) => end,
-            Ok(None) => return,
-            Err(error) => return self.fail(events, error),
+        let ending = world.take_ending();
+        let final_frame = if ending {
+            elapsed
+        } else {
+            match reader.player_death_frame(world, elapsed) {
+                Ok(Some(end)) => end,
+                Ok(None) => return,
+                Err(error) => return self.fail(events, error),
+            }
         };
-        world.close_dialogue("player died");
+        world.close_dialogue(if ending {
+            "campaign ended"
+        } else {
+            "player died"
+        });
         world.close_written();
         if let Some(hud) = hud {
             hud.dismiss_inventory(world);
@@ -183,9 +203,11 @@ impl Viewer<'_> {
             audio.pause(false);
             audio.voice(None);
         }
-        self.death = Some(Presentation::corpse(
-            now + final_frame.saturating_sub(elapsed),
-        ));
+        self.death = Some(if ending {
+            Presentation::ending(now)
+        } else {
+            Presentation::corpse(now + final_frame.saturating_sub(elapsed))
+        });
         self.update_world_audio();
         self.redraw_death(events, now);
     }
@@ -219,13 +241,19 @@ impl Viewer<'_> {
                 else {
                     unreachable!()
                 };
-                match arcanum_rs::content::script::death_slides(
-                    reader.resources(),
-                    world.script_state(),
-                ) {
+                use arcanum_rs::content::script::{death_slides, ending_slides};
+                let select = if death.ending {
+                    ending_slides
+                } else {
+                    death_slides
+                };
+                match select(reader.resources(), world.script_state()) {
                     Ok(ids) => death.pending = ids.into(),
                     Err(error) => {
                         // slide_ui_start uses slide zero if the script queued nothing.
+                        if death.ending {
+                            return self.fail(events, error);
+                        }
                         eprintln!("Death slide script: {error}");
                         death.pending.push_back(0);
                     }
@@ -401,6 +429,50 @@ mod tests {
         assert_eq!(slide_rect((800, 600), (800, 600)), [0., 0., 800., 600.]);
         assert_eq!(slide_rect((1280, 720), (800, 600)), [240., 60., 800., 600.]);
         assert_eq!(slide_rect((640, 400), (800, 600))[3], 400.);
+    }
+
+    #[test]
+    #[ignore = "requires installed slides and the M138 Device handoff checkpoint"]
+    fn installed_campaign_ending_slide_lifecycle() {
+        let store = save::Store::user().unwrap();
+        let slot = store
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|s| {
+                s.metadata
+                    .as_ref()
+                    .is_ok_and(|m| m.name == "M138 - Device ending")
+            })
+            .unwrap();
+        let state = store.load(&slot.id).unwrap();
+        let mut vfs = super::super::interaction_tests::resources();
+        let slides = arcanum_rs::content::script::ending_slides(&mut vfs, &state.scripts).unwrap();
+        assert_eq!(slides, [10, 12, 20, 33, 39, 44]);
+        let now = Instant::now();
+        let mut presentation = Presentation::ending(now);
+        assert!(!presentation.world_active());
+        assert_eq!(presentation.advance(now + FADE), Tick::BeginSlides);
+        presentation.pending = slides.clone().into();
+        for id in slides {
+            assert_eq!(presentation.pending.front(), Some(&id));
+            assert!(presentation.next_slide(&mut vfs, None));
+            let Phase::SlideIn(start) = presentation.phase else {
+                panic!("Missing slide fade")
+            };
+            let duration = presentation.slide.as_ref().unwrap().duration;
+            presentation.advance(start + FADE);
+            assert_eq!(
+                presentation.advance(start + FADE + duration / 2),
+                Tick::Wait
+            );
+            assert_eq!(presentation.advance(start + FADE + duration), Tick::Redraw);
+            assert_eq!(
+                presentation.advance(start + FADE * 2 + duration),
+                Tick::NextSlide
+            );
+        }
+        assert!(!presentation.next_slide(&mut vfs, None));
     }
 
     #[test]

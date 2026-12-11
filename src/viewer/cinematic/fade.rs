@@ -84,13 +84,22 @@ impl Viewer<'_> {
             return;
         }
         let elapsed = self.game_elapsed(now);
+        let play_elapsed = self.play_elapsed(now);
         let ViewContent::Stream {
-            world, hud, shift, ..
+            world,
+            hud,
+            shift,
+            inventory_reader,
+            ..
         } = &mut self.content
         else {
             return;
         };
-        let fade = if let Some(request) = world.take_script_fade() {
+        let request = match inventory_reader {
+            Some(reader) => reader.begin_script_fade(world, play_elapsed),
+            None => world.take_script_fade(),
+        };
+        let fade = if let Some(request) = request {
             CampaignFade::new(request, Phase::Out, now)
         } else if world.script_state().restore_fade_at.is_some_and(|due| {
             self.clock

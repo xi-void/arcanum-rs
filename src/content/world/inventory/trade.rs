@@ -687,6 +687,7 @@ impl InteractiveWorld {
     ) -> Result<T, String> {
         let state = self.cache.inventory.state.clone();
         let scripts = self.cache.scripts.clone();
+        let wielded = self.cache.inventory.wielded.clone();
         let character = self.cache.inventory.character.clone();
         let level_up_notice = self.cache.inventory.level_up_notice.clone();
         let pending_level_sounds = self.cache.inventory.pending_level_sounds;
@@ -694,26 +695,35 @@ impl InteractiveWorld {
         let accounts = self.cache.inventory.accounts.clone();
         let provoked = self.cache.inventory.combat.provoked.clone();
         let container_art = self.cache.inventory.container_art.clone();
+        let ground = self.cache.inventory.ground.clone();
+        let switched_off = self.cache.door_states.switched_off.clone();
         let revision = self.cache.inventory.revision;
         let sounds = self.sounds.len();
         let result = apply(self);
         if result.is_err() {
             self.cache.inventory.state = state;
+            self.cache.inventory.wielded = wielded;
             self.cache.inventory.restore_awards(&scripts);
             self.cache.scripts = scripts;
             self.cache.inventory.character = character;
+            self.cache.inventory.refresh_worn();
             self.cache.inventory.level_up_notice = level_up_notice;
             self.cache.inventory.pending_level_sounds = pending_level_sounds;
             self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
             self.cache.inventory.combat.provoked = provoked;
-            if self
-                .cache
-                .inventory
-                .container_art
-                .iter()
-                .map(|(id, art)| (id, art.0))
-                .ne(container_art.iter().map(|(id, art)| (id, art.0)))
+            let redraw = self.cache.inventory.ground.keys().ne(ground.keys())
+                || self.cache.door_states.switched_off != switched_off;
+            self.cache.inventory.ground = ground;
+            self.cache.door_states.switched_off = switched_off;
+            if redraw
+                || self
+                    .cache
+                    .inventory
+                    .container_art
+                    .iter()
+                    .map(|(id, art)| (id, art.0))
+                    .ne(container_art.iter().map(|(id, art)| (id, art.0)))
             {
                 self.cache.inventory.container_art = container_art;
                 self.cache.activate(&self.cache.active.clone());
@@ -919,6 +929,13 @@ impl InteractiveWorld {
             ))
         });
         let mut facts = Interaction {
+            attachee_vitals: vitals.as_ref().map(|(_, s)| {
+                [
+                    [s.current_health, s.max_health],
+                    [s.current_fatigue, s.max_fatigue],
+                ]
+                .map(|p| p.map(|n| n.clamp(i32::MIN.into(), i32::MAX.into()) as i32))
+            }),
             player_tile: self.cache.player.as_ref().map(Player::tile),
             sees_player: resident
                 .zip(vitals.as_ref())
@@ -1010,7 +1027,9 @@ impl InteractiveWorld {
             reaction,
             reputation_context: Some((
                 self.progression_rules().reputations.clone(),
-                terms.audience,
+                terms
+                    .audience
+                    .with_faction(self.cache.scripts.factions.get(npc)),
             )),
             aptitude: self.character_statistics().aptitude,
             gold: [
@@ -1153,6 +1172,9 @@ impl InteractiveWorld {
             world.cache.replace_scripts(std::mem::take(scripts));
             for operation in facts.operations {
                 match operation {
+                    Transfer::CreateItem(proto, recipient) => {
+                        world.create_script_item(vfs, proto, &recipient)?;
+                    }
                     Transfer::Attack => world.cache.inventory.combat.provoke(speaker),
                     Transfer::AttackPlayer(id) => {
                         world.cache.inventory.combat.provoke(id);

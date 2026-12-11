@@ -9,6 +9,11 @@ impl InventoryReader {
         target: &mut Target,
         source: Option<&Subject>,
     ) -> bool {
+        if let Subject::Mobile(id) = target.subject
+            && w.cache.inventory.magick.decayed(&id.key())
+        {
+            return false;
+        }
         if self.resolving_damage_spell {
             return true;
         }
@@ -26,6 +31,9 @@ impl InventoryReader {
         }
         let id = r.id;
         let allowed = self.dispatch_actor_event(w, id, source.cloned(), Event::TakingDamage);
+        if w.cache.inventory.magick.decayed(&id.key()) {
+            return false;
+        }
         if w.cache.inventory.magick.down(id) {
             if let Ok(current) = self.fighter(w, Some(id)) {
                 *target = current;
@@ -199,7 +207,10 @@ impl InventoryReader {
         allowed
     }
 
-    pub(super) fn run_dying_scripts(&mut self, w: &mut InteractiveWorld) {
+    pub(in crate::content::world::inventory) fn run_dying_scripts(
+        &mut self,
+        w: &mut InteractiveWorld,
+    ) {
         for (id, killer) in std::mem::take(&mut w.cache.inventory.combat.deaths) {
             self.dispatch_dying_script(w, id, Some(subject(killer)));
         }
@@ -231,8 +242,25 @@ impl InventoryReader {
         w: &mut InteractiveWorld,
         id: OriginalId,
         killer: Option<Subject>,
-    ) {
-        self.dispatch_actor_event(w, id, killer, Event::Dying);
+    ) -> bool {
+        let allowed = self.dispatch_actor_event(w, id, killer, Event::Dying);
+        let inv = &mut w.cache.inventory;
+        let credit = inv.combat.pending_kill_rewards.remove(&id.key());
+        if !allowed || inv.magick.decayed(&id.key()) {
+            // CE critter_notify_killed returns before the default fall, body decay,
+            // kill bonus and LeaderKilling notifications when Dying intercepts it.
+            inv.magick.skip_default_death(id);
+            inv.combat.clear_actor_pose(id);
+            inv.combat.falls.remove(&id);
+            inv.combat.leader_kills.retain(|victim| *victim != id);
+            return false;
+        }
+        if let Some((xp, alignment)) = credit {
+            inv.combat.pools.insert(id.key(), [0; 2]);
+            inv.adjust_alignment(alignment, true);
+            inv.gain_experience(xp);
+        }
+        true
     }
     pub(in crate::content::world::inventory) fn dispatch_actor_event(
         &mut self,
@@ -261,9 +289,9 @@ impl InventoryReader {
                     .inventory
                     .combat
                     .log(json!({"event":format!("{label}_rejected"),"actor":id,"reason":reason}));
-                // An unsupported Will KOS attachment cannot establish a veto.
-                // Retain the ordinary faction/reaction decision and its diagnostic.
-                event == Event::WillKos
+                // Only an authored skip-default can replace the normal death
+                // lifecycle or override the ordinary faction/reaction decision.
+                matches!(event, Event::WillKos | Event::Dying)
             }
         }
     }
@@ -377,16 +405,55 @@ impl InventoryReader {
         staged.player_context = None;
         let feedback = self.script_feedback(&mut staged, &program, w)?;
         let kill_owner = staged.interaction.as_ref().is_some_and(|i| i.kill_owner);
+        let current = self.commit_actor_script(w, id, staged)?;
+        if kill_owner {
+            self.script_kill(w, current, w.cache.effect_time)?;
+        }
+        if let Some(message) = feedback {
+            w.ability.message = message;
+        }
+        let allow = matches!(
+            result.outcome,
+            crate::content::script::Outcome::Return { run_default: true }
+        );
+        Ok(Some((
+            json!({"event":label,"actor":id,"killer":killer,"source":crate::content::diagnostics::source(&program.source),"execution":result}),
+            allow,
+        )))
+    }
+
+    pub(in crate::content::world) fn commit_actor_script(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        mut staged: crate::content::script::State,
+    ) -> Result<OriginalId, String> {
         let replacement = staged
             .interaction
             .as_ref()
             .and_then(|i| i.transform)
-            .map(|proto| self.prepare_transformation(w, id, proto))
+            .map(|(proto, start)| {
+                Ok::<_, String>((self.prepare_transformation(w, id, proto)?, start))
+            })
             .transpose()?;
         w.commit_script_inventory(&mut self.vfs, &id.key(), &mut staged)?;
         w.cache.replace_scripts(staged);
-        if let Some((member, rng, ratios)) = replacement {
+        if let Some(((member, rng, ratios), start)) = replacement {
             let new = member.transform(w, id, rng, ratios);
+            // CE replaces the invocation's attachee before executing the next statement.
+            use crate::content::script::SpellRequest;
+            for request in &mut w.cache.scripts.spell_requests[start..] {
+                match request {
+                    SpellRequest::Cast { target, .. }
+                    | SpellRequest::ScriptEye { target, .. }
+                    | SpellRequest::Stop { target, .. }
+                        if *target == Some(id) =>
+                    {
+                        *target = Some(new)
+                    }
+                    _ => {}
+                }
+            }
             let inv = &mut w.cache.inventory;
             if inv.combat.focus == Some(id) {
                 inv.combat.focus = Some(new);
@@ -407,20 +474,8 @@ impl InventoryReader {
             }
             inv.combat
                 .log(json!({"event":"transform","from":id,"to":new}));
+            return Ok(new);
         }
-        if kill_owner {
-            self.script_kill(w, id, w.cache.effect_time)?;
-        }
-        if let Some(message) = feedback {
-            w.ability.message = message;
-        }
-        let allow = matches!(
-            result.outcome,
-            crate::content::script::Outcome::Return { run_default: true }
-        );
-        Ok(Some((
-            json!({"event":label,"actor":id,"killer":killer,"source":crate::content::diagnostics::source(&program.source),"execution":result}),
-            allow,
-        )))
+        Ok(id)
     }
 }

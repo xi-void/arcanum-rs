@@ -88,6 +88,9 @@ impl InteractiveWorld {
     }
 
     pub(in crate::content::world) fn incapacity(&self) -> Option<&'static str> {
+        if self.script_state().ending_requested {
+            return Some("The campaign has ended");
+        }
         let stats = self.character_statistics();
         let (spell, critter) = self.player_flags();
         if stats.current_health <= 0 {

@@ -273,16 +273,43 @@ fn installed_kerghan_cinematic_and_conversation() {
 
 const VIRGIL_ID: &str = "2:a09dcd637a15d4118f1d00e02920220c";
 const KERGHAN_ID: &str = "2:2ebfa03658b6a746af4aff0dec930380";
+const DEVICE: &str = "2:68edd5cf0317ea489de072b0d07cf444";
+const FALCHION: &str = "2:e4226f6bd421594b9e8b42b8401f19ae";
+
+fn endgame_checkpoint(
+    w: &InteractiveWorld,
+    state: &mut save::State,
+    temp: &save::Store,
+    name: &str,
+) {
+    save_at(w, state, temp, name);
+    if std::env::var_os("ARCANUM_WRITE_ENDGAME_CHECKPOINTS").is_some() {
+        let slots = save::Store::user().unwrap().slots().unwrap();
+        let slot = slots
+            .iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name));
+        pit::write_playtest(state, name, slot.map(|s| s.id.as_str()));
+    }
+}
 
 fn kerghan_choice() -> (save::State, InteractiveWorld, InventoryReader) {
     let mut s = save::Store::user()
         .unwrap()
         .load("000000000000000018f0265391c4f1190003f82100000000")
         .unwrap();
-    let (mut from, mut r) = tulla::restore(&s);
+    let (from, r) = tulla::restore(&s);
+    let (w, r) = kerghan_conversation(&mut s, from, r);
+    (s, w, r)
+}
+
+fn kerghan_conversation(
+    s: &mut save::State,
+    mut from: InteractiveWorld,
+    mut r: InventoryReader,
+) -> (InteractiveWorld, InventoryReader) {
     let (dest, _) = cross(&mut from, &mut r, (428, 112));
     let mut clock = Clock::from_save(s.clock);
-    let (mut w, mut r) = pit::arrive(&mut from, &mut s, &mut clock, dest);
+    let (mut w, mut r) = pit::arrive(&mut from, s, &mut clock, dest);
     w.enter_teleport_tile(&from);
     r.tick_tile_scripts(&mut w);
     assert!(r.present_script_speech(&mut w));
@@ -301,7 +328,7 @@ fn kerghan_choice() -> (save::State, InteractiveWorld, InventoryReader) {
     }
     assert_eq!(w.conversation().unwrap().turn.line, 165);
     s.clock = clock.for_save(Duration::ZERO);
-    (s, w, r)
+    (w, r)
 }
 
 fn verify_kerghan_reload(w: &InteractiveWorld, saved: &save::State) {
@@ -353,6 +380,10 @@ fn installed_kerghan_join() {
         w.dialogue_diagnostic()
     );
     assert_eq!(w.script_state().followers, remaining);
+    let temp = save::Store::temporary();
+    assert!(w.conversation().is_none() && !w.script_state().speeches.is_empty());
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Before the Void Ring dialogue");
+    (w, r) = tulla::restore(&temp.load("auto").unwrap());
     // Let dialogue presentation run ahead of the combat clock. A third party's
     // pending attack must not close Kerghan's authored continuation.
     assert!(r.present_script_speech(&mut w));
@@ -386,9 +417,31 @@ fn installed_kerghan_join() {
                 && r["summons"][0]["id"] == summon["id"]
                 && r["ending"] == false)
     );
-    w.close_dialogue("cancelled");
-    let temp = save::Store::temporary();
-    save_at(&w, &mut s, &temp, "Joined Kerghan");
+    npc::tests::reply(&mut r, &mut w, 337);
+    assert_eq!(w.conversation().unwrap().turn.line, 361);
+    npc::tests::reply(&mut r, &mut w, 362);
+    assert_eq!(w.conversation().unwrap().turn.line, 364);
+    let updated = serde_json::to_value(w.save_objects()).unwrap();
+    let items = updated["items"].as_array().unwrap();
+    assert_eq!(items.len(), before["items"].as_array().unwrap().len() + 1);
+    assert_eq!(
+        items
+            .iter()
+            .filter(|i| i["prototype"] == 8298 && i["place"]["Owned"] == "Player")
+            .count(),
+        1
+    );
+    npc::tests::reply(&mut r, &mut w, 365);
+    assert_eq!(w.conversation().unwrap().turn.line, 382);
+    npc::tests::reply(&mut r, &mut w, 385);
+    assert!(w.conversation().is_none());
+    assert!(w.script_state().global_flag(2667) && w.script_state().global_flag(2057));
+    assert_eq!(
+        w.script_state().quests.status(1031, false),
+        Some(crate::content::quest::Status::Accepted)
+    );
+    assert!(!w.script_state().ending_requested && !w.script_fade_pending());
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Kerghan's Void Ring task");
     restore_in_fresh_process(&temp, "ARCANUM_JOIN_RESUME");
 }
 
@@ -590,6 +643,479 @@ fn first_dragon_attack(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     panic!(
         "No attack after transformation: {}",
         w.combat_report()["history"]
+    );
+}
+
+fn form(
+    w: &InteractiveWorld,
+    proto: u32,
+) -> Option<(crate::sector::objects::OriginalId, i64, i64)> {
+    w.cache.active_actors.keys().find_map(|&key| {
+        let (npc, _) = w.cache.npc(key)?;
+        if npc.prototype_id != proto {
+            return None;
+        }
+        let (_, stats) = w.cache.inventory.npc_vitals(
+            npc.id,
+            &npc.prototype.as_ref()?.defaults,
+            &npc.instance(),
+        );
+        Some((npc.id, stats.current_health, stats.max_health))
+    })
+}
+
+fn use_device(w: &mut InteractiveWorld, r: &mut InventoryReader, target: &str, now: Duration) {
+    r.use_backpack_item(w, DEVICE, false).unwrap();
+    resolve_device(w, r, target, now);
+}
+
+fn resolve_device(w: &mut InteractiveWorld, r: &mut InventoryReader, target: &str, now: Duration) {
+    w.target_selected_item(target).unwrap();
+    r.resolve_targeted_action(w, now);
+    assert!(
+        w.ability
+            .last
+            .as_ref()
+            .is_some_and(|s| s["execution"]["outcome"]["run_default"] == false),
+        "{}",
+        w.ability.message
+    );
+    let saved = serde_json::to_value(w.save_objects()).unwrap();
+    let device = serde_json::json!(inventory::parse_id(DEVICE).unwrap());
+    assert!(
+        saved["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["id"] == device && i["place"]["Owned"] == "Player")
+    );
+}
+
+#[test]
+#[ignore = "requires installed data and the M136 round-one checkpoint"]
+fn installed_kerghan_dragon_heartbeat() {
+    let s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f0267f9520d5170003f82100000001")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&s);
+    first_dragon_attack(&mut w, &mut r);
+    let dragon = form(&w, 27388).unwrap().0;
+    for turn in 1..=42 {
+        assert!(
+            r.turn_heartbeat(&mut w, dragon, Duration::from_secs(turn)),
+            "{}",
+            w.heartbeat_report()
+        );
+    }
+    let objects = serde_json::to_value(w.save_objects()).unwrap();
+    for proto in [11159, 11160] {
+        assert_eq!(
+            objects["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["prototype"] == proto
+                    && item["place"]["Owned"]["OriginalObject"][1] == serde_json::json!(dragon))
+                .count(),
+            1
+        );
+    }
+    assert!(form(&w, 28432).is_some());
+}
+
+#[test]
+#[ignore = "requires installed data and the M136 round-one checkpoint"]
+fn installed_kerghan_device_resolution() {
+    let mut s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f0267f9520d5170003f82100000001")
+        .unwrap();
+    let temp = save::Store::temporary();
+    let (mut w, mut r) = tulla::restore(&s);
+    w.set_turn_based(false);
+    use_device(&mut w, &mut r, KERGHAN_ID, Duration::ZERO);
+    assert!(!w.script_state().ending_requested && !w.script_fade_pending());
+    let (mut w, mut r) = tulla::restore(&s);
+    first_dragon_attack(&mut w, &mut r);
+    let (dragon, initial, max) = form(&w, 27388).unwrap();
+    let d = &w
+        .cache
+        .npc(w.actor_order(dragon).unwrap())
+        .unwrap()
+        .0
+        .prototype
+        .as_ref()
+        .unwrap()
+        .defaults;
+    eprintln!(
+        "Dragon HP {initial}/{max}, flags2 {:?}, resistance {:?}, heartbeat {:?}",
+        d.appearance.critter_flags2, d.resistance, d.appearance.heartbeat
+    );
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Kerghan's first dragon turn");
+    w.set_turn_based(false);
+    use_device(&mut w, &mut r, &dragon.key(), Duration::from_secs(30));
+    assert!(!w.script_state().ending_requested);
+    assert!(r.present_script_speech(&mut w));
+    wear_down_dragon(&mut w, &mut r, &mut s, &temp, true);
+    let (shell, hp, _) = form(&w, 27389).unwrap();
+    assert!(hp > 0 && form(&w, 27388).is_none());
+    let second = Clock::from_save(s.clock).game_second(Duration::ZERO);
+    w.update_ability_time(second);
+    r.tick_magick(&mut w, second, Duration::from_secs(500));
+    let runs = serde_json::to_value(w.save_objects()).unwrap();
+    assert!(
+        runs["magick"]["active"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["spell"] == 209),
+        "Shell spell: {}",
+        w.combat_report()["history"]
+    );
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Shell with Vendigroth Device");
+    let saved = temp.load("auto").unwrap();
+    cast_at(&mut w, &mut r, 34, &shell.key(), Duration::from_secs(497));
+    assert_eq!(
+        w.ability.last.as_ref().unwrap()["targets"][0]["outcome"],
+        "resisted"
+    );
+    assert_eq!(form(&w, 27389).unwrap().1, hp);
+    let hits = (0..24)
+        .map(|_| r.equipped_weapon_impact(&mut w, shell))
+        .collect::<Vec<_>>();
+    assert!(
+        hits.iter()
+            .any(|h| matches!(h["outcome"].as_str(), Some("Hit" | "Critical hit")))
+            && hits.iter().all(|h| h["health_damage"] == 0),
+        "{hits:?}"
+    );
+    r.tick_magick(&mut w, second + 8, Duration::from_secs(501));
+    assert_eq!(form(&w, 27389).unwrap().1, hp + 7);
+    let cycles = (720 - hp) as u64 / 7;
+    r.tick_magick(&mut w, second + cycles * 8, Duration::from_secs(502));
+    assert!(form(&w, 27389).unwrap().1 <= 720);
+    assert!(r.turn_heartbeat(&mut w, shell, Duration::from_secs(502)));
+    r.tick_magick(&mut w, second + (cycles + 1) * 8, Duration::from_secs(503));
+    assert!(form(&w, 27389).unwrap().1 > 720);
+    assert!(r.turn_heartbeat(&mut w, shell, Duration::from_secs(503)));
+    assert!(form(&w, 27388).is_some() && form(&w, 27389).is_none());
+    let (mut w, mut r) = tulla::restore(&saved);
+    assert_eq!(form(&w, 27389).unwrap().0, shell);
+    r.assign_hotkey(&mut w, 9, None, Some(DEVICE)).unwrap();
+    r.activate_hotkey(&mut w, 9, false).unwrap();
+    resolve_device(&mut w, &mut r, &shell.key(), Duration::from_secs(31));
+    assert!(w.script_state().ending_requested);
+    assert!(r.activate_hotkey(&mut w, 9, false).is_err());
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Device ending");
+    let (mut w, mut r) = tulla::restore(&temp.load("auto").unwrap());
+    assert_eq!(
+        [
+            w.take_script_fade().unwrap().movie,
+            w.take_script_fade().unwrap().movie
+        ],
+        [3, 5]
+    );
+    assert!(w.take_ending() && !w.take_ending());
+    let slides = crate::content::script::ending_slides(r.resources(), w.script_state()).unwrap();
+    assert!(!slides.is_empty());
+    eprintln!("Device ending slides {slides:?}");
+    std::fs::remove_dir_all(temp.directory()).unwrap();
+}
+
+fn cast_at(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    spell: usize,
+    target: &str,
+    now: Duration,
+) {
+    w.select_spell(spell);
+    w.target_selected_spell(target).unwrap();
+    r.resolve_targeted_action(w, now);
+    r.resolve_targeted_action(w, now + Duration::from_secs(3));
+    assert!(
+        w.ability
+            .last
+            .as_ref()
+            .is_some_and(|s| s["targets"].is_array()),
+        "{} {:?}",
+        w.ability.message,
+        w.ability.last
+    );
+}
+
+fn wear_down_dragon(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    s: &mut save::State,
+    temp: &save::Store,
+    checkpoint: bool,
+) {
+    let (id, starting, _) = form(w, 27388).unwrap();
+    w.set_turn_based(false);
+    let harm = w
+        .progression_rules()
+        .spells
+        .iter()
+        .position(|v| v.name == "Harm")
+        .unwrap();
+    let mut clock = Clock::from_save(s.clock);
+    w.update_ability_time(clock.game_second(Duration::ZERO));
+    cast_at(w, r, 34, &id.key(), Duration::from_secs(35));
+    assert_eq!(
+        w.ability.last.as_ref().unwrap()["targets"][0]["outcome"],
+        "resisted"
+    );
+    assert_eq!(form(w, 27388).unwrap().1, starting);
+    let mut reached_threshold = false;
+    let mut weapon_damaged = false;
+    for turn in 1..=600 {
+        let (_, before, _) = form(w, 27388).unwrap();
+        clock.advance_seconds(80);
+        s.clock = clock.for_save(Duration::ZERO);
+        let second = clock.game_second(Duration::ZERO);
+        w.update_ability_time(second);
+        let now = Duration::from_secs(40 + turn * 10);
+        if before <= 50 && !reached_threshold {
+            reached_threshold = true;
+            if checkpoint {
+                endgame_checkpoint(w, s, temp, "M138 - Dragon before the shell");
+            }
+        }
+        if weapon_damaged && before > 50 {
+            cast_at(w, r, harm, &id.key(), now);
+            assert!(form(w, 27388).is_some());
+            continue;
+        }
+        let hit = r.equipped_weapon_impact(w, id);
+        if let Some((_, after, _)) = form(w, 27388) {
+            assert_eq!(
+                before - after,
+                hit["health_damage"].as_i64().unwrap(),
+                "{hit}"
+            );
+            weapon_damaged |= after < before;
+        } else {
+            assert!(
+                reached_threshold && before < starting && form(w, 27389).is_some(),
+                "{hit}"
+            );
+            return;
+        }
+        if w.combat_report()["history"]
+            .as_array()
+            .unwrap()
+            .last()
+            .is_some_and(|e| e["event"] == "taking_damage_script_rejected")
+        {
+            panic!(
+                "Damage callback: {}",
+                w.combat_report()["history"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap()
+            );
+        }
+    }
+    panic!("Dragon HP {:?} after weapon impacts", form(w, 27388));
+}
+
+#[test]
+#[ignore = "requires installed data and the falchiion checkpoint"]
+fn installed_kerghan_falchion_pickup() {
+    let mut s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f01a59e99db6800003889200000002")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&s);
+    let item = inventory::parse_id(FALCHION).unwrap();
+    let owner = w.mobile_index.get().unwrap().owner(item).unwrap();
+    // The supplied backpack cannot fit a second weapon of this shape. CE keeps
+    // a created item at the recipient's feet when transfer fails for capacity.
+    let before = serde_json::to_value(w.save_objects()).unwrap();
+    let mut scripts = w.script_state().clone();
+    let mut interaction = crate::content::script::Interaction::default();
+    interaction
+        .operations
+        .push(crate::content::script::Transfer::CreateItem(
+            crate::prototype::SerializedPrototypeId(6054),
+            "player".into(),
+        ));
+    scripts.interaction = Some(interaction);
+    let rollback: Result<(), String> = w.exchange(|world| {
+        world.commit_script_inventory(r.resources(), VIRGIL_ID, &mut scripts)?;
+        let objects = serde_json::to_value(world.save_objects()).unwrap();
+        let items = objects["items"].as_array().unwrap();
+        assert_eq!(items.len(), before["items"].as_array().unwrap().len() + 1);
+        assert!(
+            items
+                .iter()
+                .any(|i| i["prototype"] == 6054 && i["place"]["Ground"].is_array())
+        );
+        assert!(!world.script_state().global_flag(2363));
+        Err("abort enclosing transaction".into())
+    });
+    assert_eq!(rollback.unwrap_err(), "abort enclosing transaction");
+    assert_eq!(serde_json::to_value(w.save_objects()).unwrap(), before);
+    w.walk_to_tile((390, 327), false).unwrap();
+    for n in 0..20 {
+        w.advance_player(Duration::from_millis(n * 250), None);
+    }
+    r.arrange(&mut w, None, true).unwrap();
+    r.transfer(&mut w, FALCHION, &owner.key(), "player", None)
+        .unwrap();
+    assert!(w.script_state().global_flag(2363));
+    assert!(w.cache.door_states.switched_off.contains(&(335544326, 74)));
+    assert_eq!(
+        w.script_state().replacements[FALCHION][&Event::InsertItem],
+        2910
+    );
+    r.change_equipment(
+        &mut w,
+        crate::content::character::EquipmentSlot::Weapon,
+        Some(FALCHION),
+        None,
+    )
+    .unwrap();
+    let temp = save::Store::temporary();
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Falchion from the altar");
+    let (mut restored, _) = tulla::restore(&temp.load("auto").unwrap());
+    verify_kerghan_reload(&restored, &s);
+    assert!(
+        restored
+            .cache
+            .door_states
+            .switched_off
+            .contains(&(335544326, 74))
+    );
+    let mut clock = Clock::from_save(s.clock);
+    let (from, r) = pit::arrive(
+        &mut restored,
+        &mut s,
+        &mut clock,
+        Destination {
+            map: Some(5072),
+            tile: (427, 112),
+        },
+    );
+    let (mut w, mut r) = kerghan_conversation(&mut s, from, r);
+    npc::tests::reply(&mut r, &mut w, 168);
+    assert!(r.present_script_speech(&mut w));
+    first_dragon_attack(&mut w, &mut r);
+    wear_down_dragon(&mut w, &mut r, &mut s, &temp, false);
+    let shell = form(&w, 27389).unwrap().0;
+    let second = Clock::from_save(s.clock).game_second(Duration::ZERO);
+    w.update_ability_time(second);
+    r.tick_magick(&mut w, second, Duration::from_secs(30));
+    endgame_checkpoint(&w, &mut s, &temp, "M138 - Shell with Kryggird's Falchion");
+    finish_with_falchion(&mut w, &mut r, &mut s, &temp, shell);
+    std::fs::remove_dir_all(temp.directory()).unwrap();
+}
+
+fn finish_with_falchion(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    s: &mut save::State,
+    temp: &save::Store,
+    shell: crate::sector::objects::OriginalId,
+) {
+    for step in 0..100 {
+        let now = Duration::from_secs(31 + step);
+        w.order_actor_attack(&shell.key(), false).unwrap();
+        w.advance_player(now, None);
+        r.tick_combat(w, now);
+        if w.script_state().ending_requested {
+            break;
+        }
+    }
+    assert!(
+        w.script_state().ending_requested,
+        "{}",
+        w.combat_report()["history"]
+    );
+    let report = w.combat_report();
+    let events = report["history"].as_array().unwrap();
+    assert!(events.iter().any(|e| e["event"] == "attack"
+        && e["weapon"] == FALCHION
+        && e["health_damage"].as_i64().is_some_and(|n| n > 0)));
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["event"] == "dying_script" && e["actor"] == serde_json::json!(shell))
+            .count(),
+        1
+    );
+    let objects = serde_json::to_value(w.save_objects()).unwrap();
+    let victim = &objects["magick"]["actors"][shell.key()];
+    assert_eq!(victim["death_handled_by_script"], true);
+    assert!(victim["death_anim"].is_null() && victim["decay_at"].is_null());
+    endgame_checkpoint(w, s, temp, "M138 - Falchion ending");
+    let impact_time = Duration::from_secs(31);
+    assert_eq!(
+        [
+            r.begin_script_fade(w, impact_time).unwrap().movie,
+            r.begin_script_fade(w, impact_time).unwrap().movie
+        ],
+        [2, 5]
+    );
+    assert!(w.take_ending() && !w.take_ending());
+}
+
+fn playtest_state(name: &str) -> save::State {
+    let store = save::Store::user().unwrap();
+    let slot = store
+        .slots()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+        .unwrap();
+    store.load(&slot.id).unwrap()
+}
+
+#[test]
+#[ignore = "requires installed data and M138's Falchion shell checkpoint"]
+fn installed_shell_dying_after_reload() {
+    let mut s = playtest_state("M138 - Shell with Kryggird's Falchion");
+    let (mut w, mut r) = tulla::restore(&s);
+    let shell = form(&w, 27389).unwrap().0;
+    let temp = save::Store::temporary();
+    finish_with_falchion(&mut w, &mut r, &mut s, &temp, shell);
+    std::fs::remove_dir_all(temp.directory()).unwrap();
+}
+
+#[test]
+#[ignore = "requires the M138 first dragon turn checkpoint"]
+fn installed_player_attack_after_dragon_reload() {
+    let s = playtest_state("M138 - Kerghan's first dragon turn");
+    let (mut w, mut r) = tulla::restore(&s);
+    let (dragon, initial, _) = form(&w, 27388).unwrap();
+    w.set_turn_based(false);
+    for step in 0..100 {
+        let now = Duration::from_secs(step);
+        w.order_actor_attack(&dragon.key(), false).unwrap();
+        w.advance_player(now, None);
+        r.tick_combat(&mut w, now);
+        let report = w.combat_report();
+        if report["history"].as_array().unwrap().iter().any(|e| {
+            e["event"] == "attack"
+                && e["attacker"] == "player"
+                && e["target"]["mobile"] == serde_json::json!(dragon)
+                && e["health_damage"].as_i64().is_some_and(|d| d > 0)
+        }) {
+            let (_, hp, maximum) = form(&w, 27388).unwrap();
+            assert!(hp < initial);
+            w.cache.hover = w.actor_order(dragon);
+            let vitals = r.examined_npc(&mut w).unwrap().vitals.unwrap();
+            assert_eq!(vitals.values[..2], [hp, maximum]);
+            assert_eq!(vitals.percent[0], (100 * hp / maximum) as u32);
+            return;
+        }
+    }
+    panic!(
+        "Player failed to damage the replacement: {}",
+        w.combat_report()
     );
 }
 

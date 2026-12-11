@@ -496,17 +496,31 @@ impl InventoryReader {
 }
 impl InteractiveWorld {
     pub fn target_selected_spell(&mut self, id: &str) -> Result<(), String> {
+        if self.selected_spell().is_none() {
+            return Err("Select a spell first".into());
+        }
+        self.target_active_actor(id)
+    }
+
+    pub fn target_selected_item(&mut self, id: &str) -> Result<(), String> {
+        if !matches!(
+            self.ability.selected,
+            Some(crate::content::world::abilities::Method::ScriptItem(_))
+        ) {
+            return Err("Select a targeted item first".into());
+        }
+        self.target_active_actor(id)
+    }
+
+    fn target_active_actor(&mut self, id: &str) -> Result<(), String> {
         let key = self.active_npc(id)?;
         let raster =
             &self.cache.ordered[self.cache.raster_index(key).ok_or("Actor is inactive")?];
         if !self.cache.pointer_enabled(raster) || !self.cache.raster_revealed(raster) {
             return Err("Actor is unavailable for targeting".into());
         }
-        if self.selected_spell().is_none() {
-            return Err("Select a spell first".into());
-        }
         if self.ability.casting.is_some() || self.ability.request.is_some() {
-            return Err("A spell action is already pending".into());
+            return Err("An action is already pending".into());
         }
         if let Some(reason) = self.incapacity() {
             return Err(reason.into());

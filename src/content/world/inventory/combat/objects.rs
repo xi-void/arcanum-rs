@@ -243,6 +243,12 @@ impl InventoryReader {
                 }
                 w.cache.update_character_movement();
             }
+            if a.hp >= a.maximum || t.hp >= t.maximum {
+                let before = w.cache.inventory.character.base[18];
+                self.run_dying_scripts(w);
+                let bonus = w.cache.inventory.character.base[18].saturating_sub(before);
+                event["xp"] = json!(event["xp"].as_i64().unwrap_or(0) + i64::from(bonus));
+            }
             return Ok(event);
         }
         if t.object_flags & 0x00400003 != 0 {
@@ -861,6 +867,20 @@ mod tests {
         assert!(target.hp < target.maximum);
         assert!(!reader.allow_actor_damage(&mut w, &mut target, Some(&Subject::Player)));
         assert!(target.hp >= target.maximum && w.corpse_tile(id).is_some());
+        // A missing actor's attachment cannot claim its default death effects.
+        let absent = OriginalId {
+            kind: 2,
+            payload: [0xff; 16],
+        };
+        assert!(reader.dispatch_dying_script(&mut w, absent, None));
+        assert_eq!(
+            w.combat_report()["history"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap()["event"],
+            "dying_script_rejected"
+        );
     }
 
     #[test]

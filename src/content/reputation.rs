@@ -38,6 +38,13 @@ pub(super) struct Audience {
 }
 
 impl Audience {
+    pub(super) fn with_faction(mut self, faction: Option<&i32>) -> Self {
+        if let Some(faction) = faction {
+            self.faction = *faction;
+        }
+        self
+    }
+
     pub fn npc(obj: &Instance<'_>, defaults: &PrototypeDefaults) -> Self {
         let field = |key, fallback| {
             obj.field(key)

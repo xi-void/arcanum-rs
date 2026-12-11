@@ -410,7 +410,11 @@ impl InventoryReader {
         }
         changed
     }
-    pub fn tick_magick(&mut self, w: &mut InteractiveWorld, now: u64, elapsed: Duration) -> bool {
+    pub(in crate::content::world) fn apply_script_spell_requests(
+        &mut self,
+        w: &mut InteractiveWorld,
+        elapsed: Duration,
+    ) -> bool {
         let requests = std::mem::take(&mut w.cache.scripts.spell_requests);
         let ran_scripts = !requests.is_empty();
         for request in requests {
@@ -463,6 +467,11 @@ impl InventoryReader {
                 }
             }
         }
+        ran_scripts
+    }
+
+    pub fn tick_magick(&mut self, w: &mut InteractiveWorld, now: u64, elapsed: Duration) -> bool {
+        let mut changed = self.apply_script_spell_requests(w, elapsed);
         let dt = w
             .cache
             .inventory
@@ -479,7 +488,6 @@ impl InventoryReader {
                 }
             }
         }
-        let mut changed = ran_scripts;
         // The reader can lose consciousness between two maintenance intervals.
         let inv = &w.cache.inventory;
         if inv

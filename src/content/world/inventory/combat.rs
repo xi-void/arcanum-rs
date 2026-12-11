@@ -99,6 +99,8 @@ pub(in crate::content::world) struct Combat {
     party: Vec<Participant>,
     turn: usize,
     round: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    heartbeat_done: bool,
     #[serde(skip)]
     elapsed_rounds: u64,
     #[serde(default)]
@@ -107,6 +109,8 @@ pub(in crate::content::world) struct Combat {
     pub(super) device_deaths: Vec<(OriginalId, Option<Subject>)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leader_kills: Vec<OriginalId>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pending_kill_rewards: BTreeMap<String, (i32, i32)>,
     ap: i32,
     focus: Actor,
     #[serde(
@@ -289,6 +293,7 @@ impl Combat {
         }
     }
     pub(in crate::content::world) fn leave(&mut self) {
+        self.heartbeat_done = false;
         self.movement_due = false;
         self.armed = false;
         self.provoked.clear();
@@ -327,6 +332,9 @@ impl Combat {
         self.ordinary_due = None;
         self.shots.clear();
         self.deaths.clear();
+        self.device_deaths.clear();
+        self.pending_kill_rewards.clear();
+        self.leader_kills.clear();
         self.scan_context = None;
         self.next_scan = Duration::ZERO;
         self.message.clear();
@@ -361,6 +369,9 @@ impl Combat {
     }
     pub(in crate::content::world) fn spend(&mut self, cost: i32) {
         if self.timed() {
+            if cost > 0 && self.party[self.turn].actor.is_some() {
+                self.heartbeat_done = false;
+            }
             self.ap = self.ap.saturating_sub(cost).max(0)
         }
     }
@@ -382,6 +393,7 @@ impl Combat {
         self.begin_subturn();
     }
     fn begin_subturn(&mut self) {
+        self.heartbeat_done = false;
         self.request = None;
         self.object_request = None;
         self.repeat_structure = None;
@@ -873,9 +885,10 @@ impl InventoryReader {
             .inventory
             .change_vitals(&mut target, Channel::Normal, 32000 - before);
         w.cache.inventory.magick.set_death_animation(id, 7);
-        self.downed_pose(w, Some(id), now, true);
         // SAT_KILL invokes the dying attachment with a null killer.
-        self.dispatch_dying_script(w, id, None);
+        if self.dispatch_dying_script(w, id, None) {
+            self.downed_pose(w, Some(id), now, true);
+        }
         w.cache.inventory.revision += 1;
         Ok(())
     }
@@ -887,6 +900,22 @@ impl InventoryReader {
             return Err("Select a living actor".into());
         }
         Ok(t)
+    }
+    #[cfg(test)]
+    pub(in crate::content::world) fn equipped_weapon_impact(
+        &mut self,
+        w: &mut InteractiveWorld,
+        actor: OriginalId,
+    ) -> Value {
+        let mut pc = self.fighter(w, None).unwrap();
+        let mut target = self.fighter(w, Some(actor)).unwrap();
+        let weapon = w.cache.inventory.weapon(None, &pc);
+        assert!(
+            weapon.ammo.is_none(),
+            "This fixture requires a melee weapon"
+        );
+        self.resolve_strike(w, &mut pc, &mut target, &weapon, 0)
+            .unwrap()
     }
     pub(in crate::content::world) fn engage(
         &mut self,
@@ -901,7 +930,7 @@ impl InventoryReader {
             return Err("Target is dead".into());
         }
         let speed = t.stats.as_ref().and_then(|s| s.speed).unwrap_or(5);
-        let faction = t
+        let original_faction = t
             .key
             .and_then(|k| w.cache.npc(k))
             .and_then(|(r, _)| {
@@ -912,6 +941,13 @@ impl InventoryReader {
                     .or_else(|| r.prototype.as_ref().map(|p| p.defaults.faction))
             })
             .unwrap_or(0);
+        let faction = w
+            .cache
+            .scripts
+            .factions
+            .get(&id.key())
+            .copied()
+            .unwrap_or(original_faction);
         let pc = w.character_statistics().speed.unwrap_or(5);
         w.cache
             .inventory
@@ -990,6 +1026,13 @@ impl InventoryReader {
                 .field(140)
                 .and_then(FieldValue::scalar)
                 .map_or(d.faction, |n| n as i32);
+            let faction = w
+                .cache
+                .scripts
+                .factions
+                .get(&id.key())
+                .copied()
+                .unwrap_or(faction);
             let social = npc::NpcReaction::new(&o, d, character.critter_flags, spell, &s);
             let protects = faction != 0
                 && !social.same_faction(w)
@@ -1063,6 +1106,9 @@ impl InventoryReader {
         }
     }
     pub fn tick_combat(&mut self, w: &mut InteractiveWorld, now: Duration) -> bool {
+        if w.script_state().ending_requested {
+            return false;
+        }
         for (key, f) in &mut w.cache.scripts.followers {
             if let Ok(id) = parse_id(key) {
                 f.dead = w.cache.inventory.magick.down(id);
@@ -1074,7 +1120,8 @@ impl InventoryReader {
         // CE's AGbeginAnimMove finishes the affordable path before presentation.
         // Re-enter the ordinary scheduler at the same instant after each paid NPC
         // step, so occupancy, target selection and AP are checked at every tile.
-        while w.cache.inventory.combat.movement_due
+        while !w.script_state().ending_requested
+            && w.cache.inventory.combat.movement_due
             && !w.cache.inventory.combat.instant_movement(None)
             && w.cache.inventory.combat.ap > 0
         {
@@ -1154,6 +1201,10 @@ impl InventoryReader {
                 Err(e) => w.cache.inventory.combat.message = e,
             }
         }
+        self.run_dying_scripts(w);
+        if w.script_state().ending_requested {
+            return true;
+        }
         let mut settled = false;
         for p in w.cache.inventory.combat.poses.values_mut() {
             settled |= p.settle(now)
@@ -1183,7 +1234,6 @@ impl InventoryReader {
         for id in settled_bodies {
             self.downed_pose(w, Some(id), now, true);
         }
-        self.run_dying_scripts(w);
         let cleanup = self.finish_bodies(w, now) || settled || restored;
         if w.dialogue.is_some() || w.trade.is_some() {
             w.cache.inventory.combat.last_tick = Some(now);
@@ -1240,6 +1290,9 @@ impl InventoryReader {
         });
         let request = c.request.take();
         let impact = self.advance_shots(w, dt, now);
+        if w.script_state().ending_requested {
+            return true;
+        }
         let c = &mut w.cache.inventory.combat;
         let mut object_request = c.object_request.take();
         // CE sub_429760 only repeats in real time. Recheck after missile
@@ -1263,6 +1316,9 @@ impl InventoryReader {
             c.focus = None;
             c.message = e.clone();
             c.log(json!({"event":"rejected","reason":e}));
+        }
+        if w.script_state().ending_requested {
+            return true;
         }
         if w.combat_ap().is_some() && w.cache.inventory.combat.indicator.is_none() {
             let loaded = presentation::Indicator::load(&mut self.vfs, &mut self.frames);
@@ -1317,12 +1373,46 @@ impl InventoryReader {
                 .find(|p| p.actor == actor)
             {
                 p.speed = t.stats.as_ref().and_then(|s| s.speed).unwrap_or(5);
+                if let Some(faction) = actor.and_then(|id| w.cache.scripts.factions.get(&id.key()))
+                {
+                    p.faction = *faction;
+                }
                 if p.ally
                     && actor.is_some_and(|id| id.kind == 2 && !w.cache.scripts.following(&id.key()))
                     && t.spell & 0x08000000 == 0
                 {
                     self.remove_fighter(w, actor);
                     continue;
+                }
+            }
+            let c = &mut w.cache.inventory.combat;
+            if let Some(id) = actor
+                && c.timed()
+                && c.party[c.turn].actor == actor
+                && !c.heartbeat_done
+            {
+                if !t.unable()
+                    && (c.party[c.turn].wait_ms > 0
+                        || c.unconcealing(actor, now)
+                        || c.casting(actor)
+                        || w.turn_action_pending(actor))
+                {
+                    continue;
+                }
+                let c = &mut w.cache.inventory.combat;
+                c.heartbeat_done = true;
+                if !self.turn_heartbeat(w, id, now) {
+                    let c = &mut w.cache.inventory.combat;
+                    if c.timed() && c.party[c.turn].actor == actor {
+                        c.next_turn();
+                    }
+                    continue;
+                }
+                if w.actor_order(id).is_none()
+                    || w.cache.inventory.magick.down(id)
+                    || w.script_state().ending_requested
+                {
+                    return true;
                 }
             }
             let unable = t.unable();
@@ -1428,6 +1518,9 @@ impl InventoryReader {
             let result = target
                 .ok_or_else(|| "No hostile target".to_owned())
                 .and_then(|victim| self.act(w, actor, victim, now));
+            if w.script_state().ending_requested {
+                return true;
+            }
             if let Err(e) = result {
                 let c = &mut w.cache.inventory.combat;
                 if c.timed() {
@@ -1470,6 +1563,7 @@ impl InventoryReader {
                 c.turn -= 1
             } else if i == c.turn && !c.party.is_empty() {
                 c.turn %= c.party.len();
+                c.heartbeat_done = false;
                 c.ap = starting_ap(c.party[c.turn].speed)
             }
         }
@@ -2424,6 +2518,12 @@ mod tests {
         assert_eq!(restored.party[restored.turn].actor, foe);
         assert_eq!(restored.ap, 7);
         assert!(restored.check(foe, 8, 50).is_err());
+        restored.heartbeat_done = true;
+        let mut restored: Combat =
+            serde_json::from_value(serde_json::to_value(restored).unwrap()).unwrap();
+        assert!(restored.heartbeat_done);
+        restored.spend(2);
+        assert!(!restored.heartbeat_done);
         restored.leave();
         assert!(!restored.armed && !restored.timed() && restored.ap == 0);
     }

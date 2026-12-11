@@ -34,6 +34,8 @@ struct VitalChanges {
     facing: Option<u8>,
     #[serde(default)]
     death_anim: Option<u8>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    death_handled_by_script: bool,
     #[serde(default)]
     decay_at: Option<u64>,
     #[serde(default)]
@@ -208,6 +210,7 @@ struct Placement {
     sequence: u64,
 }
 pub(super) struct Target {
+    pub(super) has_dying_script: bool,
     pub(super) stats: Option<CharacterStatistics>,
     pub(super) party: bool,
     pub(super) worth: [i32; 2],
@@ -290,6 +293,7 @@ impl Target {
     }
     pub(super) fn new(subject: Subject, tile: Tile, key: Option<WorldOrder>, kind: Kind) -> Self {
         Self {
+            has_dying_script: false,
             party: false,
             critter2: 0,
             stats: None,
@@ -322,6 +326,13 @@ impl Target {
             sound: None,
         }
     }
+    pub(in crate::content::world::inventory) fn protected_from_damage(
+        &self,
+        uber_weapon: bool,
+    ) -> bool {
+        self.object_flags & 0x0040_0000 != 0 || self.critter2 & 0x200 != 0 && !uber_weapon
+    }
+
     pub(super) fn actor(&mut self, pc: &Character, stats: &CharacterStatistics) {
         self.critical_body = pc.critical_body;
         self.critter2 = pc.critter_flags2;
@@ -552,6 +563,19 @@ impl State {
         if let Some(actor) = self.actors.get_mut(&id.key()) {
             actor.death_anim = Some(animation);
         }
+    }
+    pub(super) fn skip_default_death(&mut self, id: OriginalId) {
+        if let Some(actor) = self.actors.get_mut(&id.key()).filter(|a| a.dead) {
+            actor.death_handled_by_script = true;
+            actor.death_anim = None;
+            actor.decay_at = None;
+        }
+    }
+
+    pub(super) fn death_handled_by_script(&self, id: OriginalId) -> bool {
+        self.actors
+            .get(&id.key())
+            .is_some_and(|a| a.death_handled_by_script)
     }
     pub(super) fn death_anim(&self, id: OriginalId) -> u8 {
         self.actors
@@ -818,13 +842,21 @@ fn has(flags: &[String], name: &str) -> bool {
     flags.iter().any(|s| s == name)
 }
 fn saving_throw(
+    spell: usize,
     p: &Program,
     t: &Target,
     self_cast: bool,
     maximized: bool,
     inv: &mut Session,
 ) -> (bool, i32) {
-    if p.technological || p.no_resist || self_cast || t.kind != Kind::Actor {
+    if p.technological || p.no_resist || t.kind != Kind::Actor {
+        return (true, 0);
+    }
+    // CE magictech's begin phase checks OCF2_NO_DISINTEGRATE before rolling.
+    if spell == 34 && t.critter2 & 0x2000 != 0 {
+        return (false, 0);
+    }
+    if self_cast {
         return (true, 0);
     }
     let resistance = t.magick_resistance(p, maximized);
@@ -886,12 +918,12 @@ fn fate_magick_save_eligibility_and_maximum_aptitude() {
         technological: true,
         ..Default::default()
     };
-    assert_eq!(saving_throw(&p, &t, false, false, &mut inv), (true, 0));
+    assert_eq!(saving_throw(0, &p, &t, false, false, &mut inv), (true, 0));
     p.technological = false;
-    assert_eq!(saving_throw(&p, &t, true, false, &mut inv), (true, 0));
-    assert_eq!(saving_throw(&p, &t, false, false, &mut inv), (true, 10));
+    assert_eq!(saving_throw(0, &p, &t, true, false, &mut inv), (true, 0));
+    assert_eq!(saving_throw(0, &p, &t, false, false, &mut inv), (true, 10));
     assert_eq!(inv.character.fate_flags, 0);
-    assert_eq!(saving_throw(&p, &t, false, true, &mut inv), (true, 0));
+    assert_eq!(saving_throw(0, &p, &t, false, true, &mut inv), (true, 0));
 }
 
 impl InventoryReader {
@@ -1438,7 +1470,7 @@ impl InventoryReader {
         result["fatigue_cost"] = json!(fatigue);
         result["item_mana_cost"] = json!(mana);
         w.cache.inventory.revision += 1;
-        if stats.current_fatigue < i64::from(fatigue) {
+        if !environmental && stats.current_fatigue < i64::from(fatigue) {
             result["outcome"] = json!("exhausted");
             return Ok(("Not enough energy — exhausted".into(), result));
         }
@@ -1487,6 +1519,7 @@ impl InventoryReader {
                 (true, 0)
             } else {
                 saving_throw(
+                    id,
                     &program,
                     t,
                     trap.is_none() && t.subject == Subject::Player,
@@ -2002,7 +2035,11 @@ impl InventoryReader {
         {
             return;
         }
+        let alive = t.hp < t.maximum;
         apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source);
+        if alive && t.hp >= t.maximum {
+            self.run_dying_scripts(w);
+        }
     }
 }
 fn vital_roll(
@@ -2048,6 +2085,9 @@ fn apply_vital_from(
             || t.maximum <= 0
             || matches!(channel, Channel::Poison | Channel::Fatigue))
     {
+        return;
+    }
+    if !heal && t.protected_from_damage(false) {
         return;
     }
     if *heal && t.kind == Kind::Actor && t.hp >= t.maximum && t.maximum > 0 {
@@ -2122,6 +2162,25 @@ fn apply_vital_from(
 }
 
 impl InteractiveWorld {
+    // A heartbeat can transfer items or replace its actor, then invoke a
+    // fallible action such as opening a dialogue. Commit them together.
+    pub(in crate::content::world) fn actor_exchange<T>(
+        &mut self,
+        apply: impl FnOnce(&mut Self) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let combat = self.cache.inventory.combat.clone();
+        let magick = self.cache.inventory.magick.clone();
+        let loot_random = self.cache.inventory.loot_random;
+        let result = self.exchange(apply);
+        if result.is_err() {
+            self.cache.inventory.combat = combat;
+            self.cache.inventory.magick = magick;
+            self.cache.inventory.loot_random = loot_random;
+            self.refresh_spell_state();
+        }
+        result
+    }
+
     fn refresh_spell_state(&mut self) {
         self.cache.inventory.combat.rescan();
         self.cache.inventory.refresh_magick();

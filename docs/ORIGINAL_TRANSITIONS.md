@@ -170,9 +170,56 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m137-playtest" 
 
 **M137 passed native acceptance.** The player saw Kerghan transform into the dragon and attack. On joining him, Virgil left the party and turned hostile, and Kerghan explained his task. Installed-data replays from both checkpoints loaded the dragon’s multi-frame attack ART and resolved a five-AP miss against Virgil. A temporary post-attack save restored the dragon in a fresh process. The join replay reached line 336 with one additional fate point and reloaded with Virgil as the sole hostile. Both reloads checked party state, item ownership and active spell records.
 
-**M138 combat boundary (COMBAT-012).** After the transformation and first attack, the player observed that ordinary attacks appeared unable to damage the dragon. In the player's vanilla experience ordinary damage leads to retreat at a scripted threshold and regeneration inside a shell. The dragon (27388) has its own Taking Damage SCR 3087 and Dying SCR 3061. These handle later events than the robe's Enter Combat SCR 2794. M138 should establish the protection, threshold, regeneration, Disintegrate and finisher sequence from the original resources and CE. Keep the existing Device and Falchion reproductions with this route. [COMBAT-012, QUEST-027 and INV-010](KNOWN_ISSUES.md#kerghan-confrontation-follow-up)
+### Kerghan's shell and endings
 
-**M138 joining boundary (QUEST-028).** From the portal checkpoint join at 198, take 327 at line 324, then 337 at 336. This reaches Kerghan’s DLG 1105 line 361. Reply 362 (“And where do I find them?”) has no response effect and destination `-68`. It enters the speaker’s Dialog attachment, SCR 1105 statement 68, with Raethrys as triggerer. The player received `Dialogue blocked: unresolved script action 66 at statement 68`. Both winning resources are in `Arcanum5.dat`. Row 68 requests basic prototype 8278 for the triggerer. The winning loose `data/proto/008298 - 2857 Void Ring.pro` identifies the item. CE creates it at the recipient's location and transfers it to that recipient. Row 69 opens DLG 364 about wearing the ring at the portals, then row 70 returns. This separate dialogue choice follows Virgil's completed disband in SCR 2719. M138 should follow the authored task and any transitions it requests. [CE CREATE_ITEM](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2110)
+The campaign dragon starts at 1,300 HP. Its installed prototype supplies resistances of 72 normal, 23 poison, 48 electrical and 90 fire. Taking Damage SCR 3087 reads the attachee's current and maximum HP at row 0. RS previously rejected that read, which vetoed ordinary hits despite the correct dragon target. Above 50 current HP the script allows damage. At 50 HP or less **before** a hit, it creates shell 27389 at the dragon's location with proportional HP, plays script eye 33 and casts spell 209 on the replacement. CE abandons the incoming hit when its original target has been destroyed. A lethal blow from above 50 HP can instead reach the dragon's Dying SCR 3061. [CE damage dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L1422)
+
+The shell carries `OCF2_NIGH_INVULNERABLE`. Winning `rules/spelllist.mes` entries 13450–13464 paralyze it, apply the original effects and heal 7 HP each maintenance interval of eight game seconds. Heartbeat SCR 2796 leaves the shell in place through 720 HP and transforms it back to the dragon above 720. In turn-based combat CE executes Heartbeat on the current NPC before AI. All three installed forms carry `OCF2_NO_DISINTEGRATE`. Ordinary Disintegrate is rejected during Begin, before damage and destruction callbacks. There is no authored Disintegrate cast count. [CE spell exclusion](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/magictech.c#L3387)
+
+| Route | Installed trigger | Handoff |
+|---|---|---|
+| Vendigroth Device | Use SCR 2862 checks the extra object's name, 6711. On a different target it requests line 1 on the triggerer and skips default use. The installation has no DLG 2862. | On the shell, an eye request for entry 438, an eight-game-second call to row 3, movies 3 and 5, then action 132. The script falls through on the initial invocation. It leaves the Device with its owner and writes no quest flag or HP. The winning script eye table has no entry 438. |
+| Kryggird's Falchion | At the altar, InsertItem SCR 1239 sets flag 2363, enumerates scenery near the placed item, toggles name 1672, and checks active followers for name 6449. It replaces its own attachment with 2910. The backpack must have room. | CE lets a weapon with item flag `OIF_UBER` damage a nigh-invulnerable critter. On lethal damage the shell's Dying SCR 2863 requests eye 74, schedules row 2, and falls through to movies 2 and 5 and action 132. |
+| Lethal dragon hit | Dragon Dying SCR 3061 | Movies 2 and 5, then action 132. |
+
+The installed movie table binds the Device death cinematic (3) to `movies/91568.bik` (363 frames), the Falchion death cinematic (2) to `movies/51169.bik` (302 frames), and their common follow-up (5) to `movies/G0021.bik` (414 frames). The M136 campaign fade plays each request. Escape dismisses the current movie. After both requests, action 132 hands control to the slide viewer. Winning SCR 997 comes from `modules/Arcanum.PATCH1`. Its special endings check flags 2050–2055, 2056 and 2632. The ordinary branch calls SCR 2928 and subsequent regional scripts. On Raethrys’s Device route these queue slides 10, 12, 20, 33, 39 and 44. The existing slide viewer reads their bitmaps and recordings from `rules/slide.mes` and returns to the main menu. The terminal request prevents the delayed script call from issuing the same movies again. A save taken at the handoff preserves both pending movie IDs. [CE slide selection and playback](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/slide_ui.c#L89)
+
+**Joining and the Void Ring.** Join at 198, then choose 327, 337 and 362. Reply 362 at line 361 enters SCR 1105 row 68 through destination `-68`. Action 66 creates basic prototype 8278 (serialized 8298) at Raethrys's location and attempts transfer to her inventory. Row 69 opens line 364. Reply 365 leads to line 382, which mentions quest 1031. In this campaign reply 385 accepts the assignment, sets flags 2667, 2057 and 2066, and ends the conversation. Kerghan directs Raethrys to wear the ring at the portals, kill Arronax, Gorgoth, Kraka-tur and the Bane of Kree, then return. Virgil remains hostile. The assignment has no immediate ending. [CE item creation and transfer](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2110)
+
+**M138 native acceptance.** The player confirmed that Kerghan’s original ending cinematics play and that Raethrys can collect and equip Kryggird’s Falchion at the altar. Three observations remain open for M139. [Native Falchion checkpoint loading](KNOWN_ISSUES.md#save-002--prepared-falchion-checkpoints-fail-to-load-from-the-native-load-game-menu) · [Castle entry from an older campaign](KNOWN_ISSUES.md#world-014--kerghans-castle-entry-fails-after-loading-an-older-pre-falchion-campaign) · [Missing Void Ring in the prepared task save](KNOWN_ISSUES.md#inv-011--void-ring-missing-in-the-prepared-task-save-during-native-play)
+
+**M138 playtest.** From the checkout, launch directly into the Device checkpoint with the isolated store.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m138-playtest" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --follow --no-debug --no-rpc \
+  --window-size 1280 720 --load-slot 000000000000000018f03a642af38fae00049c0d00000005
+```
+
+| Save menu name | Starting point |
+|---|---|
+| M138 - Kerghan's first dragon turn | The replacement dragon has made its first attack roll in round one. |
+| M138 - Dragon before the shell | The dragon is alive at or below 50 HP. Land another hit. |
+| M138 - Shell with Vendigroth Device | Spell 209 is active. Use Raethrys's original Device on the shell. |
+| M138 - Device ending | The successful use has queued the original death movie and its follow-up. |
+| M138 - Falchion from the altar | Raethrys has collected and equipped the original blade. |
+| M138 - Shell with Kryggird's Falchion | The blade is equipped and the protective shell is active. |
+| M138 - Falchion ending | The lethal sword strike has triggered the shell's Dying script. |
+| M138 - Before the Void Ring dialogue | The post-disband dialogue continuation is pending. Choose 327, 337 and 362. |
+| M138 - Kerghan's Void Ring task | Written after quest 1031 acceptance. The player reported the ring missing from the native inventory on load (INV-011). |
+
+The hostile checkpoints use real weapon impacts, Harm and game-clock recovery between casts. The replay shortens the fight by omitting intervening AI turns. The Falchion route starts at **falchiion** and shortens the trip from the altar to the original chamber portal. This older source has Virgil and waiting Z’an and predates the maintained summon. The M136 Device and joining routes retain that summon. Dialogue turns and movies are modal. The pre-ring checkpoint saves the queued conversation immediately after disband, and the ending checkpoints save the movie requests before playback.
+
+Separate installed regressions reload the first dragon turn and the Falchion shell, then issue normal player attack orders. The dragon loses HP and its Classic examination data reports the same remaining HP and percentage. The shell's lethal Falchion hit dispatches Dying once, skips the default corpse fall and decay, and queues movies 2 and 5. The Device regression uses the backpack and hotkey targeting paths. On reload at its ending handoff, Escape dismisses each movie and the scheduled callback leaves the finished encounter alone.
+
+The four source checkpoints in the isolated store match their original files byte for byte.
+
+| Source save | SHA-256 |
+|---|---|
+| b4khergan | `48c270d0215ba40fdce992ce64bbe5e52815bf103a5ff92346951e99fe222bae` |
+| M136 - Portal to Kerghan | `71273c021a76626586e6879b9f6afe283c14d30d01e298377bec808afbc73faa` |
+| M136 - Kerghan confrontation | `b046f08f4ff1c702504b11065baac3dac982bc920b935758e56ed0742be344a2` |
+| falchiion | `5f1badc371fe7dd474642fb51654641f5ab29413644ba42abb5725e256c30477` |
 
 ## Tulla admission
 

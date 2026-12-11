@@ -92,7 +92,7 @@ impl State {
         let mut changed = false;
         // Limit work per presentation iteration; due calls retain their deadlines and order.
         for _ in 0..64 {
-            if !self.fades.is_empty() {
+            if self.ending_requested || !self.fades.is_empty() {
                 break;
             }
             let Some(mut entry) = self.calls.first_entry().filter(|e| *e.key() <= now) else {
