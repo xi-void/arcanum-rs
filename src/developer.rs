@@ -31,6 +31,8 @@ pub enum Request {
     Reply(i32),
     ReplyOption(usize),
     Walk((u32, u32)),
+    UseObject((u64, usize)),
+    SaveGame(String),
     Attack(String, bool),
     UseItem(String),
     ExamineItem(String),
@@ -256,6 +258,11 @@ macro_rules! query {
     };
 }
 
+fn record_id(value: &str) -> Option<(u64, usize)> {
+    let (sector, record) = value.split_once(':')?;
+    Some((sector.parse().ok()?, record.parse().ok()?))
+}
+
 fn object_filter(args: &[String]) -> Option<ObjectFilter> {
     let mut filter = ObjectFilter::default();
     let mut args = args.iter();
@@ -270,8 +277,7 @@ fn object_filter(args: &[String]) -> Option<ObjectFilter> {
                 }
             }
             "id" if filter.record.is_none() => {
-                let (sector, record) = value.split_once(':')?;
-                filter.record = Some((sector.parse().ok()?, record.parse().ok()?));
+                filter.record = Some(record_id(value)?);
             }
             "original" if filter.original.is_none() => {
                 let payload = value.strip_prefix("2:")?;
@@ -563,6 +569,21 @@ const COMMANDS: &[Command] = &[
         "walk X Y",
         "Follow a normal ground route to a tile.",
         |a| tile(a).map(Request::Walk)
+    ),
+    command!(
+        "useobject",
+        "useobject SECTOR:RECORD",
+        "Approach and use a loaded scenery or door record during exploration.",
+        |a| {
+            let [id] = a else { return None };
+            record_id(id).map(Request::UseObject)
+        }
+    ),
+    command!(
+        "savegame",
+        "savegame NAME",
+        "Write the current campaign to a new named save slot.",
+        |a| (!a.is_empty()).then(|| Request::SaveGame(a.join(" ")))
     ),
     command!(
         "attack",

@@ -515,6 +515,21 @@ impl InventoryReader {
                     &w.cache.scripts,
                 )?;
                 if let Some(relocate) = teleport {
+                    // A standalone NPC crossing can remove the actor from the active
+                    // sectors. Start its committed effect while its source raster exists.
+                    if let Actor::Npc(id, _) = triggerer
+                        && let Some(key) = w.actor_order(id)
+                    {
+                        use crate::content::script::SpellRequest;
+                        let new = w.cache.scripts.spell_requests.len()..;
+                        for request in staged.spell_requests.extract_if(new, |request| {
+                            matches!(request, SpellRequest::ScriptEye { target: Some(target), .. } if *target == id)
+                        }) {
+                            if let SpellRequest::ScriptEye { eye, .. } = request {
+                                self.script_eye(w, eye, Some(key), w.cache.effect_time);
+                            }
+                        }
+                    }
                     relocate(&mut w.cache.inventory);
                     effects.redraw = true;
                 }

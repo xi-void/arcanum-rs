@@ -397,6 +397,26 @@ impl InventoryReader {
                     .insert(id, (at, destination, retry));
             }
             if let Some((dir, to)) = step {
+                // Party travel can place followers on the leader. When spreading
+                // out, keep a walkable edge for the leader to leave the landing.
+                if retreat && at == pc && destination == pc {
+                    let can_jump = w.cache.player_can_jump_window();
+                    let exit = [1, 3, 5, 7].into_iter().any(|dir| {
+                        collision::step(pc, dir, |tile| {
+                            let cell = SectorCache::player_cell(
+                                &w.cache.entries,
+                                &w.cache.door_states,
+                                tile,
+                            )?
+                            .for_window_traversal(can_jump);
+                            Some(if tile == to { cell.occupied() } else { cell })
+                        })
+                        .is_some()
+                    });
+                    if !exit {
+                        continue;
+                    }
+                }
                 match w.unconceal_for_action(&t, now).and_then(|started| {
                     if started {
                         Ok(false)

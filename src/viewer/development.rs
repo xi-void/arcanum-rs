@@ -643,6 +643,17 @@ impl Viewer<'_> {
         let current_hour = self.clock.as_ref().map(|clock| clock.hour(game));
         let map_state =
             json!({"id":map.id,"name":map.name,"directory":map.directory,"area_id":map.area});
+        if matches!(request, Request::UseObject(_) | Request::SaveGame(_))
+            && (self.pause.is_some()
+                || self.map_since.is_some()
+                || self.movie.is_some()
+                || !world.playing()
+                || *waiting
+                || world.conversation().is_some()
+                || hud.as_ref().is_some_and(|h| h.inventory_open()))
+        {
+            return Err(Failure::new("busy", "Return to the active world first"));
+        }
         let result = match request {
             Request::Maps(filter) => {
                 let query = filter.unwrap_or_default().to_lowercase();
@@ -802,7 +813,17 @@ impl Viewer<'_> {
             }
             Request::Walk(tile) => {
                 world.walk_to_tile(tile, self.settings.run)?;
+                self.player_deadline = Some(now);
                 json!({"destination":tile})
+            }
+            Request::UseObject(id) => {
+                world.use_world_object(id, self.settings.run)?;
+                self.player_deadline = Some(now);
+                json!({"requested_record":id})
+            }
+            Request::SaveGame(name) => {
+                self.save_game(None, name.clone(), false)?;
+                json!({"saved":name})
             }
             Request::Attack(id, forced) => {
                 world.order_actor_attack(&id, forced)?;

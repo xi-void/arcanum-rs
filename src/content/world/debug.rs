@@ -113,6 +113,32 @@ impl InteractiveWorld {
             })
     }
 
+    pub fn use_world_object(&mut self, id: (u64, usize), run: bool) -> Result<(), String> {
+        if let Some(reason) = self.incapacity() {
+            return Err(reason.into());
+        }
+        if !self.playing() || self.dialogue.is_some() || self.combat_blocks_travel() {
+            return Err("Object interaction requires exploration".into());
+        }
+        let object = self.debug_select(id).ok_or("World record is unavailable")?;
+        let raster = self
+            .cache
+            .raster_index(object.key)
+            .map(|index| &self.cache.ordered[index])
+            .ok_or("World record is inactive")?;
+        if !self.cache.pointer_enabled(raster)
+            || !self.cache.raster_revealed(raster)
+            || !self.cache.interactable(object.key)
+        {
+            return Err("World record has no available interaction".into());
+        }
+        self.cancel_player_route();
+        self.approach_interaction(object.key, run);
+        self.pending_use
+            .map(|_| ())
+            .ok_or_else(|| "Cannot reach the object".into())
+    }
+
     pub fn debug_sectors(&self) -> Value {
         let cached: Vec<_> = self.cache.entries.values().map(|(sector, _)| {
             let r = &sector.report;

@@ -1911,7 +1911,7 @@ impl SectorCache {
                 raster.key.0
                     // CE sub_43D9F0 skips walls with OWAF_TRANS_LEFT or
                     // OWAF_TRANS_RIGHT during object hit testing.
-                    && (inspect || (!raster.hidden && !raster.click_through && !self.faded_walls.contains_key(&raster.key)))
+                    && (inspect || self.pointer_enabled(raster))
                     && !matches!(raster.object_light, ObjectLight::Roof)
                     && self.raster_revealed(raster)
             })
@@ -1922,6 +1922,10 @@ impl SectorCache {
                 );
                 hits_scaled(sprite, point, raster.scale).then_some(raster.key)
             })
+    }
+
+    pub(super) fn pointer_enabled(&self, raster: &Raster) -> bool {
+        !raster.hidden && !raster.click_through && !self.faded_walls.contains_key(&raster.key)
     }
 
     pub(super) fn approach(&mut self, key: WorldOrder, run: bool) -> Option<usize> {
@@ -2291,6 +2295,7 @@ mod tests {
     mod tsen_ang;
     mod tulla;
     mod tulla_runes;
+    mod void;
     mod wheel;
 
     #[test]
