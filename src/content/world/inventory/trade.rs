@@ -900,6 +900,9 @@ impl InteractiveWorld {
         let stats = self.character_statistics();
         let values = stats.script_values();
         let resident = self.actor_order(id).and_then(|key| self.cache.npc(key));
+        let appearance = resident.map(|(r, _)| {
+            mobile::population::Effective::new(&r.instance(), r.prototype.as_deref()).appearance
+        });
         let actor_tile = resident.map(|(_, tile)| tile);
         let containers = actor_tile
             .into_iter()
@@ -914,6 +917,7 @@ impl InteractiveWorld {
             ))
         });
         let mut facts = Interaction {
+            player_tile: self.cache.player.as_ref().map(Player::tile),
             sees_player: resident
                 .zip(vitals.as_ref())
                 .and_then(|((r, from), (actor, npc))| {
@@ -942,18 +946,20 @@ impl InteractiveWorld {
                             ),
                     )
                 }),
-            mobile: resident.map(|(r, _)| {
-                let props =
-                    mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
+            dialogue_handler: appearance.map(|a| {
+                (
+                    a.dialog_script.unwrap_or_default(),
+                    Local::new(
+                        a.dialog_local_flags.unwrap_or_default(),
+                        a.dialog_local_counters.unwrap_or_default(),
+                    ),
+                )
+            }),
+            mobile: resident.zip(appearance).map(|((r, _), a)| {
                 crate::content::script::TimerMobile {
                     id,
                     name: r.script_name(),
-                    destroy: props
-                        .appearance
-                        .structure
-                        .scripts
-                        .map(|s| s[2])
-                        .filter(|(n, _)| *n > 0),
+                    destroy: a.structure.scripts.map(|s| s[2]).filter(|(n, _)| *n > 0),
                 }
             }),
             surrendered: vitals

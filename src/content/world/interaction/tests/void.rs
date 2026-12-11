@@ -169,6 +169,108 @@ fn installed_fortress_encounter_tile() {
     assert_eq!(active["turn"]["line"], 1);
 }
 
+#[test]
+#[ignore = "requires installed data and the isolated b4khergan campaign save"]
+fn installed_kerghan_cinematic_and_conversation() {
+    use npc::tests::reply;
+    const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
+    let store = save::Store::user().unwrap();
+    if std::env::var_os("ARCANUM_KERGHAN_RESUME").is_some() {
+        let s = store.load("auto").unwrap();
+        let (mut w, mut r) = tulla::restore(&s);
+        r.tick_tile_scripts(&mut w);
+        assert!(!w.script_fade_pending() && !r.present_script_speech(&mut w));
+        assert!(!r.finish_script_fade(&mut w).unwrap());
+        assert!(w.conversation().is_none());
+        assert!(w.script_state().rumors.contains_key(&2090));
+        let objects = serde_json::to_value(w.save_objects()).unwrap();
+        let saved = serde_json::to_value(s.objects).unwrap();
+        for field in ["character", "items", "accounts", "hotkeys"] {
+            assert!(objects[field] == saved[field], "{field} changed on reload");
+        }
+        assert_eq!(w.script_state().followers, s.scripts.followers);
+        assert_eq!(
+            w.script_state().replacements[VIRGIL][&Event::Dialogue],
+            1881
+        );
+        r.talk_to_actor(&mut w, VIRGIL).unwrap();
+        assert_eq!(
+            w.script_state().replacements[VIRGIL][&Event::Dialogue],
+            1324
+        );
+        r.talk_to_actor(&mut w, VIRGIL).unwrap();
+        assert_eq!(w.dialogue_diagnostic()["active"]["script_id"], 1324);
+        return;
+    }
+    let mut s = store
+        .load("000000000000000018f0213b020175190003db0200000001")
+        .unwrap();
+    let (mut from, mut r) = tulla::restore(&s);
+    let (dest, _) = cross(&mut from, &mut r, (428, 112));
+    let mut clock = Clock::from_save(s.clock);
+    let (mut w, mut r) = pit::arrive(&mut from, &mut s, &mut clock, dest);
+    w.enter_teleport_tile(&from);
+    r.tick_tile_scripts(&mut w);
+    assert!(r.present_script_speech(&mut w));
+    let speaker = "2:2ebfa03658b6a746af4aff0dec930380";
+    assert_eq!(w.conversation().unwrap().target, speaker);
+    // Take the optional Dark Elves question, which also leads to the movie.
+    for id in [4, 47, 80, 85, 89, 94, 101] {
+        reply(&mut r, &mut w, id);
+    }
+    assert_eq!(w.conversation().unwrap().turn.line, 97);
+    let scripts = serde_json::to_value(w.script_state()).unwrap();
+    let objects = serde_json::to_value(w.save_objects()).unwrap();
+    let second = w.script_state().game_second;
+    reply(&mut r, &mut w, 98);
+    assert_eq!(w.conversation().unwrap().turn.line, 97);
+    assert!(!r.choose_dialogue_response(&mut w, 0));
+    let fade = w.take_script_fade().unwrap();
+    assert_eq!(
+        (fade.seconds, fade.sound, fade.movie, fade.delay),
+        (10800, 0, 6, 2)
+    );
+    assert!(!r.choose_dialogue_response(&mut w, 0));
+    clock.advance_seconds(fade.seconds);
+    assert!(r.finish_script_fade(&mut w).unwrap());
+    assert!(!r.finish_script_fade(&mut w).unwrap());
+    assert!(w.take_script_fade().is_none() && w.script_state().speeches.is_empty());
+    assert_eq!(w.script_state().game_second, second + 10800);
+    let active = w.conversation().unwrap();
+    assert_eq!((active.target.as_str(), active.turn.line), (speaker, 117));
+    assert_eq!(active.turn.speech_id, Some(26));
+    assert!(scripts == serde_json::to_value(w.script_state()).unwrap());
+    assert!(objects == serde_json::to_value(w.save_objects()).unwrap());
+    reply(&mut r, &mut w, 121);
+    assert_eq!(
+        w.script_state().replacements[VIRGIL][&Event::Dialogue],
+        1881
+    );
+    assert!(r.present_script_speech(&mut w)); // Virgil, row 5
+    assert!(r.present_script_speech(&mut w)); // Kerghan, row 30
+    assert_eq!(w.conversation().unwrap().target, speaker);
+    assert_eq!(w.conversation().unwrap().turn.line, 129);
+    assert!(w.script_state().speeches.is_empty());
+    for id in [133, 532, 555, 533, 130, 146, 157, 160] {
+        reply(&mut r, &mut w, id);
+    }
+    let turn = &w.conversation().unwrap().turn;
+    assert_eq!(turn.line, 165);
+    assert!(
+        turn.responses
+            .iter()
+            .any(|r| r.id == Some(168) && r.available)
+    );
+    assert!(w.script_state().rumors.contains_key(&2090));
+    assert!(objects == serde_json::to_value(w.save_objects()).unwrap());
+    // Ordinary saves require leaving dialogue. A reload must not replay the movie.
+    w.close_dialogue("cancelled");
+    let temp = save::Store::temporary();
+    s.clock = clock.for_save(Duration::ZERO);
+    save_at(&w, &mut s, &temp, "After Kerghan's explanation");
+    restore_in_fresh_process(&temp, "ARCANUM_KERGHAN_RESUME");
+}
+
 fn cross(w: &mut InteractiveWorld, r: &mut InventoryReader, pad: Tile) -> (Destination, u8) {
     w.walk_to_tile(pad, false).unwrap();
     for step in 0..180 {

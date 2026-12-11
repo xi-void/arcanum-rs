@@ -388,6 +388,7 @@ pub(super) struct Speech {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
     pub dialogue_handler: Option<(i32, Local)>,
+    pub player_tile: Option<(u32, u32)>,
     pub kill_owner: bool,
     pub follower_fatigue: BTreeMap<crate::sector::objects::OriginalId, [i32; 2]>,
     pub fatigue_hits: Vec<(Option<crate::sector::objects::OriginalId>, i32)>,
@@ -1212,6 +1213,7 @@ impl Script {
     ) -> Result<Execution, Fault> {
         self.code.run_with(
             invocation,
+            invocation.attachment,
             View::Writable(state),
             &self.source,
             &mut Calls {
@@ -1332,9 +1334,13 @@ impl Calls<'_> {
             });
         }
         self.depth += 1;
-        let result = script
-            .code
-            .run_with(invocation, View::Writable(state), &script.source, self);
+        let result = script.code.run_with(
+            invocation,
+            invocation.attachment,
+            View::Writable(state),
+            &script.source,
+            self,
+        );
         self.depth -= 1;
         result.map_err(|e| format!("{}: {e}", script.source))
     }
@@ -1460,6 +1466,7 @@ impl Code {
     ) -> Result<Execution, Fault> {
         self.run_with(
             input,
+            input.attachment,
             view,
             source,
             &mut Calls {
@@ -1475,6 +1482,7 @@ impl Code {
     fn run_with(
         &self,
         input: &Invocation<'_>,
+        locals: &Attachment,
         mut view: View<'_>,
         source: &Source,
         calls: &mut Calls<'_>,
@@ -1524,7 +1532,7 @@ impl Code {
                 .get(pc)
                 .ok_or_else(|| fault("script branch outside resource".into()))?;
             let value =
-                |op: &Operation, index| read(op.operand(index), &view, attachment, &temporaries);
+                |op: &Operation, index| read(op.operand(index), &view, locals, &temporaries);
             // Buy-object predicates receive the offered item as triggerer.
             let actor = |focus| {
                 if focus == 1 && attachee == "player" {
@@ -1663,7 +1671,7 @@ impl Code {
                         })
                 }
                 3 => value(cond, 0)
-                    .and_then(|index| view.state().read(attachment, Slot::LocalFlag(index)))
+                    .and_then(|index| view.state().read(locals, Slot::LocalFlag(index)))
                     .map(|v| v != 0),
                 4 | 5 => value(cond, 0)
                     .zip(value(cond, 1))
@@ -1874,7 +1882,7 @@ impl Code {
                             && input.npc_flags.is_some_and(|flags| flags & 0x20 != 0),
                 ),
                 43 => value(cond, 0)
-                    .and_then(|index| view.state().read(attachment, Slot::GlobalFlag(index)))
+                    .and_then(|index| view.state().read(locals, Slot::GlobalFlag(index)))
                     .map(|v| v != 0),
                 _ => None,
             }
@@ -1908,7 +1916,7 @@ impl Code {
                     }
                     .ok_or_else(unresolved)?;
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(1).ok_or_else(unresolved)?,
                         appearance,
                         &mut temporaries,
@@ -2080,10 +2088,16 @@ impl Code {
                         script,
                         initial: program.initial,
                     };
+                    // CALL_SCRIPT inherits the event but uses a private SCR header.
+                    // Its attached calls must still see the object's persistent header.
+                    let locals = Attachment {
+                        event: Event::Standalone,
+                        ..nested.clone()
+                    };
                     let old = state
                         .attachments
                         .get_mut(&nested.owner)
-                        .and_then(|m| m.remove(&nested.event));
+                        .and_then(|m| m.remove(&locals.event));
                     let invocation = Invocation {
                         attachment: &nested,
                         position,
@@ -2094,15 +2108,16 @@ impl Code {
                     calls.depth += 1;
                     let result = program.code.run_with(
                         &invocation,
+                        &locals,
                         View::Writable(state),
                         &program.source,
                         calls,
                     );
                     calls.depth -= 1;
                     if let Some(saved) = old {
-                        state.set_local(&nested, saved)
+                        state.set_local(&locals, saved)
                     } else if let Some(m) = state.attachments.get_mut(&nested.owner) {
-                        m.remove(&nested.event);
+                        m.remove(&locals.event);
                         if m.is_empty() {
                             state.attachments.remove(&nested.owner);
                         }
@@ -2119,7 +2134,9 @@ impl Code {
                     }
                     None
                 }
-                6 if attachment.event == Event::Heartbeat && calls.depth == 0 => {
+                6 if matches!(attachment.event, Event::Heartbeat | Event::Dialogue)
+                    && calls.depth == 0 =>
+                {
                     let script = value(action, 0)
                         .filter(|id| *id > 0)
                         .ok_or_else(unresolved)?;
@@ -2218,7 +2235,7 @@ impl Code {
                     let b = location(action.focus(1)).ok_or_else(unresolved)?;
                     let distance = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(2).ok_or_else(unresolved)?,
                         i32::try_from(distance).map_err(|_| unresolved())?,
                         &mut temporaries,
@@ -2486,16 +2503,26 @@ impl Code {
                         .extra_art_number = Some(n);
                     None
                 }
-                99 if action.focus(0) == 1 && value(action, 1) == Some(9) => {
+                99 if matches!(action.focus(0), 1 | 10) && value(action, 1) == Some(9) => {
                     let script = value(action, 2).filter(|n| *n > 0).ok_or_else(unresolved)?;
+                    let owner = if action.focus(0) == 1 {
+                        attachee.clone()
+                    } else if let Some(Actor::Npc(id, _)) = current_actor {
+                        id.key()
+                    } else {
+                        return Err(unresolved());
+                    };
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
                     state
                         .replacements
-                        .entry(attachee.clone())
+                        .entry(owner.clone())
                         .or_default()
                         .insert(Event::Dialogue, script);
+                    if let Some(events) = state.detached.get_mut(&owner) {
+                        events.remove(&Event::Dialogue);
+                    }
                     None
                 }
                 99 if action.focus(0) == 1
@@ -2587,7 +2614,7 @@ impl Code {
                         _ => return Err(unresolved()),
                     };
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(1).ok_or_else(unresolved)?,
                         n,
                         &mut temporaries,
@@ -2602,7 +2629,7 @@ impl Code {
                         _ => return Err(unresolved()),
                     };
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(1).ok_or_else(unresolved)?,
                         kind,
                         &mut temporaries,
@@ -2667,6 +2694,7 @@ impl Code {
                         calls.depth += 1;
                         let result = program.code.run_with(
                             &invocation,
+                            &nested,
                             View::Writable(state),
                             &program.source,
                             calls,
@@ -2687,17 +2715,35 @@ impl Code {
                         .kill_owner = true;
                     None
                 }
-                81 if attachment.event == Event::Dying
+                81 if matches!(attachment.event, Event::Dialogue | Event::Dying)
                     && action.focus(0) == 1
                     && value(action, 1) == Some(9)
-                    && action.focus(3) == 0 =>
+                    && matches!(action.focus(3), 0 | 21) =>
                 {
-                    let (number, initial) = view
-                        .state()
-                        .interaction
+                    // CALL_SCRIPT_EX targets the object's attachment, which can differ
+                    // from the running script (e.g. a standalone or replacement SCR).
+                    let state = view.state();
+                    let facts = state.interaction.as_ref().ok_or_else(unresolved)?;
+                    if !facts
+                        .mobile
                         .as_ref()
-                        .and_then(|i| i.dialogue_handler)
-                        .ok_or_else(unresolved)?;
+                        .is_some_and(|m| m.id.key() == attachee)
+                    {
+                        return Err(unresolved());
+                    }
+                    let (original, initial) = facts.dialogue_handler.ok_or_else(unresolved)?;
+                    let (triggerer, location) =
+                        if action.focus(3) == 21 && input.triggerer != Actor::Player {
+                            (Actor::Player, facts.player_tile)
+                        } else {
+                            (input.triggerer, input.locations[0])
+                        };
+                    let number = state
+                        .replacements
+                        .get(&attachee)
+                        .and_then(|m| m.get(&Event::Dialogue))
+                        .copied()
+                        .unwrap_or(original);
                     let position = usize::try_from(value(action, 2).ok_or_else(unresolved)?)
                         .map_err(|_| unresolved())?;
                     if number > 0
@@ -2719,6 +2765,8 @@ impl Code {
                         let invocation = Invocation {
                             attachment: &nested,
                             position,
+                            triggerer,
+                            locations: [location, input.locations[1]],
                             ..input
                         };
                         let result = calls.execute_attached(&invocation, state).map_err(fault)?;
@@ -2793,12 +2841,8 @@ impl Code {
                     } else {
                         Slot::GlobalFlag(index)
                     };
-                    view.write(
-                        attachment,
-                        slot,
-                        i32::from(matches!(action.opcode, 8 | 100)),
-                    )
-                    .ok_or_else(unresolved)?;
+                    view.write(locals, slot, i32::from(matches!(action.opcode, 8 | 100)))
+                        .ok_or_else(unresolved)?;
                     None
                 }
                 21 | 22 | 67
@@ -2877,7 +2921,7 @@ impl Code {
                         _ => minutes / 60,
                     };
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(0).ok_or_else(unresolved)?,
                         n.min(i32::MAX as u64) as i32,
                         &mut temporaries,
@@ -2980,7 +3024,7 @@ impl Code {
                         _ => rhs,
                     };
                     let target = action.operand(0).ok_or_else(unresolved)?;
-                    view.assign(attachment, target, assigned, &mut temporaries)
+                    view.assign(locals, target, assigned, &mut temporaries)
                         .ok_or_else(unresolved)?;
                     None
                 }
@@ -3054,7 +3098,7 @@ impl Code {
                         .and_then(|i| calls.player_stats?.get(i as usize).copied().flatten())
                         .ok_or_else(unresolved)?;
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(2).ok_or_else(unresolved)?,
                         result,
                         &mut temporaries,
@@ -3090,7 +3134,7 @@ impl Code {
                     }
                     .ok_or_else(unresolved)?;
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(2).ok_or_else(unresolved)?,
                         result,
                         &mut temporaries,
@@ -3110,7 +3154,7 @@ impl Code {
                         .power_ratio;
                     let amount = value(action, 0).ok_or_else(unresolved)?;
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(3).ok_or_else(unresolved)?,
                         ((i64::from(amount) * i64::from(ratio) + 50) / 100) as i32,
                         &mut temporaries,
@@ -3269,7 +3313,7 @@ impl Code {
                     };
                     for (i, n) in pair.into_iter().enumerate() {
                         view.assign(
-                            attachment,
+                            locals,
                             action.operand(i + 1).ok_or_else(unresolved)?,
                             n,
                             &mut temporaries,
@@ -3378,7 +3422,7 @@ impl Code {
                 42 => {
                     let n = view.state().story_state;
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(0).ok_or_else(unresolved)?,
                         n,
                         &mut temporaries,
@@ -3416,7 +3460,7 @@ impl Code {
                         }
                     };
                     view.assign(
-                        attachment,
+                        locals,
                         action.operand(1).ok_or_else(unresolved)?,
                         area,
                         &mut temporaries,
@@ -3594,7 +3638,7 @@ impl Code {
                             .ok_or_else(|| random_fault("no writable script random stream"))?
                     };
                     view.assign(
-                        attachment,
+                        locals,
                         target,
                         (low + offset as i64) as i32,
                         &mut temporaries,
@@ -4441,6 +4485,105 @@ mod tests {
             locations: [None; 2],
             met: None,
         }
+    }
+
+    #[test]
+    fn call_script_ex_uses_the_targets_dialog_attachment_and_locals() {
+        let files = crate::content::save::Store::temporary();
+        let dir = files.directory().join("scr");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Call my Dialog at row 1 with the local PC, then set a caller flag.
+        let caller = original_rows(
+            3,
+            &[
+                (108, 81),
+                (112, 0x15030301),
+                (124, 9),
+                (128, 1),
+                (240, 100),
+                (244, 3),
+                (252, 5),
+                (372, 1),
+            ],
+        );
+        // A standalone caller has its own header and inherits an NPC triggerer.
+        let wrapper = original_rows(2, &[(108, 7), (112, 0x01000303), (120, 10), (240, 1)]);
+        // At entry 1 measure triggerer-to-attachee distance into gv6, set a local
+        // flag, then request the DLG line held in the object's saved counter 0.
+        let callee = original_rows(
+            4,
+            &[
+                (108, 1),
+                (240, 71),
+                (244, 0x010100),
+                (260, 6),
+                (372, 8),
+                (376, 3),
+                (384, 2),
+                (504, 4),
+            ],
+        );
+        std::fs::write(dir.join("00009wrapper.scr"), wrapper).unwrap();
+        std::fs::write(dir.join("00010caller.scr"), caller).unwrap();
+        std::fs::write(dir.join("00011callee.scr"), callee).unwrap();
+        let mut vfs = Vfs::new(crate::vfs::Policy::Ce);
+        vfs.mount_directory(files.directory()).unwrap();
+        let code = Script::load(&mut vfs, 9).unwrap();
+        let id = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let a = attachment(&id.key(), Event::Dialogue);
+        let input = Invocation {
+            triggerer: Actor::Mobile,
+            locations: [Some((30, 30)), Some((4, 6))],
+            ..invocation(&a)
+        };
+        let mut state = State {
+            interaction: Some(Interaction {
+                mobile: Some(TimerMobile {
+                    id,
+                    name: None,
+                    destroy: None,
+                }),
+                dialogue_handler: Some((0, Local::new(0, 7))),
+                player_tile: Some((4, 9)),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        state
+            .replacements
+            .entry(a.owner.clone())
+            .or_default()
+            .insert(Event::Dialogue, 11);
+        for line in [7, 12] {
+            if line == 12 {
+                state.set_local(&a, Local::new(0, 12));
+            }
+            code.execute_in(&mut vfs, &input, &mut state).unwrap();
+            assert_eq!(
+                std::mem::take(&mut state.speeches),
+                [Speech {
+                    owner: a.owner.clone(),
+                    script: Some(11),
+                    statement: 3,
+                    line,
+                    dialogue: true,
+                }]
+            );
+            assert!(state.global_flag(5));
+            assert_eq!(state.variables[&6], 3);
+            assert_eq!(state.local(&a).flag(2), Some(1));
+        }
+        state
+            .detached
+            .entry(a.owner.clone())
+            .or_default()
+            .insert(Event::Dialogue);
+        code.execute_in(&mut vfs, &input, &mut state).unwrap();
+        assert!(state.speeches.is_empty());
+        std::fs::remove_dir_all(files.directory()).unwrap();
     }
 
     #[test]
