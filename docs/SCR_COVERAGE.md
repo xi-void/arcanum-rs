@@ -6,6 +6,22 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M136 Kerghan's cinematic
+
+The winning `dlg/01105kerghan.dlg` and `scr/01105kerghan.scr` both come from `Arcanum5.dat`. At DLG 97, replies 98 and 99 (the low-intelligence wording) have destination `-100` and no response effect. The negative destination enters the speaker's Dialog SCR at row 100. On the M135 release, row 101 rejected action 81, discarding the preceding fade and time advance.
+
+| SCR 1105 row | Operation | Authored behavior |
+|---|---|---|
+| 100 | `SAT_FADE(10800, 0, 6, 2)` | Fade to black, advance three game hours, play movie 6 on its default track and schedule restoration two game seconds after playback. Each fade takes two seconds in 48 steps. |
+| 101 | `CALL_SCRIPT_EX(attachee, 9, 103, local PC)` | Call the placed Kerghan's Dialog attachment with Raethrys as triggerer and no extra object. The call uses the object's attachment header. Neither a counter nor a temporary is needed by row 103. |
+| 103 | `SAT_DIALOG(117)` | Request line 117 from the same speaker, with voice 26. The parent returns at 102. The active turn stays at 97 until the movie completes or is dismissed. |
+
+The module's loose `movies/movies.mes` binds 6 to `movies/A0021.bik`, also loose. It contains 2,432 frames of 800×400 video at 15 fps and one 44.1 kHz stereo narration track, ID 0. The installed dialogue also contains text at lines 103–115. SCR row 103 selects DLG **117** directly. [CE object dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/object.c#L3867) · [CE CALL_SCRIPT_EX](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2880) · [M130 playback semantics](#m130-scripted-fades-and-movies)
+
+In the campaign replay, the attachee and speaker were actor `2:2ebfa03658b6a746af4aff0dec930380` at (93,667), and Raethrys was at (96,667). The installed movie regression exercised natural completion and the Escape handler with this clip. The campaign regression separately checked that a second choice during the fade was rejected, that a second completion had no effect and that the time advance and resumed turn were each applied once.
+
+With Virgil (6409) active, reply 121 enters row 24. The vicinity loop sets temporary 0 when it finds him, assigns his Dialog attachment to SCR 1881 (action 99 at row 26), then calls it at row 5 with the local PC (row 27). His replacement keeps the object's local flags and counters. With flag 2449 clear and Geoffrey absent, SCR 1881 tests the party at rows 24–28 and returns to Kerghan through row 9. That call enters 1105 at row 30 and opens DLG 129. On his next direct greeting, Virgil's row 0 restores his usual Dialog according to flags 2449 and 2444. The eligible responses for parties without these companions can go directly from 117 to 129. [CE attachment replacement](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2380)
+
 ## M135 fortress admission and encounter tile
 
 The two original M135 slots both reached scenery Use 2644 and faulted at action 18, row 1, on the M134 windowed release. Focus 8 snapshots nearby PCs and NPCs around the attachee (up to 100). Scenery Use now supplies that list without a lock or conversation. Condition 20 compares the effective object name and excludes mind-controlled NPCs. Action 81 can call the current loop NPC's Dialog with the local PC or a PC triggerer. A tile initially has a null attachee and an empty actor vicinity. SCR 3071 checks for a stepping PC and binds that PC as attachee before looking for Kerghan (6437). [CE loop and name comparison](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L904)
@@ -16,7 +32,7 @@ Gameplay teleports dispatch the destination tile after restoring the party and t
 
 On the Intel HD 520 windowed release, SCR 3070 and the landing SCR 3071 ran from the original campaign and again after a process restart. The landing resolved the placed NPC named 6437 and opened Kerghan’s DLG 1105 at line 1. The installed test also checks that a second script tick does not enqueue a second greeting. The reputation-1068 exit SCR 3069 passed both branches in the installed interpreter test. [Campaign route and saved approach](ORIGINAL_TRANSITIONS.md#kerghans-fortress)
 
-The player also reached the original greeting through ordinary gameplay and advanced through several responses. Selecting “Then what? What is it you want?” produced `Dialogue blocked: unresolved script action 81 at statement 101.` M135 covers the landing tile’s call into Dialog. The later call’s operands, target, cinematic binding and continuation remain unverified. [QUEST-025 and reference save](KNOWN_ISSUES.md#campaign-playtest--direct-travel-to-the-void)
+The player also reached the original greeting through ordinary gameplay and advanced through several responses. Selecting “Then what? What is it you want?” produced `Dialogue blocked: unresolved script action 81 at statement 101.` M135 covers the landing tile’s call into Dialog. [M136 cinematic and subsequent call](#m136-kerghans-cinematic)
 
 ## M134 script EyeCandy and Void travel
 

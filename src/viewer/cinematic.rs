@@ -690,12 +690,20 @@ impl Viewer<'_> {
 mod tests {
     use super::*;
 
-    fn play_banishment_movie(vfs: &mut Vfs, id: i32, track: u32, skip: bool) {
+    fn play_campaign_movie(vfs: &mut Vfs, id: i32, track: u32, skip: bool) {
         let escape = Key::Named(NamedKey::Escape);
         let after = Destination::Campaign { track };
         let mut movie = Playback::open(vfs, Clip::Number(id), after, None).unwrap();
-        assert!(movie.source.to_lowercase().contains("movies/02112.bik"));
-        assert_eq!((movie.count, movie.rate, movie.channels), (2100, 44100, 2));
+        let (path, frames) = match id {
+            4 => ("movies/02112.bik", 2100),
+            6 => ("movies/a0021.bik", 2432),
+            _ => panic!("unexpected campaign movie {id}"),
+        };
+        assert!(movie.source.to_lowercase().contains(path));
+        assert_eq!(
+            (movie.count, movie.rate, movie.channels),
+            (frames, 44100, 2)
+        );
         let mut uploaded = 0;
         let deadline = Instant::now() + Duration::from_secs(300);
         loop {
@@ -767,7 +775,7 @@ mod tests {
                 reply(&mut world, &mut reader, &mut hud, id).assert_idle();
             }
             let fade = world.take_script_fade().unwrap();
-            play_banishment_movie(reader.resources(), fade.movie, fade.sound, skip);
+            play_campaign_movie(reader.resources(), fade.movie, fade.sound, skip);
             assert!(reader.finish_script_fade(&mut world).unwrap());
             assert!(!reader.finish_script_fade(&mut world).unwrap());
             let resumed = world.conversation().unwrap();
@@ -787,7 +795,7 @@ mod tests {
     fn installed_frontend_movies_and_alternate_track() {
         let mut vfs = super::super::interaction_tests::resources();
         let escape = Key::Named(NamedKey::Escape);
-        play_banishment_movie(&mut vfs, 4, 1, true);
+        play_campaign_movie(&mut vfs, 4, 1, true);
         let tracks = [0, 1].map(|track| {
             let (_, stream) = Stream::resource(&mut vfs, "movies/02112.bik", track).unwrap();
             let mut pcm = Vec::new();
@@ -810,6 +818,15 @@ mod tests {
                 Some("skipped")
             );
             assert_eq!(movie.after, after);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed original cinematic resources"]
+    fn installed_kerghan_movie_completion_and_skip() {
+        let mut vfs = super::super::interaction_tests::resources();
+        for skip in [false, true] {
+            play_campaign_movie(&mut vfs, 6, 0, skip);
         }
     }
     #[test]

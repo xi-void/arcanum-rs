@@ -321,25 +321,11 @@ impl InventoryReader {
         } else {
             None
         };
-        let mut facts = if event == Event::WillKos {
+        staged.interaction = Some(if event == Event::WillKos {
             w.dialogue_inventory(&mut self.vfs, &id.key(), reaction)?
         } else {
             w.script_inventory(&mut self.vfs, &id.key(), reaction)?
-        };
-        facts.dialogue_handler = Some((
-            staged
-                .replacements
-                .get(&id.key())
-                .and_then(|s| s.get(&Event::Dialogue))
-                .copied()
-                .or(props.appearance.dialog_script)
-                .unwrap_or_default(),
-            crate::content::script::Local::new(
-                props.appearance.dialog_local_flags.unwrap_or_default(),
-                props.appearance.dialog_local_counters.unwrap_or_default(),
-            ),
-        ));
-        staged.interaction = Some(facts);
+        });
         if event == Event::TakingDamage {
             staged.player_context = Some(w.player_script_context());
         }

@@ -126,6 +126,31 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m135-playtest" 
 | M135 - Inside Kerghan's fortress | `000000000000000018f01d442ccb430000039f1600000002` | After the entry fight, use the exit at (703,94), re-enter, and follow the halls to the pads at (653,93) and (553,106). |
 | M135 - Before Kerghan encounter | `000000000000000018f01edd30db11a80003d5af00000000` | At (427,112), step onto (428,112). Check Kerghan’s opening dialogue, the camera and Virgil on arrival. Stop at the first line. |
 
+### Kerghan's conversation
+
+**M136 passed native acceptance.** The player confirmed that “Then what? What is it you want?” plays Kerghan’s cinematic and that the opposing replies in the resumed conversation reach his hostile farewell. QUEST-025 is resolved. M137 follows the choice from the portal save through Kerghan’s transformation and first attack on refusal, or through the authored party changes and next dialogue, transition or ending on joining him. [Four native findings and reproduction steps](KNOWN_ISSUES.md#kerghan-confrontation-follow-up)
+
+The M136 **b4khergan** slot starts on map 5072 at (424,112). Walk onto (428,112) for the original automatic greeting. On Raethrys’s route, replies 4, 47, 80, 85, 89 and 93 lead to line 97. Alternatively, ask about the Dark Elves at 94 and choose 101 to reach the same line. Reply 98 plays Kerghan’s narrated movie. The game advances three hours and resumes on his address to the player at line 117, voice 26. The original turn is modal. The save format has no field for resuming at response 98.
+
+With Virgil active, choose 121. His encounter script checks the party and Kerghan continues at 129, granting rumor 2090. Reply 133 opens the questions at 528 and records the return branch in local counter 1. Ask about his motives (532), return to questions (555), and choose 533 to continue. Replies 130, 146, 157 and 160 reach 165, where 168 challenges him to fight. This route uses the saved party, dialogue conditions and spell state. [SCR rows, VFS winners and cinematic binding](SCR_COVERAGE.md#m136-kerghans-cinematic)
+
+On Intel HD 520 Vulkan at 1280×720, the release presented frame 2,432 of 2,432. RPC reported an active stereo movie sink, suspended world sound during playback, then the original music and `sound/speech/01105/v26_m.mp3` on return. A second windowed run took the Dark Elves reply and started the same movie. XFCE gave the requested 1920×1080 window a 1920×1023 client area. The renderer's fit rectangles at the exact 720p and 1080p sizes are 1280×640 and 1920×960, centered. Readable Classic and world zoom 1 were active. The installed movie test exercised natural completion and the Escape handler. Physical Escape, perceived synchronization and detailed framing have no separate player verdict.
+
+The windowed run reached Kerghan’s floating farewell (DLG 200) and round one of combat through reply 168. SCR 1105 returned at row 79. All 1,272 item records, including ownership and equipment, matched the initial save. Raethrys kept Device instance `2:68edd5cf0317ea489de072b0d07cf444`. Virgil and the existing spell-74 summon entered combat. Waiting Z’an remained at (1561,1990) in Vendigroth Underground. The authored changes included flags 2661 and 2664, rumors 2089 and 2090, Kerghan's Dialog counter 1, and Virgil’s Dialog replacement. Quests, global variables, reputations and story state 22 matched the starting campaign. Ordinary fatigue recovery and world timers ran across the three-hour advance. A fresh release process loaded the confrontation with the same four combatants, Device and script state.
+
+Both named checkpoints are new slots in the isolated M136 store. The first is one step from the portal. The second loads round one for later investigation of combat and transformation.
+
+| Save menu name | Slot ID |
+|---|---|
+| M136 - Portal to Kerghan | `000000000000000018f0265391c4f1190003f82100000000` |
+| M136 - Kerghan confrontation | `000000000000000018f0267f9520d5170003f82100000001` |
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m136-playtest" \
+  ./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc \
+  --window-size 1280 720 --load-slot 000000000000000018f0265391c4f1190003f82100000000
+```
+
 ## Tulla admission
 
 The overworld places gatekeeper 17142 at (28453,31168) with Dialogue 2348 and Dying 2342. SCR 2348 opens line 1. In the winning DLG from `Arcanum3.dat`, knowing quest 1051 (`qa1051 1`, Mentioned or higher) unlocks the Jorian greeting at line 33. A first inquiry sets local flag 1. An unknown quest leads to refusal at 17, then at 42 on a repeat visit. For a known quest, 33 sets global flag 2527 immediately and the final reply floats the directions at 41. On return, permission leads to 16. The dialogue checks neither alignment nor aptitude, faction, story state or quest 1027. The K’an Hua assignment alone does not qualify.
