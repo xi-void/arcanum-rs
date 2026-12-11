@@ -15,10 +15,10 @@ fn installed_pit_campaign_surrender() {
     campaign(true);
 }
 
-fn write_playtest(s: &save::State, name: &str) {
+pub(super) fn write_playtest(s: &save::State, name: &str, slot: Option<&str>) {
     let user = save::Store::user().unwrap();
     user.write(
-        None,
+        slot,
         save::Metadata {
             name: name.into(),
             location: s.map.clone(),
@@ -229,7 +229,7 @@ fn campaign(spare: bool) {
     if !spare && prepare.as_deref() == Some("start") {
         s.clock = clock.for_save(Duration::ZERO);
         save_at(&w, &mut s, &store, "At the pit entrance");
-        write_playtest(&s, "M124 - Gorrin at the pit entrance");
+        write_playtest(&s, "M124 - Gorrin at the pit entrance", None);
     }
     pillar::approach(&mut w, &mut reader, key);
     for r in [2, 11, 40, 50, 76] {
@@ -341,7 +341,7 @@ fn campaign(spare: bool) {
         assert_eq!(before.len(), 1);
         (w, reader) = reload(&w, &mut s, &store, &clock);
         if prepare.as_deref() == Some("champion") {
-            write_playtest(&s, "M124 - Champion after five bouts");
+            write_playtest(&s, "M124 - Champion after five bouts", None);
         }
         reader.talk_to_actor(&mut w, &id.key()).unwrap();
         reply(&mut reader, &mut w, 33);

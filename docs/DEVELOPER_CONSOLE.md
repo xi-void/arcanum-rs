@@ -36,6 +36,7 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `savegame NAME` | Write a new named slot through the gameplay save menu's writer, including the preview and atlas. |
 | `combat` | Shows turn state, active follower casts and recent actions, including outside combat. Read `casts` for the caster, target, elapsed time and commitment state. |
 | `useitem ITEM_ID` | Use a backpack item on the player. Readable items run their original Use attachment and open the appropriate Classic document panel. A new found schematic is learned and consumed. A duplicate stays in the backpack. |
+| `itemtarget ACTOR_ID` | Submit a visible actor as the target of a scripted item selected through the backpack or a hotkey. The original Use attachment handles the outcome. |
 | `examineitem ITEM_ID` | Examine a backpack item. Runs its original Examine attachment and reports any printed description. |
 | `identify ITEM_ID` | Pay the current identification provider 100 coins for an unidentified carried or equipped item. Select the authored identification response first. |
 | `tcl` | Toggles collision for mouse routes and developer arrivals. **F6** invokes the same runtime action. |

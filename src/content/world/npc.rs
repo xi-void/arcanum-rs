@@ -215,6 +215,12 @@ impl InteractiveWorld {
         &self.cache.scripts
     }
 
+    pub fn take_ending(&mut self) -> bool {
+        !self.script_fade_pending()
+            && self.cache.scripts.ending_requested
+            && !std::mem::replace(&mut self.cache.scripts.ending_presented, true)
+    }
+
     pub fn script_fade_pending(&self) -> bool {
         !self.cache.scripts.fades.is_empty()
     }
@@ -709,6 +715,17 @@ impl super::inventory::InventoryReader {
         self.advance_dialogue(world, index, None)
     }
 
+    pub fn begin_script_fade(
+        &mut self,
+        world: &mut InteractiveWorld,
+        elapsed: Duration,
+    ) -> Option<crate::content::script::Fade> {
+        let fade = world.take_script_fade()?;
+        // A Dying attachment can request a target effect immediately before its movie.
+        self.apply_script_spell_requests(world, elapsed);
+        Some(fade)
+    }
+
     /// Publish the suspended response once the final blocking presentation returns.
     pub fn finish_script_fade(&mut self, world: &mut InteractiveWorld) -> Result<bool, String> {
         if world.script_fade_pending() {
@@ -889,6 +906,7 @@ impl InteractiveWorld {
 }
 
 pub(super) struct NpcReaction {
+    id: crate::sector::objects::OriginalId,
     base: Option<i32>,
     flags: Option<u32>,
     race: i32,
@@ -908,6 +926,7 @@ impl NpcReaction {
         stats: &super::super::character::CharacterStatistics,
     ) -> Self {
         Self {
+            id: obj.id,
             base: obj
                 .field(143)
                 .and_then(FieldValue::scalar)
@@ -930,10 +949,15 @@ impl NpcReaction {
     }
 
     pub fn same_faction(&self, world: &InteractiveWorld) -> bool {
-        world
-            .progression_rules()
-            .reputations
-            .same_faction(&world.cache.scripts.reputations, self.audience)
+        world.progression_rules().reputations.same_faction(
+            &world.cache.scripts.reputations,
+            self.audience(&world.cache.scripts),
+        )
+    }
+
+    fn audience(&self, state: &State) -> crate::content::reputation::Audience {
+        self.audience
+            .with_faction(state.factions.get(&self.id.key()))
     }
 
     pub fn hostile(
@@ -947,7 +971,7 @@ impl NpcReaction {
         (self.flags.is_some_and(|flags| flags & 0x900 == 0x100)
             && !rules
                 .reputations
-                .same_faction(&state.reputations, self.audience))
+                .same_faction(&state.reputations, self.audience(state)))
             || rules.ai_packets.get(&self.packet).is_some_and(|ai| {
                 reaction
                     .zip(self.personal_modifier(pc))
@@ -995,12 +1019,10 @@ impl NpcReaction {
             .base?
             .saturating_add(world.reaction_delta(npc))
             .saturating_add(self.personal_modifier(player)?)
-            .saturating_add(
-                world
-                    .progression_rules()
-                    .reputations
-                    .total(&world.cache.scripts.reputations, self.audience),
-            );
+            .saturating_add(world.progression_rules().reputations.total(
+                &world.cache.scripts.reputations,
+                self.audience(&world.cache.scripts),
+            ));
         // CE reaction_get applies reaction effects on the NPC. The PC's
         // equipment contributes through their effective Beauty/reaction modifier.
         let adjusted = i64::from(value)

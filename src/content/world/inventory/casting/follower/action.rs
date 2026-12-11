@@ -300,7 +300,7 @@ impl InventoryReader {
         if self_cast {
             target.fatigue = caster.fatigue;
         }
-        let (passes, resistance) = saving_throw(&p, &target, self_cast, false, inv);
+        let (passes, resistance) = saving_throw(cast.spell, &p, &target, self_cast, false, inv);
         if passes {
             self.apply_follower_begin(w, cast, &mut target, (&p, caster.aptitude, resistance), now);
         }

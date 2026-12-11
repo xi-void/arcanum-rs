@@ -21,7 +21,7 @@ fn campaign() -> save::State {
 pub(super) fn scene(tile: (u32, u32), saved: Option<&save::State>) -> InteractiveWorld {
     let mut vfs = resources();
     let maps = Catalog::load(&mut vfs).unwrap();
-    let map = maps.find("5000").unwrap();
+    let map = maps.find(saved.map_or("5000", |s| s.map.as_str())).unwrap();
     let bounds = map.files(&mut vfs).unwrap().bounds();
     let camera = bounds.camera(tile).unwrap();
     let size = (1280, 720);

@@ -1488,6 +1488,59 @@ impl InteractiveWorld {
         self.place_item(vfs, item, action, hour, quantity)
     }
 
+    // SAT_CREATE_ITEM creates at the recipient's feet before attempting item_transfer.
+    fn create_script_item(
+        &mut self,
+        vfs: &mut Vfs,
+        prototype: crate::prototype::SerializedPrototypeId,
+        recipient: &str,
+    ) -> Result<(), String> {
+        let owner = self.inventory_owner(recipient)?;
+        let tile = match &owner {
+            Owner::Player => self.cache.player.as_ref().map(Player::tile),
+            Owner::OriginalObject(_, id) => self
+                .actor_order(*id)
+                .and_then(|k| self.cache.npc(k))
+                .map(|(_, tile)| tile),
+            Owner::Container(_, id) => Some(self.records(vfs).container(*id)?.tile),
+        }
+        .ok_or("Missing item creation location")?;
+        let state = &mut self.cache.inventory.state;
+        let id = state.generated_id();
+        let mut item =
+            Session::load_item_prototype(vfs, &mut FrameCache::default(), id, prototype)?;
+        item.original = Place::Ground(self.map.clone(), tile);
+        state.next_generated = state.next_item_counter()?;
+        match self.place_item(
+            vfs,
+            item.clone(),
+            Move::Create(owner),
+            self.cache.hour,
+            None,
+        ) {
+            Ok(_) => Ok(()),
+            Err(reason)
+                if matches!(
+                    reason.as_str(),
+                    "Item does not fit in the requested destination"
+                        | "Item exceeds the character's carry capacity"
+                        | "Item exceeds the recipient's carrying capacity"
+                        | "Technophobia prevents picking up technological items"
+                        | "Player currency limit exceeded"
+                ) =>
+            {
+                let art = self.records(vfs).ground_art(&item, tile, self.reference)?;
+                let place = item.original.clone();
+                self.cache.inventory.state.put(item, place, None);
+                self.cache.inventory.ground.insert(id, art);
+                self.cache.inventory.revision += 1;
+                self.cache.activate(&self.cache.active.clone());
+                Ok(())
+            }
+            Err(reason) => Err(reason),
+        }
+    }
+
     fn place_item(
         &mut self,
         vfs: &mut Vfs,
@@ -1499,9 +1552,13 @@ impl InteractiveWorld {
         let id = item.id;
         let mut records = self.records(vfs);
         let state = &self.cache.inventory.state;
-        let incoming = matches!(action, Move::Grant(_));
+        let incoming = matches!(action, Move::Grant(_) | Move::Create(_));
+        let creating = matches!(action, Move::Create(_));
         let current = state.place(&item).clone();
-        let scripted_transfer = matches!(action, Move::Transfer(_, _, _, Access::Script));
+        let scripted_transfer = matches!(
+            action,
+            Move::Transfer(_, _, _, Access::Script) | Move::Create(_)
+        );
         let flags = check_move_access(&item, state, scripted_transfer)?;
         let mut remainder = None;
         if let Some(quantity) = quantity {
@@ -1521,15 +1578,17 @@ impl InteractiveWorld {
         let pickup = matches!(action, Move::Pickup(_));
         let authorized = matches!(
             action,
-            Move::Transfer(
-                _,
-                _,
-                _,
-                Access::Trade | Access::Purchase | Access::Theft | Access::Script
-            )
+            Move::Create(_)
+                | Move::Transfer(
+                    _,
+                    _,
+                    _,
+                    Access::Trade | Access::Purchase | Access::Theft | Access::Script
+                )
         );
         let (destination, requested) = match action {
             Move::Grant(slot) => (Place::Owned(Owner::Player), slot),
+            Move::Create(owner) => (Place::Owned(owner), None),
             Move::Pickup(slot) => {
                 let Place::Ground(map, tile) = &current else {
                     return Err("Item is not on the ground".into());
@@ -1701,24 +1760,33 @@ impl InteractiveWorld {
         let mut wear = None;
         if let Place::Owned(Owner::OriginalObject(_, actor)) = &destination
             && current != destination
-            && self.cache.scripts.following(&actor.key())
+            && (creating || self.cache.scripts.following(&actor.key()))
         {
             let Some(super::abilities::Aim::Object(key)) =
                 InventoryReader::subject_aim(self, &casting::Subject::Mobile(*actor))
             else {
-                return Err("Follower unavailable".into());
+                return Err("Inventory recipient unavailable".into());
             };
-            let (r, tile) = self.cache.npc(key).ok_or("Follower unavailable")?;
+            let (r, tile) = self
+                .cache
+                .npc(key)
+                .ok_or("Inventory recipient unavailable")?;
             let (character, stats) = self.cache.inventory.npc_vitals(
                 *actor,
                 &r.prototype
                     .as_ref()
-                    .ok_or("Follower prototype unavailable")?
+                    .ok_or("Inventory recipient prototype unavailable")?
                     .defaults,
                 &r.instance(),
             );
             if let Some(carry) = &item.carry {
                 item.insert_stat = Some(stats.script_values()[carry.stat].unwrap_or(0) as u8);
+            }
+            if creating
+                && character.background == 72
+                && item.stats.complexity.is_some_and(|v| v < 0)
+            {
+                return Err("Technophobia prevents picking up technological items".into());
             }
             let owner = self.actor_owner(*actor);
             let layout = layout.as_ref().expect("owned destination");
@@ -1735,16 +1803,18 @@ impl InteractiveWorld {
                 && weight.saturating_add(item.weight(stats.aptitude))
                     > i64::from(stats.carry_capacity)
             {
-                return Err("Item exceeds the follower's carrying capacity".into());
+                return Err("Item exceeds the recipient's carrying capacity".into());
             }
             // CE item_wield_best_all runs on insertion. Keep the complete exchange
             // staged until both the incoming equipment and the old item's grid cell fit.
-            if let Some(slot) = EquipmentSlot::ALL.into_iter().find(|&slot| {
-                self.cache
-                    .inventory
-                    .check_wearer(&item, slot, &character, Some(*actor))
-                    .is_ok()
-            }) {
+            if self.cache.scripts.following(&actor.key())
+                && let Some(slot) = EquipmentSlot::ALL.into_iter().find(|&slot| {
+                    self.cache
+                        .inventory
+                        .check_wearer(&item, slot, &character, Some(*actor))
+                        .is_ok()
+                })
+            {
                 let equipped = state.changes.values().find(|c| matches!(c.place, Place::WornBy(_, id, worn) if id == *actor && worn == slot));
                 let mut wearer = casting::Target::new(
                     casting::Subject::Mobile(*actor),
@@ -1928,6 +1998,7 @@ impl InteractiveWorld {
             && matches!(item.category, 11 | 12)
         {
             let context = InventoryEvents {
+                world: None,
                 base: event_base,
                 hour: self.cache.hour,
                 pc,
@@ -2013,6 +2084,7 @@ impl InteractiveWorld {
             return Ok(());
         }
         InventoryEvents {
+            world: Some(self),
             base: &self.cache.scripts,
             hour: self.cache.hour,
             pc: self.cache.player.as_ref().map(Player::tile),
@@ -2023,9 +2095,15 @@ impl InteractiveWorld {
     }
 
     fn item_event_containers(&self, item: &Item, place: &Place) -> Vec<ScriptContainer> {
+        self.item_event_tile(item, place)
+            .map(|at| self.script_containers(at).take(100).collect())
+            .unwrap_or_default()
+    }
+
+    fn item_event_tile(&self, item: &Item, place: &Place) -> Option<Tile> {
         // object_list_vicinity reads the attachee's location. Inserting an
         // authored inventory item does not move it to the recipient's tile.
-        let tile = match self
+        match self
             .cache
             .inventory
             .state
@@ -2052,9 +2130,7 @@ impl InteractiveWorld {
             }
             Place::Ground(_, at) => Some(*at),
             _ => None,
-        });
-        tile.map(|at| self.script_containers(at).take(100).collect())
-            .unwrap_or_default()
+        })
     }
 
     fn script_containers(&self, at: Tile) -> impl Iterator<Item = ScriptContainer> + '_ {
@@ -2082,6 +2158,7 @@ type ScriptContainer = (OriginalId, u32, Option<u32>);
 
 #[derive(Default)]
 struct ItemCallbacks {
+    toggled_scenery: Vec<(u64, usize)>,
     scripts: Option<script::State>,
     art: BTreeMap<OriginalId, mobile::PropArt>,
     xp: Vec<i32>,
@@ -2089,7 +2166,12 @@ struct ItemCallbacks {
 
 impl ItemCallbacks {
     fn commit(self, cache: &mut SectorCache) -> bool {
-        let changed_art = !self.art.is_empty();
+        let changed_art = !self.art.is_empty() || !self.toggled_scenery.is_empty();
+        for id in self.toggled_scenery {
+            if !cache.door_states.switched_off.remove(&id) {
+                cache.door_states.switched_off.insert(id);
+            }
+        }
         cache.inventory.container_art.extend(self.art);
         for xp in self.xp {
             cache.inventory.gain_experience(xp);
@@ -2102,6 +2184,7 @@ impl ItemCallbacks {
 }
 
 struct InventoryEvents<'a> {
+    world: Option<&'a InteractiveWorld>,
     base: &'a crate::content::script::State,
     hour: u8,
     pc: Option<Tile>,
@@ -2136,7 +2219,11 @@ impl InventoryEvents<'_> {
         let triggerer = match place {
             _ if event == Event::Destroy => Actor::Item(item.stats.name),
             Place::Equipped(_) | Place::Owned(Owner::Player) => Actor::Player,
-            Place::WornBy(..) | Place::Owned(Owner::OriginalObject(..)) => Actor::Mobile,
+            Place::WornBy(_, id, _) | Place::Owned(Owner::OriginalObject(_, id)) => Actor::Npc(
+                *id,
+                self.world
+                    .and_then(|w| w.cache.npc(w.actor_order(*id)?)?.0.script_name()),
+            ),
             Place::Owned(Owner::Container(..)) => Actor::Container,
             _ => return Ok(()),
         };
@@ -2152,7 +2239,22 @@ impl InventoryEvents<'_> {
             return Ok(());
         }
         let staged = callbacks.scripts.get_or_insert_with(|| self.base.clone());
+        let script = staged
+            .replacements
+            .get(&owner)
+            .and_then(|events| events.get(&event))
+            .copied()
+            .unwrap_or(script);
         let program = Script::load(vfs, script)?;
+        let previous_scenery = if program.code().loops_over_scenery() {
+            let world = self.world.ok_or("Missing item scenery context")?;
+            let tile = world
+                .item_event_tile(item, place)
+                .ok_or("Missing item location")?;
+            Some(staged.scenery.replace(world.script_scenery_vicinity(tile)?))
+        } else {
+            None
+        };
         let attachment = Attachment {
             owner,
             event,
@@ -2189,6 +2291,10 @@ impl InventoryEvents<'_> {
             .item_event
             .take()
             .expect("installed inventory callback context");
+        if let Some(previous) = previous_scenery {
+            staged.scenery = previous;
+        }
+        callbacks.toggled_scenery.extend(effects.toggled_scenery);
         for level in effects.quest_experience {
             callbacks.xp.push(self.rules.reward(level)?);
         }
@@ -2461,6 +2567,7 @@ fn check_move_access(item: &Item, state: &State, scripted_transfer: bool) -> Res
 }
 
 enum Move {
+    Create(Owner),
     Grant(Option<usize>),
     Pickup(Option<usize>),
     Drop,
@@ -2478,6 +2585,30 @@ enum Access {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed NPC and scroll prototypes"]
+    fn installed_script_created_item_checks_nonparty_weight() {
+        let (mut w, mut r) = npc::tests::scene_at("5065", Some((325, 367)), None);
+        let npc = npc::tests::actors(&w, script::Event::Dialogue, 1653)[0];
+        assert!(!w.cache.scripts.following(&npc.key()));
+        let owner = w.actor_owner(npc);
+        let proto = crate::prototype::SerializedPrototypeId(11159);
+        let state = &mut w.cache.inventory.state;
+        let load = state.generated_id();
+        let mut item =
+            Session::load_item_prototype(&mut r.vfs, &mut r.frames, load, proto).unwrap();
+        item.stats.weight = Some(i32::MAX);
+        state.next_generated = state.next_item_counter().unwrap();
+        state.put(item, Place::Owned(owner), Some(0));
+        let created = state.generated_id();
+        w.create_script_item(&mut r.vfs, proto, &npc.key()).unwrap();
+        let tile = w.cache.npc(w.actor_order(npc).unwrap()).unwrap().1;
+        assert_eq!(
+            w.cache.inventory.state.changes[&created].place,
+            Place::Ground(w.map.clone(), tile)
+        );
+    }
 
     #[test]
     #[ignore = "requires installed progression and player data"]

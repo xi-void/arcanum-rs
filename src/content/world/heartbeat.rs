@@ -585,8 +585,8 @@ impl InventoryReader {
         };
         w.cache.scripts.speeches.remove(0);
         let result = (|| {
-            let key = w.active_npc(&speech.owner)?;
             if speech.dialogue {
+                let key = w.active_npc(&speech.owner)?;
                 self.open_dialogue_event(
                     w,
                     key,
@@ -604,6 +604,16 @@ impl InventoryReader {
                 )?
                 .replace("scr/", "dlg/")
                 .replace(".scr", ".dlg");
+                if self
+                    .vfs
+                    .resolve(&path)
+                    .map_err(|e| e.to_string())?
+                    .winner()
+                    .is_none()
+                {
+                    // script_float_line returns when the module has no matching DLG.
+                    return Ok(None);
+                }
                 let dlg = super::super::dialogue::Dialogue::load(&mut self.vfs, &path)?;
                 let line = dlg
                     .printed_line(speech.line, w.character_statistics().gender == 0)
@@ -775,6 +785,63 @@ impl InventoryReader {
         changed
     }
 
+    // CE sub_4B7010 dispatches Heartbeat before the NPC's next AI decision,
+    // at turn entry and when its previous animation goal completes.
+    pub(super) fn turn_heartbeat(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        now: Duration,
+    ) -> bool {
+        let Some(key) = w.actor_order(id) else {
+            return true;
+        };
+        let Some((r, _)) = w.cache.npc(key) else {
+            return true;
+        };
+        let (authored, initial) =
+            mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
+                .appearance
+                .heartbeat
+                .unwrap_or_default()[1];
+        let event = Event::Heartbeat;
+        let owner = id.key();
+        let script = w
+            .cache
+            .scripts
+            .replacements
+            .get(&owner)
+            .and_then(|s| s.get(&event))
+            .copied()
+            .unwrap_or(authored);
+        if script <= 0
+            || w.cache
+                .scripts
+                .detached
+                .get(&owner)
+                .is_some_and(|s| s.contains(&event))
+        {
+            return true;
+        }
+        let program = w
+            .heartbeats
+            .programs
+            .entry(script)
+            .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
+            .clone();
+        let attachment = Attachment {
+            owner,
+            event,
+            script,
+            initial,
+        };
+        let result =
+            program.and_then(|p| self.run_heartbeat(w, key, &p, &attachment, now, w.viewport));
+        w.heartbeats
+            .record(json!({"actor":id.key(),"event":event,"script":script,"result":result}));
+        !matches!(result, Ok((false, _)))
+    }
+
     fn run_heartbeat(
         &mut self,
         w: &mut InteractiveWorld,
@@ -794,9 +861,9 @@ impl InventoryReader {
         let mut staged = w.cache.scripts.clone();
         w.prepare_script_vicinity(program, tile, &mut staged)?;
         let needs_party = program.code().statements.iter().any(|r| {
-            matches!(r.action.opcode, 21 | 22 | 67)
-                || matches!(r.otherwise.opcode, 21 | 22 | 67)
-                || matches!(r.condition.opcode, 21 | 23)
+            matches!(r.action.opcode, 21 | 22 | 40 | 66 | 67 | 107 | 108)
+                || matches!(r.otherwise.opcode, 21 | 22 | 40 | 66 | 67 | 107 | 108)
+                || matches!(r.condition.opcode, 17 | 21 | 23)
         });
         if needs_party {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
@@ -816,7 +883,7 @@ impl InventoryReader {
             .or_else(|| r.prototype.as_ref()?.defaults.npc_flags);
         let input = Invocation {
             attachment,
-            triggerer: Actor::Mobile,
+            triggerer: Actor::Npc(id, r.script_name()),
             position: 0,
             hour: w.cache.hour,
             follows_player: None,
@@ -831,6 +898,7 @@ impl InventoryReader {
             return Err("Unexpected NPC callback outcome".into());
         };
         let heartbeat = staged.heartbeat.take().unwrap();
+        let spawn = self.prepare_script_spawns(w, &heartbeat.create_near)?;
         let effects = w.cache.inventory.prepare_object_effects(
             &mut self.vfs,
             &mut self.frames,
@@ -838,49 +906,41 @@ impl InventoryReader {
             &w.cache.scripts,
         )?;
         let action = heartbeat.action;
-        staged.interaction = None;
         let party_changed = staged.followers != w.cache.scripts.followers;
         let off = staged.switched_off != w.cache.scripts.switched_off;
         let journal_changed = staged.logbook_notice != w.cache.scripts.logbook_notice;
-        let pc = &w.cache.inventory.character;
-        let damage = (pc.health_damage, pc.fatigue_damage);
-        let saved = w.cache.replace_scripts(staged);
+        if action.is_some() || heartbeat.kill_target.is_some() || heartbeat.attack_player {
+            w.actor_exchange(|w| {
+                let current = self.commit_actor_script(w, id, staged)?;
+                if matches!(action, Some(ActorAction::Kill)) {
+                    self.script_kill(w, current, now)?;
+                }
+                if let Some(victim) = heartbeat.kill_target {
+                    self.script_kill(w, victim, now)?;
+                }
+                if heartbeat.attack_player {
+                    self.engage(w, current, false, Some(current))?;
+                }
+                if let Some(ActorAction::CallDialogue(line)) = action {
+                    let key = w.actor_order(current).ok_or("Dialogue actor unavailable")?;
+                    self.open_npc_dialogue(w, key, Some(line))?;
+                }
+                Ok(())
+            })?;
+        } else {
+            self.commit_actor_script(w, id, staged)?;
+        }
         if off {
             w.cache.activate(&w.cache.active.clone());
         }
-        let applied = (|| {
-            match action {
-                Some(ActorAction::Kill) => self.script_kill(w, id, now)?,
-                Some(ActorAction::CallDialogue(line)) => {
-                    self.open_npc_dialogue(w, key, Some(line))?
-                }
-                None => (),
-            }
-            if let Some(victim) = heartbeat.kill_target {
-                self.script_kill(w, victim, now)?;
-            }
-            if heartbeat.attack_player {
-                self.engage(w, id, false, Some(id))?;
-            }
-            Ok(())
-        })();
-        if let Err(e) = applied {
-            w.cache.inventory.restore_awards(&saved);
-            w.cache.scripts = saved;
-            let pc = &mut w.cache.inventory.character;
-            (pc.health_damage, pc.fatigue_damage) = damage;
-            w.cache.update_character_movement();
-            if off {
-                w.cache.activate(&w.cache.active.clone());
-            }
-            return Err(e);
-        }
         let redraw = effects.redraw;
+        spawn(w);
         effects.apply(w);
         Ok((
             run_default,
             redraw
                 || off
+                || !heartbeat.create_near.is_empty()
                 || party_changed
                 || journal_changed
                 || action.is_some()

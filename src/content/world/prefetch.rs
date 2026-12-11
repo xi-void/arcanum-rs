@@ -273,7 +273,7 @@ pub struct InteractiveWorld {
     pub(super) speculative: Vec<u64>,
     ready_plan: Option<ViewPlan>,
     pub(super) view_center: (i32, i32),
-    viewport: (u32, u32),
+    pub(super) viewport: (u32, u32),
     prefetch_hits: u64,
     prefetch_misses: u64,
     required_misses: u64,

@@ -35,6 +35,7 @@ pub enum Request {
     SaveGame(String),
     Attack(String, bool),
     SpellTarget(String),
+    ItemTarget(String),
     UseItem(String),
     ExamineItem(String),
     Identify(String),
@@ -608,6 +609,15 @@ const COMMANDS: &[Command] = &[
         }
     ),
     command!(
+        "itemtarget",
+        "itemtarget ACTOR_ID",
+        "Submit the actor target for a selected scripted item.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::ItemTarget(id.clone()))
+        }
+    ),
+    command!(
         "identify",
         "identify ITEM_ID",
         "Pay the active identification service to identify a carried item.",
@@ -967,7 +977,7 @@ impl Command {
                 "sources",
             ],
             "examineitem" => &["item", "run_default", "message"],
-            "attack" | "spelltarget" => &["requested_target"],
+            "attack" | "spelltarget" | "itemtarget" => &["requested_target"],
             "useitem" => &["item", "message", "written"],
             "itemowner" => &[
                 "id",

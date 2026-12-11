@@ -6,6 +6,18 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M138 Kerghan's encounter resolution
+
+Taking Damage runs before an incoming impact. A transformation discards damage addressed to the retired object. On a lethal impact, Dying runs before the default corpse fall, decay, kill bonus and leader-kill notification. A script that skips default may supply its own death effects. The saved actor state retains that decision.
+
+An explicit skip-default result suppresses the ordinary Dying or turn-based Heartbeat action. A script fault records a diagnostic and allows the normal death lifecycle or AI decision. When a heartbeat creates an item or replaces its actor and then calls a dialogue, a rejected dialogue rolls back the enclosing transaction.
+
+Actions 107 and 108 can read the attached mobile's live vitals. Action 40 replaces an NPC during Taking Damage or Heartbeat and subsequent effects address the replacement. Action 66 realizes an original basic item prototype and attempts insertion through the ordinary inventory transaction. Action 23 accepts a triggerer as speaker. InsertItem can enumerate nearby scenery, toggle its visibility and replace its own attachment. Action 132 requests the ending after the queued movies, and action 131 collects the slides selected by the installed campaign. [Installed scripts and route conditions](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
+
+The winning Taking Damage 3087, shell Heartbeat 2796, dragon Dying 3061, shell Dying 2863, Device Use 2862, and Falchion InsertItem 1239 and 2910 come from `Arcanum2.dat`. Dragon Heartbeat 2798 comes from `Arcanum5.dat`. It counts heartbeat invocations, checks its own inventory before creating scrolls, and can create an NPC near the local PC. In turn-based combat CE invokes Heartbeat before the NPC’s AI at turn entry and again when its animation goal finishes. [CE turn entry](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L3009) · [CE animation completion](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/anim.c#L3815)
+
+The two finishers each request two blocking fades. Shell Dying requests script eye 74, which resolves to ART 438. Device Use requests script eye **438** directly, which has no entry in the winning `rules/scripteyecandy.mes`. Its conditional fade at row 3 supplies the death cinematic. Rows 4 and 5 request the common movie and campaign ending. Row 6 requests the same floating line as the early-use branch. [CE script-eye dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2625)
+
 ## M137 Kerghan's confrontation
 
 The original Enter Combat slot (13) on the placed robe form runs SCR 2794 when the PC challenges Kerghan. Action 40 replaces the critter with a newly instantiated basic prototype. In SCR 2719, action 22 disbands the current loop NPC and action 36 directs that NPC to attack the local PC. The script can enqueue multiple attackers in order. A third party’s attack can coexist with a queued dialogue continuation from another speaker. [Source chain, companion conditions and campaign checks](ORIGINAL_TRANSITIONS.md#kerghans-confrontation)
@@ -84,7 +96,7 @@ The census found 21 action-103 sites in 13 scripts. The interpreter now reads fo
 | 1098, Lillian Misk, statement 12 | `3000, 0, 0, 5` | Advances time by 50 minutes. The following SCR timer uses the advanced clock. |
 | 2015, bordello fade | `300, 21010, 0, 60` | Advances five minutes, plays SFX 21010 and schedules restoration after another game minute. |
 
-The interpreter validates subsequent instructions in the same gameplay transaction. During a dialogue movie, the current turn stays active. The viewer publishes the prepared continuation and its effects once after the blocking presentation, including on Escape. Non-dialogue scripts issue ordered presentation requests as part of their existing transaction. A later unsupported instruction can still reject that transaction, including endgame action 132. Action 102 retains its separate teleport handler. Delayed fades currently retain one outstanding restoration deadline. Negative delays and overlapping delayed fades have no installed acceptance case.
+The interpreter validates subsequent instructions in the same gameplay transaction. During a dialogue movie, the current turn stays active. The viewer publishes the prepared continuation and its effects once after the blocking presentation, including on Escape. Non-dialogue scripts issue ordered presentation requests as part of their existing transaction. A later unsupported instruction can still reject that transaction. Action 132 requests the ending after the queued movies finish. Action 102 retains its separate teleport handler. Delayed fades currently retain one outstanding restoration deadline. Negative delays and overlapping delayed fades have no installed acceptance case.
 
 The installed `installed_fade_time_sound_and_track_operands` regression executes the K’an Hua, Lillian Misk and bordello cases above. The windowed-build regressions decoded all eight installed movies to the end and confirmed that the two narration tracks of movie 4 produce different PCM. In the headless Classic dialogue replay, both natural completion and the Escape handler returned to Nasrudin at line 90 and reached area 52. The 800×400 image occupied a centered 1280×640 or 1920×960 rectangle at the two target resolutions. The campaign regression separately verified the one-time reward and a fresh-process reload.
 
@@ -163,7 +175,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 37 | RANDOM | Handler | 300 | 137 |
 | 38 | GET_SOCIAL_CLASS | Gap | 1 | 1 |
 | 39 | GET_ORIGIN | Gap | 2 | 2 |
-| 40 | TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE | Partial (NPC Enter Combat, M137) | 27 | 27 |
+| 40 | TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE | Partial (NPC combat and heartbeat attachments) | 27 | 27 |
 | 41 | TRANSFER_ITEM | Partial | 11 | 5 |
 | 42 | GET_STORY_STATE | Handler | 39 | 37 |
 | 43 | SET_STORY_STATE | Handler | 19 | 19 |
@@ -175,7 +187,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 49 | MARK_MAP_LOCATION | Partial | 22 | 21 |
 | 50 | SET_RUMOR | Partial | 23 | 23 |
 | 51 | QUELL_RUMOR | Partial | 2 | 2 |
-| 52 | CREATE_OBJECT | Gap | 33 | 14 |
+| 52 | CREATE_OBJECT | Partial (heartbeat NPC creation near the PC) | 33 | 14 |
 | 53 | SET_LOCK_STATE | Gap | 15 | 15 |
 | 54 | CALL_SCRIPT_IN | Partial | 307 | 186 |
 | 55 | CALL_SCRIPT_AT | Partial | 1 | 1 |
@@ -184,12 +196,12 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 58 | KILL | Partial | 35 | 34 |
 | 59 | CHANGE_ART_NUM | Partial | 87 | 74 |
 | 60 | DAMAGE | Partial | 77 | 56 |
-| 61 | CAST_SPELL_ON | Gap | 81 | 63 |
+| 61 | CAST_SPELL_ON | Partial | 81 | 63 |
 | 62 | ACTION_PERFORM_ANIMATION | Gap | 7 | 5 |
 | 63 | GIVE_QUEST_XP | Partial | 1 | 1 |
 | 64 | WRITTEN_UI_START_BOOK | Partial | 10 | 10 |
 | 65 | WRITTEN_UI_START_IMAGE | Partial | 3 | 3 |
-| 66 | CREATE_ITEM | Gap | 61 | 30 |
+| 66 | CREATE_ITEM | Partial (item prototypes and inventory recipients) | 61 | 30 |
 | 67 | ACTION_WAIT_FOR_LEADER | Partial | 0 | 0 |
 | 68 | DESTROY | Partial | 69 | 66 |
 | 69 | ACTION_WALK_TO | Partial | 33 | 19 |
@@ -255,9 +267,9 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 129 | START_SCHEMATIC_UI | Gap | 0 | 0 |
 | 130 | STOP_SPELL | Gap | 4 | 4 |
 | 131 | QUEUE_SLIDE | Partial | 58 | 13 |
-| 132 | END_GAME_AND_PLAY_SLIDES | Gap | 7 | 5 |
+| 132 | END_GAME_AND_PLAY_SLIDES | Handler | 7 | 5 |
 | 133 | SET_ROTATION | Gap | 2 | 1 |
-| 134 | SET_FACTION | Gap | 4 | 4 |
+| 134 | SET_FACTION | Partial (enumerated NPCs) | 4 | 4 |
 | 135 | DRAIN_CHARGES | Gap | 1 | 1 |
 | 136 | CAST_UNRESISTABLE_SPELL | Gap | 7 | 6 |
 | 137 | ADJUST_STAT | Partial | 33 | 7 |

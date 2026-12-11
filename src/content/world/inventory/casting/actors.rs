@@ -490,6 +490,9 @@ impl Session {
         channel: Channel,
         amount: i32,
     ) {
+        if amount > 0 && t.protected_from_damage(false) {
+            return;
+        }
         let before = (t.hp, t.fatigue, t.poison);
         self.change_vitals(t, channel, amount);
         self.combat.caption(
@@ -612,6 +615,7 @@ impl Session {
                                 .then(|| self.game_second.saturating_add(86400));
                             self.combat.falls.insert(*id);
                         } else if !d.dead {
+                            d.death_handled_by_script = false;
                             if !previously_alive {
                                 self.combat.clear_actor_pose(*id);
                             }

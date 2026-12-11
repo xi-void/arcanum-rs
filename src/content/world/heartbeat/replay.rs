@@ -1,6 +1,50 @@
 use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
+#[test]
+#[ignore = "requires installed NPC and item data"]
+fn installed_heartbeat_fault_preserves_inventory_and_allows_ai() {
+    use crate::content::script::tests::fixture;
+    let (mut w, mut r) = npc::tests::scene_at("5065", Some((325, 367)), None);
+    let id = npc::tests::actors(&w, Event::Dialogue, 1653)[0];
+    let script = 6000;
+    w.cache
+        .scripts
+        .replacements
+        .entry(id.key())
+        .or_default()
+        .insert(Event::Heartbeat, script);
+    // Create a scroll on the PC, then call a nonexistent dialogue statement.
+    let rejected = fixture(
+        3,
+        &[
+            (108, 66),
+            (112, 0x1503),
+            (120, 11139),
+            (240, 81),
+            (244, 0x15030301),
+            (256, 9),
+            (260, 999999),
+            (372, 2),
+        ],
+    );
+    w.heartbeats.programs.insert(script, Ok(Arc::new(rejected)));
+    let key = w.actor_order(id).unwrap();
+    let dialogue_error = r.open_npc_dialogue(&mut w, key, Some(999999)).unwrap_err();
+    let before = serde_json::to_value(w.save_objects()).unwrap();
+    assert!(r.turn_heartbeat(&mut w, id, Duration::ZERO));
+    assert_eq!(
+        w.heartbeats.history.back().unwrap()["result"]["Err"],
+        dialogue_error
+    );
+    assert_eq!(serde_json::to_value(w.save_objects()).unwrap(), before);
+    assert!(w.dialogue.is_none());
+    w.heartbeats
+        .programs
+        .insert(script, Ok(Arc::new(fixture(1, &[(108, 1)]))));
+    assert!(!r.turn_heartbeat(&mut w, id, Duration::ZERO));
+}
+
 fn settle(w: &mut InteractiveWorld, camera: &Camera, size: (u32, u32)) {
     let wait = Instant::now();
     loop {

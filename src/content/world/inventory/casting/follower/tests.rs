@@ -197,7 +197,7 @@ fn healing_failure_estimate_and_saving_throw_use_stored_resistance() {
         &mut inv.skill_random
     ));
     assert_eq!(
-        saving_throw(&p, &patient, false, false, &mut inv),
+        saving_throw(0, &p, &patient, false, false, &mut inv),
         (true, 0)
     );
     patient.stored_magic_resistance = 37;

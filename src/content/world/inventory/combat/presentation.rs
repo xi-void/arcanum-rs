@@ -442,7 +442,10 @@ impl InventoryReader {
         dead: bool,
         start: FallStart,
     ) {
-        if id.is_some_and(|id| w.cache.inventory.magick.destroying(id)) {
+        if id.is_some_and(|id| {
+            w.cache.inventory.magick.destroying(id)
+                || dead && w.cache.inventory.magick.death_handled_by_script(id)
+        }) {
             w.cache.inventory.combat.poses.remove(&id);
             return;
         }

@@ -102,6 +102,8 @@ impl TrapState {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) factions: BTreeMap<String, i32>,
     #[serde(skip)]
     pub(super) player_context: Option<PlayerContext>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -112,8 +114,12 @@ pub struct State {
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
     pub(super) teleport_pending: bool,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
     pub(super) fades: std::collections::VecDeque<Fade>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ending_requested: bool,
+    #[serde(skip)]
+    pub(super) ending_presented: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_fade_at: Option<u64>,
     #[serde(skip)]
@@ -265,6 +271,7 @@ pub(super) struct LockableUse {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ItemEvent {
+    pub toggled_scenery: Vec<(u64, usize)>,
     pub container_names: Vec<u32>,
     pub art_numbers: Vec<(usize, i32)>,
     pub quest_experience: Vec<i32>,
@@ -315,7 +322,7 @@ pub(super) struct Journey {
 }
 
 /// CE SAT_FADE. With a movie, sound selects its Bink track. Otherwise it is an SFX ID.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fade {
     pub seconds: u64,
     pub sound: u32,
@@ -325,6 +332,7 @@ pub struct Fade {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
+    pub create_near: Vec<(u32, (u32, u32))>,
     pub player_tile: Option<(u32, u32)>,
     pub attachee_in_combat: Option<bool>,
     pub player_in_combat: Option<bool>,
@@ -388,7 +396,8 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
-    pub transform: Option<u32>,
+    pub transform: Option<(u32, usize)>,
+    pub attachee_vitals: Option<[[i32; 2]; 2]>,
     pub triggerer_follows_pc: Option<bool>,
     pub dialogue_handler: Option<(i32, Local)>,
     pub player_tile: Option<(u32, u32)>,
@@ -450,6 +459,7 @@ pub(super) struct ItemUse {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Transfer {
+    CreateItem(crate::prototype::SerializedPrototypeId, String),
     Attack,
     AttackPlayer(crate::sector::objects::OriginalId),
     Training(usize, u32),
@@ -1738,9 +1748,7 @@ impl Code {
                 31 if actor(cond.focus(0)) == Some(0) => view.state().heartbeat.as_ref()
                     .and_then(|h| h.player_in_combat),
                 20 if cond.focus(0) == 12
-                    && view.state().interaction.as_ref().is_some_and(|i| {
-                        i.item_use.as_ref().is_some_and(|u| u.extra.is_some())
-                    }) =>
+                    && (extra_target(12) || attachment.event == Event::Standalone) =>
                 {
                     let name = view
                         .state()
@@ -2036,13 +2044,19 @@ impl Code {
                     });
                     None
                 }
-                23 if action.focus(1) == 1 && calls.vfs.is_some() => {
+                23 if matches!(action.focus(1), 0 | 1 | 21) && calls.vfs.is_some() => {
                     let line = value(action, 0).ok_or_else(unresolved)?;
+                    let owner = match (action.focus(1), input.triggerer) {
+                        (1, _) => attachee.clone(),
+                        (21, _) | (0, Actor::Player) => "player".to_owned(),
+                        (0, Actor::Npc(id, _)) => id.key(),
+                        _ => return Err(unresolved()),
+                    };
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
                     state.speeches.push(Speech {
-                        owner: attachee.clone(),
+                        owner,
                         script: Some(attachment.script),
                         statement: pc,
                         line,
@@ -2144,8 +2158,10 @@ impl Code {
                     }
                     None
                 }
-                6 if matches!(attachment.event, Event::Heartbeat | Event::Dialogue)
-                    && calls.depth == 0 =>
+                6 if matches!(
+                    attachment.event,
+                    Event::Heartbeat | Event::Dialogue | Event::InsertItem | Event::RemoveItem
+                ) && calls.depth == 0 =>
                 {
                     let script = value(action, 0)
                         .filter(|id| *id > 0)
@@ -2186,6 +2202,17 @@ impl Code {
                         .entry(attachment.owner.clone())
                         .or_default()
                         .insert(attachment.event);
+                    None
+                }
+                15 if action.focus(0) == 0 && action.focus(1) == 21 => {
+                    input.triggerer = Actor::Player;
+                    input.locations[0] = view
+                        .state()
+                        .heartbeat
+                        .as_ref()
+                        .and_then(|h| h.player_tile)
+                        .or_else(|| view.state().interaction.as_ref()?.player_tile)
+                        .or_else(|| view.state().player_context.as_ref()?.tile);
                     None
                 }
                 15 if action.focus(0) == 1
@@ -2646,6 +2673,31 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                56 if action.focus(0) == 10 && view.state().item_event.is_some() => {
+                    let index = loop_state
+                        .as_ref()
+                        .filter(|l| matches!(l.targets, LoopTargets::Scenery(_)))
+                        .ok_or_else(unresolved)?
+                        .index;
+                    let record = view
+                        .state()
+                        .scenery
+                        .as_ref()
+                        .and_then(|s| s.objects.get(index))
+                        .ok_or_else(unresolved)?
+                        .object
+                        .record;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .item_event
+                        .as_mut()
+                        .unwrap()
+                        .toggled_scenery
+                        .push(record);
+                    None
+                }
                 56 if action.focus(0) == 1 && view.state().item_off.is_some() => {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2883,6 +2935,64 @@ impl Code {
                         .map_err(|_| unresolved())?;
                     None
                 }
+                66 => {
+                    let proto = value(action, 0)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(|n| crate::prototype::BasicPrototypeId(n).serialized())
+                        .ok_or_else(unresolved)?;
+                    let recipient = match (action.focus(1), input.triggerer) {
+                        (1, _) => attachee.clone(),
+                        (21, _) | (0, Actor::Player) => "player".into(),
+                        (0, Actor::Npc(id, _)) => id.key(),
+                        (10, _) => match current_actor {
+                            Some(Actor::Player) => "player".into(),
+                            Some(Actor::Npc(id, _)) => id.key(),
+                            _ => return Err(unresolved()),
+                        },
+                        _ => return Err(unresolved()),
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .interaction
+                        .as_mut()
+                        .ok_or_else(unresolved)?
+                        .operations
+                        .push(Transfer::CreateItem(proto, recipient));
+                    None
+                }
+                52 if action.focus(1) == 21 && view.state().heartbeat.is_some() => {
+                    let proto = value(action, 0)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(|n| crate::prototype::BasicPrototypeId(n).serialized())
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let hb = state.heartbeat.as_mut().unwrap();
+                    hb.create_near
+                        .push((proto.0, hb.player_tile.ok_or_else(unresolved)?));
+                    None
+                }
+                134 if action.focus(0) == 10 => {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
+                        return Err(unresolved());
+                    };
+                    let faction = value(action, 1).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.factions.insert(id.key(), faction);
+                    None
+                }
+                132 => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.ending_requested = true;
+                    None
+                }
                 131 => {
                     let id = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
@@ -2950,10 +3060,18 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                54 | 55 if matches!(action.focus(3), 1 | 10 | 21) => {
+                54 | 55 if matches!(action.focus(3), 1 | 10 | 12 | 21) => {
                     let owner = match action.focus(3) {
                         1 => attachee.clone(),
                         21 => "player".to_owned(),
+                        12 => view
+                            .state()
+                            .interaction
+                            .as_ref()
+                            .and_then(|i| i.item_use.as_ref()?.extra.as_ref())
+                            .ok_or_else(unresolved)?
+                            .0
+                            .clone(),
                         _ => match current_actor {
                             Some(Actor::Npc(id, _)) => id.key(),
                             _ => return Err(unresolved()),
@@ -2969,6 +3087,13 @@ impl Code {
                     let triggerer = match action.focus(2) {
                         21 => Actor::Player,
                         0 => input.triggerer,
+                        1 => view
+                            .state()
+                            .interaction
+                            .as_ref()
+                            .and_then(|i| i.mobile)
+                            .map(|m| Actor::Npc(m.id, m.name))
+                            .ok_or_else(unresolved)?,
                         _ => return Err(unresolved()),
                     };
                     let View::Writable(state) = &mut view else {
@@ -3217,7 +3342,16 @@ impl Code {
                     }
                     None
                 }
-                40 if attachment.event == Event::EnterCombat && attachee == attachment.owner => {
+                40 if attachee == attachment.owner
+                    && matches!(
+                        attachment.event,
+                        Event::EnterCombat
+                            | Event::TakingDamage
+                            | Event::Dying
+                            | Event::FirstHeartbeat
+                            | Event::Heartbeat
+                    ) =>
+                {
                     let proto = value(action, 0)
                         .and_then(|n| u32::try_from(n).ok())
                         .and_then(|n| crate::prototype::BasicPrototypeId(n).serialized())
@@ -3230,7 +3364,10 @@ impl Code {
                         .mobile
                         .as_ref()
                         .is_some_and(|m| m.id.key() == attachee)
-                        || facts.transform.replace(proto.0).is_some()
+                        || facts
+                            .transform
+                            .replace((proto.0, state.spell_requests.len()))
+                            .is_some()
                     {
                         return Err(unresolved());
                     }
@@ -3344,6 +3481,12 @@ impl Code {
                 }
                 107 | 108
                     if (action.opcode == 108 && action.focus(0) == 10)
+                        || action.focus(0) == 1
+                            && view
+                                .state()
+                                .interaction
+                                .as_ref()
+                                .is_some_and(|i| i.attachee_vitals.is_some())
                         || extra_target(action.focus(0))
                         || (actor(action.focus(0)) == Some(0)
                             && view
@@ -3357,6 +3500,9 @@ impl Code {
                         && let Some(id) = dialogue_target(10).ok_or_else(unresolved)?
                     {
                         *facts.follower_fatigue.get(&id).ok_or_else(unresolved)?
+                    } else if action.focus(0) == 1 && attachee != "player" {
+                        facts.attachee_vitals.ok_or_else(unresolved)?
+                            [usize::from(action.opcode == 108)]
                     } else {
                         facts.vitals[usize::from(action.opcode == 108)]
                     };
@@ -3560,7 +3706,15 @@ impl Code {
                     let target = match action.focus(1) {
                         1 if attachee == "player" => None,
                         1 => Some(
-                            crate::sector::objects::OriginalId::parse_key(&attachee)
+                            view.state()
+                                .interaction
+                                .as_ref()
+                                .and_then(|i| i.mobile)
+                                .filter(|m| m.id.key() == attachee)
+                                .map(|m| m.id)
+                                .or_else(|| {
+                                    crate::sector::objects::OriginalId::parse_key(&attachee)
+                                })
                                 .ok_or_else(unresolved)?,
                         ),
                         0 => match input.triggerer {
@@ -3720,6 +3874,7 @@ impl Code {
 }
 
 /// A checked pair of WieldOn and WieldOff scripts and their worn effects.
+#[derive(Clone)]
 pub(super) struct WieldEffect {
     pub modifiers: Vec<WieldModifier>,
     pub sources: [Source; 2],
@@ -3737,17 +3892,20 @@ pub(super) struct AppliedWield {
     pub rewield: [i32; 2],
 }
 
+#[derive(Clone)]
 pub(super) enum WieldCondition {
     AttributeAtMost(usize, i32),
     RaceEquals(i32),
 }
 
+#[derive(Clone)]
 pub(super) struct WieldModifier {
     pub id: i32,
     strength: i32,
     scaling: WieldScaling,
     pub adjustment: Arc<super::character::Adjustments>,
 }
+#[derive(Clone)]
 enum WieldScaling {
     Fixed,
     PowerRatio,
@@ -3875,6 +4033,10 @@ pub fn death_slides(vfs: &mut Vfs, campaign: &State) -> Result<Vec<i32>, String>
     Ok(slides)
 }
 
+pub fn ending_slides(vfs: &mut Vfs, campaign: &State) -> Result<Vec<i32>, String> {
+    campaign_slides(vfs, 997, campaign.clone())
+}
+
 fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i32>, String> {
     let program = Script::load(vfs, script)?;
     let attachment = Attachment {
@@ -3901,7 +4063,7 @@ fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -4445,6 +4607,14 @@ mod tests {
             bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
         bytes
+    }
+
+    pub(in crate::content) fn fixture(count: usize, fields: &[(usize, u32)]) -> Script {
+        Script {
+            code: Code::decode(&original_rows(count, fields)).unwrap(),
+            source: source(),
+            initial: Local::default(),
+        }
     }
 
     #[test]

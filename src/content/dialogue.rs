@@ -1630,7 +1630,8 @@ mod tests {
             (384, 1),
             (388, 5),
             (392, 8),
-            (504, 23), // deferred SAT_FLOAT_LINE after the draw
+            (504, 23), // SAT_FLOAT_LINE after the draw, addressed to the absent extra object.
+            (508, 0x0c03),
         ] {
             bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
         }

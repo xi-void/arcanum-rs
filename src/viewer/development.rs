@@ -600,6 +600,31 @@ impl developer::Runtime for Viewer<'_> {
     }
 }
 
+// These semantic commands act on the loaded world and can also run headlessly.
+pub(super) struct ItemUse<'a> {
+    pub(super) reader: &'a mut InventoryReader,
+    pub(super) world: &'a mut InteractiveWorld,
+}
+
+impl developer::Runtime for ItemUse<'_> {
+    fn execute(&mut self, request: Request) -> Result<Output, Failure> {
+        let value = match request {
+            Request::UseItem(id) => {
+                self.reader
+                    .use_backpack_item(self.world, &id, true)
+                    .map_err(|e| Failure::new("item_use_rejected", e))?;
+                json!({"item":id,"message":self.world.ability_message(),"written":self.world.script_state().written})
+            }
+            Request::ItemTarget(id) => {
+                self.world.target_selected_item(&id)?;
+                json!({"requested_target":id})
+            }
+            _ => return Err("Expected an item Use command".into()),
+        };
+        Ok(Output::Data(value))
+    }
+}
+
 impl Viewer<'_> {
     fn execute_developer(&mut self, request: Request) -> Result<Output, Failure> {
         let now = Instant::now();
@@ -645,7 +670,10 @@ impl Viewer<'_> {
             json!({"id":map.id,"name":map.name,"directory":map.directory,"area_id":map.area});
         if matches!(
             request,
-            Request::UseObject(_) | Request::SaveGame(_) | Request::SpellTarget(_)
+            Request::UseObject(_)
+                | Request::SaveGame(_)
+                | Request::SpellTarget(_)
+                | Request::ItemTarget(_)
         ) && (self.pause.is_some()
             || self.map_since.is_some()
             || self.movie.is_some()
@@ -846,13 +874,12 @@ impl Viewer<'_> {
                     .inspect_item_owner(reader.resources(), &id)
                     .map_err(|e| Failure::new("item_unavailable", e))?
             }
-            Request::UseItem(id) => {
-                inventory_reader
-                    .as_mut()
-                    .ok_or("Gameplay reader unavailable")?
-                    .use_backpack_item(world, &id, true)
-                    .map_err(|e| Failure::new("item_use_rejected", e))?;
-                json!({"item":id,"message":world.ability_message(),"written":world.script_state().written})
+            Request::UseItem(_) | Request::ItemTarget(_) => {
+                use developer::Runtime;
+                let reader = inventory_reader
+                    .as_deref_mut()
+                    .ok_or("Gameplay reader unavailable")?;
+                return ItemUse { reader, world }.execute(request);
             }
             Request::ExamineItem(id) => {
                 let reader = inventory_reader
