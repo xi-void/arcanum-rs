@@ -35,7 +35,7 @@ pub struct Encounter {
     groups: Vec<(u32, u16)>,
 }
 
-struct Member {
+pub(in crate::content::world::inventory) struct Member {
     resident: mobile::population::Resident,
     facing: u8,
     frame: Arc<LoadedFrame>,
@@ -387,46 +387,107 @@ impl InventoryReader {
                     payload: [0; 16],
                 };
                 id.payload[..8].copy_from_slice(&seq.to_le_bytes());
-                let r = mobile::population::Resident::generated_npc(
-                    id,
-                    serial.0,
-                    tile,
-                    &mut self.vfs,
-                    &mut prototypes,
-                )?;
                 let facing = npc::facing(tile, at).unwrap_or(0);
-                let art = r
-                    .current_art
-                    .value()
-                    .ok_or("Encounter actor has no original art")?;
-                let frame = standing(
-                    &mut self.vfs,
-                    &mut self.frames,
-                    (art & !(7 << 11)) | u32::from(facing) << 11,
-                )?;
-                let gear = loadout::Loadout::prepare(
-                    &mut self.vfs,
-                    &mut self.frames,
-                    &r.prototype.as_ref().unwrap().defaults,
-                    &mut rng,
-                )?;
+                let member =
+                    self.prepare_npc(id, serial.0, tile, facing, &mut prototypes, &mut rng)?;
                 seq = seq
-                    .checked_add(1 + gear.count() as u64)
+                    .checked_add(1 + member.gear.count() as u64)
                     .filter(|n| *n < (usize::MAX / 2 - 2) as u64)
                     .ok_or("Runtime identity overflow")?;
                 occupied.insert(tile);
-                slots.push(Member {
-                    resident: r,
-                    facing,
-                    frame,
-                    gear,
-                });
+                slots.push(member);
             }
         }
         Ok(PreparedEncounter {
             members: slots,
             random: rng,
         })
+    }
+
+    fn prepare_npc(
+        &mut self,
+        id: OriginalId,
+        prototype: u32,
+        tile: Tile,
+        facing: u8,
+        prototypes: &mut Prototypes,
+        rng: &mut Random,
+    ) -> Result<Member, String> {
+        let resident = mobile::population::Resident::generated_npc(
+            id,
+            prototype,
+            tile,
+            &mut self.vfs,
+            prototypes,
+        )?;
+        let art = resident
+            .current_art
+            .value()
+            .ok_or("Generated actor has no original ART")?;
+        let frame = standing(
+            &mut self.vfs,
+            &mut self.frames,
+            (art & !(7 << 11)) | u32::from(facing) << 11,
+        )?;
+        let gear = loadout::Loadout::prepare(
+            &mut self.vfs,
+            &mut self.frames,
+            &resident.prototype.as_ref().unwrap().defaults,
+            rng,
+        )?;
+        Ok(Member {
+            resident,
+            facing,
+            frame,
+            gear,
+        })
+    }
+
+    pub(in crate::content::world::inventory) fn prepare_transformation(
+        &mut self,
+        w: &InteractiveWorld,
+        old: OriginalId,
+        prototype: u32,
+    ) -> Result<(Member, Random, [i64; 2]), String> {
+        let (r, tile) = w
+            .actor_order(old)
+            .and_then(|key| w.cache.npc(key))
+            .ok_or("Missing transform subject")?;
+        let inv = &w.cache.inventory;
+        let facing = inv
+            .magick
+            .facing(old)
+            .unwrap_or(((r.current_art.value().unwrap_or(0) >> 11) & 7) as u8);
+        let (_, stats) = inv.npc_vitals(
+            old,
+            &r.prototype
+                .as_ref()
+                .ok_or("Missing transform prototype")?
+                .defaults,
+            &r.instance(),
+        );
+        let mut rng = inv.loot_random;
+        let member = self.prepare_npc(
+            inv.state.generated_id(),
+            prototype,
+            tile,
+            facing,
+            &mut Prototypes::default(),
+            &mut rng,
+        )?;
+        inv.state
+            .next_generated
+            .checked_add(1 + member.gear.count() as u64)
+            .filter(|n| *n < (usize::MAX / 2 - 2) as u64)
+            .ok_or("Runtime identity overflow")?;
+        Ok((
+            member,
+            rng,
+            [
+                100 * stats.current_health / stats.max_health.max(1),
+                100 * stats.current_fatigue / stats.max_fatigue.max(1),
+            ],
+        ))
     }
 }
 
@@ -471,41 +532,74 @@ pub(in crate::content::world::inventory) fn displacement(
     None
 }
 
-impl PreparedEncounter {
-    pub fn enter(self, w: &mut InteractiveWorld, encounter: &Encounter) {
+impl Member {
+    fn place(self, w: &mut InteractiveWorld) -> OriginalId {
         let inv = &mut w.cache.inventory;
-        let mut report = Vec::new();
-        for Member {
+        let Member {
             resident: r,
             facing,
             frame,
             gear,
-        } in self.members
-        {
-            let tile = r.tile.expect("prepared encounter placement");
-            let sequence = inv.state.next_generated;
-            // Follower transfer can allocate runtime identities before entry.
-            let mut r = r;
-            r.id = inv.state.generated_id();
-            let id = r.id;
-            inv.state.next_generated += 1;
-            gear.commit(inv, &w.map, id);
-            report.push(json!({"id":id.key(),"prototype":r.prototype_id,"tile":tile}));
-            inv.magick.offsets.insert(
-                id.key(),
-                Placement {
-                    generator: None,
-                    prototype: Some(r.prototype_id),
-                    origin_map: None,
-                    map: w.map.clone(),
-                    source: tile,
-                    tile,
-                    sequence,
-                },
-            );
-            inv.magick.moved.insert(id, (Arc::new(r), frame));
-            inv.magick.face(id, facing);
+        } = self;
+        let tile = r.tile.expect("prepared encounter placement");
+        let sequence = inv.state.next_generated;
+        // Follower transfer can allocate runtime identities before entry.
+        let mut r = r;
+        r.id = inv.state.generated_id();
+        let id = r.id;
+        inv.state.next_generated += 1;
+        gear.commit(inv, &w.map, id);
+        inv.magick.offsets.insert(
+            id.key(),
+            Placement {
+                generator: None,
+                prototype: Some(r.prototype_id),
+                origin_map: None,
+                map: w.map.clone(),
+                source: tile,
+                tile,
+                sequence,
+            },
+        );
+        inv.magick.moved.insert(id, (Arc::new(r), frame));
+        inv.magick.face(id, facing);
+        id
+    }
+
+    pub(in crate::content::world::inventory) fn transform(
+        self,
+        w: &mut InteractiveWorld,
+        old: OriginalId,
+        rng: Random,
+        ratios: [i64; 2],
+    ) -> OriginalId {
+        let id = self.place(w);
+        let inv = &mut w.cache.inventory;
+        inv.loot_random = rng;
+        let r = &inv.magick.moved[&id].0;
+        let (_, stats) = inv.npc_vitals(id, &r.prototype.as_ref().unwrap().defaults, &r.instance());
+        let delta = inv.magick.actors.entry(id.key()).or_default();
+        delta.health = Some(
+            (stats.max_health * (100 - ratios[0]) / 100)
+                .clamp(0, stats.max_health.saturating_sub(1).max(0)) as i32,
+        );
+        delta.fatigue = Some((stats.max_fatigue * (100 - ratios[1]) / 100) as i32);
+        inv.remove_mobile(old);
+        w.refresh_spell_state();
+        id
+    }
+}
+
+impl PreparedEncounter {
+    pub fn enter(self, w: &mut InteractiveWorld, encounter: &Encounter) {
+        let mut report = Vec::new();
+        for member in self.members {
+            let tile = member.resident.tile;
+            let prototype = member.resident.prototype_id;
+            let id = member.place(w);
+            report.push(json!({"id":id.key(),"prototype":prototype,"tile":tile}));
         }
+        let inv = &mut w.cache.inventory;
         inv.encounter.random = self.random;
         inv.encounter.count(encounter.entry);
         inv.encounter.last = Some(

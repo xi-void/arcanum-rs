@@ -50,6 +50,7 @@ pub struct AppearanceFields {
     pub(crate) heartbeat: Option<[(i32, crate::content::script::Local); 2]>,
     pub(crate) party_events: Option<[(i32, crate::content::script::Local); 3]>,
     pub(crate) dying: Option<(i32, crate::content::script::Local)>,
+    pub(crate) enter_combat: Option<(i32, crate::content::script::Local)>,
     pub(crate) theft_events: Option<[(i32, crate::content::script::Local); 2]>,
     pub dialog_script: Option<i32>,
     pub dialog_local_flags: Option<u32>,
@@ -761,6 +762,7 @@ impl Fields {
                     ),
                 )
             }));
+            self.appearance.enter_combat = Some(script_attachment(value, 13));
             self.appearance.dying = Some((
                 script(12),
                 value.array_entry(12).map_or(

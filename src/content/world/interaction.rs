@@ -433,7 +433,7 @@ impl InventoryReader {
             &world.cache.scripts,
         )?;
         if let Some(id) = context.attacker {
-            world.cache.inventory.combat.provoked = Some(id);
+            world.cache.inventory.combat.provoke(id);
         }
         if let Some(portal) = context.portal {
             world

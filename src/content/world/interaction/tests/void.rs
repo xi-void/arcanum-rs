@@ -271,6 +271,267 @@ fn installed_kerghan_cinematic_and_conversation() {
     restore_in_fresh_process(&temp, "ARCANUM_KERGHAN_RESUME");
 }
 
+const VIRGIL_ID: &str = "2:a09dcd637a15d4118f1d00e02920220c";
+const KERGHAN_ID: &str = "2:2ebfa03658b6a746af4aff0dec930380";
+
+fn kerghan_choice() -> (save::State, InteractiveWorld, InventoryReader) {
+    let mut s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f0265391c4f1190003f82100000000")
+        .unwrap();
+    let (mut from, mut r) = tulla::restore(&s);
+    let (dest, _) = cross(&mut from, &mut r, (428, 112));
+    let mut clock = Clock::from_save(s.clock);
+    let (mut w, mut r) = pit::arrive(&mut from, &mut s, &mut clock, dest);
+    w.enter_teleport_tile(&from);
+    r.tick_tile_scripts(&mut w);
+    assert!(r.present_script_speech(&mut w));
+    for id in [4, 47, 80, 85, 89, 93, 98] {
+        npc::tests::reply(&mut r, &mut w, id);
+    }
+    let fade = w.take_script_fade().unwrap();
+    assert_eq!(fade.movie, 6);
+    clock.advance_seconds(fade.seconds);
+    r.finish_script_fade(&mut w).unwrap();
+    npc::tests::reply(&mut r, &mut w, 121);
+    assert!(r.present_script_speech(&mut w));
+    assert!(r.present_script_speech(&mut w));
+    for id in [130, 146, 157, 160] {
+        npc::tests::reply(&mut r, &mut w, id);
+    }
+    assert_eq!(w.conversation().unwrap().turn.line, 165);
+    s.clock = clock.for_save(Duration::ZERO);
+    (s, w, r)
+}
+
+fn verify_kerghan_reload(w: &InteractiveWorld, saved: &save::State) {
+    let restored = serde_json::to_value(w.save_objects()).unwrap();
+    let original = serde_json::to_value(&saved.objects).unwrap();
+    for field in ["items", "accounts", "character", "hotkeys"] {
+        assert!(
+            restored[field] == original[field],
+            "{field} changed on reload"
+        );
+    }
+    assert_eq!(w.script_state().followers, saved.scripts.followers);
+    assert_eq!(w.script_state().reputations, saved.scripts.reputations);
+    assert!(restored["magick"]["active"] == original["magick"]["active"]);
+    assert!(w.script_state().speeches.is_empty() && !w.script_fade_pending());
+}
+
+#[test]
+#[ignore = "requires installed data and the M136 portal checkpoint"]
+fn installed_kerghan_join() {
+    if std::env::var_os("ARCANUM_JOIN_RESUME").is_some() {
+        let s = save::Store::user().unwrap().load("auto").unwrap();
+        let (w, _) = tulla::restore(&s);
+        verify_kerghan_reload(&w, &s);
+        assert!(w.script_state().has_reputation(1068));
+        let virgil = inventory::parse_id(VIRGIL_ID).unwrap();
+        let report = w.combat_report();
+        let hostiles: Vec<_> = report["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["ally"] == false)
+            .map(|p| p["actor"].clone())
+            .collect();
+        assert_eq!(hostiles, [serde_json::json!(virgil)]);
+        return;
+    }
+    let (mut s, mut w, mut r) = kerghan_choice();
+    let before = serde_json::to_value(w.save_objects()).unwrap();
+    let fate_points = w.character_statistics().base[20];
+    let mut remaining = w.script_state().followers.clone();
+    assert!(remaining.remove(VIRGIL_ID).is_some());
+    for id in [167, 198] {
+        npc::tests::reply(&mut r, &mut w, id);
+    }
+    assert!(
+        w.script_state().global_flag(2632),
+        "{}",
+        w.dialogue_diagnostic()
+    );
+    assert_eq!(w.script_state().followers, remaining);
+    // Let dialogue presentation run ahead of the combat clock. A third party's
+    // pending attack must not close Kerghan's authored continuation.
+    assert!(r.present_script_speech(&mut w));
+    while r.present_script_speech(&mut w) {}
+    r.tick_combat(&mut w, Duration::ZERO);
+    assert_eq!(
+        w.conversation().map(|c| c.turn.line),
+        Some(324),
+        "{}",
+        w.heartbeat_report()
+    );
+    npc::tests::reply(&mut r, &mut w, 327);
+    assert_eq!(w.conversation().unwrap().turn.line, 336);
+    assert!(w.script_state().has_reputation(1068));
+    assert_eq!(w.character_statistics().base[20], fate_points + 1);
+    let after = serde_json::to_value(w.save_objects()).unwrap();
+    assert!(before["items"] == after["items"]);
+    let summon = &before["magick"]["active"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["spell"] == 74)
+        .unwrap()["summons"][0];
+    assert_eq!(summon["prototype"], 27374);
+    assert!(
+        after["magick"]["active"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["spell"] == 74
+                && r["summons"][0]["id"] == summon["id"]
+                && r["ending"] == false)
+    );
+    w.close_dialogue("cancelled");
+    let temp = save::Store::temporary();
+    save_at(&w, &mut s, &temp, "Joined Kerghan");
+    restore_in_fresh_process(&temp, "ARCANUM_JOIN_RESUME");
+}
+
+#[test]
+#[ignore = "requires installed data and the M136 confrontation checkpoint"]
+fn installed_kerghan_first_attack() {
+    if std::env::var_os("ARCANUM_DRAGON_RESUME").is_some() {
+        let s = save::Store::user().unwrap().load("auto").unwrap();
+        let (mut w, mut r) = tulla::restore(&s);
+        verify_kerghan_reload(&w, &s);
+        let report = w.combat_report();
+        let participants = report["participants"].as_array().unwrap();
+        let hostile = participants.iter().find(|p| p["ally"] == false).unwrap();
+        let id = serde_json::from_value(hostile["actor"].clone()).unwrap();
+        assert_eq!(
+            w.cache
+                .npc(w.actor_order(id).unwrap())
+                .unwrap()
+                .0
+                .prototype_id,
+            27388
+        );
+        assert!(
+            w.actor_order(inventory::parse_id(KERGHAN_ID).unwrap())
+                .is_none()
+        );
+        r.tick_combat(&mut w, Duration::ZERO);
+        assert!(
+            w.combat_report()["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["event"] != "transform")
+        );
+        return;
+    }
+    let s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f0267f9520d5170003f82100000001")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&s);
+    first_dragon_attack(&mut w, &mut r);
+    let (mut s, mut w, mut r) = kerghan_choice();
+    npc::tests::reply(&mut r, &mut w, 168);
+    assert!(r.present_script_speech(&mut w));
+    first_dragon_attack(&mut w, &mut r);
+    let temp = save::Store::temporary();
+    save_at(&w, &mut s, &temp, "After Kerghan's first attack");
+    restore_in_fresh_process(&temp, "ARCANUM_DRAGON_RESUME");
+}
+
+fn first_dragon_attack(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+    let possessions = |w: &InteractiveWorld| {
+        let objects = serde_json::to_value(w.save_objects()).unwrap();
+        objects["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let id: crate::sector::objects::OriginalId =
+                    serde_json::from_value(item["id"].clone()).unwrap();
+                (id, (item["place"].clone(), item["slot"].clone()))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = possessions(w);
+    let device = inventory::parse_id("2:68edd5cf0317ea489de072b0d07cf444").unwrap();
+    assert_eq!(before[&device].0["Owned"], "Player");
+    let followers = w.script_state().followers.clone();
+    let id = inventory::parse_id(KERGHAN_ID).unwrap();
+    let (resident, _) = w.cache.npc(w.actor_order(id).unwrap()).unwrap();
+    let instance = resident.instance();
+    assert_eq!(resident.prototype_id, 27387);
+    assert!(resident.inventory.is_empty());
+    assert_eq!(
+        crate::sector::objects::script_attachment(instance.field(31).unwrap(), 13).0,
+        2794
+    );
+    for frame in 0..160 {
+        r.tick_combat(w, Duration::from_millis(frame * 150));
+        let report = w.combat_report();
+        let history = report["history"].as_array().unwrap();
+        assert!(
+            !history
+                .iter()
+                .any(|e| e["event"] == "enter_combat_script_rejected"),
+            "{history:?}"
+        );
+        if let Some(transform) = history.iter().find(|e| e["event"] == "transform") {
+            let new = serde_json::from_value(transform["to"].clone()).unwrap();
+            let (dragon, _) = w
+                .cache
+                .npc(w.actor_order(new).expect("dragon must be visible"))
+                .unwrap();
+            assert_eq!(dragon.prototype_id, 27388);
+            if let Some(attack) = history
+                .iter()
+                .find(|e| e["event"] == "attack" && e["attacker"]["mobile"] == transform["to"])
+            {
+                let proto = &dragon.prototype.as_ref().unwrap().defaults;
+                eprintln!(
+                    "Dragon AI packet {}, inventory source {:?}, natural damage {:?}, attack {attack}",
+                    proto.ai_packet, proto.inventory_source, proto.natural_damage
+                );
+                assert_eq!(attack["cost"], 5);
+                assert!(attack["weapon"].is_null());
+                assert!(attack["outcome"].is_string() && attack["roll"].is_number());
+                assert!(report["participants"].as_array().unwrap().iter().any(|p| {
+                    p["ally"] == true
+                        && if p["actor"].is_null() {
+                            attack["target"] == "player"
+                        } else {
+                            p["actor"] == attack["target"]["mobile"]
+                        }
+                }));
+                let pose = report["poses"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|pose| pose["actor"] == attack["attacker"] && pose["action"] == "attack")
+                    .expect("dragon must have an original attack animation");
+                assert!(pose["frames"].as_u64().unwrap() > 1, "{pose}");
+                assert!(w.actor_order(id).is_none());
+                assert_eq!(
+                    history.iter().filter(|e| e["event"] == "transform").count(),
+                    1
+                );
+                let after = possessions(w);
+                for (id, place) in &before {
+                    assert_eq!(after.get(id), Some(place), "ownership of {id:?}");
+                }
+                assert_eq!(w.script_state().followers, followers);
+                return;
+            }
+        }
+        w.end_combat_turn();
+    }
+    panic!(
+        "No attack after transformation: {}",
+        w.combat_report()["history"]
+    );
+}
+
 fn cross(w: &mut InteractiveWorld, r: &mut InventoryReader, pad: Tile) -> (Destination, u8) {
     w.walk_to_tile(pad, false).unwrap();
     for step in 0..180 {

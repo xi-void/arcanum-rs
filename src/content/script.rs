@@ -35,6 +35,7 @@ pub(crate) enum Event {
     RemoveItem,
     Transfer,
     WillKos,
+    EnterCombat,
     TakingDamage,
     Hit,
     CriticalHit,
@@ -387,6 +388,8 @@ pub(super) struct Speech {
 /// The staged read view for a single SCR/DLG invocation. Operations commit with its state writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Interaction {
+    pub transform: Option<u32>,
+    pub triggerer_follows_pc: Option<bool>,
     pub dialogue_handler: Option<(i32, Local)>,
     pub player_tile: Option<(u32, u32)>,
     pub kill_owner: bool,
@@ -448,6 +451,7 @@ pub(super) struct ItemUse {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Transfer {
     Attack,
+    AttackPlayer(crate::sector::objects::OriginalId),
     Training(usize, u32),
     QuestExperience(i32),
     Fate,
@@ -1814,6 +1818,12 @@ impl Code {
                     Actor::Player | Actor::Container | Actor::None => Some(false),
                     Actor::Mobile => None,
                 },
+                18 if cond.focus(0) == 0 && actor(cond.focus(1)) == Some(0) => match input.triggerer {
+                    Actor::Player => Some(false),
+                    Actor::Npc(id, _) if view.state().followers.contains_key(&id.key()) => Some(true),
+                    Actor::Npc(..) => view.state().interaction.as_ref().and_then(|i| i.triggerer_follows_pc),
+                    _ => None,
+                },
                 18 if cond.focus(0) == 1 && actor(cond.focus(1)) == Some(0) => Some(
                     view.state().followers.contains_key(&attachment.owner)
                         || input.follows_player.unwrap_or(false),
@@ -2324,13 +2334,12 @@ impl Code {
                     let Some(Actor::Npc(id, _)) = current_actor else {
                         return Err(unresolved());
                     };
-                    state
-                        .interaction
-                        .as_mut()
-                        .and_then(|i| i.item_use.as_mut())
-                        .ok_or_else(unresolved)?
-                        .attackers
-                        .insert(id);
+                    let interaction = state.interaction.as_mut().ok_or_else(unresolved)?;
+                    if let Some(item) = &mut interaction.item_use {
+                        item.attackers.insert(id);
+                    } else {
+                        interaction.operations.push(Transfer::AttackPlayer(id));
+                    }
                     None
                 }
                 103 => {
@@ -2845,6 +2854,18 @@ impl Code {
                         .ok_or_else(unresolved)?;
                     None
                 }
+                22 if action.focus(0) == 10 => {
+                    let Some(Actor::Npc(id, _)) = current_actor else {
+                        return Err(unresolved());
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state
+                        .order(&id.key(), party::Order::Leave, true)
+                        .map_err(|_| unresolved())?;
+                    None
+                }
                 21 | 22 | 67
                     if action.focus(0) == 1
                         && (action.opcode != 21 || actor(action.focus(1)) == Some(0)) =>
@@ -3196,9 +3217,37 @@ impl Code {
                     }
                     None
                 }
-                120 if matches!(action.focus(1), 0 | 10 | 21) => {
+                40 if attachment.event == Event::EnterCombat && attachee == attachment.owner => {
+                    let proto = value(action, 0)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .and_then(|n| crate::prototype::BasicPrototypeId(n).serialized())
+                        .ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
+                    if !facts
+                        .mobile
+                        .as_ref()
+                        .is_some_and(|m| m.id.key() == attachee)
+                        || facts.transform.replace(proto.0).is_some()
+                    {
+                        return Err(unresolved());
+                    }
+                    None
+                }
+                120 if matches!(action.focus(1), 0 | 1 | 10 | 21) => {
                     let subject = match action.focus(1) {
                         0 => input.triggerer,
+                        1 if attachee == "player" => Actor::Player,
+                        1 => view
+                            .state()
+                            .interaction
+                            .as_ref()
+                            .and_then(|f| f.mobile.as_ref())
+                            .filter(|m| m.id.key() == attachee)
+                            .map(|m| Actor::Npc(m.id, m.name))
+                            .ok_or_else(unresolved)?,
                         10 => current_actor.ok_or_else(unresolved)?,
                         _ => Actor::Player,
                     };
@@ -4584,6 +4633,82 @@ mod tests {
         code.execute_in(&mut vfs, &input, &mut state).unwrap();
         assert!(state.speeches.is_empty());
         std::fs::remove_dir_all(files.directory()).unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires installed Kerghan and companion scripts"]
+    fn installed_kerghan_companion_allegiances() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let script = Script::load(&mut vfs, 1105).unwrap();
+        let a = attachment("speaker", Event::Dialogue);
+        let companion = |name: u32| {
+            let mut payload = [0; 16];
+            payload[..4].copy_from_slice(&name.to_le_bytes());
+            crate::sector::objects::OriginalId { kind: 2, payload }
+        };
+        for (row, evil_virgil, rebels) in [
+            (72, false, vec![6616]),
+            (53, false, vec![6577, 6409]),
+            (53, true, vec![6577]),
+        ] {
+            let mut state = State::default();
+            state.initialize_random();
+            let mut vicinity = vec![Actor::Player];
+            for name in [6409, 6616, 6577] {
+                let id = companion(name);
+                vicinity.push(Actor::Npc(id, Some(name)));
+                state.followers.insert(
+                    id.key(),
+                    party::Follower {
+                        leader_level: 40,
+                        name,
+                        forced: false,
+                        waiting: false,
+                        orders: Default::default(),
+                        dead: false,
+                    },
+                );
+            }
+            if evil_virgil {
+                state.set_global_flag(2449).unwrap();
+            }
+            state.actor_vicinity = Some((a.owner.clone(), vicinity));
+            state.interaction = Some(Interaction::default());
+            script
+                .execute_in(
+                    &mut vfs,
+                    &Invocation {
+                        position: row,
+                        ..invocation(&a)
+                    },
+                    &mut state,
+                )
+                .unwrap();
+            let attackers: Vec<_> = state
+                .interaction
+                .unwrap()
+                .operations
+                .into_iter()
+                .filter_map(|op| match op {
+                    Transfer::AttackPlayer(id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                attackers,
+                rebels.iter().copied().map(companion).collect::<Vec<_>>()
+            );
+            for name in [6409, 6616, 6577] {
+                assert_eq!(
+                    state.followers.contains_key(&companion(name).key()),
+                    !rebels.contains(&name)
+                );
+            }
+        }
     }
 
     #[test]

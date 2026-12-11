@@ -384,6 +384,7 @@ impl Effective {
             unlock_script: explicit.unlock_script.or(defaults.unlock_script),
             unlock_local: explicit.unlock_local.or(defaults.unlock_local),
             party_events: explicit.party_events.or(defaults.party_events),
+            enter_combat: explicit.enter_combat.or(defaults.enter_combat),
             dying: explicit.dying.or(defaults.dying),
             theft_events: explicit.theft_events.or(defaults.theft_events),
             heartbeat: explicit.heartbeat.or(defaults.heartbeat),
