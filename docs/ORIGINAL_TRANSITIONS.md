@@ -69,13 +69,13 @@ SCR 2558 is a separate four-tile platform at X 1061–1062, Y 832–833. It play
 | Fortress entrance (1051,871) | Use scenery 4047, SCR 2644 | With flag 2718, 5072 (696,93). Otherwise the script seeks a guard for dialogue |
 | Fortress exit (703,94) | Use scenery 4047, SCR 2645 | 5007 (1052,871) |
 
-The prison circle has no SCR or EyeCandy request. Arronax's dialogue 1116 directs the player to it. Within the castle, four `map.jmp` records connect (653,93) to (564,96), (565,96) to (654,93), (439,71) to (552,105), and (553,106) to (439,72). Tile SCR 3070 at (428,112) admits the PC to (96,667). SCR 3069 at (105,667) requires reputation 1068 for exit to (426,109). The encounter at (96,667) has its own dialogue tile SCR 3071. These interior records were inspected separately from the campaign route to the gate.
+The prison circle has no SCR or EyeCandy request. Arronax's dialogue 1116 directs the player to it. Within the castle, four `map.jmp` records connect (653,93) to (564,96), (565,96) to (654,93), (439,71) to (552,105), and (553,106) to (439,72). Tile SCR 3070 at (428,112) admits the PC to (96,667). SCR 3069 at (105,667) requires reputation 1068 for exit to (426,109). The encounter at (96,667) has its own dialogue tile SCR 3071.
 
 The sector at (1068,1166) has a separate first-entry effect, SCR 3041. It plays EyeCandy 27 on the local PC and sets flag 2740 once. It does not choose a destination. CE dispatches a sector tile attachment with its entering object, resolves the effect's object operand and recursively transports the party and its contents. [Tile dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/tile_script.c#L360) · [Script EyeCandy](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2625) · [Party transfer](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/teleport.c#L280)
 
 ### Native Void playtest
 
-**M134 passed native acceptance.** The player used the portals through ordinary gameplay, explored the Void and reached both Arronax's prison and Kerghan's fortress approach. Additional portals beyond the procedure below also appeared to work correctly. The remaining main quest blocker is using the fortress entrance, tracked as WORLD-008.
+**M134 passed native acceptance.** The player used the portals through ordinary gameplay, explored the Void and reached both Arronax's prison and Kerghan's fortress approach. Additional portals beyond the procedure below also appeared to work correctly. M135 restored entry to the fortress at the end of that route.
 
 From the checkout, launch the windowed release directly into **voidportalsnotworking**. The isolated save store also contains **thevoid**, a little farther from the same first platform.
 
@@ -91,11 +91,40 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m134-playtest" 
 | Prison island | Head to the stairs at (934,1127). Deal with the Araya on the approach, then use the stairs. | Enter the prison at (361,349). Approaching the Dark Champion opens a conversation. Asking to see Arronax and thanking the guard admits the party. Walk through the two doors to the room behind Arronax. |
 | **M134 - Before the prison circle** at (351,308) | Take one step onto (351,307). | The party appears at (1077,875) on the fortress island. This circle is a map jump with no attached flash or ring check. |
 | **M134 - Fortress island arrival** at (1077,875) | Walk to (1055,872). | Both Dark Champions stand beside the fortress entrance. |
-| **M134 - Fortress approach** at (1055,872) | Approach and speak directly to the guard at (1052,870). | DLG 1111 opens at line 1 in this campaign. The guard tells the party to leave. Using the facade with permission flag 2718 clear reproduces WORLD-008. |
+| **M134 - Fortress approach** at (1055,872) | Approach and speak directly to the guard at (1052,870). | DLG 1111 opens at line 1 in this campaign. The guard tells the party to leave. On the M134 executable the closed facade reproduced WORLD-008. |
 
 This sequence was played continuously on Intel HD 520 Vulkan using semantic movement, combat, conversation and object use. The three named M134 checkpoints come from that run. All 1,272 item records matched before and after the journey, including the PC's Vendigroth Device (prototype 15085, instance `2:68edd5cf0317ea489de072b0d07cf444`). The waiting Z'an stayed at (1561,1990) in Vendigroth. The installed regressions also cover two consecutive exterior crossings, both ring branches on all nine scripts, the unconditional return, the prison circle, the castle map jumps and its reputation-gated exit. First-entry sector effects are recorded before checking for replay after a fresh load.
 
 Two further windowed runs exercised the exterior network with the supplied equipment. From **voidportalsnotworking**, SCR 2552 reached the prison island and SCR 2553 at (938,1100) reached (1068,1166). The second landing played both the platform cue and the one-time sector cue. From the fortress island the party stepped onto SCR 2558 at (1061,832), reached the nexus, took SCR 2549 back to (1077,875), then took SCR 2550 at (1080,884) to (942,843). The worn-ring branches and the other island destinations were checked against the installed scripts.
+
+### Kerghan's fortress
+
+**M135 passed native acceptance.** The player entered the fortress, traversed its interior and stepped through the portal into Kerghan’s chamber through ordinary gameplay. Kerghan appeared and greeted the party. The player accepted his appearance, the chamber and its lighting. The conversation advanced through several replies before the response “Then what? What is it you want?” encountered QUEST-025. [Native observations and M136 reference save](KNOWN_ISSUES.md#campaign-playtest--direct-travel-to-the-void)
+
+The exterior passage is scenery 4047, record `872415248:69`. Use routes the player to a cardinal neighbor. With flag 2718 clear, SCR 2644 enumerates the attachee's vicinity, calls Dialog on any actor named 6720 and skips the default. Neither original Dark Champion beside it has that name. With 2718 set, it teleports the triggerer and party to map 5072 at (696,93). The exit at (703,94) uses unconditional SCR 2645 to return to 5007 at (1052,871). These are plain teleports with no authored sound, movie, EyeCandy, or Device operation.
+
+The guard at (1052,870) has Dialog 1111. The guard checks for nearby Arronax, the Bane of Kree, Gorgoth or Kraka-tur first. Any match selects hostile greeting 25. Otherwise evil-path flag 2029 selects greeting 20, which grants 2718 and 2735. With neither condition, greeting 1 orders the player away. Replies 10 or 12 after line 9 provoke combat. Both MOBs carry Dying SCR 2972. The second distinct guard death grants 2718 and both attachments remove themselves on their first successful execution. Combat leaves 2735 clear, which matters to interior Will KOS SCR 2973. [CE object-name check](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L904)
+
+In the isolated Vulkan RPC campaign Raethrys chose replies 3 and 10, fought both guards, and used the passage. Both Dying events identified Raethrys as killer. Variable 1091 advanced from zero to one to two, with 2718 clear after the first death and set after the second. All 1,272 item records, the PC's equipment and vitals, accounts, hotkeys, followers, quests, reputations, global flags and variables matched across entry. Virgil transferred to (696,93) with Raethrys. Waiting Z’an stayed at (1561,1990) in Vendigroth Underground. The PC retained Device instance `2:68edd5cf0317ea489de072b0d07cf444`. Two opponents engaged in the entry hall. After combat the exit returned the party to the Void and the entrance admitted them again.
+
+The party used both interior jump pairs in both directions. Virgil briefly stood on the return pad at (439,71). Walking away drew him off it, and walking back activated the return. An installed-data regression casts Raethrys’s saved Disintegrate on each exterior guard and checks the committed death after the spell removes the corpse. A separate installed-data fixture sets the evil-path prerequisite and reaches greeting 20 by speaking to the original guard. Raethrys’s campaign reached the fortress by combat.
+
+Raethrys and Virgil fought through the halls using their carried equipment, healing and fatigue restorers, and Raethrys’s learned Disintegrate. From (427,112), one ordinary step onto (428,112) brought both to (96,667). Landing SCR 3071 called the original Kerghan at (93,667), actor `2:2ebfa03658b6a746af4aff0dec930380`. His DLG 1105 opened at line 1. Reloading the approach in a fresh Vulkan process and taking the same step reproduced the greeting. Raethrys still carried the same Vendigroth Device. Quests, reputations, global flags and story state matched fortress entry. The RPC run stopped at the greeting with reputation 1068 absent. The installed SCR 3069 regression covers the exit with and without that reputation.
+
+From the checkout, launch the isolated checkpoints with this command. Substitute a slot ID from the table to start later in the route.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m135-playtest" \
+  ./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc \
+  --load-slot 000000000000000018f01d33ec17e6ee00039f1600000000
+```
+
+| Save menu name | Slot ID | Manual check |
+|---|---|---|
+| M135 - Before fortress guards | `000000000000000018f01d33ec17e6ee00039f1600000000` | Click the closed passage. Speak directly to the north guard, provoke combat or attack, defeat both guards, then click the passage. |
+| M135 - Fortress entrance accessible | `000000000000000018f01d420194255c00039f1600000001` | Use the passage. Check camera placement and party control at (696,93). |
+| M135 - Inside Kerghan's fortress | `000000000000000018f01d442ccb430000039f1600000002` | After the entry fight, use the exit at (703,94), re-enter, and follow the halls to the pads at (653,93) and (553,106). |
+| M135 - Before Kerghan encounter | `000000000000000018f01edd30db11a80003d5af00000000` | At (427,112), step onto (428,112). Check Kerghan’s opening dialogue, the camera and Virgil on arrival. Stop at the first line. |
 
 ## Tulla admission
 

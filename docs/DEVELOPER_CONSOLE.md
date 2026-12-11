@@ -32,6 +32,7 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `talk ACTOR_ID`, `reply LINE_ID`, `reply option:N` | Start a conversation within talk range. Select an available authored response by DLG line ID or a current response by its one-based position. Training choices and price confirmations use positions. |
 | `attack ACTOR_ID [force]`, `walk X Y` | Submit a combat attack or a ground movement request. Attacking an ally requires `force`, equivalent to holding Ctrl when selecting the target in combat stance. Inspect `combat` or `pos` for the outcome. |
 | `useobject SECTOR:RECORD` | Approach a loaded interactive world record during exploration. Use the record ID from `objects`. The usual movement, reach and Use checks run before interaction. Check `pos` for arrival or dialogue. |
+| `spelltarget ACTOR_ID` | After selecting a targeted spell with `hotkey DIGIT use`, submit a loaded NPC's actor ID. The normal cast checks, costs and resolution apply. Inspect `pos` or `combat` for the outcome. |
 | `savegame NAME` | Write a new named slot through the gameplay save menu's writer, including the preview and atlas. |
 | `combat` | Shows turn state, active follower casts and recent actions, including outside combat. Read `casts` for the caster, target, elapsed time and commitment state. |
 | `useitem ITEM_ID` | Use a backpack item on the player. Readable items run their original Use attachment and open the appropriate Classic document panel. A new found schematic is learned and consumed. A duplicate stays in the backpack. |

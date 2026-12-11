@@ -110,6 +110,8 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) journey: Option<Journey>,
     #[serde(skip)]
+    pub(super) teleport_pending: bool,
+    #[serde(skip)]
     pub(super) fades: std::collections::VecDeque<Fade>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restore_fade_at: Option<u64>,
@@ -186,6 +188,8 @@ pub struct State {
     #[serde(skip)]
     pub(super) heartbeat: Option<HeartbeatContext>,
     #[serde(skip)]
+    pub(super) actor_vicinity: Option<(String, Vec<Actor>)>,
+    #[serde(skip)]
     pub(super) scenery: Option<SceneryContext>,
     #[serde(skip)]
     pub(super) portals: Option<Vec<PortalTarget>>,
@@ -252,7 +256,6 @@ pub(super) struct LockableUse {
     pub open: bool,
     pub art_numbers: Vec<i32>,
     pub locked: Option<bool>,
-    pub vicinity: Vec<Actor>,
     pub tiles: BTreeMap<String, (u32, u32)>,
     pub dead: BTreeSet<String>,
     pub talking: Option<String>,
@@ -595,6 +598,10 @@ impl Slot {
 
 impl State {
     fn queue_journey(&mut self, journey: Journey) -> Result<(), String> {
+        // CE executes same-map landing tiles while teleport_do still owns the PC.
+        if self.teleport_pending {
+            return Ok(());
+        }
         if self.journey.is_some() {
             return Err("A party teleport is already pending".into());
         }
@@ -1348,16 +1355,28 @@ enum LoopTargets {
 }
 
 impl ObjectLoop {
-    fn new(start: usize, focus: u8, owner: &str, triggerer: Actor, state: &State) -> Option<Self> {
+    fn new(
+        start: usize,
+        focus: u8,
+        owner: Option<&str>,
+        triggerer: Actor,
+        state: &State,
+    ) -> Option<Self> {
         let targets = match focus {
             8 => {
-                let nearby = if owner == "player" {
+                let nearby: &[Actor] = if owner.is_none() {
+                    &[]
+                } else if let Some((_, actors)) = state
+                    .actor_vicinity
+                    .as_ref()
+                    .filter(|(origin, _)| Some(origin.as_str()) == owner)
+                {
+                    actors
+                } else if owner == Some("player") {
                     &state.player_context.as_ref()?.vicinity
                 } else if let Some(s) = state.interaction.as_ref().and_then(|i| i.speaker.as_ref())
                 {
-                    (s.owner == owner).then_some(&s.vicinity)?
-                } else if let Some(object) = &state.lockable_use {
-                    &object.vicinity
+                    (Some(s.owner.as_str()) == owner).then_some(&s.vicinity)?
                 } else {
                     &state.heartbeat.as_ref()?.vicinity
                 };
@@ -2121,6 +2140,7 @@ impl Code {
                         || matches!(
                             attachment.event,
                             Event::Tile
+                                | Event::Dying
                                 | Event::WillKos
                                 | Event::TakingDamage
                                 | Event::Hit
@@ -2210,7 +2230,8 @@ impl Code {
                     let active = ObjectLoop::new(
                         pc + 1,
                         action.focus(0),
-                        &attachee,
+                        (attachment.event != Event::Tile || attachee != attachment.owner)
+                            .then_some(attachee.as_str()),
                         input.triggerer,
                         view.state(),
                     )
@@ -2715,8 +2736,8 @@ impl Code {
                 }
                 81 if action.focus(0) == 10
                     && value(action, 1) == Some(9)
-                    && action.focus(3) == 21
-                    && view.state().heartbeat.is_some() =>
+                    && (action.focus(3) == 21
+                        || action.focus(3) == 0 && input.triggerer == Actor::Player) =>
                 {
                     let Some(Actor::Npc(target, _)) = current_actor else {
                         return Err(unresolved());
@@ -3791,6 +3812,51 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scenery_calls_the_named_vicinity_actors_dialogue_without_a_speaker() {
+        let code = Code::decode(&original_rows(
+            4,
+            &[
+                (108, 18),
+                (112, 8), // For each nearby actor.
+                (196, 20),
+                (200, 0x030a),
+                (212, 4321), // If the current object is named 4321.
+                (240, 81),
+                (244, 0x1503030a),
+                (256, 9), // Call its Dialog with local PC.
+                (372, 19),
+                (504, 1),
+            ],
+        ))
+        .unwrap();
+        let id = |n| crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [n; 16],
+        };
+        let owner = attachment("scenery", Event::Use);
+        let actors = vec![
+            Actor::Player,
+            Actor::Npc(id(1), None),
+            Actor::Npc(id(2), Some(4321)),
+            Actor::Npc(id(3), Some(1234)),
+        ];
+        let mut state = State {
+            actor_vicinity: Some((owner.owner.clone(), actors)),
+            ..Default::default()
+        };
+        code.run(&invocation(&owner), View::Writable(&mut state), &source())
+            .unwrap();
+        assert_eq!(state.speeches.len(), 1);
+        assert_eq!(state.speeches[0].owner, id(2).key());
+        assert!(state.speeches[0].dialogue);
+        // A tile starts without an attachee, even if a snapshot exists for its entrant.
+        let tile = attachment("tile", Event::Tile);
+        code.run(&invocation(&tile), View::Writable(&mut state), &source())
+            .unwrap();
+        assert_eq!(state.speeches.len(), 1);
+    }
+
+    #[test]
     fn portal_loops_read_staged_pose_and_exclude_switched_off_targets() {
         let code = Code::decode(&original_rows(
             6,
@@ -3838,7 +3904,7 @@ mod tests {
         let targets = state.portals.as_ref().unwrap();
         assert!(targets[0].toggled && targets[0].off);
         assert!(!targets[1].toggled && !targets[1].off);
-        let remaining = ObjectLoop::new(0, 19, "owner", Actor::Player, &state).unwrap();
+        let remaining = ObjectLoop::new(0, 19, Some("owner"), Actor::Player, &state).unwrap();
         assert!(matches!(remaining.targets, LoopTargets::Portals(indices) if indices == [1]));
     }
 

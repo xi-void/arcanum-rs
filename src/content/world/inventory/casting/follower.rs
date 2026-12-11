@@ -495,14 +495,38 @@ impl InventoryReader {
     }
 }
 impl InteractiveWorld {
+    pub fn target_selected_spell(&mut self, id: &str) -> Result<(), String> {
+        let key = self.active_npc(id)?;
+        let raster =
+            &self.cache.ordered[self.cache.raster_index(key).ok_or("Actor is inactive")?];
+        if !self.cache.pointer_enabled(raster) || !self.cache.raster_revealed(raster) {
+            return Err("Actor is unavailable for targeting".into());
+        }
+        if self.selected_spell().is_none() {
+            return Err("Select a spell first".into());
+        }
+        if self.ability.casting.is_some() || self.ability.request.is_some() {
+            return Err("A spell action is already pending".into());
+        }
+        if let Some(reason) = self.incapacity() {
+            return Err(reason.into());
+        }
+        self.select_actor_target(key, false);
+        Ok(())
+    }
+
     pub fn select_party_actor(&mut self, id: &str, run: bool) {
-        let Some(id) = OriginalId::parse_key(id) else {
+        let Ok(id) = parse_id(id) else {
             return;
         };
         let Some(Aim::Object(key)) = InventoryReader::subject_aim(self, &Subject::Mobile(id))
         else {
             return;
         };
+        self.select_actor_target(key, run);
+    }
+
+    fn select_actor_target(&mut self, key: WorldOrder, run: bool) {
         if self.ability.casting.is_some() {
             return;
         }

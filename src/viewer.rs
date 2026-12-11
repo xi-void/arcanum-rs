@@ -752,6 +752,7 @@ impl Viewer<'_> {
             ),
         };
         let restoring = map_hint.is_some();
+        let teleporting = matches!(mode, LocationMode::Teleport);
         let placed =
             restoring || matches!(mode, LocationMode::Teleport | LocationMode::Encounter(_));
         let encounter = match &mode {
@@ -828,6 +829,9 @@ impl Viewer<'_> {
                 next.restore_door_states(states);
             }
             next.inherit_object_state(world);
+            if teleporting {
+                next.enter_teleport_tile(world);
+            }
         }
         if let Some((group, encounter)) = group.zip(encounter) {
             group.enter(&mut next, encounter);

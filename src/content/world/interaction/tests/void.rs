@@ -3,6 +3,172 @@ use crate::content::{script::SpellRequest, travel::Clock};
 
 const HUB: Tile = (1049, 1049);
 
+fn use_passage(w: &mut InteractiveWorld, r: &mut InventoryReader, tile: Tile) {
+    let key = w
+        .cache
+        .ordered
+        .iter()
+        .find_map(|row| {
+            let target = w.cache.target(row.key)?;
+            (target.tile == tile
+                && matches!(target.action, Action::SceneryUse(_) | Action::Travel(_)))
+            .then_some(row.key)
+        })
+        .unwrap();
+    use_scenery(w, r, key);
+    assert!(w.ability.message.is_empty(), "{}", w.ability.message);
+}
+
+#[test]
+#[ignore = "requires installed data and both isolated M135 campaign saves"]
+fn installed_fortress_admission() {
+    const GATE: Tile = (1051, 871);
+    let store = save::Store::user().unwrap();
+    if std::env::var_os("ARCANUM_FORTRESS_RESUME").is_some() {
+        let s = store.load("auto").unwrap();
+        let (mut w, mut r) = tulla::restore(&s);
+        assert_eq!(w.player_map_position().unwrap().0, (696, 93));
+        assert!(w.script_state().global_flag(2718));
+        assert_eq!(w.script_state().followers, s.scripts.followers);
+        let after = serde_json::to_value(w.save_objects()).unwrap();
+        let before = serde_json::to_value(s.objects).unwrap();
+        for field in ["items", "character", "accounts", "hotkeys"] {
+            assert!(after[field] == before[field], "{field} changed on restart");
+        }
+        r.tick_tile_scripts(&mut w);
+        assert!(w.take_transition().is_none());
+        use_passage(&mut w, &mut r, (703, 94));
+        assert_eq!(w.take_transition().unwrap().0.tile, (1052, 871));
+        return;
+    }
+    let post = store
+        .load("000000000000000018f01a219db259e70003889200000001")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&post);
+    use_passage(&mut w, &mut r, GATE);
+    assert!(!w.script_state().global_flag(2718) && w.take_transition().is_none());
+    let mut s = store
+        .load("000000000000000018f01ad6ab5a287000038af400000000")
+        .unwrap();
+    (w, r) = tulla::restore(&s);
+    let guard = inventory::parse_id("2:884d7bb77f4c3e4897f44d1d8c637b95").unwrap();
+    let other = inventory::parse_id("2:7287a2038ff0af479a32665eb8d50a4f").unwrap();
+    for id in [guard, other] {
+        let (npc, _) = w.cache.npc(w.actor_order(id).unwrap()).unwrap();
+        assert_eq!(npc.script_name(), Some(6675));
+    }
+    use_passage(&mut w, &mut r, GATE);
+    assert!(w.take_transition().is_none() && w.cache.scripts.speeches.is_empty());
+    r.talk_to_actor(&mut w, &guard.key()).unwrap();
+    assert_eq!(w.conversation().unwrap().turn.line, 1);
+    npc::tests::reply(&mut r, &mut w, 4);
+    assert!(!w.script_state().global_flag(2718));
+
+    let temp = save::Store::temporary();
+    for (count, id) in [(1, guard), (2, other)] {
+        // Use the PC's saved Disintegrate hotkey. Its delayed callback destroys the corpse.
+        r.activate_hotkey(&mut w, 2, false).unwrap();
+        assert_eq!(w.selected_spell(), Some(34));
+        w.target_selected_spell(&id.key()).unwrap();
+        let clock = Clock::from_save(s.clock);
+        for step in 0..12 {
+            let elapsed = Duration::from_millis(step * 500);
+            r.tick_magick(&mut w, clock.game_second(elapsed), elapsed);
+            w.advance_effects(elapsed);
+            r.tick_combat(&mut w, elapsed);
+            r.resolve_targeted_action(&mut w, elapsed);
+        }
+        let a = Attachment {
+            owner: id.key(),
+            event: Event::Dying,
+            script: 2972,
+            initial: Default::default(),
+        };
+        assert!(
+            w.script_state()
+                .detached
+                .get(&a.owner)
+                .is_some_and(|events| events.contains(&Event::Dying)),
+            "{}; {}",
+            w.ability.message,
+            w.combat_report()
+        );
+        assert_eq!(
+            w.script_state()
+                .read(&a, crate::content::script::Slot::GlobalVariable(1091)),
+            Some(count)
+        );
+        assert_eq!(w.script_state().global_flag(2718), count == 2);
+        assert!(w.cache.inventory.magick.decayed(&id.key()));
+        save_at(&w, &mut s, &temp, "Guard death");
+        (w, r) = tulla::restore(&temp.load("auto").unwrap());
+        assert!(w.script_state().detached[&a.owner].contains(&Event::Dying));
+        use_passage(&mut w, &mut r, GATE);
+        if count == 1 {
+            assert!(w.take_transition().is_none());
+        }
+    }
+    let mut clock = Clock::from_save(s.clock);
+    let before = serde_json::to_value(w.save_objects()).unwrap();
+    for (map, tile, passage) in [
+        (5072, (696, 93), (703, 94)),
+        (5007, (1052, 871), GATE),
+        (5072, (696, 93), (703, 94)),
+    ] {
+        let dest = w.take_transition().unwrap().0;
+        assert_eq!(
+            dest,
+            Destination {
+                map: Some(map),
+                tile
+            }
+        );
+        (w, _) = pit::arrive(&mut w, &mut s, &mut clock, dest);
+        save_at(&w, &mut s, &temp, "Passage");
+        (w, r) = tulla::restore(&temp.load("auto").unwrap());
+        assert_eq!(w.player_map_position().unwrap().0, tile);
+        assert!(w.script_state().global_flag(2718));
+        let after = serde_json::to_value(w.save_objects()).unwrap();
+        for field in ["items", "accounts", "character", "hotkeys"] {
+            assert!(before[field] == after[field], "{field} changed on passage");
+        }
+        use_passage(&mut w, &mut r, passage);
+    }
+    restore_in_fresh_process(&temp, "ARCANUM_FORTRESS_RESUME");
+
+    let (mut w, mut r) = placed_scene(5007, (1052, 871));
+    w.cache.scripts.set_global_flag(2029).unwrap();
+    r.talk_to_actor(&mut w, &guard.key()).unwrap();
+    assert_eq!(w.conversation().unwrap().turn.line, 20);
+    assert!(w.script_state().global_flag(2718) && w.script_state().global_flag(2735));
+}
+
+#[test]
+#[ignore = "requires installed fortress sectors and scripts"]
+fn installed_fortress_encounter_tile() {
+    let (mut from, mut reader) = placed_scene(5072, (427, 112));
+    let (dest, _) = cross(&mut from, &mut reader, (428, 112));
+    assert_eq!(dest.tile, (96, 667));
+    let (mut w, _, mut reader) = npc::tests::prepared_scene("5072", Some(dest.tile), None);
+    w.start_placed_player().unwrap();
+    w.inherit_object_state(&mut from);
+    w.enter_teleport_tile(&from);
+    reader.tick_tile_scripts(&mut w);
+    assert_eq!(
+        w.cache.scripts.speeches.len(),
+        1,
+        "{}",
+        w.heartbeat_report()
+    );
+    reader.tick_tile_scripts(&mut w);
+    assert_eq!(w.cache.scripts.speeches.len(), 1);
+    assert!(reader.present_script_speech(&mut w));
+    assert!(w.conversation().is_some(), "{}", w.heartbeat_report());
+    let active = &w.dialogue_diagnostic()["active"];
+    assert_eq!(active["script_id"], 1105);
+    assert_eq!(active["turn"]["line"], 1);
+}
+
 fn cross(w: &mut InteractiveWorld, r: &mut InventoryReader, pad: Tile) -> (Destination, u8) {
     w.walk_to_tile(pad, false).unwrap();
     for step in 0..180 {
@@ -87,6 +253,22 @@ fn installed_void_hub_and_island_scripts() {
         }
     );
     let (mut island, mut r) = placed_scene(5007, (1060, 832));
+    // A landing on another teleport tile still runs its effect, but CE rejects
+    // a second immediate PC teleport until the current same-map transfer finishes.
+    let (mut landing, mut reader) = placed_scene(5007, (1061, 832));
+    landing.enter_teleport_tile(&island);
+    reader.tick_tile_scripts(&mut landing);
+    assert!(landing.take_transition().is_none());
+    assert!(
+        landing
+            .cache
+            .scripts
+            .spell_requests
+            .contains(&SpellRequest::ScriptEye {
+                eye: 27,
+                target: None
+            })
+    );
     let id = inventory::parse_id("2:4e238da67d846e4fa195c7bae4ccf3bf").unwrap();
     let key = island.actor_order(id).unwrap();
     let actor = Actor::Npc(id, island.cache.npc(key).unwrap().0.script_name());
@@ -234,6 +416,10 @@ fn installed_void_campaign_crossings() {
             assert_eq!(before[key], after[key], "{key} changed during a crossing");
         }
     }
+    restore_in_fresh_process(&temp, "ARCANUM_VOID_RESUME");
+}
+
+fn restore_in_fresh_process(temp: &save::Store, resume: &str) {
     let child_store = temp.directory().join("arcanum-rs/saves");
     std::fs::create_dir_all(&child_store).unwrap();
     std::fs::copy(
@@ -248,7 +434,7 @@ fn installed_void_campaign_crossings() {
             std::thread::current().name().unwrap(),
         ])
         .env("XDG_DATA_HOME", temp.directory())
-        .env("ARCANUM_VOID_RESUME", "1")
+        .env(resume, "1")
         .status()
         .unwrap();
     assert!(resumed.success());
