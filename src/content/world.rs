@@ -954,6 +954,12 @@ impl PreparedShade {
     }
 }
 
+struct TileEntry {
+    tile: Tile,
+    actor: super::script::Actor,
+    teleport_pending: bool,
+}
+
 #[derive(Default)]
 struct SectorCache {
     entries: BTreeMap<u64, (CachedSector, Option<u64>)>,
@@ -985,7 +991,7 @@ struct SectorCache {
     walk_subject: Option<(usize, Arc<Walk>)>,
     walk_facing: Option<u8>,
     walking: Option<MovingDraw>,
-    tile_entries: Vec<(Tile, super::script::Actor)>,
+    tile_entries: Vec<TileEntry>,
     player: Option<Player>,
     collision_disabled: bool,
     player_shadows: Option<Arc<MobileShadows>>,
@@ -2192,8 +2198,21 @@ impl SectorCache {
     }
 
     fn enter_script_tile(&mut self, tile: Tile, actor: super::script::Actor) {
+        self.queue_tile_entry(tile, actor, false);
+    }
+
+    fn queue_tile_entry(
+        &mut self,
+        tile: Tile,
+        actor: super::script::Actor,
+        teleport_pending: bool,
+    ) {
         if self.tile_script(tile).is_some() || self.floor_trap(tile).is_some() {
-            self.tile_entries.push((tile, actor));
+            self.tile_entries.push(TileEntry {
+                tile,
+                actor,
+                teleport_pending,
+            });
         }
     }
     fn tile_script(&self, tile: Tile) -> Option<(i32, super::script::Local)> {
@@ -2360,6 +2379,7 @@ impl SectorCache {
 /// Sector loading takes place in prepare, before immutable raster iteration.
 pub struct WorldStream {
     region: SectorRegion,
+    viewport: (u32, u32),
     loader: SectorLoader,
     cache: SectorCache,
 }
@@ -2381,6 +2401,7 @@ impl WorldStream {
             super::terrain::TerrainMap::load(&mut vfs, &map).map_err(|error| error.to_string());
         Ok(Self {
             region,
+            viewport: (0, 0),
             loader: SectorLoader {
                 mobile_index: Default::default(),
                 mobile_prototypes: Default::default(),
@@ -2696,6 +2717,7 @@ impl WorldStream {
         let required = self
             .region
             .needed(self.loader.reference, camera.position(), size)?;
+        self.viewport = size;
         let before = self.loader.frames.stats();
         let mut stages = LoadStages::default();
         let mut timing = self.cache.select(required.as_slice(), MAX_SECTORS, |id| {

@@ -643,14 +643,16 @@ impl Viewer<'_> {
         let current_hour = self.clock.as_ref().map(|clock| clock.hour(game));
         let map_state =
             json!({"id":map.id,"name":map.name,"directory":map.directory,"area_id":map.area});
-        if matches!(request, Request::UseObject(_) | Request::SaveGame(_))
-            && (self.pause.is_some()
-                || self.map_since.is_some()
-                || self.movie.is_some()
-                || !world.playing()
-                || *waiting
-                || world.conversation().is_some()
-                || hud.as_ref().is_some_and(|h| h.inventory_open()))
+        if matches!(
+            request,
+            Request::UseObject(_) | Request::SaveGame(_) | Request::SpellTarget(_)
+        ) && (self.pause.is_some()
+            || self.map_since.is_some()
+            || self.movie.is_some()
+            || !world.playing()
+            || *waiting
+            || world.conversation().is_some()
+            || hud.as_ref().is_some_and(|h| h.inventory_open()))
         {
             return Err(Failure::new("busy", "Return to the active world first"));
         }
@@ -827,6 +829,10 @@ impl Viewer<'_> {
             }
             Request::Attack(id, forced) => {
                 world.order_actor_attack(&id, forced)?;
+                json!({"requested_target":id})
+            }
+            Request::SpellTarget(id) => {
+                world.target_selected_spell(&id)?;
                 json!({"requested_target":id})
             }
             Request::Identify(id) => {

@@ -56,6 +56,19 @@ impl mobile::population::Resident {
 }
 
 impl InteractiveWorld {
+    pub(super) fn prepare_actor_vicinity(
+        &self,
+        program: &Script,
+        owner: impl FnOnce() -> String,
+        tile: Tile,
+        staged: &mut State,
+    ) {
+        if program.code().loops_over_actors() {
+            let actors = self.script_actor_vicinity(|at| self.in_script_vicinity(tile, at));
+            staged.actor_vicinity = Some((owner(), actors));
+        }
+    }
+
     pub(super) fn prepare_script_vicinity(
         &self,
         program: &Script,
@@ -407,7 +420,12 @@ impl InventoryReader {
     pub fn tick_tile_scripts(&mut self, w: &mut InteractiveWorld) -> bool {
         let entries = std::mem::take(&mut w.cache.tile_entries);
         let mut changed = self.dispatch_sector_entry(w);
-        for (tile, triggerer) in entries {
+        for TileEntry {
+            tile,
+            actor: triggerer,
+            teleport_pending,
+        } in entries
+        {
             if let Some(trap) = w.cache.floor_trap(tile).cloned() {
                 if let Err(reason) = self.step_on_trap(w, &trap, triggerer) {
                     w.notice = Some(reason);
@@ -435,6 +453,7 @@ impl InventoryReader {
             let result = (|| {
                 let program = Script::load(&mut self.vfs, script)?;
                 let mut staged = w.cache.scripts.clone();
+                staged.teleport_pending = teleport_pending;
                 if let Actor::Npc(id, name) = triggerer {
                     if w.cache.inventory.magick.decayed(&id.key()) {
                         return Ok(json!({"status":"triggerer_removed"}));
@@ -475,6 +494,16 @@ impl InventoryReader {
                     staged.player_worn = Some(w.tile_worn_names(&mut self.vfs, Actor::Player)?);
                 }
                 w.prepare_script_vicinity(&program, tile, &mut staged)?;
+                // A tile has no initial attachee. SAT_SET_OBJECT can bind it to the entrant.
+                match triggerer {
+                    Actor::Player => {
+                        w.prepare_actor_vicinity(&program, || "player".into(), tile, &mut staged)
+                    }
+                    Actor::Npc(id, _) => {
+                        w.prepare_actor_vicinity(&program, || id.key(), tile, &mut staged)
+                    }
+                    _ => {}
+                }
                 let input = Invocation {
                     attachment: &a,
                     position: 0,
@@ -489,6 +518,7 @@ impl InventoryReader {
                     .execute_with_stats(&mut self.vfs, &input, &mut staged, player_stats.as_ref())
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 staged.tile_worn = None;
+                staged.teleport_pending = false;
                 staged.player_worn = None;
                 staged.event_mobile = None;
                 let teleport = staged

@@ -352,6 +352,7 @@ impl InventoryReader {
                 }
                 _ => None,
             });
+        world.prepare_actor_vicinity(program, || attachment.owner.clone(), tile, &mut staged);
         if let Some((id, _)) = lock {
             let mut context = crate::content::script::LockableUse {
                 container: matches!(id, abilities::LockId::Container(_)),
@@ -362,10 +363,8 @@ impl InventoryReader {
                 context.open = world.cache.door_states.is_open(d);
                 context.portal = Some(d.script_object(&world.map));
             }
-            if program.code().loops_over_actors() {
-                context.vicinity =
-                    world.script_actor_vicinity(|at| world.in_script_vicinity(tile, at));
-                for actor in &context.vicinity {
+            if let Some((_, actors)) = &staged.actor_vicinity {
+                for actor in actors {
                     if let Actor::Npc(id, _) = actor {
                         if world.corpse_tile(*id).is_some() {
                             context.dead.insert(id.key());
@@ -557,6 +556,7 @@ impl inventory::Session {
         staged: &mut State,
         previous: &State,
     ) -> Result<ObjectScriptEffects, String> {
+        staged.actor_vicinity = None;
         let mut effects = ObjectScriptEffects::default();
         for portal in staged
             .portals

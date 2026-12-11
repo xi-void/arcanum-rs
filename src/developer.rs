@@ -34,6 +34,7 @@ pub enum Request {
     UseObject((u64, usize)),
     SaveGame(String),
     Attack(String, bool),
+    SpellTarget(String),
     UseItem(String),
     ExamineItem(String),
     Identify(String),
@@ -598,6 +599,15 @@ const COMMANDS: &[Command] = &[
         }
     ),
     command!(
+        "spelltarget",
+        "spelltarget ACTOR_ID",
+        "Submit the actor target for the currently selected spell.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::SpellTarget(id.clone()))
+        }
+    ),
+    command!(
         "identify",
         "identify ITEM_ID",
         "Pay the active identification service to identify a carried item.",
@@ -896,7 +906,7 @@ impl Command {
                     "ID" | "SECTOR:RECORD" => ("string", "sector:record"),
                     "ORIGINAL_ID" => ("string", "2: followed by 32 hexadecimal digits in serialized GUID-byte order"),
                     "OWNER" | "FROM" | "TO" => ("string", "player or an original container ID"),
-                    "ITEM_ID" => ("string", "original GUID (2:) or generated session ID (65535:)"),
+                    "ITEM_ID" | "ACTOR_ID" => ("string", "original GUID (2:) or generated session ID (65535:)"),
                     "QUANTITY" => ("integer", "positive stack quantity"),
                     "EQUIPMENT_SLOT" => ("enum", "helmet, ring1, ring2, medallion, weapon, shield, armor, gauntlet, boots"),
                     "SLOT" => ("integer", "zero-based row-major grid slot"),
@@ -957,6 +967,7 @@ impl Command {
                 "sources",
             ],
             "examineitem" => &["item", "run_default", "message"],
+            "attack" | "spelltarget" => &["requested_target"],
             "useitem" => &["item", "message", "written"],
             "itemowner" => &[
                 "id",

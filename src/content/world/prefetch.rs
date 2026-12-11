@@ -345,6 +345,7 @@ impl InteractiveWorld {
     ) -> io::Result<Self> {
         let WorldStream {
             region,
+            viewport,
             mut loader,
             cache,
         } = world;
@@ -371,7 +372,7 @@ impl InteractiveWorld {
             speculative: Vec::new(),
             ready_plan: None,
             view_center: (0, 0),
-            viewport: (0, 0),
+            viewport,
             prefetch_hits: 0,
             prefetch_misses: 0,
             required_misses: 0,
@@ -1169,6 +1170,19 @@ impl InteractiveWorld {
     }
     pub fn take_transition(&mut self) -> Option<(Destination, u8)> {
         self.take_transition_with_effect().map(|(d, f, _)| (d, f))
+    }
+
+    /// CE dispatches tile entry after moving the PC or loading the teleported PC on a new map.
+    pub fn enter_teleport_tile(&mut self, previous: &Self) {
+        if let (Some(from), Some(to)) = (&previous.cache.player, &self.cache.player)
+            && (self.map != previous.map || from.tile() != to.tile())
+        {
+            self.cache.queue_tile_entry(
+                to.tile(),
+                super::super::script::Actor::Player,
+                self.map == previous.map,
+            );
+        }
     }
 
     pub fn finish_script_journey(
