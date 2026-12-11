@@ -78,6 +78,8 @@ impl CombatMode {
 #[derive(Clone, Serialize, Deserialize)]
 struct Participant {
     #[serde(default)]
+    entered: bool,
+    #[serde(default)]
     withdrawing: bool,
     actor: Actor,
     ally: bool,
@@ -107,8 +109,12 @@ pub(in crate::content::world) struct Combat {
     leader_kills: Vec<OriginalId>,
     ap: i32,
     focus: Actor,
-    #[serde(default)]
-    pub(in crate::content::world) provoked: Actor,
+    #[serde(
+        default,
+        deserialize_with = "read_provoked",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) provoked: Vec<OriginalId>,
     #[serde(skip)]
     pub(in crate::content::world) request: Actor,
     #[serde(skip)]
@@ -171,6 +177,18 @@ fn distance(a: Tile, b: Tile) -> u32 {
 fn subject(actor: Actor) -> Subject {
     actor.map_or(Subject::Player, Subject::Mobile)
 }
+fn read_provoked<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<OriginalId>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Queue(Vec<OriginalId>),
+        Single(Actor),
+    }
+    Ok(match Saved::deserialize(input)? {
+        Saved::Queue(ids) => ids,
+        Saved::Single(id) => id.into_iter().collect(),
+    })
+}
 fn actor_at(cache: &SectorCache, key: WorldOrder) -> Actor {
     match cache.target(key)?.action {
         interaction::Action::Npc(id) | interaction::Action::Summon(id) => Some(id),
@@ -225,6 +243,11 @@ impl Session {
 }
 
 impl Combat {
+    pub(in crate::content::world) fn provoke(&mut self, id: OriginalId) {
+        if !self.provoked.contains(&id) {
+            self.provoked.push(id);
+        }
+    }
     pub(super) fn casting(&self, actor: Actor) -> bool {
         self.casts.iter().any(|cast| Some(cast.caster) == actor)
     }
@@ -268,7 +291,7 @@ impl Combat {
     pub(in crate::content::world) fn leave(&mut self) {
         self.movement_due = false;
         self.armed = false;
-        self.provoked = None;
+        self.provoked.clear();
         self.focus = None;
         self.request = None;
         self.object_request = None;
@@ -378,6 +401,7 @@ impl Combat {
         if fresh {
             self.armed = true;
             self.party.push(Participant {
+                entered: true,
                 withdrawing: false,
                 actor: None,
                 ally: true,
@@ -401,6 +425,7 @@ impl Combat {
             self.party.insert(
                 index,
                 Participant {
+                    entered: false,
                     withdrawing: false,
                     actor: Some(id),
                     ally,
@@ -592,7 +617,7 @@ impl InteractiveWorld {
             || !c.shots.is_empty()
             || c.request.is_some()
             || c.object_request.is_some()
-            || c.provoked.is_some()
+            || !c.provoked.is_empty()
         {
             return Some(tick.saturating_sub(now));
         }
@@ -869,7 +894,7 @@ impl InventoryReader {
         id: OriginalId,
         ally: bool,
         initiator: Actor,
-    ) -> Result<(), String> {
+    ) -> Result<OriginalId, String> {
         self.prepare_gear(w, id)?;
         let t = self.fighter(w, Some(id))?;
         if t.hp >= t.maximum {
@@ -892,7 +917,13 @@ impl InventoryReader {
             .inventory
             .combat
             .join(id, speed, ally, faction, pc, initiator);
-        Ok(())
+        // A hostile entering on its own initiative has acquired the PC.
+        // An attacking companion supplies its own identity as the threat.
+        Ok(if ally {
+            id
+        } else {
+            self.enter_combat_with(w, id, initiator.filter(|&actor| actor != id))
+        })
     }
     fn scan_combat(&mut self, w: &mut InteractiveWorld, now: Duration, at: Tile) {
         let c = &mut w.cache.inventory.combat;
@@ -1094,6 +1125,7 @@ impl InventoryReader {
             && previous.is_some_and(|n| now.saturating_sub(n) < Duration::from_millis(60))
             && w.cache.inventory.combat.object_request.is_none()
             && w.cache.inventory.combat.request.is_none()
+            && w.cache.inventory.combat.provoked.is_empty()
         {
             return redraw_motion;
         }
@@ -1102,10 +1134,24 @@ impl InventoryReader {
         };
         let at = pc.tile();
         w.restore_unconcealment(now);
-        if let Some(id) = w.cache.inventory.combat.provoked.take() {
-            w.close_dialogue("combat");
-            if let Err(e) = self.engage(w, id, false, Some(id)) {
-                w.cache.inventory.combat.message = e
+        for id in std::mem::take(&mut w.cache.inventory.combat.provoked) {
+            if w.conversation().is_some_and(|c| c.target == id.key()) {
+                w.close_dialogue("combat");
+            }
+            match self.engage(w, id, false, Some(id)) {
+                Ok(actor) => {
+                    if let Some(p) = w
+                        .cache
+                        .inventory
+                        .combat
+                        .party
+                        .iter_mut()
+                        .find(|p| p.actor == Some(actor))
+                    {
+                        p.ally = false;
+                    }
+                }
+                Err(e) => w.cache.inventory.combat.message = e,
             }
         }
         let mut settled = false;
@@ -1319,6 +1365,7 @@ impl InventoryReader {
                 continue;
             }
             let ally = member.ally || t.spell & 0x08000000 != 0;
+            let entered = member.entered;
             let command = w.follower_orders(id);
             if let Some(goal) = command.and_then(|f| f.destination) {
                 if goal != t.tile
@@ -1368,6 +1415,12 @@ impl InventoryReader {
                 })
                 .min_by_key(|v| (preferred.is_some() && preferred != v.1, v.0))
                 .map(|v| v.1);
+            if !entered
+                && let Some(victim) = target
+                && self.enter_combat_with(w, id, victim) != id
+            {
+                return true;
+            }
             acted = true;
             if !ally && target == Some(None) && self.surrender_to_player(w, id, &t) {
                 continue;
@@ -1420,6 +1473,31 @@ impl InventoryReader {
                 c.ap = starting_ap(c.party[c.turn].speed)
             }
         }
+    }
+
+    fn enter_combat_with(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        threat: Actor,
+    ) -> OriginalId {
+        let party = &mut w.cache.inventory.combat.party;
+        let Some(slot) = party.iter().position(|p| p.actor == Some(id)) else {
+            return id;
+        };
+        if std::mem::replace(&mut party[slot].entered, true) {
+            return id;
+        }
+        if w.actor_order(id).and_then(|key| w.cache.npc(key)).is_some() {
+            self.dispatch_actor_event(
+                w,
+                id,
+                Some(subject(threat)),
+                crate::content::script::Event::EnterCombat,
+            );
+        }
+        // A prototype replacement takes over the same initiative slot.
+        w.cache.inventory.combat.party[slot].actor.unwrap_or(id)
     }
     fn order_attack(
         &mut self,
@@ -1530,15 +1608,24 @@ impl InventoryReader {
         };
         if source.is_none() && object.is_none() {
             let id = victim.ok_or("Select an opponent")?;
-            if !w
+            let member = w
                 .cache
                 .inventory
                 .combat
                 .party
                 .iter()
-                .any(|p| p.actor == victim)
-            {
-                self.engage(w, id, false, None)?;
+                .find(|p| p.actor == victim);
+            if member.is_none_or(|p| !p.entered) {
+                let active = if member.is_some() {
+                    self.enter_combat_with(w, id, None)
+                } else {
+                    self.engage(w, id, false, None)?
+                };
+                if active != id {
+                    // This attack targeted the now-destroyed original object.
+                    w.cache.inventory.combat.focus = Some(active);
+                    return Ok(());
+                }
                 target = self.fighter(w, victim)?;
             }
             w.cache.inventory.combat.focus = victim;
@@ -2217,14 +2304,13 @@ mod tests {
         assert!(!restored.instant_movement(foe));
     }
 
-    #[test]
-    fn combat_hud_ap_follows_stance_before_and_during_initiative() {
+    fn empty_combat_world() -> InteractiveWorld {
         let sector = Coordinates { x: 0, y: 0 };
         let region = SectorRegion {
             first: sector,
             last: sector,
         };
-        let mut world = WorldStream::new(
+        WorldStream::new(
             Vfs::new(crate::vfs::Policy::Ordered),
             "fixture".into(),
             region,
@@ -2232,7 +2318,30 @@ mod tests {
         )
         .unwrap()
         .into_interactive(|| {}, false)
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn rejected_exchange_restores_pending_attackers() {
+        let mut world = empty_combat_world();
+        let prior = opponent();
+        let mut attacker = prior;
+        attacker.payload[0] ^= 1;
+        world.cache.inventory.combat.provoke(prior);
+        let result: Result<(), String> = world.exchange(|outer| {
+            outer.exchange(|inner| {
+                inner.cache.inventory.combat.provoke(attacker);
+                Ok(())
+            })?;
+            Err("rejected after item callback".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(world.cache.inventory.combat.provoked, [prior]);
+    }
+
+    #[test]
+    fn combat_hud_ap_follows_stance_before_and_during_initiative() {
+        let mut world = empty_combat_world();
         for fast_turn_based in [false, true] {
             world.set_combat_mode(CombatMode {
                 turn_based: true,
@@ -2268,6 +2377,28 @@ mod tests {
         world.set_turn_based(false);
         world.toggle_combat();
         assert_eq!(world.combat_hud(Some(8)), None);
+    }
+
+    #[test]
+    fn pending_attackers_read_older_saves_and_preserve_script_order() {
+        let first = opponent();
+        let mut second = first;
+        second.payload[0] ^= 1;
+        let mut saved = serde_json::to_value(Combat::default()).unwrap();
+        saved["provoked"] = json!(first);
+        let mut combat: Combat = serde_json::from_value(saved.clone()).unwrap();
+        combat.provoke(second);
+        combat.provoke(first);
+        let resumed: Combat =
+            serde_json::from_value(serde_json::to_value(combat).unwrap()).unwrap();
+        assert_eq!(resumed.provoked, [first, second]);
+        saved["provoked"] = Value::Null;
+        assert!(
+            serde_json::from_value::<Combat>(saved)
+                .unwrap()
+                .provoked
+                .is_empty()
+        );
     }
 
     #[test]

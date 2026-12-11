@@ -1225,7 +1225,7 @@ mod tests {
             (Some(false), Some(true))
         );
         assert!(!w.pick_pocket_open());
-        assert_eq!(w.cache.inventory.combat.provoked, Some(id));
+        assert_eq!(w.cache.inventory.combat.provoked, [id]);
         let (w, mut r) = npc::tests::campaign_at(adjacent, Some(&w));
         assert_eq!(
             w.cache.inventory.state.changes[&parse_id(&planted_item).unwrap()].place,

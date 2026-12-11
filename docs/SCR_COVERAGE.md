@@ -6,6 +6,12 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M137 Kerghan's confrontation
+
+The original Enter Combat slot (13) on the placed robe form runs SCR 2794 when the PC challenges Kerghan. Action 40 replaces the critter with a newly instantiated basic prototype. In SCR 2719, action 22 disbands the current loop NPC and action 36 directs that NPC to attack the local PC. The script can enqueue multiple attackers in order. A third party’s attack can coexist with a queued dialogue continuation from another speaker. [Source chain, companion conditions and campaign checks](ORIGINAL_TRANSITIONS.md#kerghans-confrontation)
+
+An NPC acquiring a hostile target runs Enter Combat during engagement, including when a player attack opens the fight. The triggerer is the opposing actor. A pending weapon strike or spell against an object destroyed by the script loses that target. The replacement keeps the initiative slot and runs its own attachment upon acquiring a target.
+
 ## M136 Kerghan's cinematic
 
 The winning `dlg/01105kerghan.dlg` and `scr/01105kerghan.scr` both come from `Arcanum5.dat`. At DLG 97, replies 98 and 99 (the low-intelligence wording) have destination `-100` and no response effect. The negative destination enters the speaker's Dialog SCR at row 100. On the M135 release, row 101 rejected action 81, discarding the preceding fade and time advance.
@@ -157,7 +163,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 37 | RANDOM | Handler | 300 | 137 |
 | 38 | GET_SOCIAL_CLASS | Gap | 1 | 1 |
 | 39 | GET_ORIGIN | Gap | 2 | 2 |
-| 40 | TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE | Gap | 27 | 27 |
+| 40 | TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE | Partial (NPC Enter Combat, M137) | 27 | 27 |
 | 41 | TRANSFER_ITEM | Partial | 11 | 5 |
 | 42 | GET_STORY_STATE | Handler | 39 | 37 |
 | 43 | SET_STORY_STATE | Handler | 19 | 19 |

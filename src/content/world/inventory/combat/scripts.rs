@@ -247,6 +247,7 @@ impl InventoryReader {
             Event::Resurrect => "resurrect_script",
             Event::LeaderKilling => "leader_killing_script",
             Event::WillKos => "will_kos",
+            Event::EnterCombat => "enter_combat_script",
             _ => return false,
         };
         match self.actor_script(w, id, source, event, label) {
@@ -286,6 +287,7 @@ impl InventoryReader {
         let Some((script, initial)) = (match event {
             Event::Examine => props.appearance.structure.examine,
             Event::Dying => props.appearance.dying,
+            Event::EnterCombat => props.appearance.enter_combat,
             Event::TakingDamage => props.appearance.structure.scripts.map(|a| a[0]),
             Event::Resurrect => props.appearance.party_events.map(|a| a[0]),
             Event::LeaderKilling => props.appearance.party_events.map(|a| a[1]),
@@ -326,6 +328,10 @@ impl InventoryReader {
         } else {
             w.script_inventory(&mut self.vfs, &id.key(), reaction)?
         });
+        if let Some(Subject::Mobile(triggerer)) = killer.as_ref() {
+            staged.interaction.as_mut().unwrap().triggerer_follows_pc =
+                Some(w.follower_orders(*triggerer).is_some());
+        }
         if event == Event::TakingDamage {
             staged.player_context = Some(w.player_script_context());
         }
@@ -371,8 +377,37 @@ impl InventoryReader {
         staged.player_context = None;
         let feedback = self.script_feedback(&mut staged, &program, w)?;
         let kill_owner = staged.interaction.as_ref().is_some_and(|i| i.kill_owner);
+        let replacement = staged
+            .interaction
+            .as_ref()
+            .and_then(|i| i.transform)
+            .map(|proto| self.prepare_transformation(w, id, proto))
+            .transpose()?;
         w.commit_script_inventory(&mut self.vfs, &id.key(), &mut staged)?;
         w.cache.replace_scripts(staged);
+        if let Some((member, rng, ratios)) = replacement {
+            let new = member.transform(w, id, rng, ratios);
+            let inv = &mut w.cache.inventory;
+            if inv.combat.focus == Some(id) {
+                inv.combat.focus = Some(new);
+            }
+            let resident = inv.displaced_actor(new).unwrap();
+            let defaults = &resident.prototype.as_ref().unwrap().defaults;
+            let faction = defaults.faction;
+            let speed = inv
+                .npc_vitals(new, defaults, &resident.instance())
+                .1
+                .speed
+                .unwrap_or(5);
+            if let Some(p) = inv.combat.party.iter_mut().find(|p| p.actor == Some(id)) {
+                p.actor = Some(new);
+                p.entered = false;
+                p.speed = speed;
+                p.faction = faction;
+            }
+            inv.combat
+                .log(json!({"event":"transform","from":id,"to":new}));
+        }
         if kill_owner {
             self.script_kill(w, id, w.cache.effect_time)?;
         }

@@ -510,9 +510,6 @@ impl InventoryReader {
         } else {
             None
         };
-        for actor in plan.attackers {
-            self.engage(w, actor, false, Some(actor))?;
-        }
         if let Some((id, art, frame)) = art {
             w.cache.inventory.container_art.insert(id, (art, frame));
         }
@@ -523,6 +520,9 @@ impl InventoryReader {
         let report = json!({"method":Method::ScriptItem(id),"target":plan.extra,"source":program.source.to_string(),"execution":execution,"ap_spent":w.cache.inventory.pay_combat_ap(None,4)});
         staged.last_item_event = Some(report.clone());
         w.cache.replace_scripts(staged);
+        for actor in plan.attackers {
+            w.cache.inventory.combat.provoke(actor);
+        }
         w.cache.inventory.revision += 1;
         w.cache.activate(&w.cache.active.clone());
         Ok(("Item used".into(), report))

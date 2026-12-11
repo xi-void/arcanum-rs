@@ -692,6 +692,7 @@ impl InteractiveWorld {
         let pending_level_sounds = self.cache.inventory.pending_level_sounds;
         let skill_random = self.cache.inventory.skill_random;
         let accounts = self.cache.inventory.accounts.clone();
+        let provoked = self.cache.inventory.combat.provoked.clone();
         let container_art = self.cache.inventory.container_art.clone();
         let revision = self.cache.inventory.revision;
         let sounds = self.sounds.len();
@@ -705,6 +706,7 @@ impl InteractiveWorld {
             self.cache.inventory.pending_level_sounds = pending_level_sounds;
             self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
+            self.cache.inventory.combat.provoked = provoked;
             if self
                 .cache
                 .inventory
@@ -1131,7 +1133,8 @@ impl InteractiveWorld {
             };
             targets.insert(id, target);
         }
-        let actor = self.actor_owner(parse_id(npc)?);
+        let speaker = parse_id(npc)?;
+        let actor = self.actor_owner(speaker);
         let substitute = facts
             .substitute
             .as_deref()
@@ -1144,18 +1147,16 @@ impl InteractiveWorld {
             2 => substitute.clone().ok_or("Missing substitute inventory"),
             _ => Err("Invalid script actor"),
         };
-        let combat = facts
-            .operations
-            .contains(&Transfer::Attack)
-            .then(|| parse_id(npc))
-            .transpose()?;
         // A named transfer can invoke InsertItem/RemoveItem. Nested writes must
         // see and return the same staged globals as the enclosing dialogue.
         let result = self.exchange(|world| {
             world.cache.replace_scripts(std::mem::take(scripts));
             for operation in facts.operations {
                 match operation {
-                    Transfer::Attack => (),
+                    Transfer::Attack => world.cache.inventory.combat.provoke(speaker),
+                    Transfer::AttackPlayer(id) => {
+                        world.cache.inventory.combat.provoke(id);
+                    }
                     Transfer::Heal { fatigue, amount } => {
                         let inv = &mut world.cache.inventory;
                         let damage = if fatigue {
@@ -1234,9 +1235,6 @@ impl InteractiveWorld {
                 world.cache.inventory.revision += 1;
             }
             world.cache.update_character_movement();
-            if let Some(id) = combat {
-                world.cache.inventory.combat.provoked = Some(id);
-            }
             Ok(())
         });
         scripts.clone_from(&self.cache.scripts);

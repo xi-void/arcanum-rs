@@ -318,7 +318,7 @@ impl InteractiveWorld {
             }
         }
         if attack {
-            self.cache.inventory.combat.provoked = Some(id);
+            self.cache.inventory.combat.provoke(id);
         }
     }
 
