@@ -789,7 +789,7 @@ impl InventoryReader {
         }
         Ok(())
     }
-    pub(in crate::content::world::inventory) fn script_eye(
+    pub(in crate::content::world) fn script_eye(
         &mut self,
         w: &mut InteractiveWorld,
         eye: i32,

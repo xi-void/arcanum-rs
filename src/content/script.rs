@@ -3131,8 +3131,17 @@ impl Code {
                     }
                     None
                 }
-                120 if action.focus(1) == 10 && current_actor.is_some() => {
-                    let target = dialogue_target(10).ok_or_else(unresolved)?;
+                120 if matches!(action.focus(1), 0 | 10 | 21) => {
+                    let subject = match action.focus(1) {
+                        0 => input.triggerer,
+                        10 => current_actor.ok_or_else(unresolved)?,
+                        _ => Actor::Player,
+                    };
+                    let target = match subject {
+                        Actor::Player => None,
+                        Actor::Npc(id, _) => Some(id),
+                        _ => return Err(unresolved()),
+                    };
                     let eye = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -4277,6 +4286,31 @@ mod tests {
             bytes[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
         }
         bytes
+    }
+
+    #[test]
+    fn script_eye_targets_the_stepping_critter_or_local_player() {
+        let tile = attachment("tile", Event::Tile);
+        let mut input = invocation(&tile);
+        let npc = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        input.triggerer = Actor::Npc(npc, None);
+        for (focus, target) in [(0, Some(npc)), (21, None)] {
+            let code = Code::decode(&original_rows(
+                2,
+                &[(108, 120), (112, 3 | (focus << 8)), (120, 27), (240, 1)],
+            ))
+            .unwrap();
+            let mut state = State::default();
+            code.run(&input, View::Writable(&mut state), &source())
+                .unwrap();
+            assert_eq!(
+                state.spell_requests,
+                [SpellRequest::ScriptEye { eye: 27, target }]
+            );
+        }
     }
 
     #[test]

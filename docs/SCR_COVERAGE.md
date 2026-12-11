@@ -6,6 +6,14 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M134 script EyeCandy and Void travel
+
+The M133 windowed release ran Void tile SCR 2552 when Raethrys walked onto (1038,1191) in both supplied campaigns. Action 120 failed at row 3 because the script EyeCandy handler could target a loop actor or an inventory target, but could not resolve the stepping actor (focus 0). The failed transaction discarded the following action 44. In CE, `SAT_PLAY_SCRIPT_EYE_CANDY` resolves the object operand, then calls `script_fx_play` using the script effect table.
+
+Action 120 now sends the identified stepping PC or NPC, local PC (focus 21), or current loop actor through the existing script EyeCandy request. A PC request survives party transfer and plays on arrival. When a tile relocates an NPC alone, its effect starts on the departure raster before that NPC leaves the loaded sectors. The item-use extra object retains its item effect path. SCRs 2549–2557 use action 34, the PC type check and condition 21 before selecting their destinations. SCR 2558 omits both checks. SCR 3041 uses focus 21 for its one-time sector-entry effect. [Void placements and destinations](ORIGINAL_TRANSITIONS.md#the-void)
+
+Scenery Use SCR 2644 has a separate unresolved action 18 at statement 1. Its closed-gate branch enumerates nearby actors (focus 8). The scenery invocation prepares scenery and portal loops but lacks the actor list needed by this operation. Directly talking to the placed fortress guard supplies a dialogue context and opens DLG 1111 in the supplied campaign. [WORLD-008](KNOWN_ISSUES.md#campaign-playtest--direct-travel-to-the-void)
+
 ## M133 equipment, spell targets and death speech
 
 The five pool tile scripts are the only installed uses of condition 21 with local-PC focus 21. CE checks the equipped object's name. Tile dispatch supplies the PC's equipment independently of the stepping actor's equipment (focus 0). On the M132 release the ordinary walk entered SCR 2226 and faulted at statement 5 even with the original amulet equipped. The fault discarded the tile transaction. [Placed objects and ritual](ORIGINAL_TRANSITIONS.md#pelojians-pool)

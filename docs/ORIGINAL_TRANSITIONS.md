@@ -36,6 +36,67 @@ map, sector, and record. Initial destination preparation is synchronous.
 Large maps use a streaming rectangle around the arrival instead of
 loading the entire overworld.
 
+## The Void
+
+The exterior (5007) has 54 authored sectors and an empty `map.jmp`. Its platforms have 68 sector tile attachments. Walking onto a scripted tile runs the SCR with the stepping critter as triggerer. The visible platform and its glow are separate from that trigger. The supplied vanilla sequence shows the PC ascending the round gold platform, reappearing on a different platform with a bright overlay, then standing there as the overlay clears.
+
+The Ring of Brodgar has its own dialogue-driven crossing. In Nasrudin's DLG 1171, line 40 sets story state 20 and response 41 continues at SCR 1171 statement 2. That action teleports the triggerer to Void (1055,1180). The exterior platforms begin their work after this encounter.
+
+SCRs 2549–2557 first require object type 15 (PC), then test whether the triggerer **wears** internal item name 2857, the Void Ring. Without it, each pad leads to the island in the last column. With it, every one leads to the nexus center (1049,1049), including the pads on the nexus itself. Both branches play script EyeCandy 27 on the triggerer and immediately run action 44. The scripts specify no fade, delay, time advance or additional sound. The winning `rules/scripteyecandy.mes` defines foreground ART 382, palette 1, additive blending, white light and sound 9010.
+
+Each source below is one tile of the footprint. Coordinates are on map 5007.
+
+| Tile SCR | Nexus pad | Other pad(s) | Arrival without ring |
+|---|---|---|---|
+| 2549 | 1039,1039 | — | 1077,875 (fortress island) |
+| 2550 | 1037,1046 | 1080,884 | 942,843 |
+| 2551 | 1038,1054 | 940,875 | 915,991 |
+| 2552 | 1046,1061 | 1038,1191 (banishment island) | 947,1100 (prison island) |
+| 2553 | 1054,1061 | 938,1100 and 1167,853 | 1068,1166 |
+| 2554 | 1060,1055 | 937,981 | 1159,1178 |
+| 2555 | 1061,1047 | 1181,1164 | 1161,1102 |
+| 2556 | 1055,1039 | 1198,1100 | 1173,1060 |
+| 2557 | 1046,1036 | 1176,1047 | 1167,865 |
+
+SCR 2558 is a separate four-tile platform at X 1061–1062, Y 832–833. It plays the same effect and sends its triggerer to the nexus center unconditionally. Arrivals are outside the corresponding trigger footprints. Returning requires another authored crossing. The similarly named legacy SCRs 1213–1230 have no exterior placement in this installation.
+
+| Location | Activation | Destination |
+|---|---|---|
+| Prison stairs (934,1127) | Use scenery 4047, SCR 2642 | 5071 (361,349) |
+| Prison exit (366,350) | Use door 2033, SCR 2643 | 5007 (932,1126) |
+| Circle behind Arronax (351,307) | Step onto the single `map.jmp` tile | 5007 (1077,875), on the fortress side |
+| Kryggird’s cave (957,997) | Use scenery 4047, SCR 2724 | 5074 (435,379). Exit SCR 2723 returns to 5007 (957,996) |
+| Fortress entrance (1051,871) | Use scenery 4047, SCR 2644 | With flag 2718, 5072 (696,93). Otherwise the script seeks a guard for dialogue |
+| Fortress exit (703,94) | Use scenery 4047, SCR 2645 | 5007 (1052,871) |
+
+The prison circle has no SCR or EyeCandy request. Arronax's dialogue 1116 directs the player to it. Within the castle, four `map.jmp` records connect (653,93) to (564,96), (565,96) to (654,93), (439,71) to (552,105), and (553,106) to (439,72). Tile SCR 3070 at (428,112) admits the PC to (96,667). SCR 3069 at (105,667) requires reputation 1068 for exit to (426,109). The encounter at (96,667) has its own dialogue tile SCR 3071. These interior records were inspected separately from the campaign route to the gate.
+
+The sector at (1068,1166) has a separate first-entry effect, SCR 3041. It plays EyeCandy 27 on the local PC and sets flag 2740 once. It does not choose a destination. CE dispatches a sector tile attachment with its entering object, resolves the effect's object operand and recursively transports the party and its contents. [Tile dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/tile_script.c#L360) · [Script EyeCandy](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2625) · [Party transfer](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/teleport.c#L280)
+
+### Native Void playtest
+
+**M134 passed native acceptance.** The player used the portals through ordinary gameplay, explored the Void and reached both Arronax's prison and Kerghan's fortress approach. Additional portals beyond the procedure below also appeared to work correctly. The remaining main quest blocker is using the fortress entrance, tracked as WORLD-008.
+
+From the checkout, launch the windowed release directly into **voidportalsnotworking**. The isolated save store also contains **thevoid**, a little farther from the same first platform.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m134-playtest" \
+  ./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc \
+  --load-slot 000000000000000018effd26f04568a30003131c00000003
+```
+
+| Start | Ordinary action | Expected result |
+|---|---|---|
+| **voidportalsnotworking** at (1042,1189) | Walk onto the gold platform at (1038,1191) with the supplied equipment. | Raethrys and Virgil arrive on the prison island at (947,1100). Look for a brief flash and listen for the conveyance sound. Walk off through (947,1101). |
+| Prison island | Head to the stairs at (934,1127). Deal with the Araya on the approach, then use the stairs. | Enter the prison at (361,349). Approaching the Dark Champion opens a conversation. Asking to see Arronax and thanking the guard admits the party. Walk through the two doors to the room behind Arronax. |
+| **M134 - Before the prison circle** at (351,308) | Take one step onto (351,307). | The party appears at (1077,875) on the fortress island. This circle is a map jump with no attached flash or ring check. |
+| **M134 - Fortress island arrival** at (1077,875) | Walk to (1055,872). | Both Dark Champions stand beside the fortress entrance. |
+| **M134 - Fortress approach** at (1055,872) | Approach and speak directly to the guard at (1052,870). | DLG 1111 opens at line 1 in this campaign. The guard tells the party to leave. Using the facade with permission flag 2718 clear reproduces WORLD-008. |
+
+This sequence was played continuously on Intel HD 520 Vulkan using semantic movement, combat, conversation and object use. The three named M134 checkpoints come from that run. All 1,272 item records matched before and after the journey, including the PC's Vendigroth Device (prototype 15085, instance `2:68edd5cf0317ea489de072b0d07cf444`). The waiting Z'an stayed at (1561,1990) in Vendigroth. The installed regressions also cover two consecutive exterior crossings, both ring branches on all nine scripts, the unconditional return, the prison circle, the castle map jumps and its reputation-gated exit. First-entry sector effects are recorded before checking for replay after a fresh load.
+
+Two further windowed runs exercised the exterior network with the supplied equipment. From **voidportalsnotworking**, SCR 2552 reached the prison island and SCR 2553 at (938,1100) reached (1068,1166). The second landing played both the platform cue and the one-time sector cue. From the fortress island the party stepped onto SCR 2558 at (1061,832), reached the nexus, took SCR 2549 back to (1077,875), then took SCR 2550 at (1080,884) to (942,843). The worn-ring branches and the other island destinations were checked against the installed scripts.
+
 ## Tulla admission
 
 The overworld places gatekeeper 17142 at (28453,31168) with Dialogue 2348 and Dying 2342. SCR 2348 opens line 1. In the winning DLG from `Arcanum3.dat`, knowing quest 1051 (`qa1051 1`, Mentioned or higher) unlocks the Jorian greeting at line 33. A first inquiry sets local flag 1. An unknown quest leads to refusal at 17, then at 42 on a repeat visit. For a known quest, 33 sets global flag 2527 immediately and the final reply floats the directions at 41. On return, permission leads to 16. The dialogue checks neither alignment nor aptitude, faction, story state or quest 1027. The K’an Hua assignment alone does not qualify.
