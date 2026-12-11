@@ -1451,7 +1451,17 @@ impl InventoryReader {
         let mut effects = vec![];
         let mut attachments = vec![];
         let mut failed = false;
+        let mut vanished = 0;
         for t in &mut targets {
+            // Enter Combat can destroy the selected object and replace it with
+            // a new NPC. Its precomputed spell effects belong to the old ID.
+            if let Subject::Mobile(actor) = t.subject
+                && w.actor_order(actor).is_none()
+            {
+                vanished += 1;
+                applied.push(json!({"target":t.subject,"outcome":"target_gone"}));
+                continue;
+            }
             if (trap.is_some() || t.subject != Subject::Player)
                 && t.spell & 0x2000 != 0
                 && !program.no_reflect
@@ -1926,13 +1936,22 @@ impl InventoryReader {
             result["target_effect"] = fx.clone()
         }
         result["effects"] = json!(effects);
-        result["outcome"] = json!(if all_resisted {
-            "resisted"
+        let (outcome, message) = if vanished > 0 && vanished == targets.len() {
+            ("target_gone", format!("{name} lost its target"))
+        } else if all_resisted {
+            ("resisted", format!("{name} resisted"))
         } else if failed {
-            "failed"
+            (
+                "failed",
+                travel_blocker.map_or_else(|| format!("{name} failed"), str::to_owned),
+            )
         } else {
-            "success"
-        });
+            (
+                "success",
+                information.unwrap_or_else(|| format!("{name} succeeded")),
+            )
+        };
+        result["outcome"] = json!(outcome);
         if let Some(Subject::Lock(_, lock)) = targets.first().map(|t| &t.subject) {
             result["flags_after"] = json!(w.cache.door_states.flags(*lock, targets[0].flags));
             result["target"] = json!(lock.label())
@@ -1944,13 +1963,6 @@ impl InventoryReader {
                 "targets":applied, "cost":4, "ap_spent":ap_spent, "fatigue":fatigue, "item_mana":mana, "xp":xp}),
             );
         }
-        let message = if all_resisted {
-            format!("{name} resisted")
-        } else if failed {
-            travel_blocker.map_or_else(|| format!("{name} failed"), str::to_owned)
-        } else {
-            information.unwrap_or_else(|| format!("{name} succeeded"))
-        };
         if let Some(item) = scroll {
             w.consume_scroll(item);
         }

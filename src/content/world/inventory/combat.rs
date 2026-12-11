@@ -894,7 +894,7 @@ impl InventoryReader {
         id: OriginalId,
         ally: bool,
         initiator: Actor,
-    ) -> Result<(), String> {
+    ) -> Result<OriginalId, String> {
         self.prepare_gear(w, id)?;
         let t = self.fighter(w, Some(id))?;
         if t.hp >= t.maximum {
@@ -917,7 +917,13 @@ impl InventoryReader {
             .inventory
             .combat
             .join(id, speed, ally, faction, pc, initiator);
-        Ok(())
+        // A hostile entering on its own initiative has acquired the PC.
+        // An attacking companion supplies its own identity as the threat.
+        Ok(if ally {
+            id
+        } else {
+            self.enter_combat_with(w, id, initiator.filter(|&actor| actor != id))
+        })
     }
     fn scan_combat(&mut self, w: &mut InteractiveWorld, now: Duration, at: Tile) {
         let c = &mut w.cache.inventory.combat;
@@ -1132,22 +1138,20 @@ impl InventoryReader {
             if w.conversation().is_some_and(|c| c.target == id.key()) {
                 w.close_dialogue("combat");
             }
-            if let Err(e) = self.engage(w, id, false, Some(id)) {
-                w.cache.inventory.combat.message = e
-            } else {
-                if let Some(p) = w
-                    .cache
-                    .inventory
-                    .combat
-                    .party
-                    .iter_mut()
-                    .find(|p| p.actor == Some(id))
-                {
-                    p.ally = false;
+            match self.engage(w, id, false, Some(id)) {
+                Ok(actor) => {
+                    if let Some(p) = w
+                        .cache
+                        .inventory
+                        .combat
+                        .party
+                        .iter_mut()
+                        .find(|p| p.actor == Some(actor))
+                    {
+                        p.ally = false;
+                    }
                 }
-                // A scripted attack on the PC supplies that PC to Enter Combat,
-                // even if the AI subsequently chooses a closer opponent.
-                self.enter_combat_with(w, id, None);
+                Err(e) => w.cache.inventory.combat.message = e,
             }
         }
         let mut settled = false;
@@ -1411,18 +1415,11 @@ impl InventoryReader {
                 })
                 .min_by_key(|v| (preferred.is_some() && preferred != v.1, v.0))
                 .map(|v| v.1);
-            if !entered && let Some(victim) = target {
-                self.enter_combat_with(w, id, victim);
-                if !w
-                    .cache
-                    .inventory
-                    .combat
-                    .party
-                    .iter()
-                    .any(|p| p.actor == actor)
-                {
-                    return true;
-                }
+            if !entered
+                && let Some(victim) = target
+                && self.enter_combat_with(w, id, victim) != id
+            {
+                return true;
             }
             acted = true;
             if !ally && target == Some(None) && self.surrender_to_player(w, id, &t) {
@@ -1478,19 +1475,18 @@ impl InventoryReader {
         }
     }
 
-    fn enter_combat_with(&mut self, w: &mut InteractiveWorld, id: OriginalId, threat: Actor) {
-        let Some(member) = w
-            .cache
-            .inventory
-            .combat
-            .party
-            .iter_mut()
-            .find(|p| p.actor == Some(id))
-        else {
-            return;
+    fn enter_combat_with(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        threat: Actor,
+    ) -> OriginalId {
+        let party = &mut w.cache.inventory.combat.party;
+        let Some(slot) = party.iter().position(|p| p.actor == Some(id)) else {
+            return id;
         };
-        if std::mem::replace(&mut member.entered, true) {
-            return;
+        if std::mem::replace(&mut party[slot].entered, true) {
+            return id;
         }
         if w.actor_order(id).and_then(|key| w.cache.npc(key)).is_some() {
             self.dispatch_actor_event(
@@ -1500,6 +1496,8 @@ impl InventoryReader {
                 crate::content::script::Event::EnterCombat,
             );
         }
+        // A prototype replacement takes over the same initiative slot.
+        w.cache.inventory.combat.party[slot].actor.unwrap_or(id)
     }
     fn order_attack(
         &mut self,
@@ -1610,15 +1608,24 @@ impl InventoryReader {
         };
         if source.is_none() && object.is_none() {
             let id = victim.ok_or("Select an opponent")?;
-            if !w
+            let member = w
                 .cache
                 .inventory
                 .combat
                 .party
                 .iter()
-                .any(|p| p.actor == victim)
-            {
-                self.engage(w, id, false, None)?;
+                .find(|p| p.actor == victim);
+            if member.is_none_or(|p| !p.entered) {
+                let active = if member.is_some() {
+                    self.enter_combat_with(w, id, None)
+                } else {
+                    self.engage(w, id, false, None)?
+                };
+                if active != id {
+                    // This attack targeted the now-destroyed original object.
+                    w.cache.inventory.combat.focus = Some(active);
+                    return Ok(());
+                }
                 target = self.fighter(w, victim)?;
             }
             w.cache.inventory.combat.focus = victim;

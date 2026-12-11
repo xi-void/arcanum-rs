@@ -393,6 +393,67 @@ fn installed_kerghan_join() {
 }
 
 #[test]
+#[ignore = "requires installed data and the M136 portal checkpoint"]
+fn installed_kerghan_player_opens_combat() {
+    let (_, mut w, mut r) = kerghan_choice();
+    w.close_dialogue("cancelled");
+    w.set_turn_based(true);
+    w.order_actor_attack(KERGHAN_ID, true).unwrap();
+    r.tick_combat(&mut w, Duration::ZERO);
+    let report = w.combat_report();
+    let history = report["history"].as_array().unwrap();
+    assert!(
+        history
+            .iter()
+            .any(|e| e["event"] == "engaged" && e["initiator"].is_null()),
+        "{report}"
+    );
+    let replacement = history
+        .iter()
+        .find(|e| e["event"] == "transform")
+        .expect("opening attack must trigger the transformation");
+    assert_eq!(report["turn"], "player");
+    assert_eq!(
+        replacement["from"],
+        serde_json::json!(inventory::parse_id(KERGHAN_ID).unwrap())
+    );
+    assert!(history.iter().all(|e| e["event"] != "attack"));
+    let dragon = serde_json::from_value(replacement["to"].clone()).unwrap();
+    assert_eq!(
+        w.cache
+            .npc(w.actor_order(dragon).unwrap())
+            .unwrap()
+            .0
+            .prototype_id,
+        27388
+    );
+}
+
+#[test]
+#[ignore = "requires installed data and the M136 portal checkpoint"]
+fn installed_kerghan_spell_opens_combat() {
+    let (_, mut w, mut r) = kerghan_choice();
+    w.close_dialogue("cancelled");
+    let harm = w
+        .progression_rules()
+        .spells
+        .iter()
+        .position(|s| s.name == "Harm")
+        .unwrap();
+    w.select_spell(harm);
+    w.target_selected_spell(KERGHAN_ID).unwrap();
+    r.resolve_targeted_action(&mut w, Duration::ZERO);
+    r.resolve_targeted_action(&mut w, Duration::from_secs(30));
+    let cast = w.ability.last.as_ref().unwrap();
+    assert_eq!(cast["outcome"], "target_gone", "{cast}");
+    assert_eq!(cast["targets"][0]["outcome"], "target_gone");
+    assert!(
+        w.actor_order(inventory::parse_id(KERGHAN_ID).unwrap())
+            .is_none()
+    );
+}
+
+#[test]
 #[ignore = "requires installed data and the M136 confrontation checkpoint"]
 fn installed_kerghan_first_attack() {
     if std::env::var_os("ARCANUM_DRAGON_RESUME").is_some() {
