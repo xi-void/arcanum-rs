@@ -11,6 +11,71 @@ pub(super) fn resources() -> Vfs {
     Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap()
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn rpc_interaction(
+    server: &arcanum_rs::developer_ipc::Server,
+    world: &mut InteractiveWorld,
+    reader: &mut InventoryReader,
+    command: &str,
+    argument: &str,
+) -> serde_json::Value {
+    use arcanum_rs::developer::dispatch_args;
+    use arcanum_rs::developer_ipc::{Call, Reply, VERSION, call};
+    let path = server.path().to_owned();
+    let request = Call {
+        version: VERSION,
+        id: 1,
+        command: command.into(),
+        args: vec![argument.into()],
+    };
+    let client = std::thread::spawn(move || call(&path, &request).unwrap());
+    let job = server.jobs.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut runtime = super::development::WorldInteraction {
+        world,
+        reader: Some(reader),
+    };
+    let (name, result) = dispatch_args(&job.call.command, &job.call.args, &mut runtime);
+    job.reply
+        .send(Reply::result(job.call.id, name, result))
+        .unwrap();
+    client.join().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires installed data and the three M140 playtest slots"]
+fn installed_arronax_checkpoint_interactions() {
+    let store = save::Store::user().unwrap();
+    let slots = store.slots().unwrap();
+    let mut reader = InventoryReader::new(resources());
+    let catalog = Catalog::load(reader.resources()).unwrap();
+    let server = arcanum_rs::developer_ipc::Server::bind_automatic(|| {}).unwrap();
+    for (name, command, status) in [
+        ("M140 - Arronax imprisoned", "attack", "failed"),
+        ("M140 - Arronax released", "talk", "completed"),
+        ("M140 - Arronax combat", "attack", "completed"),
+    ] {
+        let slot = slots
+            .iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+            .unwrap();
+        let s = store.load(&slot.id).unwrap();
+        s.validate_maps(reader.resources(), &catalog).unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        let result = rpc_interaction(
+            &server,
+            &mut world,
+            &mut reader,
+            command,
+            "2:53870ee904ecf040b79e770f156d41c2",
+        );
+        assert_eq!(result["status"], status, "{name}: {result}");
+        if status == "failed" {
+            assert_eq!(result["error"]["message"], "Attack unavailable");
+        }
+    }
+}
+
 fn campaign() -> save::State {
     save::Store::user()
         .unwrap()

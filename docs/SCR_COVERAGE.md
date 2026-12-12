@@ -6,6 +6,12 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M140 Arronax's release
+
+SAT 57 toggles the placed actor's `OF_INVULNERABLE` bit by stable identity. Combat picking, weapon impacts and spell resolution read the effective flags. Old saves inherit the original bit until a script changes it. SAT 120 resolves a heartbeat's NPC attachee independently of any nearby scenery list. SAT 56 on a looped scenery record commits through the same map switch state as inventory callbacks.
+
+SAT 18 with focus 10 can iterate the retained current object after a loop ends or breaks. SAT 34 recognizes a looped scenery object as type 3. This preserves the hostile branch of SCR 1179. Heartbeat quest awards use the PC's normal journal, XP and alignment transaction. For single-object quest operands, condition 6 reads the PC ledger for a PC and global status for an NPC. Action 16 applies a player award only to the focused PC. [Installed release and assassination scripts](ORIGINAL_TRANSITIONS.md#arronaxs-release) · [CE loop state](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L1622) · [CE quest state](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/quest.c#L337)
+
 ## M138 Kerghan's encounter resolution
 
 Taking Damage runs before an incoming impact. A transformation discards damage addressed to the retired object. On a lethal impact, Dying runs before the default corpse fall, decay, kill bonus and leader-kill notification. A script that skips default may supply its own death effects. The saved actor state retains that decision.
@@ -128,7 +134,7 @@ The vicinity implementation uses the active original NPC list and the existing v
 
 `Handler` means the main interpreter dispatches the operation for its normal operand domain. `Partial` denotes restricted object focus, event, effect sink, or behavior. `Gap` means no general dispatch arm on master. Specialized teleport, trap, equipment and slide readers can consume specific shapes independently. All numeric handlers share a limitation: CE's per-PC variable/flag operand types 5/6 are unavailable. A handler classification does not certify every script or CE edge case.
 
-Known semantic differences include single-actor tests where CE aggregates every/any focus, condition 6 selecting global state from the attachee focus, and action 69 storing a walk destination without CE's near-tile goal semantics. The baseline also derived the list type from the true arm even when the else arm started the loop. M105 corrects that lookup. CE action 14 is named DIVIDE but this CE revision adds its operands on the nonzero-divisor path. CE action 30 reads operand type 2 with operand value 1, while Praetor supplies the desired literal or temporary in value 2. Verify these discrepancies against original execution before enabling either general opcode.
+Known semantic differences include single-actor tests where CE aggregates every/any focus and action 69 storing a walk destination without CE's near-tile goal semantics. The baseline also derived the list type from the true arm even when the else arm started the loop. M105 corrects that lookup. CE action 14 is named DIVIDE but this CE revision adds its operands on the nonzero-divisor path. CE action 30 reads operand type 2 with operand value 1, while Praetor supplies the desired literal or temporary in value 2. Verify these discrepancies against original execution before enabling either general opcode.
 
 <details>
 <summary>142 actions (SAT)</summary>
@@ -192,7 +198,7 @@ Known semantic differences include single-actor tests where CE aggregates every/
 | 54 | CALL_SCRIPT_IN | Partial | 307 | 186 |
 | 55 | CALL_SCRIPT_AT | Partial | 1 | 1 |
 | 56 | TOGGLE_STATE | Partial | 231 | 208 |
-| 57 | TOGGLE_INVULNERABILITY | Gap | 4 | 4 |
+| 57 | TOGGLE_INVULNERABILITY | Partial (identified actors, M140) | 4 | 4 |
 | 58 | KILL | Partial | 35 | 34 |
 | 59 | CHANGE_ART_NUM | Partial | 87 | 74 |
 | 60 | DAMAGE | Partial | 77 | 56 |

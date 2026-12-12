@@ -861,8 +861,8 @@ impl InventoryReader {
         let mut staged = w.cache.scripts.clone();
         w.prepare_script_vicinity(program, tile, &mut staged)?;
         let needs_party = program.code().statements.iter().any(|r| {
-            matches!(r.action.opcode, 21 | 22 | 40 | 66 | 67 | 107 | 108)
-                || matches!(r.otherwise.opcode, 21 | 22 | 40 | 66 | 67 | 107 | 108)
+            matches!(r.action.opcode, 16 | 21 | 22 | 40 | 66 | 67 | 107 | 108)
+                || matches!(r.otherwise.opcode, 16 | 21 | 22 | 40 | 66 | 67 | 107 | 108)
                 || matches!(r.condition.opcode, 17 | 21 | 23)
         });
         if needs_party {

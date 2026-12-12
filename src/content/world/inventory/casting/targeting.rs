@@ -32,6 +32,10 @@ impl InteractiveWorld {
         let inv = &self.cache.inventory;
         let mut t = Target::new(Subject::Player, tile, None, Kind::Actor);
         t.actor(&inv.character, &inv.statistics());
+        t.object_flags = self
+            .cache
+            .scripts
+            .actor_object_flags("player", t.object_flags);
         // CE object_set_gender_and_race initializes the player voice bank.
         t.sound = inv.character.sound_effect.or_else(|| {
             let stats = t.stats.as_ref()?;
@@ -78,8 +82,12 @@ impl InteractiveWorld {
             .is_some_and(|(script, _)| script > 0);
         t.sound = f.sound_effect.or(d.appearance.sound_effect);
         t.material = f.material.or(d.appearance.material);
-        t.object_flags = f.flags.or(d.appearance.flags).unwrap_or(0);
-        let off = self.cache.scripts.actor_off(&r.id.key(), r.initially_off);
+        let owner = r.id.key();
+        t.object_flags = self
+            .cache
+            .scripts
+            .actor_object_flags(&owner, f.flags.or(d.appearance.flags).unwrap_or(0));
+        let off = self.cache.scripts.actor_off(&owner, r.initially_off);
         t.object_flags = (t.object_flags & !0x02) | (u32::from(off) << 1);
         Ok(t)
     }
@@ -150,7 +158,10 @@ impl InventoryReader {
                     );
                     t.sound = d.appearance.sound_effect;
                     t.material = d.appearance.material;
-                    t.object_flags = d.appearance.flags.unwrap_or(0);
+                    t.object_flags = w
+                        .cache
+                        .scripts
+                        .actor_object_flags(&id.key(), d.appearance.flags.unwrap_or(0));
                     let mut pc = npc_character(&d, None);
                     inv.apply_actor_changes(id, &mut pc);
                     let rules = Rules {

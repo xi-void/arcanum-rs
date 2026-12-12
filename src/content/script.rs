@@ -192,6 +192,9 @@ pub struct State {
     pub(super) detached: BTreeMap<String, BTreeSet<Event>>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) switched_off: BTreeSet<String>,
+    /// SAT_TOGGLE_INVULNERABILITY changes the placed actor's original flag by parity.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    invulnerability_toggles: BTreeSet<String>,
     #[serde(skip)]
     pub(super) heartbeat: Option<HeartbeatContext>,
     #[serde(skip)]
@@ -241,10 +244,12 @@ pub struct State {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct SceneryContext {
+    pub structural_attachee: bool,
     pub names: Vec<u32>,
     pub tiles: Vec<(u32, u32)>,
     pub actions: Vec<SceneryAction>,
     pub objects: Vec<SceneryInvocation>,
+    pub toggled: Vec<(u64, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -271,7 +276,6 @@ pub(super) struct LockableUse {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ItemEvent {
-    pub toggled_scenery: Vec<(u64, usize)>,
     pub container_names: Vec<u32>,
     pub art_numbers: Vec<(usize, i32)>,
     pub quest_experience: Vec<i32>,
@@ -676,6 +680,14 @@ impl State {
 
     pub(super) fn actor_off(&self, id: &str, initially_off: bool) -> bool {
         initially_off ^ self.switched_off.contains(id)
+    }
+
+    pub(super) fn actor_object_flags(&self, owner: &str, original: u32) -> u32 {
+        if self.invulnerability_toggles.contains(owner) {
+            original ^ 0x0040_0000
+        } else {
+            original
+        }
     }
 
     pub(super) fn set_player_quest(
@@ -1364,6 +1376,7 @@ impl Calls<'_> {
 struct ObjectLoop {
     start: usize,
     index: usize,
+    single: bool,
     targets: LoopTargets,
 }
 
@@ -1444,6 +1457,7 @@ impl ObjectLoop {
         Some(Self {
             start,
             index: 0,
+            single: false,
             targets,
         })
     }
@@ -1521,6 +1535,8 @@ impl Code {
         let mut extra_is_written = false;
         let mut temporaries = [0; 10];
         let mut loop_state: Option<ObjectLoop> = None;
+        // CE keeps current_loop_obj after LOOP_BREAK and after the last iteration.
+        let mut last_loop: Option<ObjectLoop> = None;
         while calls.remaining > 0 {
             let hours = (view.state().game_second / 3600).saturating_sub(initial_game_hour);
             input.hour = ((u64::from(initial_hour) + hours) % 24) as u8;
@@ -1569,6 +1585,28 @@ impl Code {
             };
             let cond = &row.condition;
             let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
+            let actor_target = |focus| {
+                let subject = match focus {
+                    0 => input.triggerer,
+                    1 if attachee == "player" => Actor::Player,
+                    1 if matches!(input.triggerer, Actor::Npc(id, _) if id.key() == attachee) => {
+                        input.triggerer
+                    }
+                    1 => {
+                        let mobile = view.state().interaction.as_ref()?.mobile.as_ref()?;
+                        (mobile.id.key() == attachee)
+                            .then_some(Actor::Npc(mobile.id, mobile.name))?
+                    }
+                    10 => current_actor?,
+                    21 => Actor::Player,
+                    _ => return None,
+                };
+                match subject {
+                    Actor::Player => Some(None),
+                    Actor::Npc(id, _) => Some(Some(id)),
+                    _ => None,
+                }
+            };
             let portal_index = loop_state
                 .as_ref()
                 .and_then(|active| match &active.targets {
@@ -1690,9 +1728,9 @@ impl Code {
                 4 | 5 => value(cond, 0)
                     .zip(value(cond, 1))
                     .map(|(a, b)| if cond.opcode == 4 { a == b } else { a <= b }),
-                6 if actor(cond.focus(0)).is_some() => {
-                    // Every currently supported event is triggered by the local PC.
-                    let global = cond.focus(0) == 1;
+                6 if matches!(cond.focus(0), 0 | 1 | 21) => {
+                    // CE quest_state_get falls back to global state for a non-PC object.
+                    let global = local_pc(cond.focus(0), true) == Some(false);
                     value(cond, 1)
                         .zip(value(cond, 2))
                         .and_then(|(id, expected)| {
@@ -2280,6 +2318,13 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                18 if loop_state.is_none() && action.focus(0) == 10 => {
+                    let mut previous = last_loop.take().ok_or_else(unresolved)?;
+                    previous.start = pc + 1;
+                    previous.single = true;
+                    loop_state = Some(previous);
+                    None
+                }
                 18 if loop_state.is_none() => {
                     let active = ObjectLoop::new(
                         pc + 1,
@@ -2306,17 +2351,18 @@ impl Code {
                 }
                 19 => {
                     let active = loop_state.as_mut().ok_or_else(unresolved)?;
-                    active.index += 1;
-                    if active.index < active.len() {
+                    if !active.single && active.index + 1 < active.len() {
+                        active.index += 1;
                         pc = active.start;
                         continue;
                     }
-                    loop_state = None;
+                    last_loop = loop_state.take();
                     None
                 }
                 20 => {
                     let active = loop_state.take().ok_or_else(unresolved)?;
                     pc = self.loop_end(active.start).ok_or_else(unresolved)?;
+                    last_loop = Some(active);
                     None
                 }
                 58 if action.focus(0) == 10 => {
@@ -2625,7 +2671,14 @@ impl Code {
                         .push(SceneryAction::Damage(active.index, channel, amount));
                     None
                 }
-                104 | 120 if action.focus(1) == 1 && view.state().scenery.is_some() => {
+                104 | 120
+                    if action.focus(1) == 1
+                        && view
+                            .state()
+                            .scenery
+                            .as_ref()
+                            .is_some_and(|s| s.structural_attachee) =>
+                {
                     let fx = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2659,10 +2712,15 @@ impl Code {
                     None
                 }
                 34 if action.focus(0) == 10 => {
-                    let kind = match current_actor.ok_or_else(unresolved)? {
-                        Actor::Player => 15,
-                        Actor::Mobile | Actor::Npc(..) => 16,
-                        _ => return Err(unresolved()),
+                    let kind = match loop_state.as_ref().ok_or_else(unresolved)?.targets {
+                        LoopTargets::Portals(_) => 1,
+                        LoopTargets::Containers(_) => 2,
+                        LoopTargets::Scenery(_) => 3,
+                        LoopTargets::Actors(_) => match current_actor {
+                            Some(Actor::Player) => 15,
+                            Some(Actor::Mobile | Actor::Npc(..)) => 16,
+                            _ => return Err(unresolved()),
+                        },
                     };
                     view.assign(
                         locals,
@@ -2673,29 +2731,30 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                56 if action.focus(0) == 10 && view.state().item_event.is_some() => {
+                56 if action.focus(0) == 10 => {
                     let index = loop_state
                         .as_ref()
                         .filter(|l| matches!(l.targets, LoopTargets::Scenery(_)))
                         .ok_or_else(unresolved)?
                         .index;
-                    let record = view
-                        .state()
-                        .scenery
-                        .as_ref()
-                        .and_then(|s| s.objects.get(index))
-                        .ok_or_else(unresolved)?
-                        .object
-                        .record;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .item_event
-                        .as_mut()
-                        .unwrap()
-                        .toggled_scenery
-                        .push(record);
+                    let scenery = state.scenery.as_mut().ok_or_else(unresolved)?;
+                    let object = scenery.objects.get(index).ok_or_else(unresolved)?;
+                    scenery.toggled.push(object.object.record);
+                    None
+                }
+                57 => {
+                    let owner = actor_target(action.focus(0))
+                        .ok_or_else(unresolved)?
+                        .map_or_else(|| "player".to_owned(), |id| id.key());
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if !state.invulnerability_toggles.remove(&owner) {
+                        state.invulnerability_toggles.insert(owner);
+                    }
                     None
                 }
                 56 if action.focus(0) == 1 && view.state().item_off.is_some() => {
@@ -3176,7 +3235,7 @@ impl Code {
                 }
                 16 | 17 => {
                     let pc_quest = action.opcode == 16;
-                    if pc_quest && !matches!(action.focus(0), 0 | 21) {
+                    if pc_quest && !matches!(action.focus(0), 0 | 1 | 21) {
                         return Err(unresolved());
                     }
                     let i = usize::from(pc_quest);
@@ -3186,17 +3245,18 @@ impl Code {
                     let status = value(action, i + 1)
                         .and_then(Status::decode)
                         .ok_or_else(unresolved)?;
+                    let recipient_is_pc = local_pc(action.focus(0), false) == Some(true);
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    if pc_quest {
+                    if pc_quest && recipient_is_pc {
                         state.set_player_quest(id, status, || Origin {
                             resource: source.virtual_path.clone(),
                             mount: source.to_string(),
                             line: pc,
                             object: attachment.owner.clone(),
                         });
-                    } else {
+                    } else if !pc_quest {
                         state.quests.set_global(id, status);
                     }
                     None
@@ -3374,25 +3434,7 @@ impl Code {
                     None
                 }
                 120 if matches!(action.focus(1), 0 | 1 | 10 | 21) => {
-                    let subject = match action.focus(1) {
-                        0 => input.triggerer,
-                        1 if attachee == "player" => Actor::Player,
-                        1 => view
-                            .state()
-                            .interaction
-                            .as_ref()
-                            .and_then(|f| f.mobile.as_ref())
-                            .filter(|m| m.id.key() == attachee)
-                            .map(|m| Actor::Npc(m.id, m.name))
-                            .ok_or_else(unresolved)?,
-                        10 => current_actor.ok_or_else(unresolved)?,
-                        _ => Actor::Player,
-                    };
-                    let target = match subject {
-                        Actor::Player => None,
-                        Actor::Npc(id, _) => Some(id),
-                        _ => return Err(unresolved()),
-                    };
+                    let target = actor_target(action.focus(1)).ok_or_else(unresolved)?;
                     let eye = value(action, 0).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -4533,6 +4575,36 @@ pub(super) mod tests {
         assert_eq!(state.quests.status(1009, false), Some(Status::Botched));
         assert_eq!(state.quests.status(1009, true), Some(Status::Botched));
         assert_eq!(state.read(&attachment, Slot::GlobalFlag(1009)), Some(0));
+
+        let mut state = State::default();
+        // The global default is Accepted even if the PC has never heard of this
+        // quest. An NPC triggerer reads that status and cannot receive the award.
+        let complete = fixture(
+            2,
+            &[
+                (64, 6),
+                (68, 0x030300),
+                (80, 1009),
+                (84, 2),
+                (108, 16),
+                (112, 0x030300),
+                (124, 1009),
+                (128, 4),
+                (152, 1),
+                (240, 2),
+            ],
+        );
+        let npc = Invocation {
+            triggerer: Actor::Mobile,
+            ..input
+        };
+        let finished = complete
+            .code
+            .run(&npc, View::Writable(&mut state), &source())
+            .unwrap();
+        assert_eq!(finished.outcome, Outcome::Return { run_default: true });
+        assert_eq!(state.quests.status(1009, false), Some(Status::Unknown));
+        assert_eq!(state.quests.status(1009, true), Some(Status::Accepted));
     }
 
     #[test]
@@ -4614,6 +4686,32 @@ pub(super) mod tests {
             code: Code::decode(&original_rows(count, fields)).unwrap(),
             source: source(),
             initial: Local::default(),
+        }
+    }
+
+    #[test]
+    fn actor_protection_toggles_the_authored_bit_by_identity_across_reload() {
+        let actor = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [9; 16],
+        };
+        let owner = actor.key();
+        let a = attachment(&owner, Event::Heartbeat);
+        let mut input = invocation(&a);
+        input.triggerer = Actor::Npc(actor, None);
+        let script = fixture(2, &[(108, 57), (112, 1), (240, 2)]);
+        let mut s = State::default();
+        let flags = 0x4030;
+        let protected = flags | 0x0040_0000;
+        for (original, expected) in [(flags, protected), (protected, flags)] {
+            script
+                .code
+                .run(&input, View::Writable(&mut s), &source())
+                .unwrap();
+            s = serde_json::from_value(serde_json::to_value(s).unwrap()).unwrap();
+            assert_eq!(s.actor_object_flags(&owner, flags), expected);
+            assert_eq!(s.actor_object_flags(&owner, protected), original);
+            assert_eq!(s.actor_object_flags("player", flags), flags);
         }
     }
 
