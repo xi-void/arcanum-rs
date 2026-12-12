@@ -601,25 +601,40 @@ impl developer::Runtime for Viewer<'_> {
 }
 
 // These semantic commands act on the loaded world and can also run headlessly.
-pub(super) struct ItemUse<'a> {
-    pub(super) reader: &'a mut InventoryReader,
+pub(super) struct WorldInteraction<'a> {
+    pub(super) reader: Option<&'a mut InventoryReader>,
     pub(super) world: &'a mut InteractiveWorld,
 }
 
-impl developer::Runtime for ItemUse<'_> {
+impl developer::Runtime for WorldInteraction<'_> {
     fn execute(&mut self, request: Request) -> Result<Output, Failure> {
         let value = match request {
+            Request::Attack(id, forced) => {
+                self.world.order_actor_attack(&id, forced)?;
+                json!({"requested_target":id})
+            }
+            Request::Talk(id) => {
+                self.reader
+                    .as_deref_mut()
+                    .ok_or("Gameplay reader unavailable")?
+                    .talk_to_actor(self.world, &id)
+                    .map_err(|e| Failure::new("dialogue_rejected", e))?;
+                self.world.dialogue_diagnostic()
+            }
             Request::UseItem(id) => {
                 self.reader
+                    .as_deref_mut()
+                    .ok_or("Gameplay reader unavailable")?
                     .use_backpack_item(self.world, &id, true)
                     .map_err(|e| Failure::new("item_use_rejected", e))?;
                 json!({"item":id,"message":self.world.ability_message(),"written":self.world.script_state().written})
             }
             Request::ItemTarget(id) => {
+                self.reader.as_ref().ok_or("Gameplay reader unavailable")?;
                 self.world.target_selected_item(&id)?;
                 json!({"requested_target":id})
             }
-            _ => return Err("Expected an item Use command".into()),
+            _ => return Err("Expected a world interaction command".into()),
         };
         Ok(Output::Data(value))
     }
@@ -808,14 +823,6 @@ impl Viewer<'_> {
                 data
             }
             Request::Combat => world.combat_report(),
-            Request::Talk(id) => {
-                inventory_reader
-                    .as_mut()
-                    .ok_or("Gameplay reader unavailable")?
-                    .talk_to_actor(world, &id)
-                    .map_err(|e| Failure::new("dialogue_rejected", e))?;
-                world.dialogue_diagnostic()
-            }
             selection @ (Request::Reply(_) | Request::ReplyOption(_)) => {
                 let turn = &world.conversation().ok_or("No active conversation")?.turn;
                 let index = match selection {
@@ -855,10 +862,6 @@ impl Viewer<'_> {
                 self.save_game(None, name.clone(), false)?;
                 json!({"saved":name})
             }
-            Request::Attack(id, forced) => {
-                world.order_actor_attack(&id, forced)?;
-                json!({"requested_target":id})
-            }
             Request::SpellTarget(id) => {
                 world.target_selected_spell(&id)?;
                 json!({"requested_target":id})
@@ -874,12 +877,16 @@ impl Viewer<'_> {
                     .inspect_item_owner(reader.resources(), &id)
                     .map_err(|e| Failure::new("item_unavailable", e))?
             }
-            Request::UseItem(_) | Request::ItemTarget(_) => {
+            Request::UseItem(_)
+            | Request::ItemTarget(_)
+            | Request::Attack(..)
+            | Request::Talk(_) => {
                 use developer::Runtime;
-                let reader = inventory_reader
-                    .as_deref_mut()
-                    .ok_or("Gameplay reader unavailable")?;
-                return ItemUse { reader, world }.execute(request);
+                return WorldInteraction {
+                    reader: inventory_reader.as_deref_mut(),
+                    world,
+                }
+                .execute(request);
             }
             Request::ExamineItem(id) => {
                 let reader = inventory_reader

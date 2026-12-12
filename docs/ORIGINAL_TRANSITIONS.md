@@ -73,6 +73,41 @@ The prison circle has no SCR or EyeCandy request. Arronax's dialogue 1116 direct
 
 The sector at (1068,1166) has a separate first-entry effect, SCR 3041. It plays EyeCandy 27 on the local PC and sets flag 2740 once. It does not choose a destination. CE dispatches a sector tile attachment with its entering object, resolves the effect's object operand and recursively transports the party and its contents. [Tile dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/tile_script.c#L360) · [Script EyeCandy](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2625) · [Party transfer](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/teleport.c#L280)
 
+### Arronax's release
+
+On map 5071 the patched sector `335544325.sec` places the prison bubble at (351,331), record 57, scenery prototype 4046, internal name 1609. Scenery ART entry 21030 resolves to `art/scenery/void-arronaxbubbleloop.art` in `Arcanum2.dat`. The patched MOB on the same tile is Arronax, actor `2:53870ee904ecf040b79e770f156d41c2`, prototype 27330, name 6436. Field 18 on the MOB explicitly stores `0x00404030`, including `OF_INVULNERABLE`. His critter, secondary critter and spell flag words are clear. He has no Taking Damage or Enter Combat script. His ordinary armor and damage resistances still apply after release.
+
+| Attachment or resource | Authored operation |
+|---|---|
+| Warven at (358,349), actor `2:1c84699b8a7d58478f49d600efcc5c8e`, prototype 27383, name 6400 | Dying 2629 sets global flag 2091 and returns default. Heartbeat 2632 checks whether the PC possesses item name 2808, then follows the PC and detaches. Dialogue 2630 also has a release route through SCR statement 7, which sets 2091, plays spell EyeCandy 58, disbands Warven and destroys him. |
+| Arronax Heartbeat 1179, rows 0–10 | Returns early while 2091 is clear. Row 2 toggles the attachee’s invulnerability (action 57). Rows 3–4 search nearby scenery for name 1609. Row 5 plays script EyeCandy 29 on Arronax. Row 6 toggles the matched scenery’s `OF_OFF`. Rows 7–9 set flag 2068, complete the local PC’s quest 1057 and break the loop. Raethrys receives the quest’s level-20 award of 6,400 XP. |
+| Heartbeat 1179, rows 11–22 | With 2067 clear, the script removes its own heartbeat at row 21. Dialogue 1116 can set 2067 in its hostile exchange. In that branch the second loop checks the last selected object, and the script assigns heartbeat 1197. The latter seeks the PC and initiates combat. |
+| Release effect | Entry 29 in the winning `rules/scripteyecandy.mes` (`Arcanum5.dat`) specifies ART 386, palette 1, additive animated foreground and background, a light and sound 9010. ART 386 resolves to the two Void-Shield-End clips in `Arcanum1.dat`. The persistent bubble uses the separate scenery record. |
+| Arronax Dialog 1116, Dying 1637 and Resurrect 3075 | The winning DLG 1116 comes from `Arcanum5.dat`. Reply 252 accepts quest 1057. The placed dialogue override SCR 1851 is empty. Dying sets 2043, installs Dialog 2393 if Arronax is a follower, conditionally completes quest 1111 for the triggerer and returns default. Resurrect clears 2043. The same placed actor survives the release. |
+| Kerghan DLG 1105 | Reply 385 accepts quest 1031 and sets 2667, 2057 and 2066. At line 395, replies 399/404 acknowledge unfinished work when 2043 is set and 2048 is clear. Replies 397/402 require 2667, 2043 **and** 2048. Line 414 awards completion. |
+
+Warven's MOB comes from the module's `Arcanum.dat`. Arronax's MOB and the bubble sector come from `modules/Arcanum.PATCH1`. The release, death and resurrection SCRs come from `Arcanum2.dat`. CE toggles the focused object's flags, plays the script eye on its named target and checks the target’s current protection before applying combat damage. [CE object switches](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2016) · [CE EyeCandy](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2625) · [CE combat damage](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L1432)
+
+The winning `rules/spelllist.mes` is in `Arcanum5.dat`. Raethrys's Disintegrate (34, rows 2700–2707) excludes invulnerable targets and can be resisted. Harm (55, rows 3750–3756) delivers scaled normal damage to a living critter. After release the same actor carries effective object flags `0x00004030` and retains his original defenses.
+
+The **releasingarronax** campaign starts beside the living serpent with 1057 accepted and 2091 clear. **arronax invicible** already has the serpent dead, 2091 set, and 1031 accepted. It is Raethrys’s turn in round four. Ending the turn lets Arronax execute the pending heartbeat with his original identity, equipment and attachments. Both source slots and hashes are recorded under QUEST-024. [Campaign fixtures](KNOWN_ISSUES.md#campaign-playtest--direct-travel-to-the-void)
+
+In the installed replay the weapon rejected the imprisoned target, and a resolved weapon hit dealt zero HP damage. After release the scene draw list omitted record 57, EyeCandy 29 expired, and Raethrys could open the original conversation or initiate a normal attack. In the later campaign Harm reduced HP and weapon strikes killed Arronax. A fresh process restored the death, inventory, followers and quest states. For the dialogue check, the test brought that restored party directly to Kerghan's room and spoke to him. Line 395 offered the unfinished response. All three named checkpoints also passed all-map validation and headless socket interaction checks. The player confirmed that the M140 native acceptance test passed.
+
+From the checkout, launch the imprisoned checkpoint with the optimized windowed build. The other checkpoints are in the same Load Game menu.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m140-playtest" \
+  ./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc \
+  --window-size 1280 720 --load-slot 000000000000000018f07ac68b1325830005b0f200000004
+```
+
+| Load Game name | Slot ID | Native check |
+|---|---|---|
+| M140 - Arronax imprisoned | `000000000000000018f07ac68b1325830005b0f200000004` | Raethrys is beside Warven at (353,349). Inspect Arronax at (351,331) and try ordinary weapon targeting. Kill Warven, return to Arronax and let his heartbeat run. In turn-based combat, end Raethrys’s turn with Enter. Check the bubble and quest 1057. |
+| M140 - Arronax released | `000000000000000018f07ac7a66cf6530005b0f200000006` | Warven and his hostile allies were defeated in combat. Raethrys stands beside Arronax with her weapon put away. Check the cleared bubble, speak to him, then close dialogue, press R and click him for a normal attack. |
+| M140 - Arronax combat | `000000000000000018f07ac3647866550005b0f200000001` | This is the later campaign with quest 1031 accepted. Let Arronax finish his turn, then try Harm and weapon strikes. After lethal damage, save to a new slot and reload. Arronax should remain dead and the assassination assignment should remain open. |
+
 ### Native Void playtest
 
 **M134 passed native acceptance.** The player used the portals through ordinary gameplay, explored the Void and reached both Arronax's prison and Kerghan's fortress approach. Additional portals beyond the procedure below also appeared to work correctly. M135 restored entry to the fortress at the end of that route.

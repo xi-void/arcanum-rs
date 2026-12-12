@@ -687,26 +687,10 @@ impl InteractiveWorld {
             {
                 return false;
             }
-            if let Some((resident, _)) = self.cache.npc(key) {
-                let Some(proto) = &resident.prototype else {
-                    return false;
-                };
-                let instance = resident.instance();
-                let flags = instance
-                    .appearance()
-                    .flags
-                    .or(proto.defaults.appearance.flags)
-                    .unwrap_or(0);
-                return flags & 0x00400001 == 0
-                    && !self
-                        .cache
-                        .scripts
-                        .actor_off(&id.key(), resident.initially_off)
-                    && inv
-                        .npc_vitals(id, &proto.defaults, &instance)
-                        .1
-                        .current_health
-                        > 0;
+            if let Some((resident, tile)) = self.cache.npc(key) {
+                return self.npc_target(key, resident, tile).is_ok_and(|target| {
+                    target.object_flags & 0x0040_0003 == 0 && target.hp < target.maximum
+                });
             }
             return inv.magick.summoned_critter(id, &inv.state);
         }

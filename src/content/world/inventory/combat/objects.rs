@@ -105,6 +105,7 @@ impl Callbacks {
             })
             .collect();
         staged.scenery = Some(script::SceneryContext {
+            structural_attachee: true,
             names: nearby.iter().map(|v| v.1).collect(),
             tiles: nearby.iter().map(|v| v.2).collect(),
             ..Default::default()

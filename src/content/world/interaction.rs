@@ -511,6 +511,7 @@ pub(super) struct ObjectScriptEffects {
     pub(super) redraw: bool,
     pub(super) destination: Option<Destination>,
     pub(super) portals: Vec<crate::content::script::PortalTarget>,
+    toggled_scenery: Vec<Id>,
     scenery: Vec<(crate::content::script::SceneryObject, u32, Arc<LoadedFrame>)>,
 }
 
@@ -528,6 +529,9 @@ impl ObjectScriptEffects {
 
     pub(super) fn apply(mut self, world: &mut InteractiveWorld) {
         self.apply_art(&mut world.cache.inventory);
+        for id in self.toggled_scenery {
+            world.cache.door_states.toggle_scenery(id);
+        }
         for portal in self.portals {
             let doors = &mut world.cache.door_states;
             if portal.toggled {
@@ -573,6 +577,8 @@ impl inventory::Session {
             effects.destination = Some(journey.destination);
         }
         let scenery = staged.scenery.take().unwrap_or_default();
+        effects.redraw |= !scenery.toggled.is_empty();
+        effects.toggled_scenery = scenery.toggled;
         if !scenery.actions.is_empty() {
             return Err("Unsupported scenery effect for this attachment".into());
         }
@@ -894,6 +900,12 @@ impl SavedDoors {
 }
 
 impl DoorStates {
+    pub(super) fn toggle_scenery(&mut self, id: Id) {
+        if !self.switched_off.remove(&id) {
+            self.switched_off.insert(id);
+        }
+    }
+
     pub(super) fn script_pose(
         &mut self,
         portal: &crate::content::script::TimerPortal,

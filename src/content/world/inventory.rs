@@ -2168,9 +2168,7 @@ impl ItemCallbacks {
     fn commit(self, cache: &mut SectorCache) -> bool {
         let changed_art = !self.art.is_empty() || !self.toggled_scenery.is_empty();
         for id in self.toggled_scenery {
-            if !cache.door_states.switched_off.remove(&id) {
-                cache.door_states.switched_off.insert(id);
-            }
+            cache.door_states.toggle_scenery(id);
         }
         cache.inventory.container_art.extend(self.art);
         for xp in self.xp {
@@ -2292,9 +2290,9 @@ impl InventoryEvents<'_> {
             .take()
             .expect("installed inventory callback context");
         if let Some(previous) = previous_scenery {
-            staged.scenery = previous;
+            let scenery = std::mem::replace(&mut staged.scenery, previous).unwrap();
+            callbacks.toggled_scenery.extend(scenery.toggled);
         }
-        callbacks.toggled_scenery.extend(effects.toggled_scenery);
         for level in effects.quest_experience {
             callbacks.xp.push(self.rules.reward(level)?);
         }

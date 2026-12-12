@@ -1,6 +1,8 @@
 use super::*;
 use crate::content::{script::SpellRequest, travel::Clock};
 
+mod arronax;
+
 const HUB: Tile = (1049, 1049);
 
 fn use_passage(w: &mut InteractiveWorld, r: &mut InventoryReader, tile: Tile) {

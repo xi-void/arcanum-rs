@@ -863,33 +863,17 @@ mod tests {
                 let device = "2:68edd5cf0317ea489de072b0d07cf444";
                 #[cfg(target_os = "linux")]
                 {
-                    use arcanum_rs::{
-                        developer::dispatch_args,
-                        developer_ipc::{Call, Reply, Server, VERSION, call},
-                    };
+                    use arcanum_rs::developer_ipc::Server;
                     let server = Server::bind_automatic(|| {}).unwrap();
-                    let mut runtime = super::super::development::ItemUse {
-                        reader: &mut reader,
-                        world: &mut world,
-                    };
-                    for (n, command, argument) in
-                        [(1, "useitem", device), (2, "itemtarget", shell.as_str())]
+                    for (command, argument) in [("useitem", device), ("itemtarget", shell.as_str())]
                     {
-                        let path = server.path().to_owned();
-                        let request = Call {
-                            version: VERSION,
-                            id: n,
-                            command: command.into(),
-                            args: vec![argument.into()],
-                        };
-                        let client = std::thread::spawn(move || call(&path, &request).unwrap());
-                        let job = server.jobs.recv_timeout(Duration::from_secs(5)).unwrap();
-                        let (name, result) =
-                            dispatch_args(&job.call.command, &job.call.args, &mut runtime);
-                        job.reply
-                            .send(Reply::result(job.call.id, name, result))
-                            .unwrap();
-                        let response = client.join().unwrap();
+                        let response = super::super::interaction_tests::rpc_interaction(
+                            &server,
+                            &mut world,
+                            &mut reader,
+                            command,
+                            argument,
+                        );
                         assert_eq!(response["status"], "completed", "{response}");
                     }
                 }
