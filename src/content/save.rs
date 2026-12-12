@@ -48,6 +48,23 @@ pub struct State {
     pub town_notes: BTreeMap<u32, Vec<super::map_atlas::TownNote>>,
 }
 
+impl State {
+    pub fn validate_maps(
+        &self,
+        vfs: &mut crate::vfs::Vfs,
+        catalog: &super::maps::Catalog,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.scripts.validate_maps(catalog)?;
+        for (directory, records) in &self.doors {
+            if !catalog.maps.iter().any(|map| &map.directory == directory) {
+                return Err(format!("Saved door map {directory:?} is unavailable").into());
+            }
+            records.validate(vfs, directory)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub struct Slot {
     pub id: String,

@@ -1558,6 +1558,35 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[ignore = "requires the installed Classic inventory and the M138 Void Ring task save"]
+    fn installed_void_ring_drawn_in_saved_backpack_cell() {
+        use crate::viewer::interaction_tests::{resources, scene};
+        let saved = arcanum_rs::content::save::Store::user()
+            .unwrap()
+            .load("000000000000000018f03a26e8bd5988000497e300000003")
+            .unwrap();
+        let world = scene(saved.tile, Some(&saved));
+        let mut reader = InventoryReader::new(resources());
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(175)).unwrap();
+        hud.open_inventory(&mut reader, &world, None).unwrap();
+        hud.layout((1280, 720));
+        let id = "65535:63050000000000000000000000000000";
+        let point = backpack_point(&hud, id);
+        let (side, _, ring) = hud
+            .grid_item(point)
+            .expect("saved ring in visible backpack");
+        assert_eq!((side, ring.slot, ring.id.as_str()), (0, 63, id));
+        assert_eq!(ring.name, "Void Ring");
+        let icon = ring.icon.as_ref().unwrap();
+        assert_eq!(icon.source.virtual_path, "art/item/void_ring.art");
+        assert!(icon.decoded.frame.pixels.iter().any(|pixel| pixel[3] != 0));
+        assert!(
+            hud.inventory_draws()
+                .any(|draw| Arc::ptr_eq(draw.asset, icon))
+        );
+    }
+
+    #[test]
     #[ignore = "requires installed helmet, Classic panels and hardware Vulkan"]
     fn installed_readable_item_examination_has_a_larger_name_and_separate_metadata() {
         let (mut world, mut reader, original) = installed_inventory_hud();

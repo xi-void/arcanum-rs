@@ -155,6 +155,22 @@ pub struct ObjectList {
     pub(crate) tile_blocks: [u8; SIDE * SIDE / 8],
 }
 
+impl ObjectList {
+    /// Placed scenery (including inherited ART) and portals can carry saved structure state.
+    pub(crate) fn placed_structure_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.scenery
+            .iter()
+            .chain(&self.portals)
+            .map(|r| r.index)
+            .chain(
+                self.incomplete_scenery
+                    .iter()
+                    .filter(|r| r.stored_tile.is_some())
+                    .map(|r| r.index),
+            )
+    }
+}
+
 #[derive(Debug)]
 pub struct Error {
     pub offset: usize,
