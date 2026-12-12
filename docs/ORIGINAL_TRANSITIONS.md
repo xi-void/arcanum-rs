@@ -186,7 +186,7 @@ The installed movie table binds the Device death cinematic (3) to `movies/91568.
 
 **Joining and the Void Ring.** Join at 198, then choose 327, 337 and 362. Reply 362 at line 361 enters SCR 1105 row 68 through destination `-68`. Action 66 creates basic prototype 8278 (serialized 8298) at Raethrys's location and attempts transfer to her inventory. Row 69 opens line 364. Reply 365 leads to line 382, which mentions quest 1031. In this campaign reply 385 accepts the assignment, sets flags 2667, 2057 and 2066, and ends the conversation. Kerghan directs Raethrys to wear the ring at the portals, kill Arronax, Gorgoth, Kraka-tur and the Bane of Kree, then return. Virgil remains hostile. The assignment has no immediate ending. [CE item creation and transfer](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L2110)
 
-**M138 native acceptance.** The player confirmed that Kerghan’s original ending cinematics play and that Raethrys can collect and equip Kryggird’s Falchion at the altar. Three observations remain open for M139. [Native Falchion checkpoint loading](KNOWN_ISSUES.md#save-002--prepared-falchion-checkpoints-fail-to-load-from-the-native-load-game-menu) · [Castle entry from an older campaign](KNOWN_ISSUES.md#world-014--kerghans-castle-entry-fails-after-loading-an-older-pre-falchion-campaign) · [Missing Void Ring in the prepared task save](KNOWN_ISSUES.md#inv-011--void-ring-missing-in-the-prepared-task-save-during-native-play)
+**Native acceptance.** In M138 the player confirmed that Kerghan’s original ending cinematics play and that Raethrys can collect and equip Kryggird’s Falchion at the altar. In M139 the player loaded the previously failing checkpoints and equipped and used the Void Ring. The older campaign’s fortress admission state was checked in installed replay. [Falchion checkpoint loading and deferred weapon discrepancy](KNOWN_ISSUES.md#save-002--prepared-falchion-checkpoints-fail-to-load-from-the-native-load-game-menu) · [Fortress admission evidence](KNOWN_ISSUES.md#world-014--kerghans-castle-entry-fails-after-loading-an-older-pre-falchion-campaign)
 
 **M138 playtest.** From the checkout, launch directly into the Device checkpoint with the isolated store.
 
@@ -202,11 +202,11 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m138-playtest" 
 | M138 - Dragon before the shell | The dragon is alive at or below 50 HP. Land another hit. |
 | M138 - Shell with Vendigroth Device | Spell 209 is active. Use Raethrys's original Device on the shell. |
 | M138 - Device ending | The successful use has queued the original death movie and its follow-up. |
-| M138 - Falchion from the altar | Raethrys has collected and equipped the original blade. |
+| M138 - Falchion from the altar | Post-pickup checkpoint. The player found the altar empty and the blade absent from inventory. RPC reported it equipped. INV-012 is deferred. |
 | M138 - Shell with Kryggird's Falchion | The blade is equipped and the protective shell is active. |
 | M138 - Falchion ending | The lethal sword strike has triggered the shell's Dying script. |
 | M138 - Before the Void Ring dialogue | The post-disband dialogue continuation is pending. Choose 327, 337 and 362. |
-| M138 - Kerghan's Void Ring task | Written after quest 1031 acceptance. The player reported the ring missing from the native inventory on load (INV-011). |
+| M138 - Kerghan's Void Ring task | Written after quest 1031 acceptance. The player confirmed the ring is present, equippable and functional after loading. |
 
 The hostile checkpoints use real weapon impacts, Harm and game-clock recovery between casts. The replay shortens the fight by omitting intervening AI turns. The Falchion route starts at **falchiion** and shortens the trip from the altar to the original chamber portal. This older source has Virgil and waiting Z’an and predates the maintained summon. The M136 Device and joining routes retain that summon. Dialogue turns and movies are modal. The pre-ring checkpoint saves the queued conversation immediately after disband, and the ending checkpoints save the movie requests before playback.
 

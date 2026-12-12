@@ -20,6 +20,84 @@ fn use_passage(w: &mut InteractiveWorld, r: &mut InventoryReader, tile: Tile) {
 }
 
 #[test]
+#[ignore = "requires installed data and the M135 castle admission fixtures"]
+fn installed_fortress_checkpoint_admission_survives_reload() {
+    let temp = save::Store::temporary();
+    for (name, decayed, deaths, admitted) in [
+        ("kherganscastleprekillingguards", false, 0, false),
+        ("kherganscastlenotaccessible", true, 0, false),
+        ("falchiion", true, 0, false),
+        ("M135 - Fortress entrance accessible", false, 2, true),
+    ] {
+        let mut s = playtest_state(name);
+        let (mut w, mut r) = tulla::restore(&s);
+        if name == "falchiion" {
+            // This save is in the weapon cave. Bring its party and campaign state
+            // to the gate without replaying the intervening walk.
+            let mut clock = Clock::from_save(s.clock);
+            (w, r) = pit::arrive(
+                &mut w,
+                &mut s,
+                &mut clock,
+                Destination {
+                    map: Some(5007),
+                    tile: (1052, 871),
+                },
+            );
+        }
+        save_at(&w, &mut s, &temp, "At the exterior passage");
+        for reload in [false, true] {
+            if reload {
+                (w, r) = tulla::restore(&temp.load("auto").unwrap());
+            }
+            let (key, gate) = w
+                .cache
+                .ordered
+                .iter()
+                .find_map(|row| {
+                    let target = w.cache.target(row.key)?;
+                    let Action::SceneryUse(handler) = &target.action else {
+                        return None;
+                    };
+                    (target.tile == (1051, 871)).then(|| (row.key, handler.0.clone()))
+                })
+                .expect("placed exterior passage");
+            assert_eq!(gate.owner, "void/872415248:69");
+            assert_eq!(gate.script, 2644);
+            for id in [
+                "2:884d7bb77f4c3e4897f44d1d8c637b95",
+                "2:7287a2038ff0af479a32665eb8d50a4f",
+            ] {
+                assert_eq!(w.cache.inventory.magick.decayed(id), decayed, "{name}");
+            }
+            assert_eq!(
+                w.script_state()
+                    .read(&gate, crate::content::script::Slot::GlobalVariable(1091)),
+                Some(deaths),
+                "{name}"
+            );
+            assert_eq!(w.script_state().global_flag(2718), admitted, "{name}");
+            use_scenery(&mut w, &mut r, key);
+            assert!(
+                w.ability.message.is_empty(),
+                "{name}: {}",
+                w.ability.message
+            );
+            assert!(w.script_state().speeches.is_empty());
+            assert_eq!(
+                w.take_transition().map(|(d, _)| d),
+                admitted.then_some(Destination {
+                    map: Some(5072),
+                    tile: (696, 93)
+                }),
+                "{name}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(temp.directory()).unwrap();
+}
+
+#[test]
 #[ignore = "requires installed data and both isolated M135 campaign saves"]
 fn installed_fortress_admission() {
     const GATE: Tile = (1051, 871);

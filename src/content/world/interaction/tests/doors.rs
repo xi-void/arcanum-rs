@@ -2,6 +2,29 @@ use super::*;
 use crate::content::fate::Fate;
 use crate::developer::PlayerCommand;
 
+#[test]
+#[ignore = "requires the installed Falchion altar sector"]
+fn installed_saved_scenery_switch_still_rejects_missing_records_and_invalid_doors() {
+    let mut vfs = Vfs::from_game(
+        std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+        crate::vfs::Policy::Ce,
+    )
+    .unwrap();
+    let map = "void - cave of kriggyrd's falchion";
+    let altar = (335544326, 74);
+    let mut saved = DoorStates::default().for_save();
+    saved.switched_off.insert(altar);
+    saved.validate(&mut vfs, map).unwrap();
+    saved.changed.push((altar, true));
+    assert_eq!(
+        saved.validate(&mut vfs, map).unwrap_err().to_string(),
+        format!("Saved door {map}/335544326:74 is unavailable")
+    );
+    saved.changed.clear();
+    saved.switched_off.insert((altar.0, usize::MAX));
+    assert!(saved.validate(&mut vfs, map).is_err());
+}
+
 pub(super) fn key_at(world: &InteractiveWorld, tile: Tile) -> WorldOrder {
     world.cache.entries[&tile_sector_id(tile)].0.doors_at[&tile][0]
 }

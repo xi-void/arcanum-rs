@@ -306,6 +306,7 @@ fn distinguishes_inheritable_scenery_art_from_missing_placement() {
     assert_eq!(records[0].stored_tile, Some((103, 80)));
     assert_eq!(records[1].art_id, Some(0x4120_0380));
     assert_eq!(records[1].stored_tile, None);
+    assert_eq!(list.placed_structure_indices().collect::<Vec<_>>(), [0]);
 }
 
 #[test]

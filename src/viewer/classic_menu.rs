@@ -1457,6 +1457,56 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed game data and the three M138 Falchion saves"]
+    fn installed_falchion_slots_dispatch_and_validate_all_maps() {
+        let store = save::Store::user().unwrap();
+        let mut game = crate::viewer::interaction_tests::resources();
+        let catalog = arcanum_rs::content::maps::Catalog::load(&mut game).unwrap();
+        let theme = Classic::load(&ThemeSource::embedded_pause(), &mut game, None).unwrap();
+        let mut menu = Menu::default();
+        menu.goto(Screen::Single);
+        menu.activate(Control::Pause(1), &theme, Ok(&store));
+
+        for (name, id) in [
+            (
+                "M138 - Falchion from the altar",
+                "000000000000000018f03a958989e3bc0004a14e00000001",
+            ),
+            (
+                "M138 - Shell with Kryggird's Falchion",
+                "000000000000000018f03ac12fb842000004a14e00000003",
+            ),
+            (
+                "M138 - Falchion ending",
+                "000000000000000018f03ac1480928de0004a14e00000005",
+            ),
+        ] {
+            let index = menu
+                .slots
+                .iter()
+                .position(|slot| slot_name(slot) == name)
+                .unwrap();
+            menu.scroll(index as isize - menu.top as isize, &theme);
+            menu.activate(Control::Row(index - menu.top), &theme, Ok(&store));
+            let Command::Load(selected) = menu.activate(Control::Next, &theme, Ok(&store)) else {
+                panic!("Load Game did not dispatch {name}");
+            };
+            assert_eq!(selected, id);
+            let state = store.load(&selected).unwrap();
+            assert_eq!(
+                menu.selected_slot()
+                    .unwrap()
+                    .metadata
+                    .as_ref()
+                    .unwrap()
+                    .location,
+                state.map
+            );
+            state.validate_maps(&mut game, &catalog).unwrap();
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed Classic panels and hardware Vulkan"]
     fn installed_readable_creation_uses_semantic_fields_and_keeps_morph_navigation() {
         let dir = std::env::var_os("ARCANUM_GAME_DIR").unwrap();

@@ -833,34 +833,32 @@ impl SavedDoors {
             }
         }
         let mut records = BTreeMap::new();
-        for (id, _) in &self.structures {
+        // SCR toggle-state can target placed scenery as well as a portal.
+        let switched = self
+            .switched_off
+            .iter()
+            .copied()
+            .map(destruction::ObjectId::Record);
+        for id in self.structures.iter().map(|(id, _)| *id).chain(switched) {
             match id {
                 destruction::ObjectId::Container(id) => {
                     let index =
                         containers.get_or_insert_with(|| mobile::population::Index::load(vfs, map));
-                    if index.category(*id) != Some(2) {
+                    if index.category(id) != Some(2) {
                         return Err("Saved destructible container is unavailable".into());
                     }
                 }
                 destruction::ObjectId::Record((sector, record)) => {
-                    if let std::collections::btree_map::Entry::Vacant(entry) =
-                        records.entry(*sector)
+                    if let std::collections::btree_map::Entry::Vacant(entry) = records.entry(sector)
                     {
-                        let coordinates = Coordinates::from_id(*sector)
-                            .ok_or("Invalid saved structure sector")?;
+                        let coordinates =
+                            Coordinates::from_id(sector).ok_or("Invalid saved structure sector")?;
                         let (_, bytes) =
                             super::super::sector::read_base_sector(vfs, map, coordinates)?;
                         let objects = crate::sector::objects::decode(&bytes)?;
-                        entry.insert(
-                            objects
-                                .scenery
-                                .iter()
-                                .chain(&objects.portals)
-                                .map(|r| r.index)
-                                .collect::<BTreeSet<_>>(),
-                        );
+                        entry.insert(objects.placed_structure_indices().collect::<BTreeSet<_>>());
                     }
-                    if !records[sector].contains(record) {
+                    if !records[&sector].contains(&record) {
                         return Err(format!(
                             "Saved structure {map}/{sector}:{record} is unavailable"
                         )
@@ -878,7 +876,6 @@ impl SavedDoors {
             .iter()
             .map(|(id, _)| id)
             .chain(&self.unlocked)
-            .chain(&self.switched_off)
             .chain(portals)
         {
             if let std::collections::btree_map::Entry::Vacant(entry) = sectors.entry(sector) {
