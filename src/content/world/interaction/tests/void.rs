@@ -2,6 +2,7 @@ use super::*;
 use crate::content::{script::SpellRequest, travel::Clock};
 
 mod arronax;
+mod assignment;
 
 const HUB: Tile = (1049, 1049);
 

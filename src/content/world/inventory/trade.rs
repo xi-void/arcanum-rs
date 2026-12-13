@@ -884,9 +884,26 @@ impl InteractiveWorld {
                     .insert(id, [s.current_fatigue as i32, s.max_fatigue as i32]);
             }
         }
+        let vicinity = self.script_actor_vicinity(|at| self.in_script_vicinity(tile, at));
+        let health = vicinity
+            .iter()
+            .filter_map(|actor| {
+                let Actor::Npc(id, _) = actor else {
+                    return None;
+                };
+                let (r, _) = self.cache.npc(self.actor_order(*id)?)?;
+                let (_, stats) = self.cache.inventory.npc_vitals(
+                    *id,
+                    &r.prototype.as_ref()?.defaults,
+                    &r.instance(),
+                );
+                Some((*id, stats.current_health))
+            })
+            .collect();
         facts.speaker = Some(crate::content::script::Speaker {
             owner: npc.to_owned(),
-            vicinity: self.script_actor_vicinity(|at| self.in_script_vicinity(tile, at)),
+            health,
+            vicinity,
             player_controlled: self
                 .cache
                 .inventory

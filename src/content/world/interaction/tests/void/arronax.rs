@@ -2,7 +2,7 @@ use super::*;
 use crate::content::quest::Status;
 use crate::sector::objects::OriginalId;
 
-const ARRONAX: &str = "2:53870ee904ecf040b79e770f156d41c2";
+pub(super) const ARRONAX: &str = "2:53870ee904ecf040b79e770f156d41c2";
 const WARVEN: &str = "2:1c84699b8a7d58478f49d600efcc5c8e";
 
 fn hp(w: &InteractiveWorld, id: &str) -> i64 {

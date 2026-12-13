@@ -444,6 +444,7 @@ pub(super) struct Interaction {
 pub(super) struct Speaker {
     pub owner: String,
     pub vicinity: Vec<Actor>,
+    pub health: BTreeMap<crate::sector::objects::OriginalId, i64>,
     pub player_controlled: BTreeSet<String>,
 }
 
@@ -616,6 +617,33 @@ impl Slot {
 }
 
 impl State {
+    fn loop_actor_dead(&self, actor: Actor, owner: &str) -> Option<bool> {
+        if let Some(facts) = &self.interaction
+            && let Some(speaker) = &facts.speaker
+            && speaker.owner == owner
+        {
+            return match actor {
+                Actor::Npc(id, _) => Some(*speaker.health.get(&id)? <= 0),
+                Actor::Player => Some(facts.vitals[0][0] <= 0),
+                _ => None,
+            };
+        }
+        let dead = self
+            .lockable_use
+            .as_ref()
+            .map(|u| &u.dead)
+            .or_else(|| self.player_context.as_ref().map(|p| &p.dead));
+        match actor {
+            Actor::Npc(id, _) => {
+                let dead =
+                    dead.or_else(|| Some(&self.interaction.as_ref()?.item_use.as_ref()?.dead))?;
+                Some(dead.contains(&id.key()))
+            }
+            Actor::Player => Some(dead?.contains("player")),
+            _ => None,
+        }
+    }
+
     fn queue_journey(&mut self, journey: Journey) -> Result<(), String> {
         // CE executes same-map landing tiles while teleport_do still owns the PC.
         if self.teleport_pending {
@@ -1808,35 +1836,7 @@ impl Code {
                         None => None,
                     }
                 }
-                22 if cond.focus(0) == 10 => current_actor.and_then(|actor| {
-                    let state = view.state();
-                    if let Some(object) = &state.lockable_use {
-                        return match actor {
-                            Actor::Npc(id, _) => Some(object.dead.contains(&id.key())),
-                            Actor::Player => Some(object.dead.contains("player")),
-                            _ => None,
-                        };
-                    }
-                    if let Some(context) = &state.player_context {
-                        return match actor {
-                            Actor::Player => Some(context.dead.contains("player")),
-                            Actor::Npc(id, _) => Some(context.dead.contains(&id.key())),
-                            _ => None,
-                        };
-                    }
-                    let Actor::Npc(id, _) = actor else {
-                        return None;
-                    };
-                    Some(
-                        state
-                            .interaction
-                            .as_ref()?
-                            .item_use
-                            .as_ref()?
-                            .dead
-                            .contains(&id.key()),
-                    )
-                }),
+                22 if cond.focus(0) == 10 => current_actor.and_then(|actor| view.state().loop_actor_dead(actor, &attachee)),
                 20 if cond.focus(0) == 10 => loop_state.as_ref().and_then(|active| {
                     let state = view.state();
                     let name = match active.targets {
@@ -4690,6 +4690,42 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn dialogue_loop_death_uses_the_selected_actors_current_hp() {
+        let id = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let actor = Actor::Npc(id, None);
+        let mut state = State {
+            interaction: Some(Interaction {
+                vitals: [[8, 8], [0, 8]],
+                speaker: Some(Speaker {
+                    owner: "speaker".into(),
+                    vicinity: vec![actor, Actor::Player],
+                    health: BTreeMap::new(),
+                    player_controlled: BTreeSet::new(),
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(state.loop_actor_dead(actor, "speaker"), None);
+        assert_eq!(state.loop_actor_dead(Actor::Player, "speaker"), Some(false));
+        for hp in [1, 0, -1] {
+            state
+                .interaction
+                .as_mut()
+                .unwrap()
+                .speaker
+                .as_mut()
+                .unwrap()
+                .health
+                .insert(id, hp);
+            assert_eq!(state.loop_actor_dead(actor, "speaker"), Some(hp <= 0));
+        }
+    }
+
+    #[test]
     fn actor_protection_toggles_the_authored_bit_by_identity_across_reload() {
         let actor = crate::sector::objects::OriginalId {
             kind: 2,
@@ -5085,6 +5121,7 @@ pub(super) mod tests {
             speaker: Some(Speaker {
                 owner: owner.owner.clone(),
                 vicinity: ids.map(|id| Actor::Npc(id, None)).to_vec(),
+                health: BTreeMap::new(),
                 player_controlled: BTreeSet::new(),
             }),
             ..Default::default()
@@ -5128,6 +5165,7 @@ pub(super) mod tests {
             speaker: Some(Speaker {
                 owner: "other".into(),
                 vicinity: vec![],
+                health: BTreeMap::new(),
                 player_controlled: BTreeSet::new(),
             }),
             reaction: Some(53),
@@ -5171,6 +5209,7 @@ pub(super) mod tests {
                 speaker: Some(Speaker {
                     owner: guard.owner.clone(),
                     vicinity: vec![],
+                    health: BTreeMap::new(),
                     player_controlled: BTreeSet::new(),
                 }),
                 reaction: Some(55),
@@ -5222,6 +5261,7 @@ pub(super) mod tests {
                     owner: owner.owner.clone(),
                     player_controlled: BTreeSet::new(),
                     vicinity: vec![Actor::Player, Actor::Npc(id, Some(6408))],
+                    health: BTreeMap::new(),
                 }),
                 ..Default::default()
             }),

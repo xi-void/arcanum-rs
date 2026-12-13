@@ -205,6 +205,31 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m137-playtest" 
 
 **M137 passed native acceptance.** The player saw Kerghan transform into the dragon and attack. On joining him, Virgil left the party and turned hostile, and Kerghan explained his task. Installed-data replays from both checkpoints loaded the dragon’s multi-frame attack ART and resolved a five-AP miss against Virgil. A temporary post-attack save restored the dragon in a fresh process. The join replay reached line 336 with one additional fate point and reloaded with Virgil as the sole hostile. Both reloads checked party state, item ownership and active spell records.
 
+### Reporting the assassinations to Kerghan
+
+The winning `scr/01105kerghan.scr` and `dlg/01105kerghan.dlg` are both in `Arcanum5.dat`. In the two M141 saves quest 1031 was accepted at DLG 384 and flag 2666 is set. Either assignment flag (2666 or 2667) routes Kerghan's Dialog attachment to SCR row 3. It enumerates up to 100 nearby PCs and NPCs with Kerghan as the attachee and the PC as triggerer. Row 4 finds Arronax by internal name 6436 and jumps to row 94. Its sole operand is focus 10, the current loop object. In both saves this is Arronax, ID `2:53870ee904ecf040b79e770f156d41c2`, dead in the chamber.
+
+CE's `SCT_OBJ_IS_DEAD` counts focused objects for which `critter_is_dead` is true. It needs at least one match, and either every object must match or the focus must be an “any” selector. Focus 10 resolves one handle. CE treats a null handle as dead and tests current HP ≤ 0 for an actual critter. At row 94 the preceding name check has identified a real actor. A live Arronax takes the betrayal greeting at line 489. A dead Arronax continues the loop. Rows 5–7 and 95–97 also check names 6449, 6550 and 6551, routing to 495 if one is present alive. After these checks, row 14 opens DLG 395. [CE condition and branch selection](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/script.c#L952) · [CE current-HP predicate](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/critter.c#L608)
+
+Arronax's Dying SCR 1637 sets flag 2043. Gorgoth, Kraka-tur and the Bane of Kree increment global variable 1088 in Dying SCRs 2870, 2868 and 2396 respectively. Each sets flag 2048 when the count reaches three. All four winning Dying scripts are in `Arcanum2.dat`.
+
+| Native return | Saved conditions | Original dialogue and result |
+|---|---|---|
+| Arronax alone killed | 2043 set, 1088 zero, 2048 clear | Reply 399 at line 395 floats line 410, “Then do so and return.” Quest 1031 stays accepted. |
+| All four killed | 2043 set, 1088 three, 2048 set | Reply 396 (2666 and 2048) reaches line 414. Its `qu1031 4` completes the quest. Reply 415 calls SCR row 98 and action 132 requests the ending. The other assignment path uses reply 397, which requires 2667, 2043 and 2048. |
+
+This handoff goes straight to the ending slides. With flag 2056 clear and 2632 set, `modules/Arcanum.PATCH1` SCR 997 rows 18–21 select only slide 1 on this campaign. The winning `rules/slide.mes` pairs `slide/DeadWorld.bmp` with `sound/speech/slide/v41_m.mp3`. Let the 25-second recording finish to return to the main menu. The Device and Falchion scripts request their Bink movies separately. [CE ending and menu dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/anim_ui.c#L182)
+
+From the checkout, run either command with the fixture store selected. Talk to Kerghan and choose the matching report above. For native acceptance, capture the available report at line 395 in each save and the Dead World slide on the completed route. Confirm the narration finishes and Classic returns to the main menu. [Exact save names and hashes](KNOWN_ISSUES.md#m141-native-playtest)
+
+```sh
+export XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m140-playtest"
+# All four dead
+./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc --load-slot 000000000000000018f0e101f2edd9b8000682850000000a
+# Only Arronax dead
+./target/release/arcanum-rs play --windowed --follow --no-debug --no-rpc --load-slot 000000000000000018f0e0afdc0ddaaa0006828500000006
+```
+
 ### Kerghan's shell and endings
 
 The campaign dragon starts at 1,300 HP. Its installed prototype supplies resistances of 72 normal, 23 poison, 48 electrical and 90 fire. Taking Damage SCR 3087 reads the attachee's current and maximum HP at row 0. RS previously rejected that read, which vetoed ordinary hits despite the correct dragon target. Above 50 current HP the script allows damage. At 50 HP or less **before** a hit, it creates shell 27389 at the dragon's location with proportional HP, plays script eye 33 and casts spell 209 on the replacement. CE abandons the incoming hit when its original target has been destroyed. A lethal blow from above 50 HP can instead reach the dragon's Dying SCR 3061. [CE damage dispatch](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L1422)
