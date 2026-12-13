@@ -11,6 +11,8 @@ M84-R developer commands passed milestone acceptance, including the original mer
 
 Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep reproduction steps, evidence and dependencies current. Do not mark an issue resolved without verifying the affected production path.
 
+The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
+
 ## Open issues
 
 - **Falcon’s Ache · P1 · Resolved in M127. Native acceptance passed.** The player completed the encounter, continued the main quest through Qintarra and travelled to T’sen-Ang.
@@ -377,11 +379,13 @@ The player tested both choices from **M136 - Portal to Kerghan** with Raethrys�
 
 ### M141 native playtest
 
-**QUEST-029 · P1 · Fixed in installed replay, native acceptance pending.** Both return saves reached SCR 1105 statement 94 with Arronax dead in Kerghan's chamber. The dialogue invocation supplied nearby actor identities but lacked their current health for condition 22. The shared interpreter now reads the selected actor's health. The incomplete report kept quest 1031 accepted and produced line 410. The completed report awarded 13,800 XP once and restored with the quest completed and one ending request. [Return branches, ending and launch commands](ORIGINAL_TRANSITIONS.md#reporting-the-assassinations-to-kerghan)
+**QUEST-029 · P1 · Resolved in M141, native acceptance passed.** The player accepted Kerghan’s alternative ending. Both return saves reached SCR 1105 statement 94 with Arronax dead in Kerghan's chamber. The dialogue invocation supplied nearby actor identities but lacked their current health for condition 22. The shared interpreter now reads the selected actor's health. In the installed replay the incomplete report kept quest 1031 accepted and produced line 410. The completed report awarded 13,800 XP once and restored with the quest completed and one ending request. [Return branches, ending and launch commands](ORIGINAL_TRANSITIONS.md#reporting-the-assassinations-to-kerghan)
 
-**COMBAT-013 · P2 · Fatigue unconsciousness, deferred.** The player reported that Raethrys kept sliding when fatigue rendered her unconscious and the collapse animation did not play. The pre-cast checkpoint has the single player-assigned name `pre unconscious, cast fire flash`. The second checkpoint captures the reported result.
+**Arronax/Kerghan companion dialogue loop · Withdrawn.** The player identified the earlier observation as mistaken. There is no outstanding loop report from this playtest.
 
-**NPC-014 · P2 · Spectral corpses, deferred.** The player reported that Dark Champions, Berserkers and Bludgeoners left visible bodies after death and expected them to disappear. The Bludgeoner checkpoint precedes the lethal cast. The original disappearance trigger and timing still need investigation. Ordinary corpse looting and decay have their own lifecycle.
+**COMBAT-013 · P2 · Fatigue unconsciousness, open and player-confirmed.** The player reported that Raethrys kept sliding when fatigue rendered her unconscious and the collapse animation did not play. The pre-cast checkpoint has the single player-assigned name `pre unconscious, cast fire flash`. The second checkpoint captures the reported result. MOVE-003 also covers the pose after recovery.
+
+**NPC-014 · P2 · Spectral corpses, open and player-confirmed.** Dark Champions, Berserkers and Bludgeoners incorrectly left visible bodies after death. The Bludgeoner checkpoint precedes the lethal cast. The original disappearance trigger and timing still need investigation. Ordinary corpse looting and decay have their own lifecycle.
 
 The original files are in `$HOME/.local/share/arcanum-rs/regression-fixtures/m140-playtest/arcanum-rs/saves/`. Hashes cover the entire `.ars` file.
 
@@ -549,7 +553,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 
 **Follow-up priorities**
 
-- **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, and the M138 ending cinematics and Falchion pickup and equipment. Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. QUEST-029 tracks native acceptance of the assassination report and its narrated ending. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
+- **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, the M138 ending cinematics and Falchion pickup and equipment, and the M141 alternative ending (QUEST-029). Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 - **SCR and quest execution.** Prioritize the two blocked item interactions (INV-006, QUEST-006). Establish the authored conditions for the assassin, Brehgo and Radcliffe (NPC-009, NPC-010, DLG-003).
 - **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010) and the blocked Machined Plate Mail equip (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
 - **Technological combat.** Check Stun Grenade effects (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
@@ -566,7 +570,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 - **NPC-006 — Stennar's missing corpse at the Crash Site · P2 · Open.** During native playtesting, the player could see other corpses at the Zephyr Crash Site but could not find Stennar's body. In vanilla Arcanum, his body can be looted for a pack of matches and the Roseborough gift card. The card is used in later optional content in Roseborough.
   - **Placement and death state.** Locate Stennar's actor record and prototype in the installed map data. Check his initial visibility and object flags, then trace his activation and death scripts to determine whether he starts dead or dies by script. Distinguish an absent actor from a present but invisible corpse or an actor whose activation or death script never finished.
   - **Loot and persistence.** Before implementing a fix, compare the body and its inventory in vanilla/CE with the installed records, including the matches and gift card. Compare a fresh game with a saved game after reload and return to the site. Check whether corpse state persists and whether the same transition explains the passengers appearing to die again in [SAVE-001](#save-001--zephyr-passengers-appear-to-die-again-on-return-to-the-crash-site). A shared cause remains unverified.
-- **WORLD-002 — Shrine inscription · P2 · Open.** The original Crash Site shrine attaches script 1238 to Examine. That script prints a DLG line. The inscription still needs the scenery Examine path.
+- **WORLD-002 — Shrine inscription · P2 · Needs current reproduction.** The original Crash Site shrine attaches SCR 1238 to Examine and prints a DLG line. The early report predated the shared scenery Examine path used for the Panarii tomb lid in M129. The shrine’s own inscription still needs a hover check.
 
 #### Shrouded Hills — NPCs, dialogue and quest items
 
@@ -910,8 +914,9 @@ For each EQUIP-001 observation, trace the winning installed item prototype, orig
 
 ### INV-007 — Scripted item handoff loses a quest item when the player’s inventory is full
 
-- **P1 · Open · Confirmed quest-item loss in native play.** The Black Root innkeeper sent the player to the local smith for a strongbox. With the player’s inventory full, the smith attempted the handoff. The strongbox appeared neither in inventory nor on the ground beneath the player’s sprite. The player could not retrieve it. Its final owner, location and persistence are unknown.
+- **P1 · Open · Full-inventory handoff.** The Black Root innkeeper sent the player to the local smith for a strongbox. With the player’s inventory full, the smith attempted the handoff. The strongbox appeared neither in inventory nor on the ground beneath the player’s sprite. The player could not retrieve it. Its final owner, location and persistence were not recorded.
 - **Loghaire’s note.** With the player’s inventory full, speaking with Loghaire broke the dialogue and the player did not receive his note. The report identifies no separate save for this handoff. The note’s disposition and whether it shares the strongbox defect’s cause remain unverified.
+- **M142 resource check.** In the winning `Arcanum5.dat`, Garret’s DLG 1727 lines 151, 154, 171 and 190 give the trunk **key** (`in-4420`) and direct the player to the trunk by his bedroom. Hallaway takes the **box** (`in 5645`) at DLG 1726 line 144. Loghaire’s DLG 1071 line 301 gives his **letter** (`in -5203`). Both gifts use CE’s negative `DIALOG_ACTION_IN`, which checks the resulting parent and places the existing item at the PC’s feet if the transfer did not deliver it. RS propagates a fit error from the named transfer. M138’s ground fallback covers SCR-created items. Trace the key, original trunk contents and letter separately on replay.
 - **Expected vanilla behavior.** If the inventory is full when a script or NPC dialogue gives the player an item, the item drops on the ground beneath the player’s sprite. It retains its original identity and properties and can be picked up.
 - **Scope and investigation.** Trace the smith’s and Loghaire’s installed handoffs through the shared transaction and locate the reported ground fallback in CE. Follow each item ID through the capacity check, ownership change and ground placement to distinguish rejection, destruction and inaccessible placement. Preserve the authored dialogue and quest flags.
 - **Regression coverage to add.** Exercise the full-inventory handoff with the strongbox, other NPC gifts, quest rewards and direct scripted item deliveries. Verify stacking, tile collision and pickup, then check the item’s identity, ownership and retrievability after save/load and sector reactivation.
@@ -998,6 +1003,8 @@ The M61 rollback removed the first M62–M64 implementation. The following obser
 | MAP-001 | P2 | Open Tarant's local map. An earlier build reported `townmap/tarant/tarant.tmi: invalid atlas tile grid`. | Decode and display the original local atlas through normal VFS precedence. |
 | NPC-001 | P2 | Recheck Tulla Interior and previously unresolved scaled NPC/creature appearances against CE. | Resolve original appearance data through the generic mobile renderer. |
 | UI-002 | P2 | Inspect the top HUD time/sky display. M63-R screenshots show an empty pale field. Determine whether this is an inactive component or a rendering discrepancy. | Display the applicable original ART/state once its dependencies are available. |
+
+M92’s Tarant TMI grid correction under MAP-003 supersedes MAP-001. The M82-R day/night strip and pointer captures under **HUD — Day/night indicator artwork** supersede the empty-clock report in UI-002. NPC-001 still needs an identifiable scaled actor.
 
 ## Deferred gameplay dependencies
 
