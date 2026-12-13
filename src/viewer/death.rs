@@ -434,21 +434,27 @@ mod tests {
     #[test]
     #[ignore = "requires installed slides and the M138 Device handoff checkpoint"]
     fn installed_campaign_ending_slide_lifecycle() {
+        check_ending_slides("M138 - Device ending", &[10, 12, 20, 33, 39, 44]);
+    }
+
+    #[test]
+    #[ignore = "requires installed slides and the native completed-assassination save"]
+    fn installed_kerghan_assignment_slide_lifecycle() {
+        check_ending_slides("kherganafterkillingthebanished", &[1]);
+    }
+
+    fn check_ending_slides(name: &str, expected: &[i32]) {
         let store = save::Store::user().unwrap();
         let slot = store
             .slots()
             .unwrap()
             .into_iter()
-            .find(|s| {
-                s.metadata
-                    .as_ref()
-                    .is_ok_and(|m| m.name == "M138 - Device ending")
-            })
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
             .unwrap();
         let state = store.load(&slot.id).unwrap();
         let mut vfs = super::super::interaction_tests::resources();
         let slides = arcanum_rs::content::script::ending_slides(&mut vfs, &state.scripts).unwrap();
-        assert_eq!(slides, [10, 12, 20, 33, 39, 44]);
+        assert_eq!(slides, expected);
         let now = Instant::now();
         let mut presentation = Presentation::ending(now);
         assert!(!presentation.world_active());
@@ -461,6 +467,10 @@ mod tests {
                 panic!("Missing slide fade")
             };
             let duration = presentation.slide.as_ref().unwrap().duration;
+            assert!(
+                duration > Duration::from_secs(3),
+                "missing narration for slide {id}"
+            );
             presentation.advance(start + FADE);
             assert_eq!(
                 presentation.advance(start + FADE + duration / 2),

@@ -375,6 +375,26 @@ The player tested both choices from **M136 - Portal to Kerghan** with Raethrys�
 - **COMBAT-012 — Dragon damage and Disintegrate · P1 · M138 native acceptance pending.** The attached dragon's HP read failed in Taking Damage SCR 3087 and vetoed normal hits. Disintegrate also omitted the prototype's spell exclusion. The installed replay damaged the replacement dragon with a weapon and Harm, reached the shell on a subsequent hit from at most 50 HP, and restored the dragon after the shell healed past 720 HP. [Protection and regeneration](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 - **QUEST-028 — Void Ring handoff · P1 · Fixed in installed replay.** SCR 1105 row 68 lacked action 66. Reply 362 now gives Raethrys one serialized prototype 8298 in her campaign backpack and opens DLG 364. Reply 385 accepts quest 1031, and Virgil stays hostile after restart. M139 native acceptance confirmed the ring can be equipped and used from the task checkpoint. [Joining dialogue](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 
+### M141 native playtest
+
+**QUEST-029 · P1 · Fixed in installed replay, native acceptance pending.** Both return saves reached SCR 1105 statement 94 with Arronax dead in Kerghan's chamber. The dialogue invocation supplied nearby actor identities but lacked their current health for condition 22. The shared interpreter now reads the selected actor's health. The incomplete report kept quest 1031 accepted and produced line 410. The completed report awarded 13,800 XP once and restored with the quest completed and one ending request. [Return branches, ending and launch commands](ORIGINAL_TRANSITIONS.md#reporting-the-assassinations-to-kerghan)
+
+**COMBAT-013 · P2 · Fatigue unconsciousness, deferred.** The player reported that Raethrys kept sliding when fatigue rendered her unconscious and the collapse animation did not play. The pre-cast checkpoint has the single player-assigned name `pre unconscious, cast fire flash`. The second checkpoint captures the reported result.
+
+**NPC-014 · P2 · Spectral corpses, deferred.** The player reported that Dark Champions, Berserkers and Bludgeoners left visible bodies after death and expected them to disappear. The Bludgeoner checkpoint precedes the lethal cast. The original disappearance trigger and timing still need investigation. Ordinary corpse looting and decay have their own lifecycle.
+
+The original files are in `$HOME/.local/share/arcanum-rs/regression-fixtures/m140-playtest/arcanum-rs/saves/`. Hashes cover the entire `.ars` file.
+
+| Player-assigned name | Slot ID | SHA-256 |
+|---|---|---|
+| kherganafterkillingthebanished | `000000000000000018f0e101f2edd9b8000682850000000a` | `8e555eb1f103bd02187f64fdaac156f1a706e7b895ce3d48ce1758c03c4538a0` |
+| talking with khergan after killing arronax | `000000000000000018f0e0afdc0ddaaa0006828500000006` | `8d4ea5ec3fc19289407b524a0e9154dcec29e18c51684f554915e33f296fadef` |
+| pre unconscious, cast fire flash | `000000000000000018f0e04e0448d1540006828500000001` | `e93f85acfb39b1d8db3bbc2ca0d3d2033e1a3a96f5d4f458a227f38dd9cfdfab` |
+| unconscious no animaton | `000000000000000018f0e0493b4ae3c00006828500000000` | `8aafb35250b00c8debc722fb780263e21b33c109bd771ffc3e7e6f2837a96efd` |
+| berserker bodies persisting | `000000000000000018f0e0714bf4873f0006828500000003` | `3efc9e9d78f91e61d945b87dcc19237c7b3645ee1927fa958e64c75999211c0c` |
+| dark champion bodies persisting | `000000000000000018f0e0557248c3780006828500000002` | `de405cdbeb22e197b3c92d75e5582d77b85ed3f47ea51b1c44b0c6e92baa3b1c` |
+| bludgeoner bodies persisting pre death - cast fireflash | `000000000000000018f0e08351c66f5f0006828500000004` | `8a233a5a84c5517d298cab4eb4d28143650f1d5cdab4fef25c7992fe89f695d1` |
+
 ### SAVE-002 — Prepared Falchion checkpoints fail to load from the native Load Game menu
 
 **P1 · Fixed in M139, native acceptance passed.** The player loaded the previously failing Falchion saves through Classic’s Load Game menu. The three slots list valid metadata and pass the save checksum. On the shell checkpoint the pre-fix release exited from `--load-slot` with `Saved door void - cave of kriggyrd's falchion/335544326:74 is unavailable`. Classic dispatches the selected slot ID to the same restore function. SCR 1239 switched off the altar scenery on pickup. All three saves preserve that record, including the two saved on a different map. The map validator required every switched-off record to be a portal. CE's `SAT_TOGGLE_STATE` applies `OF_OFF` to the selected object. M139 validates a saved switch against placed scenery or portals and retains portal-only validation for door poses and locks. The M138 headless restore omitted the all-map validation step.
@@ -529,7 +549,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 
 **Follow-up priorities**
 
-- **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, and the M138 ending cinematics and Falchion pickup and equipment. Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. Completing Kerghan’s assignment elsewhere in the Void is a separate campaign route. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
+- **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, and the M138 ending cinematics and Falchion pickup and equipment. Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. QUEST-029 tracks native acceptance of the assassination report and its narrated ending. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 - **SCR and quest execution.** Prioritize the two blocked item interactions (INV-006, QUEST-006). Establish the authored conditions for the assassin, Brehgo and Radcliffe (NPC-009, NPC-010, DLG-003).
 - **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010) and the blocked Machined Plate Mail equip (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
 - **Technological combat.** Check Stun Grenade effects (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
