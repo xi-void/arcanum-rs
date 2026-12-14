@@ -265,7 +265,7 @@ fn installed_wearable_campaign_helmets_use_instance_scripts() {
             };
             let npc = npc.key();
             let mut facts = w.script_inventory(&mut r.vfs, &npc, None).unwrap();
-            facts.give(2815, 1, 0, true).unwrap();
+            facts.dialogue_gift(2815);
             let mut scripts = w.cache.scripts.clone();
             scripts.interaction = Some(facts);
             w.commit_script_inventory(&mut r.vfs, &npc, &mut scripts)

@@ -492,6 +492,10 @@ pub(super) enum Transfer {
         from: u8,
         to: u8,
     },
+    DialogueGift {
+        id: String,
+        from: u8,
+    },
 }
 
 impl Interaction {
@@ -541,22 +545,27 @@ impl Interaction {
         self.operations.push(Transfer::Gold { actor, delta });
         Ok(())
     }
-    pub fn give(&mut self, name: u32, from: u8, to: u8, include_stock: bool) -> Result<(), String> {
-        let index = self
+    pub fn dialogue_gift(&mut self, name: u32) {
+        // DIALOG_ACTION_IN searches the speaker before substitute stock. If
+        // neither still owns the item, CE simply continues the dialogue.
+        for side in [1, 2] {
+            if let Some(entry) = self.items.iter_mut().find(|e| e.0 == side && e.1 == name) {
+                self.operations.push(Transfer::DialogueGift {
+                    id: entry.2.clone(),
+                    from: side,
+                });
+                entry.0 = 0;
+                break;
+            }
+        }
+    }
+
+    pub fn give(&mut self, name: u32, from: u8, to: u8) -> Result<(), String> {
+        let entry = self
             .items
-            .iter()
-            .position(|(side, n, _)| *side == from && *n == name)
-            .or_else(|| {
-                include_stock
-                    .then(|| {
-                        self.items
-                            .iter()
-                            .position(|(side, n, _)| *side == 2 && *n == name)
-                    })
-                    .flatten()
-            })
+            .iter_mut()
+            .find(|(side, n, _)| *side == from && *n == name)
             .ok_or_else(|| format!("Source does not own item named {name}"))?;
-        let entry = &mut self.items[index];
         self.operations.push(Transfer::Item {
             id: entry.2.clone(),
             from: entry.0,
@@ -3860,7 +3869,6 @@ impl Code {
                             u32::try_from(a).map_err(|_| unresolved())?,
                             side,
                             actor(action.focus(2)).ok_or_else(unresolved)?,
-                            false,
                         )
                     }
                     .map_err(fault)?;
@@ -5852,5 +5860,30 @@ pub(super) mod tests {
         assert_eq!(run(&bytes).statement, None);
         bytes.pop();
         assert!(Code::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn dialogue_gift_prefers_the_speaker_then_stock_and_skips_missing_items() {
+        let mut facts = Interaction {
+            items: vec![(2, 42, "stock".into()), (1, 42, "speaker".into())],
+            ..Interaction::default()
+        };
+        for _ in 0..3 {
+            facts.dialogue_gift(42);
+        }
+        assert_eq!(
+            facts.operations,
+            [
+                Transfer::DialogueGift {
+                    id: "speaker".into(),
+                    from: 1
+                },
+                Transfer::DialogueGift {
+                    id: "stock".into(),
+                    from: 2
+                },
+            ]
+        );
+        assert!(facts.give(42, 1, 0).is_err());
     }
 }

@@ -103,6 +103,7 @@ impl Layout {
             }
             Ok(())
         })
+        .map_err(Into::into)
     }
 
     pub(super) fn insert_with(
@@ -113,7 +114,7 @@ impl Layout {
         mut item: Item,
         requested: Option<usize>,
         mut key_event: impl FnMut(&mut Vfs, &mut Item) -> Result<(), String>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, PlacementError> {
         let destination = Place::Owned(owner.clone());
         let from = state.place(&item).report();
         let id = item.id;
@@ -124,7 +125,9 @@ impl Layout {
             Some(
                 self.grid
                     .fit(id, item.footprint.cells, owner.rows(), requested)
-                    .ok_or("Item does not fit in the requested destination")?,
+                    .ok_or(PlacementError::CannotInsert(
+                        "Item does not fit in the requested destination",
+                    ))?,
             )
         };
         if !matches!(owner, Owner::Container(..)) && matches!(item.category, 11 | 12) {
@@ -162,7 +165,9 @@ impl Layout {
                         .fit(ring.id, ring.footprint.cells, owner.rows(), Some(ring_slot))
                         .is_none()
                 {
-                    return Err("Populated keyring does not fit in its inventory location".into());
+                    return Err(PlacementError::CannotInsert(
+                        "Populated keyring does not fit in its inventory location",
+                    ));
                 }
                 if item.category == 12 {
                     let mut grid = self.grid.clone();
@@ -172,7 +177,9 @@ impl Layout {
                     }
                     slot = Some(
                         grid.fit(id, item.footprint.cells, owner.rows(), slot)
-                            .ok_or("Incoming keyring does not fit in its inventory location")?,
+                            .ok_or(PlacementError::CannotInsert(
+                                "Incoming keyring does not fit in its inventory location",
+                            ))?,
                     );
                     key_event(vfs, &mut item)?;
                     for c in state
@@ -203,7 +210,9 @@ impl Layout {
                 }
                 slot = Some(
                     grid.fit(id, item.footprint.cells, owner.rows(), slot)
-                        .ok_or("Populated keyring does not fit in its inventory location")?,
+                        .ok_or(PlacementError::CannotInsert(
+                            "Populated keyring does not fit in its inventory location",
+                        ))?,
                 );
                 key_event(vfs, &mut item)?;
                 for key in keys {
