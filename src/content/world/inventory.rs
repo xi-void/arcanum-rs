@@ -1,6 +1,8 @@
 //! Connect session inventory to original map records and world presentation.
 use super::super::character::{Character, CharacterStatistics, Encumbrance, EquipmentSlot, Rules};
-use super::super::inventory::{COLUMNS, Footprint, Grid, Item, Owner, Place, State, Tile};
+use super::super::inventory::{
+    COLUMNS, Footprint, Grid, Item, Owner, Place, PlacementError, State, Tile,
+};
 use super::super::player::Appearance;
 use super::super::read_bounded;
 use crate::content::fate::Fate;
@@ -1480,12 +1482,36 @@ impl InteractiveWorld {
         hour: u8,
         quantity: Option<u32>,
     ) -> Result<Value, String> {
+        let item = self.movable_item(vfs, key)?;
+        self.place_item(vfs, item, action, hour, quantity)
+            .map_err(Into::into)
+    }
+
+    fn movable_item(&self, vfs: &mut Vfs, key: &str) -> Result<Item, String> {
         if self.unconscious() {
             return Err("Player is incapacitated".into());
         }
-        let id = parse_id(key)?;
-        let item = self.records(vfs).item(id, &self.cache.inventory.state)?;
-        self.place_item(vfs, item, action, hour, quantity)
+        self.records(vfs)
+            .item(parse_id(key)?, &self.cache.inventory.state)
+    }
+
+    fn deliver_dialogue_gift(
+        &mut self,
+        vfs: &mut Vfs,
+        key: &str,
+        from: Owner,
+    ) -> Result<(), String> {
+        let item = self.movable_item(vfs, key)?;
+        let transfer = Move::Transfer(from, Owner::Player, None, Access::Script);
+        let hour = self.cache.hour;
+        match self.place_item(vfs, item.clone(), transfer, hour, None) {
+            Ok(_) => Ok(()), // Includes collection into a keyring or a matching stack.
+            Err(PlacementError::CannotInsert(_)) => {
+                self.place_item(vfs, item, Move::DropGift, hour, None)?;
+                Ok(())
+            }
+            Err(reason) => Err(reason.into()),
+        }
     }
 
     // SAT_CREATE_ITEM creates at the recipient's feet before attempting item_transfer.
@@ -1519,16 +1545,7 @@ impl InteractiveWorld {
             None,
         ) {
             Ok(_) => Ok(()),
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "Item does not fit in the requested destination"
-                        | "Item exceeds the character's carry capacity"
-                        | "Item exceeds the recipient's carrying capacity"
-                        | "Technophobia prevents picking up technological items"
-                        | "Player currency limit exceeded"
-                ) =>
-            {
+            Err(PlacementError::CannotInsert(_)) => {
                 let art = self.records(vfs).ground_art(&item, tile, self.reference)?;
                 let place = item.original.clone();
                 self.cache.inventory.state.put(item, place, None);
@@ -1537,7 +1554,7 @@ impl InteractiveWorld {
                 self.cache.activate(&self.cache.active.clone());
                 Ok(())
             }
-            Err(reason) => Err(reason),
+            Err(reason) => Err(reason.into()),
         }
     }
 
@@ -1548,16 +1565,17 @@ impl InteractiveWorld {
         action: Move,
         hour: u8,
         quantity: Option<u32>,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, PlacementError> {
         let id = item.id;
         let mut records = self.records(vfs);
         let state = &self.cache.inventory.state;
         let incoming = matches!(action, Move::Grant(_) | Move::Create(_));
         let creating = matches!(action, Move::Create(_));
+        let drop_gift = matches!(action, Move::DropGift);
         let current = state.place(&item).clone();
         let scripted_transfer = matches!(
             action,
-            Move::Transfer(_, _, _, Access::Script) | Move::Create(_)
+            Move::Transfer(_, _, _, Access::Script) | Move::Create(_) | Move::DropGift
         );
         let flags = check_move_access(&item, state, scripted_transfer)?;
         let mut remainder = None;
@@ -1578,7 +1596,8 @@ impl InteractiveWorld {
         let pickup = matches!(action, Move::Pickup(_));
         let authorized = matches!(
             action,
-            Move::Create(_)
+            Move::DropGift
+                | Move::Create(_)
                 | Move::Transfer(
                     _,
                     _,
@@ -1599,7 +1618,10 @@ impl InteractiveWorld {
                 self.check_inventory_reach(*tile)?;
                 (Place::Owned(Owner::Player), slot)
             }
-            Move::Drop if current == Place::Owned(Owner::Player) => {
+            Move::Drop | Move::DropGift => {
+                if !drop_gift && current != Place::Owned(Owner::Player) {
+                    return Err("Only player-owned items can be dropped".into());
+                }
                 let player = self
                     .cache
                     .player
@@ -1616,7 +1638,6 @@ impl InteractiveWorld {
                 }
                 (Place::Ground(self.map.clone(), tile), None)
             }
-            Move::Drop => return Err("Only player-owned items can be dropped".into()),
             Move::Transfer(from, to, slot, access) => {
                 if matches!(access, Access::Purchase) {
                     item.identify();
@@ -1713,9 +1734,9 @@ impl InteractiveWorld {
                             self,
                         )?;
                         if result.outcome != (script::Outcome::Return { run_default: true }) {
-                            return Err(feedback.unwrap_or_else(|| {
-                                "The container will not accept this item".into()
-                            }));
+                            return Err(feedback
+                                .unwrap_or_else(|| "The container will not accept this item".into())
+                                .into());
                         }
                         callbacks.scripts = Some(staged);
                     }
@@ -1726,7 +1747,9 @@ impl InteractiveWorld {
                 Some(records.layout(state, owner, container.as_ref())?)
             }
             Place::Ground(_, tile) => {
-                ground = Some(records.ground_art(&item, *tile, self.reference)?);
+                if !drop_gift {
+                    ground = Some(records.ground_art(&item, *tile, self.reference)?);
+                }
                 None
             }
             _ => return Err("Invalid transfer destination".into()),
@@ -1737,13 +1760,17 @@ impl InteractiveWorld {
                 && self.inventory_counters()[0] + u64::from(item.stats.quantity.unwrap_or(0))
                     > i32::MAX as u64
             {
-                return Err("Player currency limit exceeded".into());
+                return Err(PlacementError::CannotInsert(
+                    "Player currency limit exceeded",
+                ));
             }
             let inventory = &self.cache.inventory;
             if inventory.character.background == 72
                 && item.stats.complexity.is_some_and(|value| value < 0)
             {
-                return Err("Technophobia prevents picking up technological items".into());
+                return Err(PlacementError::CannotInsert(
+                    "Technophobia prevents picking up technological items",
+                ));
             }
             if !collecting
                 && inventory
@@ -1751,7 +1778,9 @@ impl InteractiveWorld {
                     .saturating_add(item.weight(inventory.aptitude()))
                     > i64::from(inventory.statistics().carry_capacity)
             {
-                return Err("Item exceeds the character's carry capacity".into());
+                return Err(PlacementError::CannotInsert(
+                    "Item exceeds the character's carry capacity",
+                ));
             }
         }
         if current != destination {
@@ -1786,7 +1815,9 @@ impl InteractiveWorld {
                 && character.background == 72
                 && item.stats.complexity.is_some_and(|v| v < 0)
             {
-                return Err("Technophobia prevents picking up technological items".into());
+                return Err(PlacementError::CannotInsert(
+                    "Technophobia prevents picking up technological items",
+                ));
             }
             let owner = self.actor_owner(*actor);
             let layout = layout.as_ref().expect("owned destination");
@@ -1803,7 +1834,9 @@ impl InteractiveWorld {
                 && weight.saturating_add(item.weight(stats.aptitude))
                     > i64::from(stats.carry_capacity)
             {
-                return Err("Item exceeds the recipient's carrying capacity".into());
+                return Err(PlacementError::CannotInsert(
+                    "Item exceeds the recipient's carrying capacity",
+                ));
             }
             // CE item_wield_best_all runs on insertion. Keep the complete exchange
             // staged until both the incoming equipment and the old item's grid cell fit.
@@ -1931,6 +1964,7 @@ impl InteractiveWorld {
             None
         };
         let world_changed = matches!(current, Place::Ground(..))
+            || drop_gift
             || ground.is_some()
             || removed_clothing.is_some()
             || added_clothing.is_some();
@@ -1956,6 +1990,19 @@ impl InteractiveWorld {
         if (incoming || current != destination) && !acquiring_ring {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &destination, InsertItem)?;
         }
+        // CE sub_466E50 collects loose items on an occupied tile into a junk
+        // pile. Prepare its resources before publishing the removal callback.
+        let spill = if drop_gift && let Place::Ground(_, tile) = destination {
+            Some(debris::Spill::dialogue_gift(
+                vfs,
+                self,
+                tile,
+                item.clone(),
+                &mut callbacks,
+            )?)
+        } else {
+            None
+        };
         let event_base = &self.cache.scripts;
         let pc = self.cache.player.as_ref().map(Player::tile);
         let key_containers = matches!(item.category, 11 | 12)
@@ -1963,7 +2010,11 @@ impl InteractiveWorld {
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
-        let mut result = if let Some((worn, old)) = wear {
+        let mut result = if let Some(spill) = spill {
+            spill.commit(session, self.game_second);
+            let change = &session.state.changes[&id];
+            json!({"id":id.key(),"from":current.report(),"to":change.place.report(),"slot":change.slot})
+        } else if let Some((worn, old)) = wear {
             if let Some((old, owner, cell)) = old {
                 session.wielded.remove(&old.id);
                 session.state.put(old, Place::Owned(owner), Some(cell));
@@ -2045,7 +2096,7 @@ impl InteractiveWorld {
             result["remaining_quantity"] = json!(rest.stats.quantity);
             session.state.put(rest, current, source_slot);
             session.state.next_generated += 1;
-        } else {
+        } else if !drop_gift {
             session.decay.remove(&id);
             session.ground.remove(&id);
         }
@@ -2565,6 +2616,7 @@ fn check_move_access(item: &Item, state: &State, scripted_transfer: bool) -> Res
 }
 
 enum Move {
+    DropGift,
     Create(Owner),
     Grant(Option<usize>),
     Pickup(Option<usize>),

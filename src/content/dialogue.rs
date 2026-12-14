@@ -711,8 +711,11 @@ impl Conversation {
                         .interaction
                         .as_mut()
                         .ok_or("Item transfer context unavailable")?;
-                    let from = u8::from(n < 0);
-                    facts.give(n.unsigned_abs(), from, 1 - from, n < 0)?;
+                    if n < 0 {
+                        facts.dialogue_gift(n.unsigned_abs());
+                    } else {
+                        facts.give(n as u32, 0, 1)?;
+                    }
                     continue;
                 }
             };

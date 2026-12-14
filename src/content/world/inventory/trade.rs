@@ -696,6 +696,9 @@ impl InteractiveWorld {
         let provoked = self.cache.inventory.combat.provoked.clone();
         let container_art = self.cache.inventory.container_art.clone();
         let ground = self.cache.inventory.ground.clone();
+        let piles = self.cache.inventory.piles.clone();
+        let decay = self.cache.inventory.decay.clone();
+        let structures = self.cache.door_states.structures.clone();
         let switched_off = self.cache.door_states.switched_off.clone();
         let revision = self.cache.inventory.revision;
         let sounds = self.sounds.len();
@@ -712,9 +715,13 @@ impl InteractiveWorld {
             self.cache.inventory.skill_random = skill_random;
             self.cache.inventory.accounts = accounts;
             self.cache.inventory.combat.provoked = provoked;
-            let redraw = self.cache.inventory.ground.keys().ne(ground.keys())
+            let redraw = self.cache.inventory.revision != revision
+                || self.cache.inventory.ground.keys().ne(ground.keys())
                 || self.cache.door_states.switched_off != switched_off;
             self.cache.inventory.ground = ground;
+            self.cache.inventory.piles = piles;
+            self.cache.inventory.decay = decay;
+            self.cache.door_states.structures = structures;
             self.cache.door_states.switched_off = switched_off;
             if redraw
                 || self
@@ -1254,6 +1261,9 @@ impl InteractiveWorld {
                     Transfer::Gold { actor: 0, delta } => world.adjust_player_gold(vfs, delta)?,
                     Transfer::Gold { actor: 1, delta } => world.adjust_npc_gold(vfs, npc, delta)?,
                     Transfer::Gold { .. } => return Err("Invalid currency owner".into()),
+                    Transfer::DialogueGift { id, from } => {
+                        world.deliver_dialogue_gift(vfs, &id, owner(from)?)?;
+                    }
                     Transfer::Item { id, from, to } => {
                         world.move_item(
                             vfs,

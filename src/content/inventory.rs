@@ -327,6 +327,46 @@ impl Item {
     }
 }
 
+/// Only a recipient's insertion restrictions allow a scripted gift to fall
+/// back to the world. Resource, ownership and callback failures stay errors.
+#[derive(Debug)]
+pub(super) enum PlacementError {
+    CannotInsert(&'static str),
+    Rejected(String),
+}
+
+impl From<String> for PlacementError {
+    fn from(reason: String) -> Self {
+        Self::Rejected(reason)
+    }
+}
+
+impl From<&str> for PlacementError {
+    fn from(reason: &str) -> Self {
+        Self::Rejected(reason.to_owned())
+    }
+}
+
+impl From<PlacementError> for String {
+    fn from(error: PlacementError) -> Self {
+        match error {
+            PlacementError::CannotInsert(reason) => reason.to_owned(),
+            PlacementError::Rejected(reason) => reason,
+        }
+    }
+}
+
+impl std::fmt::Display for PlacementError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::CannotInsert(reason) => reason,
+            Self::Rejected(reason) => reason,
+        })
+    }
+}
+
+impl std::error::Error for PlacementError {}
+
 #[derive(Clone, Default)]
 pub(super) struct Grid {
     pub items: BTreeMap<OriginalId, (usize, [usize; 2])>,
@@ -434,14 +474,16 @@ impl State {
         item: Item,
         destination: Place,
         grid: Option<(&Grid, Option<usize>)>,
-    ) -> Result<Value, &'static str> {
+    ) -> Result<Value, PlacementError> {
         let slot = match (&destination, grid) {
             (Place::Owned(owner), Some((grid, requested))) => Some(
                 grid.fit(item.id, item.footprint.cells, owner.rows(), requested)
-                    .ok_or("Item does not fit in the requested destination")?,
+                    .ok_or(PlacementError::CannotInsert(
+                        "Item does not fit in the requested destination",
+                    ))?,
             ),
             (Place::Ground(..), None) => None,
-            _ => return Err("Invalid inventory destination"),
+            _ => return Err("Invalid inventory destination".into()),
         };
         let result = json!({
             "id":item.id.key(),"from":self.place(&item).report(),"to":destination.report(),

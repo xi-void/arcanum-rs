@@ -609,7 +609,7 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
   - The earlier fresh bridge crossing (SH-002) ended before William was visible. Once the spawn conditions hold, trace the first threatening line and the route by which the player receives the note.
   - **Technologist campaign.** Radcliffe was present in Shrouded Hills and did not approach the player. Starting dialogue manually worked. The conditions for an automatic approach remain unverified.
 - **NPC-010 — Brehgo’s spirit · P2 · Needs reproduction.** The player approached the spirit’s expected location during the Shrouded Hills playtest and saw no apparition. The original activation conditions, including whether proximity alone suffices, remain unverified.
-- **QUEST-006 — Lloyd Gurloes’s Fine Dagger reward · P1 · Open.** After delivering Pure Ore to Lloyd Gurloes in Shrouded Hills, the player could not collect the Fine Dagger. The HUD reported `unresolved script action 66 at statement 5`, blocking the original quest reward interaction.
+- **QUEST-006 — Lloyd Gurloes’s Fine Dagger reward · M138 implementation verified headlessly in M144.** The original report saw `unresolved script action 66 at statement 5`. The Shrouded Hills save records the Pure Ore delivery at DLG 1140 line 89 and the elapsed timer flag 2069. Greeting response 9 resumes SCR 1140 at statement 5, creates basic prototype 6051 (serialized 6071) and reaches line 101. The reward appeared once in the backpack with room and at the PC’s feet with a full grid. The next greeting offered response 10. Native reward collection awaits confirmation. [Checkpoints and launch commands](#m144-playtest-checkpoints)
 - **DLG-004 — William Radcliffe’s disabled responses · P2 · Needs reproduction.** With William’s dialogue open, try selecting the greyed-out responses. They cannot be selected. Responses whose authored conditions are met should be selectable. Record the affected lines and character and quest state to distinguish an intended restriction from a response-condition or action the dialogue system cannot evaluate.
 - **SH-003 — Ristezze · Resolved in M86-R.** RPC verified his living greeting, repeat responses and camera bargain. Response 37 moved the original Crash Site camera into the shop chest. Line 370 completed quest 1037, recorded the information about P. Schuyler & Sons and marked Tarant. The installed regression also loots his key after death, opens his locked chest, uses the map to mark Tarant and reads the receipt to advance the story. Image-type documents currently show their item name. Their original full-size artwork remains pending.
 - **QUEST-002 — Doc Roberts · Resolved in M86-R.** SCR action 7 calls the walk script at statement 30. Doc's own movement triggers his new bank standpoint. The installed encounter regression accepts his offer, recruits him as a forced follower, activates the three robbers, checks his combat allegiance and dispatches their deaths. His heartbeat disbands him and opens reward line 186. The reward weapon's InsertItem script reveals it in the backpack.
@@ -940,12 +940,64 @@ For each EQUIP-001 observation, trace the winning installed item prototype, orig
 
 ### INV-007 — Scripted item handoff loses a quest item when the player’s inventory is full
 
-- **P1 · Open · Full-inventory handoff.** The Black Root innkeeper sent the player to the local smith for a strongbox. With the player’s inventory full, the smith attempted the handoff. The strongbox appeared neither in inventory nor on the ground beneath the player’s sprite. The player could not retrieve it. Its final owner, location and persistence were not recorded.
-- **Loghaire’s note.** With the player’s inventory full, speaking with Loghaire broke the dialogue and the player did not receive his note. The report identifies no separate save for this handoff. The note’s disposition and whether it shares the strongbox defect’s cause remain unverified.
-- **M142 resource check.** In the winning `Arcanum5.dat`, Garret’s DLG 1727 lines 151, 154, 171 and 190 give the trunk **key** (`in-4420`) and direct the player to the trunk by his bedroom. Hallaway takes the **box** (`in 5645`) at DLG 1726 line 144. Loghaire’s DLG 1071 line 301 gives his **letter** (`in -5203`). Both gifts use CE’s negative `DIALOG_ACTION_IN`, which checks the resulting parent and places the existing item at the PC’s feet if the transfer did not deliver it. RS propagates a fit error from the named transfer. M138’s ground fallback covers SCR-created items. Trace the key, original trunk contents and letter separately on replay.
-- **Expected vanilla behavior.** If the inventory is full when a script or NPC dialogue gives the player an item, the item drops on the ground beneath the player’s sprite. It retains its original identity and properties and can be picked up.
-- **Scope and investigation.** Trace the smith’s and Loghaire’s installed handoffs through the shared transaction and locate the reported ground fallback in CE. Follow each item ID through the capacity check, ownership change and ground placement to distinguish rejection, destruction and inaccessible placement. Preserve the authored dialogue and quest flags.
-- **Regression coverage to add.** Exercise the full-inventory handoff with the strongbox, other NPC gifts, quest rewards and direct scripted item deliveries. Verify stacking, tile collision and pickup, then check the item’s identity, ownership and retrievability after save/load and sector reactivation.
+**P1 · Implemented in M144 · Native acceptance pending.** The primary player reproduction is Norian on the Isle of Despair. Accepting his delivery quest displayed a pack-fit error. The earlier Black Root and Wheel Clan reports described a missing strongbox and an interrupted letter handoff. On replay, the old named transfer rejected the key and letter when the grid could not fit them. The dialogue transaction rolled back the response and left the item with its donor.
+
+CE’s negative `DIALOG_ACTION_IN` looks up the item on the NPC, then in substitute stock, attempts delivery and checks its parent. If delivery fails, it removes that instance and places it at the PC’s location. M144 uses the shared inventory transaction, including keyrings, stack merging, item callbacks and junk-pile placement. A typed insertion failure enables the fallback for a negative dialogue gift. Missing resources, invalid ownership and failed world placement reject the transaction. An absent gift on a repeat visit is a no-op. [CE dialogue](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/dialog.c#L2004) · [CE placement](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/item.c#L3906)
+
+- **Isle of Despair.** In winning `Arcanum5.dat` DLG 1348, response 58 accepts quest 1070. Line 63 gives the existing jug of moonshine (`in -3602`) and marks Maximillian’s location (`mm31`). Merged M143 (`01ed8fb9`, production code unchanged) reproduced `Dialogue blocked: Item does not fit in the requested destination.` on responses 3, 69, 58. Dialogue stayed at 57, quest 1070 stayed Mentioned, and area 31 stayed unmarked. Norian (`2:27604aa9ef1dd4118f1d00e02920220c`) retained jug `2:2a13c5a5c1b01e4eb6fac82b7195c80c`, serialized prototype 10113, footprint 1×2. All 120 backpack cells were occupied.
+  M144 delivered that jug onto the player’s tile on the untouched full-pack checkpoint and into the backpack with room. Quest 1070 became Accepted and area 31 was marked. The ground jug survived dialogue closure, sector reactivation and disk reload. After ordinary pickup the repeat conversation reached the delivery reminder at 79 and the set of jug IDs was identical to the one before the offer.
+- **Black Root.** Winning DLG 1727 in `Arcanum5.dat` gives key name 4420 at lines 151, 154, 171 and 190. Replay followed the intimidation route to 190. Garret held key `2:d1835f281ac4724ead73b7511a6e6fcd`, prototype 12080. Quest 1083 reached Achieved and flag 2325 was set. The natural save’s full grid accepted the key in its existing ring. With the ring removed the key took a free cell or appeared on the ground according to capacity. The recovered key opened locked trunk `2:3e7df55cb291614e8390ea78c33f277c` at (70219,92106). Box `2:daff47216d1fb24a93b6bfe84a60969d`, name 5645, stayed there until looted. Hallaway’s DLG 1726 line 144 takes that box through positive `in 5645`.
+- **Wheel Clan.** Winning DLG 1071 line 301 in `Arcanum5.dat` gives letter name 5203. Loghaire held `2:cb216b7c84f6414daba4be8dc063ba45`, prototype 14083. Replay reached story state 8, completed quest 1017 and accepted quest 1018. Both pack conditions yielded the same readable document, entry 1180. Returning to Loghaire retained a single letter.
+- **Persistence.** The Norian, Garret and Loghaire replays closed dialogue with the original gift on the ground, deactivated and reactivated its sector, and restored a disk save into a fresh world. Each found the original pickup target and properties, rejected pickup while full and collected the instance after making room. The tests also exercise atomic rejection and Lloyd’s separate SCR 66 creation path. [Installed replay](../src/content/world/interaction/tests/gifts.rs)
+
+**M144 verification.** Formatting and strict all-targets, all-features Clippy passed. The portable suites passed 342 tests with default features and 389 with `windowed`. All 36 installed-resource integration tests passed. Of 23 focused installed tests, 22 passed, including all four gift/reward campaigns and the Falchion pickup control. Both optimized Linux builds succeeded. Native Vulkan presentation and physical input await player acceptance.
+
+**Separate baseline · P2.** The installed Doc Roberts reward regression stops before the bank fight. SCR 1310 reports `Actor unavailable` for all three robbers. The assertion at `src/content/world/npc/tests.rs:281` expected three active robber actors and found zero. The retained M143 test binary and M144 produced the same failure with the same game data.
+
+#### M144 playtest checkpoints
+
+The original path for each row is the indicated directory plus `/<slot ID>.ars`. **P** is `$HOME/.local/share/arcanum-rs/saves`. **W** is `target/m125/data/arcanum-rs/saves` under the repository. The replay used byte-identical isolated copies of the four handoff saves.
+
+| Embedded name | Original directory and slot ID | SHA-256 | Campaign evidence |
+|---|---|---|---|
+| norian full inventory | P · `000000000000000018f13102d6767240000786f400000000` | `19dfd280e2b8cfc0e8d33ef5a3f7a6377311ad31b25a25a46b146917d9340f76` | Before acceptance on the Isle of Despair at (20711,55971). Norian already met, quest 1070 Mentioned at line 57, area 31 unmarked. |
+| strongbox quest, full inventory | P · `000000000000000018f12f6202b2b97900077bb700000001` | `8280265648577bfe471ecf95a0bbde81fbe1e4895e81add18bc3c19181772bd8` | Before Garret at (70220,92110). Quests 1000 and 1083 accepted. Full 120-cell grid, keyring in slot 92. |
+| loghaire | W · `000000000000000018ef9b846dc83a0b0000e79b00000001` | `173b26ba696463568ab21af263af28fc4479ce8d006eaed5a49f221b0c8e8247` | Before the letter at (83,377). Story 7, quest 1017 accepted, three free cells. Loghaire still owns the letter. |
+| hero of shrouded hills again tech run | P · `000000000000000018ee6d42d10e6c13000a3ed000000000` | `a1794e9362885a1cdbe8841cc930f86e18b68847d86b50d16669a1091ffcdaf7` | (90251,84182), 44 carried entries. After Pure Ore hand-in and delay, before the reward. Quest 1036 completed, flag 2069 set, Lloyd’s local flag 2 set and flag 3 clear. |
+| blackroot, full inventory | P · `000000000000000018f12f459037e61800077bb700000000` | `1931d626829c63cf9999cb53e70a37c6754021c1e5c1c249c20599401055c15a` | Earlier Black Root state at (70218,92096), 77 carried entries. Praetor’s quest accepted, Hallaway’s 1083 absent. |
+| wheel clan throne room | W · `000000000000000018ef9aa8f970eb340000e79b00000000` | `930348221f57e903ce43ecc2190e086c4456dac714e7634c94fd09bcd4d792a8` | Earlier Wheel Clan state at (482,224), 71 carried entries. Story 7 and quest 1017 accepted, before reaching Loghaire. |
+
+This command repeats all four headless campaign tests against the isolated saves when run from the repository.
+
+```bash
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m144-playtest" \
+  ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked --lib world::interaction::tests::gifts:: -- --ignored --test-threads=1
+```
+
+For native acceptance, define the following function in Bash from the repository. Run one command at a time and exit the game before launching the next slot.
+
+```bash
+m144() {
+  XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m144-playtest" \
+    ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --no-rpc --load-slot "$1"
+}
+m144 000000000000000018f13102d6767240000786f400000000  # Norian, original full backpack
+m144 000000000000000018f131ec139a13bd0007a40700000002  # Norian, room for the jug
+m144 000000000000000018f1309220aaace3000788b900000001  # Garret, full and no keyring
+m144 000000000000000018f1309f0d726f6a000788b900000004  # Garret, free cells
+m144 000000000000000018f12f6202b2b97900077bb700000001  # Garret, original full pack and ring
+m144 000000000000000018f130b06a52dee2000788b90000000a  # Loghaire, full
+m144 000000000000000018f130ba5ec4c674000788b90000000d  # Loghaire, room for the letter
+m144 000000000000000018f130ab7ce3d023000788b900000008  # Lloyd, full
+m144 000000000000000018f130a7d74cc90c000788b900000006  # Lloyd, room for the dagger
+```
+
+Norian’s full slot is the isolated original. His space variant drops one carried item at the same location to make a 1×2 space. Garret’s prepared slots have the ring on the adjacent tile. The full variant fills its two former cells with copies of carried prototype 15109. Loghaire’s full variant fills three cells, and his space variant drops two weapons. Lloyd’s slots place the PC beside him with 21 filler items added or one bulky item removed. All retain the original campaign prerequisites and NPC inventories.
+
+For Norian, ask for a moment, offer to deliver the moonshine and agree to return. Close dialogue, step aside and capture the jug at the handoff tile. Save, reload, free a vertical pair of backpack cells, then pick it up. Check the quest and Maximillian’s map marker, and speak to Norian for the reminder. In the space variant the jug goes directly into the backpack.
+
+For Garret, ask about Hallaway, question the repairs and follow the intimidation replies until he offers the key. After closing dialogue, step aside, free a cell, collect the key and open the trunk by the bedroom door. For Loghaire, follow the history of the Black Mountain Clan, challenge his decision and ask what he means. Save while the letter is on the floor, reload, make a contiguous space and open it after pickup. For Lloyd, ask for the dagger, finish the dialogue and greet him again. Native Vulkan appearance and physical pickup remain for the player to verify. Screenshots of the moonshine or key on the floor and the recovered letter open after reload would record those checks.
 
 ### UI-008 — Quick-access hotbar
 

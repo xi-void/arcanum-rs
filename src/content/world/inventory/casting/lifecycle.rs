@@ -867,11 +867,12 @@ impl InventoryReader {
         } else {
             inv.state.next_generated
         };
-        let spill = self.prepare_spill(w, tile, contents, allocated)?;
+        let spill =
+            super::super::debris::Spill::prepare(&mut self.vfs, w, tile, contents, allocated)?;
         if let Some(amount) = gold {
             w.adjust_npc_gold(&mut self.vfs, &id.key(), -i64::from(amount))?;
         }
-        spill.commit(w);
+        spill.commit(&mut w.cache.inventory, w.game_second);
         for item in retired.into_values() {
             w.cache.inventory.state.put(item, Place::Retired, None);
         }

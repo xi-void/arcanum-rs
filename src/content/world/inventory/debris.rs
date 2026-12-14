@@ -7,6 +7,7 @@ pub(in crate::content::world) fn junk_pile(prototype: u32) -> bool {
     JUNK_PILE.serialized().is_some_and(|p| p.0 == prototype)
 }
 
+#[derive(Clone)]
 pub(super) struct Pile {
     pub map: String,
     pub container: Container,
@@ -134,13 +135,50 @@ impl InventoryReader {
         let mut records = w.records(&mut self.vfs);
         let container = records.container(id)?;
         let contents = records.layout(&inv.state, &owner, Some(&container))?.items;
-        let spill = self.prepare_spill(w, tile, contents, inv.state.next_generated)?;
-        spill.commit(w);
+        let spill = Spill::prepare(&mut self.vfs, w, tile, contents, inv.state.next_generated)?;
+        spill.commit(&mut w.cache.inventory, w.game_second);
         Ok(())
     }
+}
 
-    pub(super) fn prepare_spill(
-        &mut self,
+impl Spill {
+    pub(super) fn dialogue_gift(
+        vfs: &mut Vfs,
+        w: &InteractiveWorld,
+        tile: Tile,
+        item: Item,
+        callbacks: &mut ItemCallbacks,
+    ) -> Result<Self, String> {
+        let id = item.id;
+        let mut spill = Self::prepare(
+            vfs,
+            w,
+            tile,
+            BTreeMap::from([(id, item)]),
+            w.cache.inventory.state.next_generated,
+        )?;
+        for moved in &mut spill.moves {
+            if matches!(moved.place, Place::Owned(_)) {
+                w.stage_inventory_event(
+                    vfs,
+                    callbacks,
+                    &mut moved.item,
+                    &moved.place,
+                    script::Event::InsertItem,
+                )?;
+            }
+            if moved.item.id == id
+                && (!item_visible(&moved.item)
+                    || moved.item.effective.flags.value().unwrap_or_default() & CLICK_THROUGH != 0)
+            {
+                return Err("Dialogue gift would not be selectable on the ground".into());
+            }
+        }
+        Ok(spill)
+    }
+
+    pub(super) fn prepare(
+        vfs: &mut Vfs,
         w: &InteractiveWorld,
         tile: Tile,
         contents: BTreeMap<OriginalId, Item>,
@@ -154,16 +192,21 @@ impl InventoryReader {
             });
         }
         let inv = &w.cache.inventory;
-        let mut records = w.records(&mut self.vfs);
+        let mut records = w.records(vfs);
         // Include loose original and runtime items already occupying the destination.
         let mut loose = BTreeMap::new();
+        let mut piles = Vec::new();
         if let Some((sector, _)) = w.cache.entries.get(&tile_sector_id(tile)) {
-            for r in &sector.mobiles {
-                if r.tile == Some(tile)
-                    && (5..=14).contains(&r.category)
-                    && r.raster.is_some()
-                    && !inv.state.changes.contains_key(&r.id)
+            for r in sector
+                .mobiles
+                .iter()
+                .filter(|r| r.tile == Some(tile) && r.raster.is_some())
+            {
+                if sector.authored_piles.contains_key(&r.id)
+                    && !w.cache.door_states.container_removed(r.id)
                 {
+                    piles.push(r.id);
+                } else if (5..=14).contains(&r.category) && !inv.state.changes.contains_key(&r.id) {
                     let item = records.item(r.id, &inv.state)?;
                     if item.original == Place::Ground(w.map.clone(), tile) {
                         loose.insert(r.id, item);
@@ -179,13 +222,21 @@ impl InventoryReader {
         {
             loose.insert(change.item.id, change.item.clone());
         }
+        piles.extend(
+            inv.piles
+                .iter()
+                .filter_map(|(&id, p)| (p.map == w.map && p.container.tile == tile).then_some(id)),
+        );
         let mut grids = Vec::new();
-        for (&id, p) in &inv.piles {
-            if p.map == w.map && p.container.tile == tile {
-                let owner = Owner::Container(w.map.clone(), id);
+        for id in piles {
+            let owner = Owner::Container(w.map.clone(), id);
+            let place = Place::Owned(owner.clone());
+            // A collapsing source pile cannot also receive its own contents.
+            if contents.values().all(|i| inv.state.place(i) != &place) {
+                let container = records.container(id)?;
                 grids.push((
                     id,
-                    records.layout(&inv.state, &owner, Some(&p.container))?.grid,
+                    records.layout(&inv.state, &owner, Some(&container))?.grid,
                 ));
             }
         }
@@ -262,8 +313,7 @@ struct SpilledItem {
 }
 
 impl Spill {
-    pub(super) fn commit(self, w: &mut InteractiveWorld) {
-        let inv = &mut w.cache.inventory;
+    pub(super) fn commit(self, inv: &mut Session, now: u64) {
         inv.state.next_generated = self.allocated;
         inv.piles.extend(self.created);
         for SpilledItem {
@@ -275,8 +325,7 @@ impl Spill {
         } in self.moves
         {
             if ejected && item.flags & ITEM_NO_DECAY == 0 {
-                inv.decay
-                    .insert(item.id, w.game_second.saturating_add(172800));
+                inv.decay.insert(item.id, now.saturating_add(172800));
             }
             inv.ground.insert(item.id, art);
             inv.state.put(item, place, slot);
