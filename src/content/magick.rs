@@ -176,6 +176,20 @@ fn mask(s: &str, field: Field) -> Result<u32, String> {
     })
 }
 impl Program {
+    pub(crate) fn only_restores_fatigue(&self) -> bool {
+        let restores = |c: &Component| {
+            matches!(&c.operation,
+            Operation::Vital { heal: true, channel: Channel::Fatigue, min, flags, .. }
+                if *min > 0 && flags.iter().all(|f| f == "scaled"))
+        };
+        self.duration.is_none()
+            && self.components.iter().any(restores)
+            && self
+                .components
+                .iter()
+                .all(|c| restores(c) || matches!(c.operation, Operation::Eye { .. }))
+    }
+
     pub(crate) fn remaining_dependencies(&self) -> std::collections::BTreeSet<&'static str> {
         let mut dependencies = std::collections::BTreeSet::new();
         for c in &self.components {

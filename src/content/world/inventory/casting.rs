@@ -598,6 +598,9 @@ impl State {
     pub(in crate::content::world) fn down(&self, id: OriginalId) -> bool {
         self.actors.get(&id.key()).is_some_and(|d| d.dead)
     }
+    pub(super) fn actor_fatigue_damage(&self, id: OriginalId) -> Option<i32> {
+        self.actors.get(&id.key())?.fatigue
+    }
     pub(super) fn next_recovery(&self) -> Option<u64> {
         self.actors
             .values()

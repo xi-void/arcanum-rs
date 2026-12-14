@@ -284,6 +284,17 @@ fn approach(road: bool) {
         w.ability_message()
             .contains("Remember what I have shown you")
     );
+    let follower = inventory::parse_id(&reader.party_portraits(&w)[0].id).unwrap();
+    reader.tick_combat(&mut w, Duration::ZERO);
+    for actor in [None, Some(follower)] {
+        let frame = w
+            .cache
+            .inventory
+            .combat
+            .pose(actor, Duration::ZERO)
+            .unwrap();
+        assert!(frame.source.virtual_path.ends_with("h.art"));
+    }
     let store = save::Store::temporary();
     s.clock = clock.for_save(Duration::ZERO);
     save_at(&w, &mut s, &store, "After the apparition");
@@ -294,6 +305,7 @@ fn approach(road: bool) {
         Some((&s.objects, &s.doors[&s.map], &s.scripts)),
     );
     assert!(w.actor_order(speaker).is_some());
+    reader.tick_combat(&mut w, Duration::ZERO);
     reader.tick_script_calls(&mut w, now + 95);
     assert!(w.actor_order(speaker).is_some());
     reader.tick_script_calls(&mut w, now + 96);
@@ -302,6 +314,11 @@ fn approach(road: bool) {
     assert!(w.conversation().is_none());
     w.update_ability_time(now + 3600);
     assert!(!w.combat_blocks_travel());
+    let recovered = Duration::from_secs(3);
+    reader.tick_combat(&mut w, recovered);
+    for actor in [None, Some(follower)] {
+        assert!(w.cache.inventory.combat.getting_up(actor, recovered));
+    }
     if road {
         let remaining = terrain.route(s.tile, destination.tile).unwrap();
         assert!(!remaining.is_empty());

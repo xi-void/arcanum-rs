@@ -4,6 +4,19 @@ use crate::content::character::PoisonTimer;
 use abilities::{LockId, Method};
 const DARK_SIGHT_BACKGROUND: i32 = 78;
 
+enum Incapacity {
+    Fatigue,
+    Other(&'static str),
+}
+
+impl Incapacity {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Fatigue => "Unconscious from fatigue",
+            Self::Other(reason) => reason,
+        }
+    }
+}
 pub(super) fn light_penalty(flags: u32, flags2: u32, background: i32, color: [u8; 3]) -> i32 {
     let penalty = 30 * (255 - i32::from(crate::shadow::grayscale(color))) / 255;
     let penalty = match flags & 0x780000 {
@@ -88,17 +101,32 @@ impl InteractiveWorld {
     }
 
     pub(in crate::content::world) fn incapacity(&self) -> Option<&'static str> {
+        self.player_incapacity().map(Incapacity::reason)
+    }
+
+    /// True restricts the Use transaction to a self-applied fatigue restorative.
+    pub(super) fn fatigue_restorer_only(&self, self_use: bool) -> Result<bool, String> {
+        match self.player_incapacity() {
+            None => Ok(false),
+            Some(Incapacity::Fatigue) if self_use && !self.cache.inventory.combat.active() => {
+                Ok(true)
+            }
+            Some(reason) => Err(reason.reason().into()),
+        }
+    }
+
+    fn player_incapacity(&self) -> Option<Incapacity> {
         if self.script_state().ending_requested {
-            return Some("The campaign has ended");
+            return Some(Incapacity::Other("The campaign has ended"));
         }
         let stats = self.character_statistics();
         let (spell, critter) = self.player_flags();
         if stats.current_health <= 0 {
-            Some("You have died")
+            Some(Incapacity::Other("You have died"))
         } else if spell & 0x10000 != 0 || critter & 0x60 != 0 {
-            Some("You are incapacitated")
+            Some(Incapacity::Other("You are incapacitated"))
         } else if critter & 4 == 0 && stats.current_fatigue <= 0 {
-            Some("Unconscious from fatigue")
+            Some(Incapacity::Fatigue)
         } else {
             None
         }
@@ -290,6 +318,7 @@ impl InventoryReader {
             }
             _ => Err("Select a portal or container".into()),
         };
+        self.sync_fatigue_poses(world, now);
         match result {
             Ok((message, result)) => {
                 world.ability.message = message;

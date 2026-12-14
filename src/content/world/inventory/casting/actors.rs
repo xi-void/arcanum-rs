@@ -519,6 +519,9 @@ impl Session {
         }
         let previous_hp = t.hp;
         let previously_alive = previous_hp < t.maximum;
+        if channel == Channel::Fatigue {
+            self.combat.invalidate_fatigue();
+        }
         let v = match channel {
             Channel::Poison => &mut t.poison,
             Channel::Fatigue => &mut t.fatigue,

@@ -383,7 +383,33 @@ The player tested both choices from **M136 - Portal to Kerghan** with Raethrys�
 
 **Arronax/Kerghan companion dialogue loop · Withdrawn.** The player identified the earlier observation as mistaken. There is no outstanding loop report from this playtest.
 
-**COMBAT-013 · P2 · Fatigue unconsciousness, open and player-confirmed.** The player reported that Raethrys kept sliding when fatigue rendered her unconscious and the collapse animation did not play. The pre-cast checkpoint has the single player-assigned name `pre unconscious, cast fire flash`. The second checkpoint captures the reported result. MOVE-003 also covers the pose after recovery.
+**COMBAT-013 / MOVE-003 · P2 · M143 implemented, native acceptance pending.** M78 selected and released its nonlethal fall only while iterating encounter participants. Both Void checkpoints have an empty encounter roster. A ground order checked incapacity at issue time, and ordinary route cancellation left the current stride running. The renderer could therefore draw the held fall at a moving player's anchor. Leaving the map cleared the pose table. M108's death regression checked fatigue, recovery and survival without exercising that live animation and stride sequence.
+
+M143 uses the existing directional motion table for fatigue falls and get-up. Loss of consciousness interrupts the route and unfinished stride at the last committed tile. It preserves facing, holds the final fall frame and releases the get-up clip to the actor's ordinary idle and gait. Save snapshots carry the phase of a nonlethal fall or rise. A restored unconscious player from an older slot holds the prone frame. CE requests knockdown on the threshold crossing and get-up on recovery. [CE fatigue setter](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/critter.c#L475) · [CE recovery event](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/critter.c#L1331) · [Shared actor presentation](../src/content/world/inventory/combat/presentation.rs)
+
+**Intentional compatibility exception.** CE's `item_ui_activate` and `item_ui_apply` reject unconscious users. M143 permits a living player incapacitated solely by fatigue to use a carried fatigue restorative on themselves outside an encounter. Light Fatigue Restore uses SCR 30282, which also handles other kinds of potion. The backpack and hotkey paths validate the selected item's actual recovery effect before committing the original transaction. A dose that leaves fatigue at or below zero is spent and the actor stays down. [CE item UI](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/ui/item_ui.c#L71) · [Backpack Use](../src/content/world/inventory/casting/consumable.rs)
+
+**Headless evidence.** In the copied pre-collapse slot, Fireflash at tile (1053, 872) changed fatigue from 2 to −5 without starting combat. The stride stopped on its committed tile. Natural recovery selected get-up and the first same-area walk used the player's walking asset. The copied unconscious slot restored prone at 0 fatigue. One Light Fatigue Restore raised it to 30. Reloads covered the held pose, frame 1 of get-up, and ordinary movement after recovery. The Wheel Clan road encounter exercised the scripted fall and rise on both the player and a follower.
+
+The installed turn-based fixture verified turn handoff at zero fatigue and rejection of the same potion during combat. Outside combat, both partial restoration and an aptitude failure spent exactly one dose while leaving the player unconscious. Formatting, strict Clippy, both portable suites (341 default and 388 windowed), 36 installed integration tests, 13 targeted gameplay and animation tests, and both optimized Linux builds passed.
+
+**Separate baseline · P2.** The installed Wheel Clan map-approach and solo dialogue tests stop before fatigue is applied. The map-approach heartbeat (SCR 3050) reports “Dialogue actor unavailable” at (61050, 42562). The solo fixture has no conversation at its first reply. Both failed identically on the pre-M143 test binary with the same installed data. The road-encounter variant reaches the fatigue statements.
+
+**Player acceptance.** Launch the optimized windowed build with the isolated M143 store.
+
+```sh
+cd "$HOME/Work/arcanum-rs"
+export XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m143-replay"
+./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --load-slot 000000000000000018f0e04e0448d1540006828500000001
+```
+
+To start directly at the potion check, close the first instance and run this in the same shell.
+
+```sh
+./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --load-slot 000000000000000018f0e0493b4ae3c00006828500000000
+```
+
+In **pre unconscious, cast fire flash**, cast Fireflash near a defeated actor. Watch Raethrys fall, click a walk destination while down, then wait for positive fatigue and watch her stand. Walk in the same area. Repeat from **unconscious no animaton** using the Load menu. Open the backpack and drag **Light Fatigue Restore** onto **Use**. Check the fatigue gain, the loss of one dose and the first ordinary walk. Save into new slots while down and after getting up, then reload each. Capture the fall, held pose, rise and first walking step with the fatigue bar visible. Matching vanilla frames for natural recovery and an observation of whether the sprite moved between clicks are the outstanding presentation evidence. [Void save replays](../src/content/world/interaction/tests/fatigue.rs) · [Wheel Clan scripted fatigue](../src/content/world/interaction/tests/wheel.rs)
 
 **NPC-014 · P2 · Spectral corpses, open and player-confirmed.** Dark Champions, Berserkers and Bludgeoners incorrectly left visible bodies after death. The Bludgeoner checkpoint precedes the lethal cast. The original disappearance trigger and timing still need investigation. Ordinary corpse looting and decay have their own lifecycle.
 
@@ -981,9 +1007,7 @@ M91-R RPC verified paid Melee and Bow training with the two guard dialogues, the
 
 ### Recovery and rest presentation
 
-- **MOVE-003 — Fatigue collapse and recovery poses · P2 · Open.** In the fresh native campaign, the player collapsed at zero or negative fatigue. At 1 or more fatigue, movement resumed, but the collapsed sprite slid across the terrain without a walking animation. Changing areas restored the standing and walking animations.
-  - On regaining consciousness the actor should get up and select the appropriate idle or movement animation in the same area. Compare the normal fatigue-recovery callback, animation goals, pose flags and walking-animation selection with actor-state reconstruction on a map transition. Preserve the observed fatigue recovery and restored movement.
-  - **Caladon playtest.** At zero or negative fatigue the actor’s sprite stayed standing. This observation covers the collapse pose. Action restrictions and fatigue recovery in that state remain unverified. QUEST-010 records a similar standing pose during Kerghan’s scripted spell. A shared cause has yet to be established.
+- **MOVE-003 — Fatigue collapse and recovery poses · P2 · M143 native acceptance pending.** In the native campaign, walking resumed at positive fatigue with the collapsed sprite still visible until a map change. The Caladon playtest and QUEST-010 also recorded a standing sprite while exhausted. M143 covers the shared fatigue lifecycle, including same-area movement after recovery. See COMBAT-013 for the isolated saves and player checks. [M143 evidence and launch](#m141-native-playtest)
 - **MOVE-004 — Friendly companions obstruct ordinary movement · P1 · Open.** In native play with two companions, NPCs in the player’s path already impede movement, particularly friendly companions. The player reports being able to pass through them in vanilla. The follower-menu **Spread out** order temporarily clears the route. Requiring repeated formation commands for ordinary movement is unacceptable to the player. This functional navigation defect takes priority over cosmetic follower issues.
   - **Reproduction and comparison.** Reproduce with the current two-companion party, then repeat with a larger party. More frequent obstruction in larger parties is anticipated and awaits a native test. Compare the shared movement and actor-collision rules with vanilla and CE in narrow corridors and doorways. Test exploration and combat separately. In each, try moving past a friendly companion through their occupied tile, then try ending the move on that tile.
 - **P2, deferred.** Rest uses the original selector and hourly healing. The bed pose, sleep fade and follower sleep notifications need animation and party integration. See [MAP-004](#map-004--random-encounters-during-world-map-travel) for overland encounter transitions.

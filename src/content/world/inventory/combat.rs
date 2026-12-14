@@ -152,6 +152,12 @@ pub(in crate::content::world) struct Combat {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     fall_progress: Vec<(OriginalId, u64)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fatigue_progress: Vec<(Actor, presentation::FatigueMotion)>,
+    #[serde(skip)]
+    fatigue_checked: Option<(u64, u64, i32)>,
+    #[serde(skip)]
+    pub(super) restoring_fatigue: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unconceal_progress: Vec<(OriginalId, u64)>,
     #[serde(skip)]
     settled_bodies: Vec<OriginalId>,
@@ -247,6 +253,9 @@ impl Session {
 }
 
 impl Combat {
+    pub(super) fn invalidate_fatigue(&mut self) {
+        self.fatigue_checked = None;
+    }
     pub(in crate::content::world) fn provoke(&mut self, id: OriginalId) {
         if !self.provoked.contains(&id) {
             self.provoked.push(id);
@@ -325,6 +334,8 @@ impl Combat {
         self.sounds.clear();
         self.falls.clear();
         self.fall_progress.clear();
+        self.fatigue_progress.clear();
+        self.fatigue_checked = None;
         self.unconceal_progress.clear();
         self.next_ordinary = Duration::ZERO;
         self.departing.clear();
@@ -617,7 +628,11 @@ impl InteractiveWorld {
     }
     pub fn combat_wait(&self, now: Duration) -> Option<Duration> {
         let c = &self.cache.inventory.combat;
-        if c.movement_due {
+        if c.movement_due
+            || self.playing()
+                && !self.script_state().ending_requested
+                && c.fatigue_checked != Some(self.fatigue_stamp())
+        {
             return Some(Duration::ZERO);
         }
         let tick = c
@@ -1100,6 +1115,7 @@ impl InventoryReader {
         }
         self.advance_followers(w);
         let mut changed = self.advance_follower_casts(w, now);
+        changed |= self.sync_fatigue_poses(w, now);
         changed |= self.tick_combat_once(w, now);
         // CE's AGbeginAnimMove finishes the affordable path before presentation.
         // Re-enter the ordinary scheduler at the same instant after each paid NPC
@@ -1111,7 +1127,7 @@ impl InventoryReader {
         {
             changed |= self.tick_combat_once(w, now);
         }
-        changed
+        changed | self.sync_fatigue_poses(w, now)
     }
 
     pub fn continue_fast_player_route(&mut self, w: &mut InteractiveWorld, now: Duration) -> bool {
@@ -1400,23 +1416,12 @@ impl InventoryReader {
                 }
             }
             let unable = t.unable();
-            if unable && t.stats.as_ref().is_some_and(|s| s.current_fatigue <= 0) {
-                self.downed_pose(w, actor, now, false);
-            } else if !unable
-                && w.cache
-                    .inventory
-                    .combat
-                    .poses
-                    .get(&actor)
-                    .is_some_and(|p| p.hold())
-            {
-                w.cache.inventory.combat.poses.remove(&actor);
-            }
             let c = &w.cache.inventory.combat;
             if c.timed() && c.party[c.turn].actor != actor {
                 continue;
             }
-            if c.unconcealing(actor, now) || c.casting(actor) && !unable {
+            if c.getting_up(actor, now) || c.unconcealing(actor, now) || c.casting(actor) && !unable
+            {
                 continue;
             }
             if (c.timed() && w.turn_action_pending(actor)
@@ -1861,11 +1866,15 @@ fn approach_step(
     Some((dir, collision::step(from, dir, cell)?))
 }
 impl Target {
+    fn exhausted(&self) -> bool {
+        self.critter & 4 == 0 && self.stats.as_ref().is_some_and(|s| s.current_fatigue <= 0)
+    }
+
     pub(super) fn unable(&self) -> bool {
         self.hp >= self.maximum
             || self.critter & 0x60 != 0
             || self.spell & mobile::OSF_STONED != 0
-            || self.critter & 4 == 0 && self.stats.as_ref().is_some_and(|s| s.current_fatigue <= 0)
+            || self.exhausted()
     }
 }
 
@@ -1926,6 +1935,112 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed campaign actors, directional ART and fatigue potions"]
+    fn installed_m143_turn_owner_route_and_insufficient_potion() {
+        let tile = (90226, 84154);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, None);
+        let foe = npc::tests::actors(&w, crate::content::script::Event::Dialogue, 1040)[0];
+        let grant = w
+            .grant_items(
+                &mut r.vfs,
+                crate::prototype::SerializedPrototypeId(10155),
+                3,
+            )
+            .unwrap();
+        let potion = grant["items"][0].as_str().unwrap();
+        let other = grant["items"][1].as_str().unwrap();
+        w.walk_to_tile((tile.0 + 2, tile.1), false).unwrap();
+        w.advance_player(Duration::ZERO, None);
+        let player = w.cache.player.as_ref().unwrap();
+        assert!(player.in_stride() && player.has_planned_steps());
+        let mut pc = r.fighter(&w, None).unwrap();
+        let deficit = pc.stats.as_ref().unwrap().current_fatigue as i32 + 200;
+        w.cache
+            .inventory
+            .change_vitals(&mut pc, Channel::Fatigue, deficit);
+        // Even a movement update arriving before the scheduler cannot finish the stride.
+        w.advance_player(Duration::from_secs(2), None);
+        assert_eq!(w.player_map_position().unwrap().0, tile);
+        assert!(!w.player_moving());
+        r.tick_combat(&mut w, Duration::ZERO);
+        r.use_backpack_item(&mut w, potion, true).unwrap();
+        assert!((-199..=0).contains(&w.fatigue().0));
+        assert!(w.unconscious());
+        assert!(r.use_backpack_item(&mut w, potion, true).is_err());
+        assert!(w.cache.inventory.combat.poses[&None].hold());
+
+        // The original potion can fizzle on a highly technological character.
+        // Its own Use script spends the dose without changing either vital.
+        let fizzled = grant["items"][2].as_str().unwrap();
+        let original_aptitude = w.cache.inventory.character.sector_aptitude;
+        w.cache.inventory.character.sector_aptitude = -100;
+        let before = w.fatigue();
+        assert!(w.character_statistics().aptitude <= -50);
+        r.use_backpack_item(&mut w, fizzled, true).unwrap();
+        assert_eq!(w.fatigue(), before);
+        assert!(w.unconscious());
+        assert!(r.use_backpack_item(&mut w, fizzled, true).is_err());
+        w.cache.inventory.character.sector_aptitude = original_aptitude;
+
+        let mut pc = r.fighter(&w, None).unwrap();
+        w.cache
+            .inventory
+            .change_vitals(&mut pc, Channel::Fatigue, -i32::MAX);
+        r.tick_combat(&mut w, Duration::from_secs(3));
+        r.tick_combat(&mut w, Duration::from_secs(5));
+        assert!(!w.unconscious());
+        w.set_turn_based(true);
+        r.engage(&mut w, foe, false, None).unwrap();
+        let owner = |w: &InteractiveWorld| {
+            let c = &w.cache.inventory.combat;
+            c.party[c.turn].actor
+        };
+        assert_eq!(owner(&w), None);
+        let mut pc = r.fighter(&w, None).unwrap();
+        let fatigue = pc.stats.as_ref().unwrap().current_fatigue as i32;
+        w.cache
+            .inventory
+            .change_vitals(&mut pc, Channel::Fatigue, fatigue);
+        assert_eq!(w.fatigue().0, 0);
+        assert!(r.use_backpack_item(&mut w, other, true).is_err());
+        assert_eq!(
+            w.cache.inventory.state.changes[&parse_id(other).unwrap()].place,
+            Place::Owned(Owner::Player)
+        );
+        r.tick_combat(&mut w, Duration::from_millis(5100));
+        assert_eq!(owner(&w), Some(foe));
+        let mut npc = r.fighter(&w, Some(foe)).unwrap();
+        let fatigue = npc.stats.as_ref().unwrap().current_fatigue as i32;
+        w.cache
+            .inventory
+            .change_vitals(&mut npc, Channel::Fatigue, fatigue);
+        let mut pc = r.fighter(&w, None).unwrap();
+        w.cache
+            .inventory
+            .change_vitals(&mut pc, Channel::Fatigue, -i32::MAX);
+        r.tick_combat(&mut w, Duration::from_millis(5200));
+        assert_eq!(owner(&w), None);
+        assert!(
+            w.cache
+                .inventory
+                .combat
+                .getting_up(None, Duration::from_millis(5200))
+        );
+        assert!(w.cache.inventory.combat.prone(foe));
+        let position = r.fighter(&w, Some(foe)).unwrap().tile;
+        w.update_ability_time(80);
+        r.tick_combat(&mut w, Duration::from_millis(5300));
+        assert!(
+            w.cache
+                .inventory
+                .combat
+                .getting_up(Some(foe), Duration::from_millis(5300))
+        );
+        assert_eq!(r.fighter(&w, Some(foe)).unwrap().tile, position);
+        assert_eq!(owner(&w), None);
+    }
 
     #[test]
     #[ignore = "requires installed Schuyler levels 1 and 2 and lesser zombie ART"]

@@ -167,6 +167,11 @@ impl InventoryReader {
         self_target: bool,
     ) -> Result<(), String> {
         if let Some(reason) = w.incapacity() {
+            if let Some(change) = w.hotkey_item(index)
+                && change.item.category == 9
+            {
+                return self.use_backpack_item(w, &change.item.id.key(), self_target);
+            }
             return Err(reason.into());
         }
         if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {

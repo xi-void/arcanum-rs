@@ -2295,6 +2295,7 @@ mod tests {
 
     mod doors;
     mod falcons_ache;
+    mod fatigue;
     mod nasrudin;
     mod pillar;
     mod pit;

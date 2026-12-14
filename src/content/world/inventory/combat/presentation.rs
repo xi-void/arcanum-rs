@@ -8,6 +8,13 @@ pub(super) enum FallStart {
     Settled,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) enum FatigueMotion {
+    Falling(u32),
+    Prone,
+    Rising(u32),
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Strike,
@@ -17,6 +24,9 @@ enum Action {
     Fall {
         dead: bool,
         settled: bool,
+        elapsed: Duration,
+    },
+    GetUp {
         elapsed: Duration,
     },
     Walk {
@@ -47,7 +57,9 @@ impl Motion {
                     as usize
             }),
             Action::Strike => self.clip.one_shot_index(elapsed),
-            Action::Unconceal { elapsed: prior } => self.clip.one_shot_index(prior + elapsed),
+            Action::Unconceal { elapsed: prior } | Action::GetUp { elapsed: prior } => {
+                self.clip.one_shot_index(prior + elapsed)
+            }
             Action::Fall {
                 settled,
                 elapsed: prior,
@@ -98,6 +110,25 @@ impl Motion {
     pub(super) fn dead(&self) -> bool {
         matches!(self.action, Action::Fall { dead: true, .. })
     }
+    fn fatigue_motion(&self, now: Duration) -> Option<FatigueMotion> {
+        let age = |prior: Duration| {
+            (prior + now.saturating_sub(self.start))
+                .as_millis()
+                .min(u32::MAX.into()) as u32
+        };
+        match self.action {
+            Action::Fall {
+                dead: false,
+                elapsed,
+                ..
+            } if self.animating(now) => Some(FatigueMotion::Falling(age(elapsed))),
+            Action::Fall { dead: false, .. } => Some(FatigueMotion::Prone),
+            Action::GetUp { elapsed } if self.animating(now) => {
+                Some(FatigueMotion::Rising(age(elapsed)))
+            }
+            _ => None,
+        }
+    }
     pub(super) fn unconcealing(&self, now: Duration) -> bool {
         matches!(self.action, Action::Unconceal { .. }) && self.animating(now)
     }
@@ -129,6 +160,16 @@ impl Motion {
     }
 }
 impl Combat {
+    pub(in crate::content::world) fn blocks_gait(&self, actor: Actor, now: Duration) -> bool {
+        self.poses.get(&actor).is_some_and(Motion::hold) || self.getting_up(actor, now)
+    }
+
+    pub(in crate::content::world) fn getting_up(&self, actor: Actor, now: Duration) -> bool {
+        self.poses
+            .get(&actor)
+            .is_some_and(|p| matches!(p.action, Action::GetUp { .. }) && p.animating(now))
+    }
+
     pub(in crate::content::world) fn unconcealing(&self, actor: Actor, now: Duration) -> bool {
         self.poses.get(&actor).is_some_and(|p| p.unconcealing(now))
     }
@@ -143,6 +184,9 @@ impl Combat {
             saved.fall_progress.push((id, 0));
         }
         for (id, p) in &self.poses {
+            if let Some(motion) = p.fatigue_motion(now) {
+                saved.fatigue_progress.push((*id, motion));
+            }
             if let Some(id) = id
                 && let Action::Unconceal { elapsed } = p.action
                 && p.animating(now)
@@ -207,10 +251,19 @@ impl Combat {
     pub(super) fn pose_report(&self, now: Duration) -> Value {
         json!(self.poses.iter().map(|(id,p)|json!({"actor":subject(*id),"path":p.clip.frames[0].source.virtual_path,
             "frame":p.index(now),"frames":p.clip.frames.len(),"facing":p.dir,"offset":p.offset(now),"down":p.hold(),"dead":p.dead(),
-            "action": match p.action {Action::Walk{..}=>"walk",Action::Strike=>"attack",Action::Unconceal{..}=>"unconceal",Action::Fall{..} if p.animating(now)=>"fall",Action::Fall{dead:true,..}=>"corpse",Action::Fall{..}=>"prone"}})).collect::<Vec<_>>())
+            "action": match p.action {Action::Walk{..}=>"walk",Action::Strike=>"attack",Action::GetUp{..}=>"get_up",Action::Unconceal{..}=>"unconceal",Action::Fall{..} if p.animating(now)=>"fall",Action::Fall{dead:true,..}=>"corpse",Action::Fall{..}=>"prone"}})).collect::<Vec<_>>())
     }
 }
 impl InteractiveWorld {
+    pub(super) fn fatigue_stamp(&self) -> (u64, u64, i32) {
+        let inv = &self.cache.inventory;
+        (
+            inv.revision,
+            self.cache.activations,
+            inv.character.fatigue_damage,
+        )
+    }
+
     pub fn player_is_dead(&self) -> bool {
         self.playing() && self.character_statistics().current_health <= 0
     }
@@ -284,6 +337,102 @@ impl InteractiveWorld {
     }
 }
 impl InventoryReader {
+    /// Reconcile both encounter and ordinary actors against their authoritative vitals.
+    /// Repeated animation frames do not require re-reading character or equipment stats.
+    pub(in crate::content::world::inventory) fn sync_fatigue_poses(
+        &mut self,
+        w: &mut InteractiveWorld,
+        now: Duration,
+    ) -> bool {
+        let inv = &w.cache.inventory;
+        let stamp = w.fatigue_stamp();
+        if inv.combat.fatigue_checked == Some(stamp) || w.cache.player.is_none() {
+            return false;
+        }
+        let mut actors = Vec::new();
+        if inv.character.fatigue_damage > 0 || inv.combat.poses.contains_key(&None) {
+            actors.push(None);
+        }
+        for (&key, &id) in &w.cache.active_actors {
+            if inv.magick.actor_fatigue_damage(id).unwrap_or_else(|| {
+                w.cache
+                    .npc(key)
+                    .map_or(0, |(r, _)| r.initial_fatigue_damage)
+            }) > 0
+                || inv
+                    .combat
+                    .poses
+                    .get(&Some(id))
+                    .is_some_and(|p| p.hold() && !p.dead())
+            {
+                actors.push(Some(id));
+            }
+        }
+        let combat = &mut w.cache.inventory.combat;
+        combat.fatigue_checked = Some(stamp);
+        let restored = std::mem::take(&mut combat.restoring_fatigue);
+        let mut progress: BTreeMap<_, _> = std::mem::take(&mut combat.fatigue_progress)
+            .into_iter()
+            .collect();
+        actors.extend(progress.keys().copied());
+        actors.sort_unstable();
+        actors.dedup();
+        let mut changed = false;
+        for actor in actors {
+            if let Ok(t) = self.fighter(w, actor) {
+                let saved = progress.remove(&actor);
+                if t.hp < t.maximum {
+                    changed |= self.sync_fatigue_pose(w, actor, &t, now, saved, restored);
+                }
+            }
+        }
+        w.cache.inventory.combat.fatigue_progress.extend(progress);
+        changed
+    }
+
+    fn sync_fatigue_pose(
+        &mut self,
+        w: &mut InteractiveWorld,
+        actor: Actor,
+        t: &Target,
+        now: Duration,
+        saved: Option<FatigueMotion>,
+        restored: bool,
+    ) -> bool {
+        let pose = w.cache.inventory.combat.poses.get(&actor);
+        let prone = pose.is_some_and(|p| p.hold() && !p.dead());
+        if t.exhausted() && !prone {
+            if actor.is_none() {
+                w.interrupt_player_movement();
+            }
+            let start = match saved {
+                Some(FatigueMotion::Falling(ms)) => {
+                    FallStart::Resume(Duration::from_millis(ms.into()))
+                }
+                Some(FatigueMotion::Prone) => FallStart::Settled,
+                None if restored => FallStart::Settled,
+                _ => FallStart::New,
+            };
+            self.start_fall(w, actor, now, false, start);
+            return true;
+        } else if !t.unable() && (prone || saved.is_some()) {
+            let dir = pose
+                .map(|p| p.dir)
+                .unwrap_or_else(|| self.fall_direction(w, actor));
+            let elapsed = if let Some(FatigueMotion::Rising(ms)) = saved {
+                Duration::from_millis(ms.into())
+            } else {
+                Duration::ZERO
+            };
+            let clip = self.actor_clip(w, actor, None, dir, &[8]);
+            // A missing get-up clip must still release the held fall.
+            w.cache.inventory.combat.poses.remove(&actor);
+            self.install_pose(w, actor, dir, now, Action::GetUp { elapsed }, clip);
+            return true;
+        }
+        false
+    }
+
     /// Begin (or observe) the local PC's existing dying goal. The returned play
     /// time is when its directional ART reaches the held final frame.
     pub fn player_death_frame(
@@ -318,7 +467,7 @@ impl InventoryReader {
         &mut self,
         w: &InteractiveWorld,
         id: Actor,
-        weapon: u8,
+        weapon: Option<u8>,
         dir: u8,
         actions: &[u8],
     ) -> Result<Arc<FrameLoop>, String> {
@@ -343,12 +492,15 @@ impl InventoryReader {
             .strip_suffix(".art")
             .and_then(|s| s.get(..s.len().checked_sub(2)?))
             .ok_or("Invalid critter ART path")?;
+        let weapon_code = match weapon {
+            Some(kind) => b"abcdefghijkxynz"
+                .get(usize::from(kind))
+                .copied()
+                .unwrap_or(b'b'),
+            None => path.as_bytes()[stem.len()],
+        };
         for &anim in actions {
-            for kind in [weapon, 1, 0] {
-                let code = b"abcdefghijkxynz"
-                    .get(usize::from(kind))
-                    .copied()
-                    .unwrap_or(b'b');
+            for code in [weapon_code, b'b', b'a'] {
                 let path = format!("{stem}{}{}.art", char::from(code), char::from(b'a' + anim));
                 if self
                     .vfs
@@ -365,7 +517,8 @@ impl InventoryReader {
             }
         }
         Err(format!(
-            "No directional ART for {path}, actions {actions:?}, weapon {weapon}"
+            "No directional ART for {path}, actions {actions:?}, weapon code {}",
+            char::from(weapon_code)
         ))
     }
     pub(super) fn strike_pose(
@@ -379,7 +532,7 @@ impl InventoryReader {
         if let Some(id) = id {
             w.cache.inventory.magick.face(id, dir)
         }
-        let clip = self.actor_clip(w, id, weapon, dir, &[20]);
+        let clip = self.actor_clip(w, id, Some(weapon), dir, &[20]);
         self.install_pose(w, id, dir, now, Action::Strike, clip);
     }
     fn install_pose(
@@ -449,24 +602,7 @@ impl InventoryReader {
             w.cache.inventory.combat.poses.remove(&id);
             return;
         }
-        let dir = if let Some(id) = id {
-            w.cache
-                .inventory
-                .magick
-                .facing(id)
-                .or_else(|| {
-                    let Aim::Object(k) = Self::subject_aim(w, &Subject::Mobile(id))? else {
-                        return None;
-                    };
-                    w.cache
-                        .npc(k)
-                        .and_then(|(r, _)| r.current_art.value().map(|a| ((a >> 11) & 7) as u8))
-                        .or_else(|| w.cache.ordered.iter().find(|r| r.key == k)?.facing)
-                })
-                .unwrap_or(4)
-        } else {
-            w.cache.player.as_ref().map_or(4, Player::facing)
-        };
+        let dir = self.fall_direction(w, id);
         let anim = if dead {
             id.map_or_else(
                 || w.cache.inventory.combat.player_death_anim.unwrap_or(7),
@@ -475,7 +611,7 @@ impl InventoryReader {
         } else {
             7
         };
-        let clip = self.actor_clip(w, id, 0, dir, &[anim, 7]);
+        let clip = self.actor_clip(w, id, dead.then_some(0), dir, &[anim, 7]);
         if dead
             && matches!(start, FallStart::New)
             && let Ok(t) = self.fighter(w, id)
@@ -503,6 +639,24 @@ impl InventoryReader {
             },
             clip,
         );
+    }
+
+    fn fall_direction(&self, w: &InteractiveWorld, id: Actor) -> u8 {
+        let Some(id) = id else {
+            return w.cache.player.as_ref().map_or(4, Player::facing);
+        };
+        w.cache
+            .inventory
+            .magick
+            .facing(id)
+            .or_else(|| {
+                let k = w.actor_order(id)?;
+                w.cache
+                    .npc(k)
+                    .and_then(|(r, _)| r.current_art.value().map(|a| ((a >> 11) & 7) as u8))
+                    .or_else(|| w.cache.ordered.iter().find(|r| r.key == k)?.facing)
+            })
+            .unwrap_or(4)
     }
     pub(super) fn walk_actor(
         &mut self,
@@ -535,8 +689,13 @@ impl InventoryReader {
                             .player
                             .as_ref()
                             .is_some_and(|pc| distance(t.tile, pc.tile()) > 4 || pc.is_running()));
-            let clip =
-                self.actor_clip(w, Some(id), weapon, dir, if run { &[6, 1] } else { &[1] })?;
+            let clip = self.actor_clip(
+                w,
+                Some(id),
+                Some(weapon),
+                dir,
+                if run { &[6, 1] } else { &[1] },
+            )?;
             let running = run && clip.frames[0].source.virtual_path.ends_with("g.art");
             let art = w
                 .cache

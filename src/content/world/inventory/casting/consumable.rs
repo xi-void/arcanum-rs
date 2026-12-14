@@ -83,9 +83,6 @@ impl InteractiveWorld {
         {
             return Err("This item cannot be used for recovery".into());
         }
-        if let Some(reason) = self.incapacity() {
-            return Err(reason.into());
-        }
         self.cache
             .inventory
             .combat
@@ -288,11 +285,18 @@ impl InventoryReader {
         self_target: bool,
     ) -> Result<(), String> {
         let id = parse_id(key)?;
-        if let Some(reason) = w.incapacity() {
-            return Err(reason.into());
-        }
+        let fatigue_only = w.fatigue_restorer_only(w.is_food(key))?;
         if w.ability.casting.is_some() || w.cache.inventory.magick.animation_callback_pending() {
             return Err("An action is still in progress".into());
+        }
+        if fatigue_only {
+            // CE rejects all unconscious item use. The out-of-combat exception is
+            // self-only; consume validates the authored effect before committing it.
+            self.sync_fatigue_poses(w, w.cache.effect_time);
+            let (message, report) = self.consume(w, id, Aim::Player, w.cache.effect_time)?;
+            w.ability.message = message;
+            w.ability.last = Some(report);
+            return Ok(());
         }
         if w.cache
             .inventory
@@ -538,6 +542,7 @@ impl InventoryReader {
         now: Duration,
     ) -> Result<(String, Value), String> {
         let item = w.food(id)?.clone();
+        let fatigue_only = w.fatigue_restorer_only(matches!(aim, Aim::Player))?;
         let mut target = self.target(w, aim)?;
         if target.kind != Kind::Actor || target.hp >= target.maximum {
             return Err("Select a living recipient".into());
@@ -568,6 +573,9 @@ impl InventoryReader {
                 let spell = spell as usize;
                 let inv = &w.cache.inventory;
                 let p = inv.program(spell)?;
+                if fatigue_only && !p.only_restores_fatigue() {
+                    return Err("Only fatigue restorers can be used while unconscious".into());
+                }
                 if !p.item_used
                     || p.aggressive
                     || p.maintain.is_some()
@@ -699,6 +707,7 @@ impl InventoryReader {
             inv.combat.log(report.clone());
         }
         w.refresh_spell_state();
+        self.sync_fatigue_poses(w, now);
         Ok(("Item used".into(), report))
     }
 
@@ -753,6 +762,21 @@ impl InventoryReader {
             .map_err(|e| format!("{}: {e}", handler.source))?;
         let facts = state.interaction.take().unwrap();
         let plan = facts.item_use.unwrap();
+        if w.unconscious()
+            && (plan.poison_heal != 0
+                || !state.only_item_use_changed(&w.cache.scripts, &attachment)
+                // A failed aptitude check can spend the dose before SAT_HEAL_FATIGUE.
+                // The selected script branch must have checked only the recipient's
+                // fatigue, and the script must actually implement fatigue restoration.
+                || facts.operations.is_empty()
+                    && !(plan.vitals_checked == [false, true] && handler.code().heals_recipient_fatigue())
+                || !facts
+                    .operations
+                    .iter()
+                    .all(|op| matches!(op, Transfer::Heal { fatigue: true, .. })))
+        {
+            return Err("Only fatigue restorers can be used while unconscious".into());
+        }
         if !plan.destroy || !matches!(result.outcome, script::Outcome::Return { .. }) {
             return Err(format!(
                 "Item use declined at {} statement {}",
