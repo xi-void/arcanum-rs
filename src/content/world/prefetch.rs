@@ -1094,6 +1094,14 @@ impl InteractiveWorld {
         }
     }
 
+    pub(in crate::content::world) fn interrupt_player_movement(&mut self) {
+        self.cancel_player_route();
+        if let Some(player) = &mut self.cache.player {
+            // A stride commits its destination and tile-entry scripts only at its end.
+            player.relocate(player.tile());
+        }
+    }
+
     pub fn take_bed_request(&mut self) -> bool {
         std::mem::take(&mut self.bed_request)
     }
@@ -1260,6 +1268,16 @@ impl InteractiveWorld {
         let camera = camera.into();
         let stationary_camera = camera.is_none();
         if !self.player_started {
+            return false;
+        }
+        if self.cache.inventory.character.fatigue_damage > 0
+            && self.player_moving()
+            && self.unconscious()
+        {
+            self.interrupt_player_movement();
+            return true;
+        }
+        if self.cache.inventory.combat.blocks_gait(None, now) {
             return false;
         }
         if self.wait_for_door.is_some_and(|deadline| now >= deadline) {

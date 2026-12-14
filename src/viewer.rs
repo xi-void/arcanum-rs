@@ -2345,8 +2345,14 @@ impl Viewer<'_> {
             _ => None,
         };
         let combat_deadline = match &self.content {
-            ViewContent::Stream { world, .. }
-                if self.pause.is_none() && self.map_since.is_none() =>
+            ViewContent::Stream {
+                world,
+                waiting: false,
+                inventory_reader: Some(_),
+                ..
+            } if self.pause.is_none()
+                && self.map_since.is_none()
+                && self.view.as_ref().is_some_and(|view| !view.occluded) =>
             {
                 world
                     .combat_wait(self.play_elapsed(real_now))

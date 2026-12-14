@@ -227,6 +227,8 @@ impl Objects {
             }
         }
         session.combat = self.combat.clone();
+        session.combat.restoring_fatigue = true;
+        session.combat.invalidate_fatigue();
         session.magick = self.magick.clone();
 
         let mut orders = BTreeSet::new();

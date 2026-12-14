@@ -457,6 +457,7 @@ pub(super) struct ItemUse {
     pub dead: BTreeSet<String>,
     pub target_stats: [Option<i32>; 28],
     pub power_ratio: i32,
+    pub vitals_checked: [bool; 2],
     pub destroy: bool,
     pub poison_heal: i32,
     pub visuals: Vec<i32>,
@@ -801,6 +802,21 @@ impl State {
             .unwrap_or(attachment.initial)
     }
 
+    /// An unconscious self-use may roll potency and update its own attachment,
+    /// but a script with other campaign writes is not a pure restorative.
+    pub(super) fn only_item_use_changed(&self, before: &Self, attachment: &Attachment) -> bool {
+        let mut allowed = before.clone();
+        allowed.random = self.random;
+        if let Some(local) = self
+            .attachments
+            .get(&attachment.owner)
+            .and_then(|a| a.get(&attachment.event))
+        {
+            allowed.set_local(attachment, *local);
+        }
+        *self == allowed
+    }
+
     pub(crate) fn read(&self, attachment: &Attachment, slot: Slot) -> Option<i32> {
         match slot {
             Slot::Quest(id) => self.quests.status(id, false).map(|status| status as i32),
@@ -1122,6 +1138,14 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    pub(super) fn heals_recipient_fatigue(&self) -> bool {
+        self.statements.iter().any(|row| {
+            [&row.action, &row.otherwise]
+                .iter()
+                .any(|op| op.opcode == 76 && op.focus(0) == 12)
+        })
+    }
+
     pub(super) fn loops_over_actors(&self) -> bool {
         self.statements
             .iter()
@@ -3548,6 +3572,13 @@ impl Code {
                     } else {
                         facts.vitals[usize::from(action.opcode == 108)]
                     };
+                    if action.focus(0) == 12
+                        && let View::Writable(state) = &mut view
+                        && let Some(item) =
+                            state.interaction.as_mut().and_then(|i| i.item_use.as_mut())
+                    {
+                        item.vitals_checked[usize::from(action.opcode == 108)] = true;
+                    }
                     for (i, n) in pair.into_iter().enumerate() {
                         view.assign(
                             locals,

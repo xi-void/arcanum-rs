@@ -93,6 +93,10 @@ impl InventoryReader {
             || w.cache.scripts.walk_targets.contains_key(&id.key())
             || w.cache.inventory.magick.down(id)
             || w.cache
+                .inventory
+                .combat
+                .blocks_gait(Some(id), w.cache.effect_time)
+            || w.cache
                 .raster_index(key)
                 .is_none_or(|i| w.cache.ordered[i].hidden)
             || w.cache.scripts.actor_off(&id.key(), r.initially_off)
@@ -109,12 +113,8 @@ impl InventoryReader {
             return Ok(None);
         }
         if r.prototype.as_ref().is_none_or(|p| {
-            w.cache
-                .inventory
-                .npc_vitals(id, &p.defaults, &r.instance())
-                .1
-                .current_health
-                <= 0
+            let (actor, stats) = w.cache.inventory.npc_vitals(id, &p.defaults, &r.instance());
+            stats.current_health <= 0 || actor.critter_flags & 4 == 0 && stats.current_fatigue <= 0
         }) {
             return Ok(None);
         }

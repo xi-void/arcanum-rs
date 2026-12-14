@@ -542,6 +542,13 @@ pub(super) fn prepare(
                 id,
                 category,
                 prototype_id,
+                initial_fatigue_damage: object
+                    .field(72)
+                    .and_then(objects::FieldValue::scalar)
+                    .map_or_else(
+                        || prototype.as_ref().map_or(0, |p| p.defaults.npc_damage[1]),
+                        |v| v as i32,
+                    ),
                 current_art: effective.current_art,
                 source,
                 prototype,
