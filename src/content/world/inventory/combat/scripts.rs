@@ -116,11 +116,7 @@ impl InventoryReader {
         id: OriginalId,
         t: &Target,
     ) -> bool {
-        const NO_FLEE: u32 = 0x0800_0000;
-        if t.critter & (NO_FLEE | mobile::SURRENDERED) != 0
-            || t.spell & 0x0800_0000 != 0
-            || t.maximum <= 0
-        {
+        if t.critter & mobile::SURRENDERED != 0 {
             return false;
         }
         let Some((r, _)) = t.key.and_then(|key| w.cache.npc(key)) else {
@@ -134,7 +130,7 @@ impl InventoryReader {
             .field(130)
             .and_then(FieldValue::scalar)
             .unwrap_or(d.ai_packet);
-        let Some(ai) = w.progression_rules().ai_packets.get(&packet) else {
+        let Some(stats) = t.stats.as_ref() else {
             return false;
         };
         let Some(script) = mobile::population::Effective::new(&instance, r.prototype.as_deref())
@@ -147,25 +143,8 @@ impl InventoryReader {
         let allowed = self.surrender_scripts.entry(script).or_insert_with(|| {
             Script::load(&mut self.vfs, script).is_ok_and(|s| s.surrender_speech())
         });
-        if !*allowed {
-            return false;
-        }
-        let player = w.character_statistics();
-        if player.current_health * 100 < i64::from(ai[3]) * player.max_health {
-            return false;
-        }
-        let followers = w
-            .cache
-            .scripts
-            .followers
-            .values()
-            .filter(|f| !f.waiting && !f.dead)
-            .count() as i32;
-        let level = t.stats.as_ref().map_or(1, |s| s.level);
-        if i64::from(t.maximum - t.hp) * 100 / i64::from(t.maximum) > i64::from(ai[0])
-            && followers < ai[1]
-            && i64::from(player.level) * (1 + i64::from(followers)) - i64::from(level)
-                < i64::from(ai[2])
+        if !*allowed
+            || !w.should_flee_player(packet, t.critter, t.spell, stats, &w.character_statistics())
         {
             return false;
         }

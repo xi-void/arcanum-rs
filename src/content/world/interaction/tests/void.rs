@@ -1459,7 +1459,7 @@ fn installed_void_campaign_crossings() {
     restore_in_fresh_process(&temp, "ARCANUM_VOID_RESUME");
 }
 
-fn restore_in_fresh_process(temp: &save::Store, resume: &str) {
+pub(super) fn restore_in_fresh_process(temp: &save::Store, resume: &str) {
     let child_store = temp.directory().join("arcanum-rs/saves");
     std::fs::create_dir_all(&child_store).unwrap();
     std::fs::copy(

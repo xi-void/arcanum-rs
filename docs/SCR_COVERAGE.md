@@ -6,6 +6,24 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M149 bank dialogue and alarm
+
+**[Native acceptance passed](KNOWN_ISSUES.md#m149-native-checks).** SH-006 is closed. The player confirmed the M149 reputation behavior under PROG-003.
+
+The winning `dlg/01279shrouded_hills_bank_teller.dlg` comes from `Arcanum3.dat` and `scr/01279shrouded_hills_bank_teller.scr` from `Arcanum2.dat`. The two [player saves](KNOWN_ISSUES.md#shrouded-hills-bank-checkpoints) first diverged at statement 27, after the correct weapon check at 7–9. Reply 15 entered at 25 and reply 11 at 14. Both rejected **action 36** with focus pair (10, 0). The earlier action 74 fault did not recur.
+
+| SCR statements | Behavior |
+|---|---|
+| 14–18 | Set dialogue local flag 2 and both standpoints. Request a run toward (90232, 84175) and float DLG 22 on the teller. Re-entry via 0, 2, 5–6 can repeat the cry without repeating the transfer. |
+| 19–24 | Snapshot the speaker’s vicinity. For the first name 6560, float line 20 from the teller’s DLG on that actor, provoke the actor and break. |
+| 25–29 | Start a new vicinity loop. Provoke each name 6566, then return at 29 even if none matched. |
+
+**Outlaw without a guard.** SCR 1279 statements 7–9 select surrender by weapon subtype. DLG 1279 line 10 has an empty condition and applies `rp-1049, rp1050`. Only after reply 11 or 12 resumes the script at 14 does the guard check run at 25–28. The player’s no-guard award agrees with this ordering. Live vanilla comparison remains open.
+
+[CE SAT_ATTACK](https://github.com/alexbatalov/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/script.c#L1774-L1783) selects attackers with operand 0 and passes operand 1 first to `ai_attack`. The same executable as [M148](#sat_divide-discrepancy) confirms this at `0x447d2f`–`0x447d95` with loudness 1 and flags 2. At `0x448fc8`–`0x448fda` it passes range 3 to the run goal. RS now resolves the actual PC triggerer and stages the loop actor’s ID through the existing dialogue transaction and combat queue. A non-player triggerer cannot stand in for the PC.
+
+**Faction assistance.** The teller and guard share faction 50. Previously the combat scan enlisted the teller as another attacker. Her AI packet 4 has a level gap threshold of 3, compared with 1,000 for the guard’s packet 0. At full health both saved parties exceed the teller’s threshold. RS shares the [flee decision](https://github.com/alexbatalov/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/ai.c#L2008-L2046) with scripted surrender. CE’s `ai_calc_party_size_and_level_internal` adds the leader’s level again for each follower. The executable loads the current list node’s handle at `0x4ae0e9`–`0x4ae0ec` and calls the level getter at `0x4ae0f0`. RS uses each active follower’s own level. Independent scripted movement continues during real-time combat and pauses during turn-based initiative. This change covers assistance and existing orders. General unscripted flight remains separate.
+
 ## M148 bank safe callback
 
 [SH-007](KNOWN_ISSUES.md#shrouded-hills--world-interactions) closed after all eight native checks passed. The gold’s InsertItem script receives the original stack as attachee and the recipient as triggerer. Actions 54/55 now support focus 0 for the scheduled attachee independently of the scheduled triggerer. SCR 1309 uses focus 0 for both, so SCR 1308 runs on the player even after the stack merges. The [installed regressions](../src/content/world/interaction/tests/bank.rs) check rollback and restoration of a single pending call. [Quest outcome and remaining comparisons](QUESTS.md#m148--shrouded-hills-bank-safe)

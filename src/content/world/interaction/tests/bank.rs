@@ -1,7 +1,14 @@
 use super::*;
-use crate::content::{quest::Status, travel::Clock};
-use npc::tests::{campaign_at, reply};
+use crate::content::{quest::Status, script::Slot, travel::Clock};
+use npc::tests::{actors, campaign_at, reply};
+use serde_json::json;
 
+const RAETHRYS_BANK: &str = "000000000000000018f1661f429d74130008896500000000";
+const ESQUIRE_BANK: &str = "000000000000000018f1673f588eafd10008896500000004";
+const GUARD: &str = "2:0001e9cb7519d4118f1d00e02920220c";
+const RESIDENT: &str = "2:747472af3424d4118f1d00e02920220c";
+const KEY: &str = "2:47a5c5de092f5d469f40247c71041d4f";
+const ESCAPE: Tile = (90232, 84175);
 const ESQUIRE: &str = "000000000000000018f1675c9c6687960008896500000005";
 const SAFE: &str = "2:98eda831fc12d4118f1d00e02920220c";
 const GOLD: &str = "2:f940df77fe12d4118f1d00e02920220c";
@@ -19,6 +26,357 @@ fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
     w.set_quest_time(clock.hours(Duration::ZERO), clock.minute(Duration::ZERO));
     r.tick_script_calls(&mut w, clock.game_second(Duration::ZERO));
     (w, r)
+}
+
+fn approach_teller(w: &mut InteractiveWorld, r: &mut InventoryReader) -> String {
+    let teller = actors(w, Event::Dialogue, 1279)[0].key();
+    // Esquire is outside talking range. Walk up to the same counter as Raethrys.
+    if w.player_map_position().unwrap().0 != (90248, 84173) {
+        walk(w, r, (90248, 84173), &mut 0);
+    }
+    r.talk_to_actor(w, &teller).unwrap();
+    teller
+}
+
+fn teller_attachment(teller: &str) -> Attachment {
+    Attachment {
+        owner: teller.to_owned(),
+        event: Event::Dialogue,
+        script: 1279,
+        initial: Default::default(),
+    }
+}
+
+fn check_teller(w: &InteractiveWorld, r: &mut InventoryReader, teller: &str, armed: bool) {
+    let state = w.script_state();
+    assert_eq!(state.quests.status(1059, false), Some(Status::Accepted));
+    assert!(state.global_flag(2126));
+    assert!(!state.global_flag(2106));
+    assert!(!state.global_flag(2482));
+    assert_eq!(state.global_flag(2116), armed);
+    assert_eq!(
+        state.read(&teller_attachment(teller), Slot::LocalFlag(2)),
+        Some(i32::from(armed))
+    );
+    let awards: Vec<_> = w.reputation_entries().filter(|a| a.0 == 1050).collect();
+    assert_eq!(awards.len(), usize::from(armed));
+    if armed {
+        assert!(awards[0].1.is_some());
+        assert!(
+            awards[0]
+                .2
+                .unwrap()
+                .starts_with("Outlaw of Shrouded Hills.")
+        );
+    }
+    assert!(!state.has_reputation(1049));
+    assert_eq!(
+        state.standpoints.get(teller).copied(),
+        armed.then_some([Some(ESCAPE); 2])
+    );
+    let key = w.inspect_item_owner(r.resources(), KEY).unwrap();
+    assert_eq!(key["original"]["id"], teller);
+    if armed {
+        assert_eq!(key["current"]["kind"], "player");
+    } else {
+        assert_eq!(key["current"], key["original"]);
+    }
+    let facts = w.dialogue_inventory(r.resources(), teller, None).unwrap();
+    let mut keys = facts.items.into_iter().filter(|(_, name, _)| *name == 4409);
+    assert_eq!(keys.next(), Some((u8::from(!armed), 4409, KEY.to_owned())));
+    assert!(keys.next().is_none());
+}
+
+fn alarm(w: &mut InteractiveWorld, r: &mut InventoryReader, teller: &str, doc: Option<OriginalId>) {
+    let mut expected = vec![(teller.to_owned(), 18, 22)];
+    if let Some(id) = doc {
+        expected.push((id.key(), 21, 20));
+    }
+    for (owner, statement, line) in expected {
+        let speech = &w.script_state().speeches[0];
+        assert_eq!(
+            (&speech.owner, speech.script, speech.statement, speech.line),
+            (&owner, Some(1279), statement, line)
+        );
+        assert!(r.present_script_speech(w));
+        assert!(
+            w.ability_message()
+                .contains(if line == 22 { "Thief!" } else { "NOBODY" })
+        );
+    }
+    assert!(!r.present_script_speech(w));
+}
+
+fn attackers(w: &mut InteractiveWorld, r: &mut InventoryReader, expected: &[OriginalId]) {
+    assert_eq!(
+        serde_json::to_value(w.save_objects()).unwrap()["combat"]["provoked"],
+        json!(expected)
+    );
+    for step in 1..=12 {
+        let now = Duration::from_millis(step * 500);
+        w.advance_effects(now);
+        r.tick_combat(w, now);
+    }
+    let report = w.combat_report();
+    let history = report["history"].as_array().unwrap();
+    for id in expected {
+        assert!(
+            history.iter().any(|e| e["event"] == "attack"
+                && e["attacker"]["mobile"] == json!(id)
+                && e["target"] == "player"),
+            "{report}"
+        );
+    }
+    check_hostiles(w, expected);
+}
+
+fn check_hostiles(w: &InteractiveWorld, expected: &[OriginalId]) {
+    let report = w.combat_report();
+    let hostiles: Vec<_> = report["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["ally"] == false)
+        .map(|p| &p["actor"])
+        .collect();
+    assert_eq!(json!(hostiles), json!(expected), "{report}");
+    assert!(serde_json::to_value(w.save_objects()).unwrap()["combat"]["provoked"].is_null());
+}
+
+fn robbery_checkpoint(w: &InteractiveWorld, s: &mut save::State, name: &str, restart: bool) {
+    let temp = save::Store::temporary();
+    save_at(w, s, &temp, name);
+    if std::env::var_os("ARCANUM_M149_EXPORT").is_some() {
+        pit::write_playtest(s, name, None);
+    }
+    if restart {
+        void::restore_in_fresh_process(&temp, "ARCANUM_BANK_RESUME");
+    } else {
+        std::fs::remove_dir_all(temp.directory()).unwrap();
+    }
+}
+
+fn robbery(slot: &str, armed: bool) {
+    let resumed = std::env::var_os("ARCANUM_BANK_RESUME").is_some();
+    let mut s = save::Store::user()
+        .unwrap()
+        .load(if resumed { "auto" } else { slot })
+        .unwrap();
+    let (mut w, mut r) = restore(&s);
+    let guard = inventory::parse_id(GUARD).unwrap();
+    // Both saves have Jacob's slip, no prior reputation, and no Doc at the counter.
+    let reaction = if armed { 38 } else { 52 };
+    if resumed {
+        let teller = actors(&w, Event::Dialogue, 1279)[0].key();
+        check_hostiles(&w, &[guard]);
+        check_teller(&w, &mut r, &teller, armed);
+        assert_eq!(
+            w.npc_reaction(RESIDENT),
+            Some(if armed { reaction - 500 } else { reaction })
+        );
+        assert_eq!(w.script_state().reputations, s.scripts.reputations);
+        assert_eq!(w.logbook_notice(), armed);
+        assert!(w.script_state().speeches.is_empty());
+        assert!(!r.choose_dialogue_response(&mut w, 0));
+        if armed {
+            // A new interaction can repeat the authored cry, never the gift or guard order.
+            drop(w.open_logbook());
+            r.talk_to_actor(&mut w, &teller).unwrap();
+            assert!(w.conversation().is_none());
+            assert_eq!(w.script_state().speeches[0].statement, 5);
+            assert!(r.present_script_speech(&mut w));
+            assert!(!w.logbook_notice());
+            w.set_turn_based(false);
+            r.tick_combat(&mut w, Duration::from_secs(1));
+            assert_ne!(
+                w.cache.npc(w.active_npc(&teller).unwrap()).unwrap().1,
+                (90248, 84171)
+            );
+        }
+        check_hostiles(&w, &[guard]);
+        check_teller(&w, &mut r, &teller, armed);
+        assert_eq!(w.script_state().reputations, s.scripts.reputations);
+        assert!(w.script_state().speeches.is_empty());
+        return;
+    }
+    let teller = approach_teller(&mut w, &mut r);
+    drop(w.open_logbook());
+    let facts = w.dialogue_inventory(r.resources(), &teller, None).unwrap();
+    assert_eq!(facts.weapon_types[0], Some(if armed { 10 } else { 1 }));
+    assert_eq!(w.npc_reaction(RESIDENT), Some(reaction));
+    let gold = w.inventory_counters()[0];
+    check_teller(&w, &mut r, &teller, false);
+    reply(&mut r, &mut w, 3);
+    assert_eq!(
+        w.conversation().unwrap().turn.line,
+        if armed { 10 } else { 13 }
+    );
+    assert_eq!(w.script_state().has_reputation(1050), armed);
+    assert_eq!(w.logbook_notice(), armed);
+    assert!(!w.script_state().global_flag(2116));
+    assert_eq!(
+        w.inspect_item_owner(r.resources(), KEY).unwrap()["current"]["id"],
+        teller
+    );
+    reply(&mut r, &mut w, if armed { 11 } else { 15 });
+    assert!(w.conversation().is_none());
+    assert_eq!(
+        w.dialogue_diagnostic()["last_result"]["conversation"]["continuation"]["statement"],
+        29
+    );
+    assert!(!r.choose_dialogue_response(&mut w, 0));
+    check_teller(&w, &mut r, &teller, armed);
+    assert_eq!(w.inventory_counters()[0], gold);
+    assert_eq!(
+        w.script_state().walk_targets.get(&teller).copied(),
+        armed.then_some(ESCAPE)
+    );
+    assert_eq!(w.script_state().running_to_tile.contains(&teller), armed);
+    if armed {
+        alarm(&mut w, &mut r, &teller, None);
+    }
+    assert!(w.script_state().speeches.is_empty());
+    attackers(&mut w, &mut r, &[guard]);
+    let name = if armed {
+        "M149 Outlaw"
+    } else {
+        "M149 Dismissal"
+    };
+    robbery_checkpoint(&w, &mut s, name, true);
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated esquireb4bank slot"]
+fn installed_bank_robbery_doc() {
+    let mut s = save::Store::user().unwrap().load(ESQUIRE_BANK).unwrap();
+    let (mut w, mut r) = restore(&s);
+    let doc = actors(&w, Event::Dialogue, 1280)[0];
+    let key = w.actor_order(doc).unwrap();
+    let from = w.cache.npc(key).unwrap().1;
+    let counter = (90249, 84174);
+    w.relocate_actor(doc, Some(key), from, counter);
+    w.cache
+        .scripts
+        .standpoints
+        .insert(doc.key(), [Some(counter); 2]);
+    w.cache.activate(&w.cache.active.clone());
+    let base = w.npc_reaction(RESIDENT).unwrap();
+    w.cache.scripts.set_reputation(1049, true);
+    assert_eq!(w.npc_reaction(RESIDENT), Some(base + 15));
+    robbery_checkpoint(&w, &mut s, "M149 Hero and Doc", false);
+    w.cache.inventory.character.base[4] = 1;
+    let teller = approach_teller(&mut w, &mut r);
+    // Both originals already know the combination. Exercise the write on
+    // the alternate speech path with this one prerequisite cleared.
+    w.cache
+        .scripts
+        .write(&teller_attachment(&teller), Slot::GlobalFlag(2126), 0)
+        .unwrap();
+    reply(&mut r, &mut w, 7);
+    assert_eq!(w.conversation().unwrap().turn.line, 10);
+    assert!(!w.script_state().global_flag(2126));
+    assert_eq!(w.npc_reaction(RESIDENT), Some(base - 500));
+    reply(&mut r, &mut w, 12);
+    check_teller(&w, &mut r, &teller, true);
+    alarm(&mut w, &mut r, &teller, Some(doc));
+    attackers(&mut w, &mut r, &[doc, inventory::parse_id(GUARD).unwrap()]);
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated raethrysbank slot"]
+fn installed_bank_robbery_peaceful_and_low_intelligence() {
+    let s = save::Store::user().unwrap().load(RAETHRYS_BANK).unwrap();
+    let (mut w, mut r) = restore(&s);
+    for (threat, exit) in [(3, 14), (7, 16), (7, 17)] {
+        if threat == 7 {
+            w.cache.inventory.character.base[4] = 1;
+        }
+        let teller = approach_teller(&mut w, &mut r);
+        reply(&mut r, &mut w, threat);
+        assert_eq!(w.conversation().unwrap().turn.line, 13);
+        reply(&mut r, &mut w, exit);
+        assert!(w.conversation().is_none());
+        assert!(w.script_state().speeches.is_empty());
+        assert!(!w.script_state().walk_targets.contains_key(&teller));
+        check_teller(&w, &mut r, &teller, false);
+        if exit == 17 {
+            attackers(&mut w, &mut r, &[inventory::parse_id(GUARD).unwrap()]);
+        } else {
+            check_hostiles(&w, &[]);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated raethrysbank slot"]
+fn installed_bank_robbery_dead_guard() {
+    let s = save::Store::user().unwrap().load(RAETHRYS_BANK).unwrap();
+    let (mut w, mut r) = restore(&s);
+    let guard = inventory::parse_id(GUARD).unwrap();
+    r.script_kill(&mut w, guard, Duration::ZERO).unwrap();
+    let teller = approach_teller(&mut w, &mut r);
+    let facts = w.dialogue_inventory(r.resources(), &teller, None).unwrap();
+    assert!(
+        facts
+            .speaker
+            .unwrap()
+            .vicinity
+            .contains(&Actor::Npc(guard, Some(6566)))
+    );
+    reply(&mut r, &mut w, 3);
+    reply(&mut r, &mut w, 15);
+    assert!(w.conversation().is_none());
+    check_hostiles(&w, &[]);
+    check_teller(&w, &mut r, &teller, false);
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated esquireb4bank slot"]
+fn installed_bank_robbery_absent() {
+    let mut s = save::Store::user().unwrap().load(ESQUIRE_BANK).unwrap();
+    s.scripts.switched_off.insert(GUARD.to_owned());
+    let (mut w, mut r) = restore(&s);
+    assert!(w.active_npc(GUARD).is_err());
+    robbery_checkpoint(&w, &mut s, "M149 No guard", false);
+    let teller = approach_teller(&mut w, &mut r);
+    reply(&mut r, &mut w, 3);
+    reply(&mut r, &mut w, 11);
+    check_teller(&w, &mut r, &teller, true);
+    alarm(&mut w, &mut r, &teller, None);
+    check_hostiles(&w, &[]);
+    for step in 1..=48 {
+        let now = Duration::from_millis(step * 500);
+        w.advance_effects(now);
+        r.tick_combat(&mut w, now);
+        r.tick_tile_scripts(&mut w);
+        let tile = w.cache.npc(w.active_npc(&teller).unwrap()).unwrap().1;
+        if step == 1 {
+            let id = inventory::parse_id(&teller).unwrap();
+            let frame = w.cache.inventory.combat.pose(Some(id), now).unwrap();
+            assert!(frame.source.virtual_path.ends_with("g.art"));
+        }
+        if !w.script_state().walk_targets.contains_key(&teller) {
+            assert!(tile.0.abs_diff(ESCAPE.0).max(tile.1.abs_diff(ESCAPE.1)) <= 3);
+            assert!(!w.script_state().running_to_tile.contains(&teller));
+            check_hostiles(&w, &[]);
+            check_teller(&w, &mut r, &teller, true);
+            robbery_checkpoint(&w, &mut s, "M149 After escape", false);
+            return;
+        }
+    }
+    panic!("teller did not escape");
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated raethrysbank slot"]
+fn installed_bank_robbery_dismissal() {
+    robbery(RAETHRYS_BANK, false);
+}
+
+#[test]
+#[ignore = "requires installed data and an isolated esquireb4bank slot"]
+fn installed_bank_robbery_surrender() {
+    robbery(ESQUIRE_BANK, true);
 }
 
 fn open(w: &mut InteractiveWorld, r: &mut InventoryReader) {

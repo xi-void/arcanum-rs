@@ -1199,10 +1199,8 @@ impl InteractiveWorld {
                     Transfer::CreateItem(proto, recipient) => {
                         world.create_script_item(vfs, proto, &recipient)?;
                     }
-                    Transfer::Attack => world.cache.inventory.combat.provoke(speaker),
-                    Transfer::AttackPlayer(id) => {
-                        world.cache.inventory.combat.provoke(id);
-                    }
+                    Transfer::Attack => world.provoke_actor(speaker)?,
+                    Transfer::AttackPlayer(id) => world.provoke_actor(id)?,
                     Transfer::Heal { fatigue, amount } => {
                         let inv = &mut world.cache.inventory;
                         let damage = if fatigue {

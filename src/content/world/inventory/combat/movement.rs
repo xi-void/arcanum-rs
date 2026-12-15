@@ -176,11 +176,13 @@ impl InventoryReader {
             } else {
                 80
             });
+        let in_combat = c.active();
         if w.unconscious() || w.ability.casting.is_some() {
             return false;
         }
-        let check_loyalty =
-            !w.cache.scripts.followers.is_empty() && now >= w.cache.inventory.combat.next_loyalty;
+        let check_loyalty = !in_combat
+            && !w.cache.scripts.followers.is_empty()
+            && now >= w.cache.inventory.combat.next_loyalty;
         let player = check_loyalty.then(|| w.character_statistics());
         if check_loyalty {
             w.cache.inventory.combat.next_loyalty = now + Duration::from_secs(2);
@@ -197,7 +199,17 @@ impl InventoryReader {
             if r.hidden || w.cache.inventory.magick.down(resident.id) {
                 continue;
             }
-            if let Some(member) = w.cache.scripts.followers.get(&resident.id.key()) {
+            if in_combat {
+                if w.cache.inventory.combat.contains_actor(resident.id)
+                    || !w
+                        .cache
+                        .scripts
+                        .walk_targets
+                        .contains_key(&resident.id.key())
+                {
+                    continue;
+                }
+            } else if let Some(member) = w.cache.scripts.followers.get(&resident.id.key()) {
                 if member.waiting || member.dead {
                     continue;
                 }
@@ -263,17 +275,19 @@ impl InventoryReader {
                 }
             }
         }
-        for (id, tile) in w
-            .cache
-            .inventory
-            .magick
-            .following_summons(&w.map, &w.cache.inventory.state)
-        {
-            let orders = w.follower_orders(id).copied().unwrap_or_default();
-            if let Some((goal, retreat)) = orders.route(tile, pc, distance(tile, pc)) {
-                routes.push((id, tile, goal, None, retreat));
-            } else if orders.destination == Some(tile) {
-                arrived.push(id);
+        if !in_combat {
+            for (id, tile) in w
+                .cache
+                .inventory
+                .magick
+                .following_summons(&w.map, &w.cache.inventory.state)
+            {
+                let orders = w.follower_orders(id).copied().unwrap_or_default();
+                if let Some((goal, retreat)) = orders.route(tile, pc, distance(tile, pc)) {
+                    routes.push((id, tile, goal, None, retreat));
+                } else if orders.destination == Some(tile) {
+                    arrived.push(id);
+                }
             }
         }
         for id in arrived {

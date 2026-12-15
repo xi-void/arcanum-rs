@@ -4,7 +4,9 @@
 
 Arcanum-RS aims to run the original game data in an independent, modern engine while preserving Arcanum's mechanics, atmosphere, and freedom of choice. The long-term goal is an extensible, moddable engine in the spirit of OpenMW: faithful to the original game, but no longer constrained by its original executable.
 
-> **Status: early playable alpha.** Arcanum-RS has a native Vulkan frontend and substantial working gameplay systems. It is **not yet a complete replacement for the original game**. Some dialogue, quests, scripts, AI behavior, and visual details remain unsupported or imperfect. See [Known Issues](docs/KNOWN_ISSUES.md) before treating it as a full campaign playthrough.
+> **Playable development alpha.** Native playtests and automated replays with the original game data have verified a main campaign route from the **Crash Site through the Void to Kerghan**. Testing covers the ending where you oppose him and the alternative ending where you join him and complete his assignment.
+>
+> Other quest branches and side quests can still block progress, and results can vary by character build. See [Known Issues](docs/KNOWN_ISSUES.md) for current limitations.
 
 Arcanum-RS is independent of Arcanum Community Edition and the original rights holders. **No original game assets are included.** You need your own installed copy of Arcanum.
 
@@ -15,15 +17,16 @@ Arcanum-RS is independent of Arcanum Community Edition and the original rights h
 | **Native engine** | Rust game runtime, Vulkan rendering via `wgpu`, original ART resources, world and interior loading, lighting, roofs, animation, audio, and Bink cinematics. |
 | **Character creation** | Original-style New Game flow, races, backgrounds, portraits, starting character points, equipment, and starting merchant. |
 | **Exploration** | Click-to-move navigation, running, doors, interiors, local and world maps, travel, camera controls, and save/load. |
-| **Role-playing systems** | Attributes, skills, training, experience, levels, alignment, magickal aptitude, the 16 colleges and 80 spells, and 56 technological degrees and schematics. |
-| **Interactions** | Original-data dialogue and SCR script execution, quest journal, inventory, equipment, looting, merchants, locks, consumables, resting, and game time. |
-| **Combat** | Real-time, turn-based, and fast turn-based combat; weapons, ammunition, spellcasting, hostility, followers, and selected original AI rules. |
+| **Character progression** | Attributes, skills, training, experience, levels, alignment, and magickal aptitude. Earn Fate Points and spend them on healing or reserve them for outcomes such as a critical hit or a favorable first impression. |
+| **Magick and technology** | Learn 80 spells across 16 colleges, pursue 56 technological degrees, and craft items from schematics. Some effects and interactions remain incomplete. |
+| **Quests and dialogue** | Original dialogue and scripts, branching conversations, quest rewards, and [Classic logbook entries](docs/QUESTS.md). Timed quest events such as payment deadlines persist across saves and restarts. |
+| **Reputation and character effects** | Reputations influence how NPCs react to you. Blessings and curses can change character statistics. The logbook records when you acquired each one. |
+| **Interactions** | Inventory, equipment, looting, merchants, locks, consumables, resting, and game time. |
+| **Combat and factions** | Real-time, turn-based, and fast turn-based combat, weapons, ammunition, and spellcasting. Scripted faction responses can bring nearby guards into a fight or turn a companion against you. |
 | **Party** | Recruitment and dismissal, follower orders, equipment and inventory, travel, combat participation, and progression. |
 | **Destructible objects** | Forced attacks, damage and durability, destructible scenery and containers, explosives, destruction scripts, and persistent world changes. |
 | **Modding foundations** | Original-data VFS, archive and loose-file overrides, dependency-aware mod manifests, replaceable UI packages, and data-driven content loading. |
 | **Developer tools** | Console, local semantic RPC, original-resource inspection, diagnostic snapshots, and headless world-compatibility scanning. |
-
-These are implemented systems, **not claims of complete original-game compatibility**. For example, all original spell and technology entries can be learned, but some interactions and script dependencies are still incomplete.
 
 ## Build and play
 
@@ -84,16 +87,17 @@ The Classic interface uses the original game's artwork. An alternative **Field N
 
 ## Compatibility and current limitations
 
-The aim is to interpret the **original campaign resources** through reusable engine systems, rather than manually recreating individual towns or hardcoding quest outcomes. Arcanum Community Edition (CE) and TIG are used as **read-only implementation references** for understanding the original engine; Arcanum-RS is an independent Rust runtime.
+Arcanum-RS reads the **original campaign resources** and applies shared rules across towns and quests. Your choices in a conversation can change your reputation, transfer an item, or send nearby guards after you.
 
-Original content is extensive, and support is still developing. In particular:
+Arcanum Community Edition (CE) and TIG are read-only implementation references. When a discrepancy is established, **verified behavior of the original executable takes precedence**. For example, the Shrouded Hills bank quest uses [`SAT_DIVIDE` to calculate a payment deadline](docs/SCR_COVERAGE.md#sat_divide-discrepancy). The CE revision examined during M148 adds the operands. Arcanum-RS follows the original executable and performs signed division.
+
+The verified campaign route covers specific choices and encounters. Gaps remain elsewhere in the game.
 
 - Not every original DLG/SCR instruction, quest dependency, NPC reaction, or conversation path is fully supported.
 - Combat AI, equipment scripts, magic effects, follower behavior, and some visual details still have compatibility gaps.
-- A complete, uninterrupted playthrough of the original campaign is **not yet guaranteed**.
 - Mod manifests and UI overrides work, but a general-purpose gameplay scripting API and expanded character-system definitions are **future work**.
 
-Problems are tracked in [Known Issues](docs/KNOWN_ISSUES.md). Technical details and coverage research are documented separately under [`docs/`](docs/); the README intentionally does not serve as a historical test log.
+See [Known Issues](docs/KNOWN_ISSUES.md) for reported problems and [script coverage](docs/SCR_COVERAGE.md) for details on which original instructions the engine supports.
 
 ## Modding philosophy
 
@@ -133,20 +137,22 @@ Documentation:
 - [Machine-readable RPC diagnostics](docs/MACHINE_DIAGNOSTICS.md)
 - [Agent diagnostic workflow](docs/AGENT_WORKFLOW.md)
 - [Original world compatibility research](docs/WORLD_COMPATIBILITY_RESEARCH.md)
+- [Campaign transitions and ending paths](docs/ORIGINAL_TRANSITIONS.md)
 - [Known issues](docs/KNOWN_ISSUES.md)
 
 ## Roadmap
+
+Current work focuses on **side-quest compatibility** and matching the original engine’s rules. That includes how dialogue, inventory, AI, and combat interact, as well as how closely the interface, animations, and audio match the original game. See the [backlog and development priorities](docs/BACKLOG_TRIAGE.md).
 
 - [x] Original archive decoding, resource resolution, and mod-aware VFS
 - [x] Native Vulkan renderer and playable game frontend
 - [x] Character creation, progression, inventories, combat, followers, and native saves
 - [x] Core world interactions, travel, destructible objects, and a substantial original-data script interpreter
-- [ ] Broader original campaign, dialogue, scripting, and AI compatibility
-- [ ] Comprehensive original-content and presentation fidelity
+- [x] A verified main campaign route through the Void, including the paths to oppose or join Kerghan
+- [ ] Comprehensive campaign compatibility across quest branches, side quests, party compositions, and character builds
+- [ ] Closer fidelity to the original interface, animation, audio, and visual effects
 - [ ] Expanded public modding and scripting interfaces
 - [ ] Cross-platform validation and release packaging
-
-The focus is **playable compatibility first, extensibility throughout, and systematic fidelity work as the connected engine matures**.
 
 ## License, assets, and acknowledgements
 

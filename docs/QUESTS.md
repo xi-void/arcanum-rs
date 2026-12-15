@@ -42,6 +42,33 @@ CE references are `game/quest.c`, `game/dialog.c`, `game/script.c`,
 loads the original logbook ART, fonts, and tab and page geometry through
 the [theme system](UI_THEMES.md).
 
+## M149 — Shrouded Hills teller
+
+**SH-006 resolved.** The player [accepted both robbery branches](KNOWN_ISSUES.md#m149-native-checks)
+and the M149 scope of PROG-003, including Hero replacement, Outlaw recognition
+and persistence after reload.
+
+The withdrawal threat checks the equipped weapon subtype. A pistol (6) or
+rifle (10) leads to surrender. Other subtypes lead to dismissal. The paired
+replies below are for ordinary speech and Intelligence 4 or below.
+
+| DLG 1279 | Outcome |
+|---|---|
+| 13 → 14/16 | Leave peacefully. No key, alarm, reputation change or guard order. |
+| 13 → 15/17 | Call the nearby bank guards only. The teller keeps the key. |
+| 10 → 11/12 | Line 10 removes Hero (1049) and grants Outlaw (1050). Continuing transfers the teller’s back-room key, sets 2116 and 2126, and starts the escape and alarm. Nearby Doc Roberts responds before the guards. |
+
+The teller gives combination **12-03-70**. Both [original checkpoints](KNOWN_ISSUES.md#shrouded-hills-bank-checkpoints)
+already know it from Jacob. The threat leaves quest 1059 Accepted. Opening
+the safe and taking its gold are separate events. The [alarm script](SCR_COVERAGE.md#m149-bank-dialogue-and-alarm)
+can repeat the teller’s cry on later contact without granting another key or
+reputation. The winning `modules/Arcanum.PATCH1` rules apply Hero’s +15 and
+Outlaw’s −500 to origin 1. The teller herself has origin 46.
+
+The player also received Outlaw with no guard present. Line 10 grants it
+before the [guard loop](SCR_COVERAGE.md#m149-bank-dialogue-and-alarm).
+A vanilla comparison and a separate nighttime playthrough remain non-blocking.
+
 ## M148 — Shrouded Hills bank safe
 
 **SH-007 resolved.** The player confirmed all eight native checks passed.

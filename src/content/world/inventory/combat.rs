@@ -473,6 +473,68 @@ impl Combat {
 }
 
 impl InteractiveWorld {
+    /// CE ai_attack filters the selected actor without removing it from
+    /// the script's vicinity or affecting other targets in the loop.
+    pub(super) fn provoke_actor(&mut self, id: OriginalId) -> Result<(), String> {
+        if let Some(key) = self.actor_order(id)
+            && let Some((r, tile)) = self.cache.npc(key)
+        {
+            let t = self.npc_target(key, r, tile)?;
+            // Destroyed, off, don't draw, invulnerable, or nigh invulnerable.
+            if t.hp < t.maximum && t.object_flags & 0x0040_0103 == 0 && t.critter2 & 0x200 == 0 {
+                self.cache.inventory.combat.provoke(id);
+            }
+        }
+        Ok(())
+    }
+
+    // CE ai_should_flee, for an independent NPC facing the player's party.
+    fn should_flee_player(
+        &self,
+        packet: u32,
+        critter: u32,
+        spell: u32,
+        npc: &CharacterStatistics,
+        player: &CharacterStatistics,
+    ) -> bool {
+        const NO_FLEE: u32 = 0x0800_0000;
+        if critter & NO_FLEE != 0 || spell & 0x0800_0000 != 0 || npc.max_health <= 0 {
+            return false;
+        }
+        let Some(ai) = self.progression_rules().ai_packets.get(&packet) else {
+            return false;
+        };
+        if player.current_health * 100 < i64::from(ai[3]) * player.max_health {
+            return false;
+        }
+        if npc.current_health * 100 / npc.max_health <= i64::from(ai[0]) {
+            return true;
+        }
+        let mut advantage = i64::from(player.level) - i64::from(npc.level);
+        let mut followers = 0;
+        for id in self
+            .cache
+            .scripts
+            .followers
+            .keys()
+            .filter(|id| self.cache.scripts.following(id))
+        {
+            followers += 1;
+            // Arcanum.exe 0x4ae0e9 reads the follower handle from the list node.
+            if let Ok(key) = self.active_npc(id)
+                && let Some((r, _)) = self.cache.npc(key)
+                && let Some(proto) = &r.prototype
+            {
+                let (_, stats) =
+                    self.cache
+                        .inventory
+                        .npc_vitals(r.id, &proto.defaults, &r.instance());
+                advantage += i64::from(stats.level);
+            }
+        }
+        followers >= ai[1] || advantage >= i64::from(ai[2])
+    }
+
     pub fn set_difficulty(&mut self, value: crate::content::Difficulty) {
         self.cache.inventory.difficulty = value;
     }
@@ -1061,6 +1123,22 @@ impl InventoryReader {
             {
                 continue;
             }
+            // Seeing a faction member in danger does not always recruit an
+            // attacker. A fleeing bystander keeps any authored escape order.
+            if protects
+                && !ally
+                && w.should_flee_player(
+                    o.field(130)
+                        .and_then(FieldValue::scalar)
+                        .unwrap_or(d.ai_packet),
+                    character.critter_flags,
+                    spell,
+                    &s,
+                    &pc,
+                )
+            {
+                continue;
+            }
             if check_kos
                 && !self.dispatch_actor_event(
                     w,
@@ -1343,6 +1421,12 @@ impl InventoryReader {
                 || request.is_some()
                 || object_request.is_some();
         }
+        // Turn-based combat suspends ordinary animation goals. In real time
+        // a scripted noncombatant can still move while others fight.
+        let moved = !c.timed()
+            && !w.cache.scripts.walk_targets.is_empty()
+            && self.ordinary_movement(w, now, at);
+        let c = &w.cache.inventory.combat;
         let was_turn = (c.round, c.turn, c.party.len());
         let old_revision = w.cache.inventory.revision;
         let mut acted = false;
@@ -1534,6 +1618,7 @@ impl InventoryReader {
         }
         redraw_motion
             || cleanup
+            || moved
             || impact
             || request.is_some()
             || acted

@@ -677,12 +677,13 @@ impl InventoryReader {
         let gait = if w.cache.inventory.combat.instant_movement(Some(id)) {
             None
         } else {
-            let weapon = if w.cache.inventory.combat.active() {
+            let fighting = w.cache.inventory.combat.contains_actor(id);
+            let weapon = if fighting {
                 w.cache.inventory.weapon(Some(id), t).art
             } else {
                 0
             };
-            let run = !w.cache.inventory.combat.active()
+            let run = !fighting
                 && (w.cache.scripts.running_to_tile.contains(&id.key())
                     || w.cache.scripts.following(&id.key())
                         && w.cache

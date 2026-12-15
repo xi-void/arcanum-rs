@@ -2419,40 +2419,29 @@ impl Code {
                     }
                     None
                 }
-                36 if action.focus(0) == 10
-                    && actor(action.focus(1)) == Some(0)
-                    && view.state().lockable_use.is_some() =>
-                {
-                    let Some(Actor::Npc(id, _)) = current_actor else {
-                        return Err(unresolved());
-                    };
+                // SAT_ATTACK provokes each selected actor against operand 1.
+                // The triggerer is equivalent to the local PC only for a PC invocation.
+                36 if action.focus(0) == 10 && actor(action.focus(1)) == Some(0) => {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    if state
-                        .lockable_use
-                        .as_mut()
-                        .unwrap()
-                        .attacker
-                        .replace(id)
-                        .is_some()
-                    {
-                        return Err(unresolved());
-                    }
-                    None
-                }
-                36 if action.focus(0) == 10 && action.focus(1) == 21 => {
-                    let View::Writable(state) = &mut view else {
-                        return Err(unresolved());
-                    };
-                    let Some(Actor::Npc(id, _)) = current_actor else {
-                        return Err(unresolved());
-                    };
-                    let interaction = state.interaction.as_mut().ok_or_else(unresolved)?;
-                    if let Some(item) = &mut interaction.item_use {
-                        item.attackers.insert(id);
-                    } else {
-                        interaction.operations.push(Transfer::AttackPlayer(id));
+                    match current_actor {
+                        Some(Actor::Npc(id, _)) => {
+                            if let Some(lock) = &mut state.lockable_use {
+                                if lock.attacker.replace(id).is_some() {
+                                    return Err(unresolved());
+                                }
+                            } else {
+                                let facts = state.interaction.as_mut().ok_or_else(unresolved)?;
+                                if let Some(item) = &mut facts.item_use {
+                                    item.attackers.insert(id);
+                                } else {
+                                    facts.operations.push(Transfer::AttackPlayer(id));
+                                }
+                            }
+                        }
+                        Some(Actor::Player) => {} // ai_attack ignores self-targets.
+                        _ => return Err(unresolved()),
                     }
                     None
                 }
@@ -4764,6 +4753,49 @@ pub(super) mod tests {
             source: source(),
             initial: Local::default(),
         }
+    }
+
+    #[test]
+    fn loop_attack_resolves_the_actual_triggerer_and_skips_self() {
+        let script = fixture(
+            4,
+            &[
+                (108, 18),
+                (112, 8), // everyone in the vicinity
+                (240, 36),
+                (244, 10), // current object against triggerer
+                (372, 19),
+                (504, 1),
+            ],
+        );
+        let id = |n| crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [n; 16],
+        };
+        let owner = attachment("speaker", Event::Dialogue);
+        let mut input = invocation(&owner);
+        let mut state = State {
+            actor_vicinity: Some((owner.owner.clone(), vec![])),
+            interaction: Some(Interaction::default()),
+            ..Default::default()
+        };
+        script.execute(&input, &mut state).unwrap();
+        assert!(state.interaction.as_ref().unwrap().operations.is_empty());
+        state.actor_vicinity.as_mut().unwrap().1 = vec![
+            Actor::Npc(id(1), None),
+            Actor::Player,
+            Actor::Npc(id(2), None),
+        ];
+        script.execute(&input, &mut state).unwrap();
+        let facts = state.interaction.as_mut().unwrap();
+        assert_eq!(
+            facts.operations,
+            [Transfer::AttackPlayer(id(1)), Transfer::AttackPlayer(id(2))]
+        );
+        facts.operations.clear();
+        input.triggerer = Actor::Npc(id(3), None);
+        assert!(script.execute(&input, &mut state).is_err());
+        assert!(state.interaction.unwrap().operations.is_empty());
     }
 
     #[test]
