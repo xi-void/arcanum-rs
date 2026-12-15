@@ -1,5 +1,31 @@
 # Original transitions and interactive doors
 
+## Crash Site Ogre Bandit
+
+The player-created save is embedded as **crashshiteogre**. Its original path is `$HOME/.local/share/arcanum-rs/saves/000000000000000018f13cb39a7904270007c92400000001.ars`, SHA-256 `fd4f5cd31fc764a60051d35eebe02b511552717c82a21daf9d82679649c5de8d`. Raethrys Telvanni, level 25, is at (92912,82548) on map 5000 with Virgil and 39,756 gold. She has 75 backpack grid entries, one hotkey item, five equipped items and room for the amulet. This campaign has returned to the Crash Site. The dead **Ogre Bandit** at (92913,82547) is NPC `2:06775d283bbf764da47e36bbdbb06ba2`, prototype 17262. Its winning mobile comes from `modules/Arcanum.PATCH1`.
+
+| Interaction | Installed behavior |
+|---|---|
+| Open the corpse | The effective Use attachment is empty. The only visible entry is the 2×1 amulet in slot 0. Opening the grid triggers no item callback. |
+| Examine the amulet | The placed armor instance `2:fd68e454bade8849b23021ffd9f3b598` comes from `modules/Arcanum.dat`. Its winning prototype is loose `data/proto/008179 - 2807 Amulet of the Molochean Hand.pro`. The instance binds SCR 1341 to Examine (slot 0) and InsertItem (slot 21). |
+| Transfer to the PC | CE checks Transfer on the recipient with the previous parent as triggerer and the item as extra, checks fit, removes the item from the old parent and inserts it into the new one. The PC has no Transfer attachment and the amulet has no RemoveItem attachment. The item already has a parent, so ground Get and Drop are inapplicable. InsertItem runs with the amulet as attachee and Raethrys as triggerer. CE ignores the return value of this notification. |
+| Take All | CE enumerates the inventory list, skips hidden and non-fitting items and uses the ordinary transfer for each eligible item. On this checkpoint the complete order is the amulet alone. With a full pack the amulet stays on the body. |
+| Close and reopen | Opening the body again reads its current contents. After a successful transfer the corpse is empty, including after saving and loading. |
+
+With GF 1085 clear, winning `Arcanum2.dat` SCR 1341 falls through row 0, prints DLG line 1 as feedback (type 6) at row 1 and returns skip-default at row 2. `Arcanum3.dat` supplies the line describing an eye in a hexagram. With GF 1085 set the script jumps to row 3 and returns run-default. The checkpoint's amulet is already identified. Looting it grants no quest, flag or rumor. SCR 1340 would grant rumor 2015 before returning, but the placed item has no attachment to it. Later dialogue reads possession of item name 2807, including the show-amulet responses at lines 20 and 22 in DLG 1096. [CE opening](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/ui/inven_ui.c#L592) · [CE Take All](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/ui/inven_ui.c#L4376) · [CE owned-item transfer](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/item.c#L773) · [CE InsertItem](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/item.c#L3760) · [CE printed line](https://github.com/xi-void/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/script.c#L2939)
+
+**Headless replay.** On merged M144 (`bb45764`), independent copies of the slot reproduced action 24 at statement 1 on both individual transfer and Take All. The corrected replays checked the original ID, owner, callback and unchanged journal through disk save/load and repeated opening. A third copy filled the remaining cells through ordinary item placement. Both transfers then rejected the amulet for lack of space and preserved the original owner and script state.
+
+**Native acceptance.** From the repository, launch the optimized windowed build against the isolated playtest store.
+
+```bash
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m145-playtest" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --no-rpc \
+  --load-slot 000000000000000018f13cb39a7904270007c92400000001
+```
+
+Open the Ogre Bandit and right-click the amulet in the loot grid to transfer it individually. Reload **crashshiteogre** in the same window and use **Take All**. Before moving the pointer, capture the open corpse, backpack and message field. Reopen the empty body, check that the journal has no new entry, then save in a new slot and reload it. The backpack should still contain the same single amulet. [Installed regression](../src/content/world/interaction/tests/crash_site_loot.rs)
+
 ## Verified base resources
 
 | Source | Original trigger | Destination |

@@ -6,6 +6,10 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M145 inventory callbacks
+
+M82-R introduced action 24 (`PRINT_LINE`) for callers that collect printed lines. M128 supplied that context to item Examine. The Crash Site amulet’s Examine and InsertItem attachments both point to SCR 1341, so examining it succeeded on M144 while acquiring it faulted. M145 supplies the print context to inventory callbacks, resolves the callback’s companion DLG and publishes its feedback on commit. An enclosing script retains its own pending lines. [Original instance and branch](ORIGINAL_TRANSITIONS.md#crash-site-ogre-bandit)
+
 ## M140 Arronax's release
 
 SAT 57 toggles the placed actor's `OF_INVULNERABLE` bit by stable identity. Combat picking, weapon impacts and spell resolution read the effective flags. Old saves inherit the original bit until a script changes it. SAT 120 resolves a heartbeat's NPC attachee independently of any nearby scenery list. SAT 56 on a looped scenery record commits through the same map switch state as inventory callbacks.

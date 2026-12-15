@@ -472,7 +472,12 @@ impl InventoryReader {
         program: &Script,
         world: &InteractiveWorld,
     ) -> Result<Option<String>, String> {
-        printed_feedback(&mut self.vfs, staged, program, world)
+        printed_feedback(
+            &mut self.vfs,
+            staged,
+            program,
+            world.cache.inventory.character.gender() == 0,
+        )
     }
 }
 
@@ -480,7 +485,7 @@ pub(super) fn printed_feedback(
     vfs: &mut Vfs,
     staged: &mut State,
     program: &Script,
-    world: &InteractiveWorld,
+    female: bool,
 ) -> Result<Option<String>, String> {
     if let Some(line) = staged.print_lines.take().and_then(|v| v.last().copied()) {
         let path = program
@@ -498,9 +503,7 @@ pub(super) fn printed_feedback(
             return Ok(None);
         }
         let table = crate::content::dialogue::Dialogue::load(vfs, &path)?;
-        Ok(table
-            .printed_line(line, world.character_statistics().gender == 0)
-            .map(str::to_owned))
+        Ok(table.printed_line(line, female).map(str::to_owned))
     } else {
         Ok(None)
     }
@@ -2209,6 +2212,33 @@ mod tests {
     use super::*;
     use crate::content::save;
 
+    // Adjust only pack occupancy, using a light single-cell item already present.
+    fn fill_pack(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+        use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+        let inv = w.inspect_inventory(r.resources(), "player").unwrap();
+        let entries = inv["items"].as_array().unwrap();
+        let capacity = inv["columns"].as_u64().unwrap() * inv["rows"].as_u64().unwrap();
+        let cells: u64 = entries
+            .iter()
+            .filter(|i| i["slot"].as_u64().is_some_and(|s| s < capacity))
+            .map(|i| i["footprint"][0].as_u64().unwrap() * i["footprint"][1].as_u64().unwrap())
+            .sum();
+        let proto = entries
+            .iter()
+            .filter(|i| i["footprint"] == serde_json::json!([1, 1]) && i["category"] == "generic")
+            .min_by_key(|i| i["item_statistics"]["weight"].as_i64().unwrap_or_default())
+            .expect("one-cell pack filler")["prototype"]
+            .as_u64()
+            .unwrap() as u32;
+        if cells < capacity {
+            w.player_command(
+                r.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(proto), (capacity - cells) as u32),
+            )
+            .unwrap();
+        }
+    }
+
     fn walk(w: &mut InteractiveWorld, reader: &mut InventoryReader, tile: Tile, tick: &mut u64) {
         w.walk_to_tile(tile, false)
             .unwrap_or_else(|e| panic!("Walk from {:?} to {tile:?}: {e}", w.player_map_position()));
@@ -2293,6 +2323,7 @@ mod tests {
         (world, reader)
     }
 
+    mod crash_site_loot;
     mod doors;
     mod falcons_ache;
     mod fatigue;

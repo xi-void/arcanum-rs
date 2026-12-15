@@ -27,6 +27,7 @@ pub(super) struct InventoryPanel {
     hovered_script: bool,
     identification_press: Option<String>,
     error: Option<String>,
+    script_message: Option<String>,
     vertical: bool,
     npc_paperdoll: bool,
     theft: bool,
@@ -339,6 +340,13 @@ impl Hud {
         reader: &mut InventoryReader,
         world: &mut InteractiveWorld,
     ) {
+        if let Some(message) = world.take_inventory_feedback() {
+            if self.inventory_open() {
+                self.inventory.script_message = Some(message);
+            } else {
+                world.ability_feedback(message);
+            }
+        }
         let revision = world.inventory_revision();
         if (world.identifying() && self.inventory.view != Some(InventoryView::Identify))
             || (world.trading()
@@ -363,6 +371,7 @@ impl Hud {
         let vertical = self.inventory.vertical;
         let paperdoll = self.inventory.npc_paperdoll;
         let error = self.inventory.error.take();
+        let script_message = self.inventory.script_message.take();
         let quantity = self.inventory.quantity.take();
         let target = self.inventory.target.clone();
         let pointer = self.inventory.pointer;
@@ -373,6 +382,7 @@ impl Hud {
                 self.inventory.pointer = pointer;
                 self.inventory.npc_paperdoll = paperdoll && self.npc_equipment_available();
                 self.inventory.error = error;
+                self.inventory.script_message = script_message;
                 self.inventory.quantity = quantity.filter(|q| {
                     q.unit_price.is_some()
                         && self.quantity_source(q).is_some_and(|item| {
@@ -1134,6 +1144,9 @@ impl Hud {
             return false;
         }
         let moved = std::mem::replace(&mut self.inventory.pointer, point) != point;
+        if moved {
+            self.inventory.script_message = None;
+        }
         let item = if let Some(drag) = &self.inventory.drag {
             self.dragged_item(drag)
         } else {
@@ -1145,15 +1158,19 @@ impl Hud {
             })
         };
         let id = item.map(|item| item.id.clone());
+        let feedback = self
+            .inventory
+            .error
+            .as_ref()
+            .or(self.inventory.script_message.as_ref());
         let scripted = item.is_some_and(|i| i.has_examine_script)
             && self.inventory.quantity.is_none()
-            && self.inventory.error.is_none();
+            && feedback.is_none();
         let detailed = self.bound(Binding::ItemName).is_some();
         let examination = item
             .filter(|_| {
                 self.inventory.quantity.is_none()
-                    && (self.inventory.error.is_none()
-                        || self.inventory.view == Some(InventoryView::Identify))
+                    && (feedback.is_none() || self.inventory.view == Some(InventoryView::Identify))
             })
             .map(|i| i.examination.clone());
         let message = if let Some(quantity) = &self.inventory.quantity {
@@ -1161,10 +1178,10 @@ impl Hud {
                 "Quantity (1–{}): {}   Enter to move, Esc to cancel",
                 quantity.max, quantity.input
             )
-        } else if let Some(error) = &self.inventory.error
+        } else if let Some(message) = feedback
             && self.inventory.view != Some(InventoryView::Identify)
         {
-            error.clone()
+            message.clone()
         } else if let Some(item) = item {
             if detailed {
                 String::new()
@@ -1555,6 +1572,36 @@ pub(super) mod tests {
         let item = contents.entries.iter().find(|i| i.id == id).unwrap();
         let rect = grid.item_area(item.slot, contents.columns, item.cells);
         (rect.x as u32 + 1, rect.y as u32 + 1)
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic UI and the crashshiteogre slot"]
+    fn installed_m145_take_all_hud_feedback() {
+        use crate::viewer::interaction_tests::{resources, scene};
+        let s = arcanum_rs::content::save::Store::user()
+            .unwrap()
+            .load("000000000000000018f13cb39a7904270007c92400000001")
+            .unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        let mut r = InventoryReader::new(resources());
+        let mut hud = Hud::load(&ThemeSource::hud(), r.resources(), Some(100)).unwrap();
+        hud.open_inventory(
+            &mut r,
+            &world,
+            Some("2:06775d283bbf764da47e36bbdbb06ba2".into()),
+        )
+        .unwrap();
+        hud.inventory_action(&mut r, &mut world, Action::InventoryTakeAll);
+        hud.refresh_inventory(&mut r, &mut world);
+        hud.layout((1280, 720));
+        hud.hover(None);
+        assert!(hud.inventory.container.as_ref().unwrap().entries.is_empty());
+        assert!(hud.inventory.error.is_none());
+        assert!(hud.inventory_message().contains("eye in a hexagram"));
+        // Updating the panel's hover model must resume ordinary item inspection.
+        hud.inventory_hover(Some((0, 0)));
+        assert!(hud.inventory.script_message.is_none());
+        assert!(!hud.inventory_message().contains("eye in a hexagram"));
     }
 
     #[test]
