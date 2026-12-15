@@ -286,35 +286,23 @@ impl Player {
         self.step.map_or(self.tile, |step| step.to)
     }
 
-    pub(super) fn next_step(&self, now: Duration) -> Option<Tile> {
+    pub(super) fn next_step(&self, now: Duration) -> Option<(u8, Tile, bool)> {
         if self.step.is_some_and(|s| now < s.start + s.duration) {
             return None;
         }
         let (x, y) = self.route_origin();
-        let (dx, dy) = crate::content::collision::DIRECTIONS[usize::from(*self.route.front()?)];
-        Some((x.checked_add_signed(dx)?, y.checked_add_signed(dy)?))
+        let facing = *self.route.front()?;
+        let (dx, dy) = DIRECTIONS[usize::from(facing)];
+        Some((
+            facing,
+            (x.checked_add_signed(dx)?, y.checked_add_signed(dy)?),
+            self.route.len() == 1,
+        ))
     }
 
     pub(super) fn follow_route(&mut self, route: VecDeque<u8>, run: bool) {
         self.route = route;
         self.route_runs = run;
-    }
-
-    pub(super) fn destination_near(
-        &mut self,
-        candidates: &[Tile],
-        run: bool,
-        cell: impl Fn(Tile) -> Option<super::collision::Cell>,
-    ) -> Option<usize> {
-        let from = self.step.map_or(self.tile, |step| step.to);
-        let choice = candidates
-            .iter()
-            .filter_map(|&tile| path::find(from, tile, &cell))
-            .min_by_key(VecDeque::len);
-        let length = choice.as_ref().map(VecDeque::len);
-        self.route = choice.unwrap_or_default();
-        self.route_runs = run;
-        length
     }
 
     pub(super) fn cancel_route(&mut self) {

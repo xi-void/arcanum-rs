@@ -2155,39 +2155,34 @@ impl SectorCache {
         Self::available_tile(entries, next).then_some(next)
     }
 
-    fn update_player(&mut self, now: Duration) -> Option<(i32, i32)> {
-        // Borrow the cache entries only while considering the next tile.
-        let entries = &self.entries;
-        let states = &self.door_states;
-        let can_jump = self.player_can_jump_window();
+    fn update_player(&mut self, now: Duration, continues_after_door: bool) -> Option<(i32, i32)> {
+        let p = self.player.as_ref()?;
+        let next = p.next_step(now).and_then(|(direction, tile, last)| {
+            if self.collision_disabled {
+                return Self::unrestricted_step(&self.entries, p.route_origin(), direction);
+            }
+            let movement = self.movement_cells(None, self.player_can_jump_window());
+            let destination = (last && !continues_after_door).then_some(tile);
+            collision::step(p.route_origin(), direction, |at| {
+                movement.cell(at, destination)
+            })
+        });
         let player = self.player.as_mut()?;
         let previous = player.tile();
         let cost = if player.route_running() { 1 } else { 2 };
         let inventory = &mut self.inventory;
-        player.update(
-            now,
-            inventory.combat.instant_movement(None),
-            |tile, facing| {
-                if inventory.combat.timed() {
-                    inventory
-                        .combat
-                        .check(None, cost, inventory.statistics().current_fatigue)
-                        .ok()?;
-                }
-                let next = if self.collision_disabled {
-                    Self::unrestricted_step(entries, tile, facing)
-                } else {
-                    collision::step(tile, facing, |tile| {
-                        Self::player_cell(entries, states, tile)
-                            .map(|c| c.for_window_traversal(can_jump))
-                    })
-                };
-                if let Some(to) = next {
-                    inventory.pay_movement_ap(None, tile, to, cost);
-                }
-                next
-            },
-        );
+        player.update(now, inventory.combat.instant_movement(None), |tile, _| {
+            if inventory.combat.timed() {
+                inventory
+                    .combat
+                    .check(None, cost, inventory.statistics().current_fatigue)
+                    .ok()?;
+            }
+            if let Some(to) = next {
+                inventory.pay_movement_ap(None, tile, to, cost);
+            }
+            next
+        });
         let anchor = player.sample(now).anchor;
         let tile = player.tile();
         if tile != previous {
@@ -3702,9 +3697,9 @@ mod tests {
             }
         }
         assert_eq!(world.cache.approach(key, false), Some(1));
-        world.cache.update_player(Duration::ZERO);
+        world.cache.update_player(Duration::ZERO, false);
         let arrived = Duration::from_secs(1);
-        world.cache.update_player(arrived);
+        world.cache.update_player(arrived, false);
         assert_eq!(world.cache.player.as_ref().unwrap().tile(), tile);
         assert_eq!(
             world.cache.use_target(key, arrived, &mut None).unwrap(),
@@ -3773,10 +3768,10 @@ mod tests {
         );
         assert_eq!(still.anchor, (0, 0));
         world.cache.plan_route((384, 928), false).unwrap();
-        world.cache.update_player(Duration::ZERO);
+        world.cache.update_player(Duration::ZERO, false);
         let middle = world
             .cache
-            .update_player(Duration::from_millis(60))
+            .update_player(Duration::from_millis(60), false)
             .unwrap();
         assert!((-39..0).contains(&middle.0) && (1..20).contains(&middle.1));
         let stepping = world
@@ -3789,7 +3784,10 @@ mod tests {
             stepping.asset.source.virtual_path,
             "art/critter/hmm/hmmcdxab.art"
         );
-        let destination = world.cache.update_player(Duration::from_secs(2)).unwrap();
+        let destination = world
+            .cache
+            .update_player(Duration::from_secs(2), false)
+            .unwrap();
         assert_eq!(destination, (-40, 20));
         let player = world.cache.player.as_ref().unwrap();
         assert_eq!(player.tile(), (384, 928));
@@ -3798,7 +3796,7 @@ mod tests {
         camera.resize((1024, 576));
         assert_eq!(camera.position(), destination);
         world.cache.plan_route(start, true).unwrap();
-        world.cache.update_player(Duration::from_secs(3));
+        world.cache.update_player(Duration::from_secs(3), false);
         let running = world
             .cache
             .player
@@ -3811,7 +3809,7 @@ mod tests {
         );
         assert_ne!(running.anchor, destination);
         world.cache.plan_route((384, 928), false).unwrap();
-        world.cache.update_player(Duration::from_secs(5));
+        world.cache.update_player(Duration::from_secs(5), false);
         let resumed = world
             .cache
             .player

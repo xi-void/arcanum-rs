@@ -1380,6 +1380,12 @@ fn installed_void_campaign_crossings() {
         );
         (w, r) = pit::arrive(&mut w, &mut s, &mut clock, dest);
         w.cache.player.as_mut().unwrap().set_facing(facing);
+        assert_eq!(w.player_map_position().unwrap().0, arrival);
+        if arrival == (947, 1100) {
+            let party = r.party_portraits(&w);
+            assert!(!party.is_empty() && party.iter().all(|member| member.tile == arrival));
+            assert!(w.debug_collision((947, 1101)).unwrap().standable);
+        }
         r.tick_magick(&mut w, clock.game_second(Duration::ZERO), Duration::ZERO);
         assert!(w.cache.effects.contains_key(&(None, 27)));
         w.advance_effects(Duration::ZERO);
@@ -1401,6 +1407,9 @@ fn installed_void_campaign_crossings() {
         );
         r.tick_combat(&mut w, Duration::ZERO);
         r.tick_combat(&mut w, Duration::from_secs(1));
+        if arrival == (947, 1100) {
+            assert!(w.debug_collision((947, 1101)).unwrap().standable);
+        }
         save_at(&w, &mut s, &temp, "After crossing");
         (w, r) = tulla::restore(&temp.load("auto").unwrap());
         r.tick_tile_scripts(&mut w);

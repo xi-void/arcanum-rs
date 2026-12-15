@@ -1300,7 +1300,7 @@ impl InteractiveWorld {
                 self.cancel_player_route();
             } else if let Some(trap) = p
                 .next_step(now)
-                .and_then(|tile| self.cache.floor_trap(tile))
+                .and_then(|(_, tile, _)| self.cache.floor_trap(tile))
                 .cloned()
                 && self.cache.spot_player_trap(&trap)
             {
@@ -1310,7 +1310,7 @@ impl InteractiveWorld {
                 return true;
             }
         }
-        let Some(anchor) = self.cache.update_player(now) else {
+        let Some(anchor) = self.cache.update_player(now, self.route_goal.is_some()) else {
             return false;
         };
         if self.combat_ap() == Some(0)

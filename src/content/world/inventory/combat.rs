@@ -386,7 +386,7 @@ impl Combat {
             self.ap = self.ap.saturating_sub(cost).max(0)
         }
     }
-    pub(super) fn active(&self) -> bool {
+    pub(in crate::content::world) fn active(&self) -> bool {
         !self.party.is_empty()
     }
     pub(in crate::content::world) fn contains_actor(&self, id: OriginalId) -> bool {
@@ -1822,19 +1822,17 @@ fn actor_can_jump_window(w: &InteractiveWorld, actor: &Target) -> bool {
 fn combat_step(w: &InteractiveWorld, actor: &Target, dest: Tile, flee: bool) -> Option<(u8, Tile)> {
     let from = actor.tile;
     let can_jump = actor_can_jump_window(w, actor);
-    let pc = w.cache.player.as_ref()?.tile();
-    let cell = |tile| {
-        let c = SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile)?
-            .for_window_traversal(can_jump);
-        Some(if tile == pc && from != pc {
-            c.occupied()
-        } else {
-            c
-        })
+    let mover = match actor.subject {
+        Subject::Player => None,
+        Subject::Mobile(id) => Some(id),
+        _ => return None,
     };
+    let movement = w.cache.movement_cells(mover, can_jump);
+    let cell = |tile| movement.cell(tile, Some(dest));
     if flee {
         return (0..8)
             .filter_map(|d| Some((d, collision::step(from, d, cell)?)))
+            .filter(|(_, t)| collision::can_stand(movement.cell(*t, Some(*t))))
             .filter(|(_, t)| distance(*t, dest) > distance(from, dest))
             .max_by_key(|(_, t)| distance(*t, dest));
     }
