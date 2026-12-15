@@ -2,7 +2,7 @@
 //! preparation run on the audio worker, independently of presentation.
 use crate::app_config::Audio as Volumes;
 use arcanum_rs::{
-    content::{self, load_mes, read_bounded},
+    content::{self, load_mes, read_bounded, script::awards::AwardKind},
     mes::Mes,
     random::Random,
     vfs::Vfs,
@@ -323,6 +323,7 @@ struct Played {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UiSound {
     Button,
+    Award(AwardKind),
     LevelUp,
     BookOpen,
     BookClose,
@@ -335,6 +336,8 @@ impl UiSound {
     fn id(self) -> i32 {
         match self {
             Self::Button => 3000,
+            Self::Award(AwardKind::Blessing) => 3002,
+            Self::Award(AwardKind::Curse) => 3003,
             Self::LevelUp => 3005,
             Self::BookOpen => 3008,
             Self::BookClose => 3009,
@@ -499,7 +502,7 @@ impl Audio {
 
     pub(super) fn ui_effect(&self, sound: Option<UiSound>) {
         match sound {
-            Some(sound @ (UiSound::LevelUp | UiSound::Combine(_))) => {
+            Some(sound @ (UiSound::LevelUp | UiSound::Combine(_) | UiSound::Award(_))) => {
                 self.send(Command::Feedback(sound, 1))
             }
             Some(sound) => self.effect(sound.id(), false),
@@ -1246,6 +1249,8 @@ mod tests {
             assert_eq!(audio.status.lock().unwrap().effect_cache_hits, hits + 1);
         }
         for (sound, path) in [
+            (UiSound::Award(AwardKind::Blessing), "sound/bless1.wav"),
+            (UiSound::Award(AwardKind::Curse), "sound/cursed.wav"),
             (UiSound::LevelUp, "sound/level_up.wav"),
             (UiSound::Combine(0), "sound/com_herbal.wav"),
             (UiSound::Combine(1), "sound/com_chemistry.wav"),
@@ -1322,5 +1327,24 @@ mod tests {
         }));
         mixer.command(Command::Volumes(levels));
         assert!(mixer.pending_feedback.is_empty());
+
+        samples.by_ref().take(2 * 44100 * 6).for_each(drop);
+        mixer.tick();
+        let voice = "sound/speech/01105/v26_m.mp3";
+        audio.voice(Some(voice));
+        mixer.command(commands.try_recv().unwrap());
+        audio.ui_effect(Some(UiSound::Award(AwardKind::Blessing)));
+        mixer.command(commands.try_recv().unwrap());
+        for (path, channel) in [
+            (voice, Channel::Voice),
+            ("sound/bless1.wav", Channel::Effects),
+        ] {
+            assert!(
+                mixer
+                    .clips
+                    .iter()
+                    .any(|clip| clip.key.0 == path && clip.key.1 == channel && !clip.sink.empty())
+            );
+        }
     }
 }

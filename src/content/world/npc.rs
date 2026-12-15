@@ -255,6 +255,10 @@ impl InteractiveWorld {
         self.cache.scripts.game_minute = hours.saturating_mul(60).saturating_add(minute);
     }
 
+    pub fn take_award_notices(&mut self) -> Vec<(crate::content::script::awards::AwardKind, i32)> {
+        std::mem::take(&mut self.cache.scripts.award_notices)
+    }
+
     pub fn restore_script_state(&mut self, state: State) {
         if let Some(journey) = state.journey {
             self.queue_transition(journey.destination, None);

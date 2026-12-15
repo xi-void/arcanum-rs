@@ -1,5 +1,5 @@
 //! Original quest records for the local PC and the module's global quest state.
-use super::{LoadedMes, load_mes};
+use super::{LoadedMes, load_mes, script::awards::AwardKind};
 use crate::vfs::Vfs;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -176,6 +176,8 @@ pub struct Catalog {
     rumors: [Option<LoadedMes>; 2],
     backgrounds: Option<LoadedMes>,
     definitions: Option<LoadedMes>,
+    blessings: Option<LoadedMes>,
+    curses: Option<LoadedMes>,
     errors: Vec<String>,
 }
 
@@ -202,6 +204,8 @@ impl Catalog {
             ],
             backgrounds: load("mes/gameback.mes"),
             definitions: load("rules/backgrnd.mes"),
+            blessings: load("mes/gamebless.mes"),
+            curses: load("mes/gamecurse.mes"),
             errors,
         }
     }
@@ -232,6 +236,19 @@ impl Catalog {
 
     pub fn key_name(&self, id: i32) -> Option<&str> {
         self.keys.as_ref()?.mes.get(id)
+    }
+
+    pub fn award_text(&self, kind: AwardKind, id: i32) -> Option<AwardText<'_>> {
+        let table = match kind {
+            AwardKind::Blessing => self.blessings.as_ref()?,
+            AwardKind::Curse => self.curses.as_ref()?,
+        };
+        let key = id.checked_mul(10).filter(|k| *k >= 500)?;
+        Some(AwardText {
+            name: table.mes.get(key).unwrap_or_default(),
+            description: table.mes.get(key.checked_add(2)?).unwrap_or_default(),
+            notice: table.mes.get(1000).unwrap_or_default(),
+        })
     }
 
     pub fn rumor(&self, id: i32, intelligence: i32) -> Option<&str> {
@@ -317,6 +334,12 @@ impl Catalog {
         json!({"entries": entries, "sources": self.sources(), "errors": self.errors,
             "global_default": Status::Accepted, "player_default": Status::Unknown})
     }
+}
+
+pub struct AwardText<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub notice: &'a str,
 }
 
 #[cfg(test)]

@@ -66,6 +66,7 @@ pub(super) enum Action {
     JournalQuests,
     JournalRumors,
     JournalReputations,
+    JournalBlessings,
     JournalBackground,
     JournalKeys,
     JournalPrevious,
@@ -2972,6 +2973,7 @@ impl Hud {
             Action::JournalQuests
             | Action::JournalRumors
             | Action::JournalReputations
+            | Action::JournalBlessings
             | Action::JournalBackground
             | Action::JournalKeys => self.journal_open(),
             _ => false,
@@ -3077,6 +3079,7 @@ impl Hud {
                             | Action::JournalQuests
                             | Action::JournalRumors
                             | Action::JournalReputations
+                            | Action::JournalBlessings
                             | Action::JournalBackground
                             | Action::JournalKeys
                             | Action::JournalPrevious

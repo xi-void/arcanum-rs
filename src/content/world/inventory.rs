@@ -178,13 +178,13 @@ impl Session {
         let rules = &self.rules.progression;
         self.rules.awards = state
             .blessings
-            .keys()
-            .filter_map(|id| rules.blessing_effects.get(id))
+            .iter()
+            .filter_map(|a| rules.blessing_effects.get(&a.id))
             .chain(
                 state
                     .curses
-                    .keys()
-                    .filter_map(|id| rules.curse_effects.get(id)),
+                    .iter()
+                    .filter_map(|a| rules.curse_effects.get(&a.id)),
             )
             .cloned()
             .collect();
