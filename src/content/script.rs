@@ -12,8 +12,10 @@ use std::{
     sync::Arc,
 };
 
+pub mod awards;
 #[cfg(test)]
 mod coverage;
+use awards::{Award, AwardKind};
 pub(super) mod party;
 mod timers;
 pub(super) use timers::Mobile as TimerMobile;
@@ -156,10 +158,20 @@ pub struct State {
     pub(super) reputation_revision: u64,
     #[serde(default)]
     pub(super) logbook_notice: super::PrimaryButtonNotice,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) blessings: BTreeMap<i32, u64>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(super) curses: BTreeMap<i32, u64>,
+    #[serde(
+        default,
+        deserialize_with = "awards::deserialize",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) blessings: Vec<Award>,
+    #[serde(
+        default,
+        deserialize_with = "awards::deserialize",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(super) curses: Vec<Award>,
+    #[serde(skip)]
+    pub(super) award_notices: Vec<(AwardKind, i32)>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) met_npcs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1827,9 +1839,9 @@ impl Code {
                     .zip(value(cond, 1))
                     .map(|(pc, id)| {
                         pc && if cond.opcode == 8 {
-                            view.state().blessings.contains_key(&id)
+                            view.state().blessings.iter().any(|a| a.id == id)
                         } else {
-                            view.state().curses.contains_key(&id)
+                            view.state().curses.iter().any(|a| a.id == id)
                         }
                     }),
                 33 => local_pc(cond.focus(0), true)
@@ -2021,23 +2033,12 @@ impl Code {
                         let View::Writable(state) = &mut view else {
                             return Err(unresolved());
                         };
-                        let awards = if action.opcode <= 26 {
-                            &mut state.blessings
+                        let kind = if action.opcode <= 26 {
+                            AwardKind::Blessing
                         } else {
-                            &mut state.curses
+                            AwardKind::Curse
                         };
-                        use std::collections::btree_map::Entry;
-                        match (awards.entry(id), action.opcode) {
-                            (Entry::Vacant(slot), 25 | 27) => {
-                                slot.insert(state.game_minute);
-                                state.logbook_notice.notify();
-                            }
-                            (Entry::Occupied(slot), 26 | 28) => {
-                                slot.remove();
-                                state.logbook_notice.notify();
-                            }
-                            _ => (),
-                        }
+                        state.set_award(kind, id, matches!(action.opcode, 25 | 27));
                     }
                     None
                 }
@@ -4446,6 +4447,12 @@ pub(super) mod tests {
             assert!(!has(&state) && !state.logbook_notice.pending);
             let award_time = state.game_minute;
             apply(&mut state, add, 0);
+            let kind = if add == 25 {
+                AwardKind::Blessing
+            } else {
+                AwardKind::Curse
+            };
+            assert_eq!(state.award_notices, [(kind, 67)]);
             state = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
             assert!(has(&state) && state.logbook_notice.pending);
             drop(state.logbook_notice.open(true));
@@ -4457,8 +4464,15 @@ pub(super) mod tests {
             } else {
                 &state.curses
             };
-            assert_eq!(awards[&67], award_time);
+            assert_eq!(
+                awards.as_slice(),
+                [Award {
+                    id: 67,
+                    second: award_time * 60
+                }]
+            );
             apply(&mut state, remove, 21);
+            assert!(state.award_notices.is_empty());
             assert!(!has(&state) && state.logbook_notice.pending);
             drop(state.logbook_notice.open(true));
             state.game_minute = 45;

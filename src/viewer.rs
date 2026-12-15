@@ -614,9 +614,26 @@ struct WindowSurface {
 
 impl Viewer<'_> {
     fn update_world_audio(&mut self) {
-        let ViewContent::Stream { world, hud, .. } = &mut self.content else {
+        let ViewContent::Stream {
+            world,
+            hud,
+            inventory_reader,
+            ..
+        } = &mut self.content
+        else {
             return;
         };
+        for (kind, id) in world.take_award_notices() {
+            if let Some(text) = inventory_reader
+                .as_ref()
+                .and_then(|r| r.quest_catalog.award_text(kind, id))
+            {
+                world.ability_feedback(format!("{}\n{}", text.notice, text.description));
+            }
+            if let Some(audio) = &self.audio {
+                audio.ui_effect(Some(audio::UiSound::Award(kind)));
+            }
+        }
         let Some(audio) = &mut self.audio else {
             world.take_sounds().for_each(drop);
             return;
@@ -1410,6 +1427,7 @@ impl Viewer<'_> {
             hud::Action::JournalQuests
             | hud::Action::JournalRumors
             | hud::Action::JournalReputations
+            | hud::Action::JournalBlessings
             | hud::Action::JournalBackground
             | hud::Action::JournalKeys => {
                 sound = None;

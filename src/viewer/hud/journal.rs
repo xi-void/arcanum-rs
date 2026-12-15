@@ -2,6 +2,7 @@
 use super::*;
 use arcanum_rs::content::{
     quest::{Catalog, Entry, Status},
+    script::awards::AwardKind,
     world::InteractiveWorld,
 };
 
@@ -23,6 +24,26 @@ struct Row {
     strike: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ink {
+    Normal,
+    Active,
+    Completed,
+    Failed,
+    Curse,
+}
+
+impl From<Status> for Ink {
+    fn from(status: Status) -> Self {
+        match status {
+            Status::Accepted | Status::Achieved => Self::Active,
+            Status::Completed => Self::Completed,
+            Status::OtherCompleted | Status::Botched => Self::Failed,
+            _ => Self::Normal,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Journal {
     view: Option<Arc<()>>,
@@ -31,7 +52,7 @@ pub(super) struct Journal {
     spread: usize,
     pages: Vec<Vec<Row>>,
     ink_scale: u32,
-    entries: Vec<(Status, String)>,
+    entries: Vec<(Ink, String)>,
 }
 
 impl Journal {
@@ -131,7 +152,7 @@ impl Hud {
                     .iter()
                     .map(|&code| {
                         (
-                            Status::Unknown,
+                            Ink::Normal,
                             catalog.key_name(code).unwrap_or("?").to_owned(),
                         )
                     })
@@ -147,7 +168,22 @@ impl Hud {
                             Some(minute) => format!("{}\n{text}", timestamp(catalog, minute)),
                             None => text.to_owned(),
                         };
-                        (Status::Unknown, entry)
+                        (Ink::Normal, entry)
+                    })
+                    .collect(),
+            ),
+            Action::JournalBlessings => (
+                catalog.label(3).unwrap_or("Blessings and Curses"),
+                state
+                    .logbook_awards()
+                    .filter_map(|(kind, award)| {
+                        let text = catalog.award_text(kind, award.id)?;
+                        let ink = match kind {
+                            AwardKind::Blessing => Ink::Active,
+                            AwardKind::Curse => Ink::Curse,
+                        };
+                        let date = timestamp(catalog, award.second / 60);
+                        Some((ink, format!("{date}\n{}", text.name)))
                     })
                     .collect(),
             ),
@@ -160,9 +196,9 @@ impl Hud {
                         let text = catalog.rumor(id, stats.attributes[4])?;
                         Some((
                             if state.quelled_rumors.contains(&id) {
-                                Status::Completed
+                                Ink::Completed
                             } else {
-                                Status::Accepted
+                                Ink::Active
                             },
                             format!("{}\n{text}", timestamp(catalog, minute)),
                         ))
@@ -174,17 +210,14 @@ impl Hud {
                 let (title, body) = catalog
                     .background(stats.background, stats.background_text)
                     .unwrap_or(("Background", ""));
-                (
-                    title.trim(),
-                    vec![(Status::Accepted, body.trim().to_owned())],
-                )
+                (title.trim(), vec![(Ink::Active, body.trim().to_owned())])
             }
             _ => (
                 catalog.label(1).unwrap_or("Quests"),
                 catalog
                     .entries(&state.quests, stats.attributes[4])
                     .iter()
-                    .map(|e| (e.status, entry_text(catalog, e)))
+                    .map(|e| (e.status.into(), entry_text(catalog, e)))
                     .collect(),
             ),
         };
@@ -347,6 +380,7 @@ impl Hud {
                             | Action::JournalQuests
                             | Action::JournalRumors
                             | Action::JournalReputations
+                            | Action::JournalBlessings
                             | Action::JournalBackground
                             | Action::JournalKeys
                             | Action::JournalPrevious
@@ -359,7 +393,7 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        json!({"open":self.journal_open(),"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBackground=>"background",Action::JournalKeys=>"keys",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
+        json!({"open":self.journal_open(),"notice":self.journal.notice,"tab":match self.journal.tab(){Action::JournalRumors=>"rumors",Action::JournalReputations=>"reputations",Action::JournalBlessings=>"blessings",Action::JournalBackground=>"background",Action::JournalKeys=>"keys",_=>"quests"},"entries":self.journal.entries.iter().map(|(_,text)|text).collect::<Vec<_>>(),"spread":self.journal.spread,"spread_count":self.journal.max_spread()+1,
             "pages":PAGES.map(bounds),"controls":controls})
     }
 }
@@ -398,7 +432,7 @@ fn timestamp(catalog: &Catalog, minute: u64) -> String {
 }
 
 fn paginate(
-    entries: &[(Status, String)],
+    entries: &[(Ink, String)],
     label: &Label,
     style: &Style,
     width: u32,
@@ -409,10 +443,11 @@ fn paginate(
     for (status, value) in entries {
         let text = label.text(value);
         let (color, strike) = match status {
-            Status::Accepted | Status::Achieved => (style.active, false),
-            Status::Completed => (style.completed, true),
-            Status::OtherCompleted | Status::Botched => (style.failed, true),
-            _ => (text.font.color, false),
+            Ink::Active => (style.active, false),
+            Ink::Completed => (style.completed, true),
+            Ink::Failed => (style.failed, true),
+            Ink::Curse => (style.failed, false),
+            Ink::Normal => (text.font.color, false),
         };
         let lines: Vec<_> = text.lines(width, true, 100).collect();
         if let Some(last) = lines.last()
@@ -444,6 +479,110 @@ fn paginate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Classic logbook and original blessing and curse text"]
+    fn installed_award_entries_use_dated_names_and_reserve_descriptions_for_feedback() {
+        use super::super::inventory::tests::installed_inventory_hud;
+        use arcanum_rs::content::load_mes;
+
+        let (mut world, mut reader, mut hud) = installed_inventory_hud();
+        let mut save = serde_json::to_value(world.script_state()).unwrap();
+        save["blessings"] = serde_json::json!([{"id": 67, "second": 7380}]);
+        save["curses"] = serde_json::json!([{"id": 58, "second": 7560}]);
+        world.restore_script_state(serde_json::from_value(save).unwrap());
+        hud.toggle_journal(&mut world);
+        hud.select_journal(Action::JournalBlessings);
+        hud.refresh_journal(&reader.quest_catalog, &world);
+
+        assert_eq!(hud.journal.entries.len(), 2);
+        for ((_, entry), (kind, id, path, minute)) in hud.journal.entries.iter().zip([
+            (AwardKind::Blessing, 67, "mes/gamebless.mes", 123),
+            (AwardKind::Curse, 58, "mes/gamecurse.mes", 126),
+        ]) {
+            let table = load_mes(reader.resources(), path).unwrap().mes;
+            let name = table.get(id * 10).unwrap();
+            let description = table.get(id * 10 + 2).unwrap();
+            let text = reader.quest_catalog.award_text(kind, id).unwrap();
+            assert_eq!(text.description, description);
+            assert_eq!(
+                entry,
+                &format!("{}\n{name}", timestamp(&reader.quest_catalog, minute))
+            );
+            assert!(!entry.contains(description));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic logbook, blessing and curse records and Vulkan"]
+    fn installed_blessings_tab_renders_acquired_records_in_both_classic_presets() {
+        use super::super::{
+            inventory::tests::installed_inventory_hud,
+            tests::{readable_hud, render_hud},
+        };
+        let (mut world, mut reader, original) = installed_inventory_hud();
+        let readable = readable_hud(reader.resources());
+        let before = serde_json::to_value(world.script_state()).unwrap();
+        for (mut hud, size) in [(original, (800, 600)), (readable, (1920, 1080))] {
+            world.restore_script_state(serde_json::from_value(before.clone()).unwrap());
+            hud.toggle_journal(&mut world);
+            hud.layout(size);
+            let tab = hud
+                .components
+                .iter()
+                .position(|c| c.config.id == "journal-blessings")
+                .unwrap();
+            let rect = hud.placed[tab].as_ref().unwrap().rect;
+            let point = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
+            let action = hud.press_book_button(point).unwrap();
+            assert_eq!(action, Action::JournalBlessings);
+            assert_eq!(hud.select_journal(action), Some(UiSound::PageTurn));
+            assert_eq!(hud.release_book_button(point), None);
+            hud.refresh_journal(&reader.quest_catalog, &world);
+            assert!(hud.journal.entries.is_empty());
+            let mut save = before.clone();
+            let beauty = world.character_statistics().attributes[3];
+            save["blessings"] = serde_json::json!({"67":123});
+            save["curses"] = serde_json::json!({"58":123});
+            world.restore_script_state(serde_json::from_value(save).unwrap());
+            assert_eq!(world.character_statistics().attributes[3], beauty - 1);
+            hud.refresh_journal(&reader.quest_catalog, &world);
+            let diag = hud.journal_diagnostic();
+            assert_eq!(diag["tab"], "blessings");
+            let entries = diag["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 2);
+            for (entry, (kind, id)) in entries
+                .iter()
+                .zip([(AwardKind::Curse, 58), (AwardKind::Blessing, 67)])
+            {
+                let text = reader.quest_catalog.award_text(kind, id).unwrap();
+                assert_eq!(
+                    entry,
+                    &format!("{}\n{}", timestamp(&reader.quest_catalog, 123), text.name)
+                );
+            }
+            assert!(hud.journal.pages.iter().flatten().all(|row| !row.strike));
+            hud.layout(size);
+            let (pixels, stride) = render_hud(&hud, size);
+            for channel in [0, 2] {
+                assert!(
+                    PAGES.iter().any(|&page| {
+                        let (r, _) = hud.bounds(page).unwrap();
+                        (r.y as usize..r.y as usize + r.h as usize).any(|y| {
+                            let start = y * stride as usize + 4 * r.x as usize;
+                            pixels[start..start + 4 * r.w as usize]
+                                .as_chunks::<4>()
+                                .0
+                                .iter()
+                                .any(|p| p[channel] > 100 && p[1] < 65 && p[2 - channel] < 65)
+                        })
+                    }),
+                    "missing colored award ink at {size:?}"
+                );
+            }
+            hud.close_journal();
+        }
+    }
 
     #[test]
     #[ignore = "requires installed Classic panels and Vulkan"]
@@ -618,7 +757,7 @@ mod tests {
             failed: [150, 0, 0, 255],
         };
         let pages = paginate(
-            &[(Status::Completed, "ABCD EFGH IJKL MNOP QRST".into())],
+            &[(Ink::Completed, "ABCD EFGH IJKL MNOP QRST".into())],
             &label,
             &style,
             20,

@@ -2391,6 +2391,7 @@ mod tests {
         (world, reader)
     }
 
+    mod arbalah;
     mod companion_passage;
     mod crash_site_loot;
     mod doors;

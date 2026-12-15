@@ -2190,6 +2190,8 @@ parent = "journal-panel"
 offset = [695, 221]
 size = [46, 41]
 image = "vfs:art/interface/tab_blesscurse.art"
+selected_frame = 1
+action = "journal-blessings"
 
 [[hud]]
 id = "journal-kills"

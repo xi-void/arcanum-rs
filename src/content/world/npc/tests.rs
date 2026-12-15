@@ -1057,6 +1057,13 @@ fn installed_logbook_arbalah_blessing_persists_with_its_effect() {
             .unwrap();
         w.cache.replace_scripts(staged);
     };
+    let rejected: Result<(), String> = world.exchange(|w| {
+        award(w, &mut reader);
+        Err("declined".to_owned())
+    });
+    assert!(rejected.is_err());
+    assert!(world.take_award_notices().is_empty());
+    assert_eq!(world.character_statistics().reaction_modifier, before);
     award(&mut world, &mut reader);
     assert!(world.logbook_notice());
     assert_eq!(world.character_statistics().reaction_modifier, before + 5);
@@ -1084,7 +1091,12 @@ fn installed_logbook_blessing_vitals_survive_load_removal_and_rollback() {
     w.cache.inventory.character.fatigue_damage = 6;
     let before = w.character_statistics();
     let mut granted = w.script_state().clone();
-    granted.blessings.insert(66, 94);
+    granted
+        .blessings
+        .push(crate::content::script::awards::Award {
+            id: 66,
+            second: 94 * 60,
+        });
     w.cache.replace_scripts(granted);
     let buffed = w.character_statistics();
     assert_eq!(buffed.max_health, before.max_health + 100);
@@ -1104,7 +1116,7 @@ fn installed_logbook_blessing_vitals_survive_load_removal_and_rollback() {
         Err("declined".into())
     });
     assert!(result.is_err());
-    assert!(w.script_state().blessings.contains_key(&66));
+    assert!(w.script_state().blessings.iter().any(|a| a.id == 66));
     assert_eq!(
         w.character_statistics().current_health,
         buffed.max_health - 1

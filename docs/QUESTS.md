@@ -65,6 +65,14 @@ DLG uses positive and negative `rp` operands to test presence or absence and to 
 
 In Shrouded Hills, killing the three robbers enables Doc Roberts's reward conversation. Line 186 of dialogue 1280 completes quest 1060 and awards reputation 1049. The bank teller's armed hold-up branch explicitly replaces 1049 with 1050. Other campaigns and quests express such replacements through their own content.
 
+## Blessings and curses
+
+The yin-yang tab uses `journal-blessings`. The two PC award lists retain ID and acquisition time. Each record occupies a bank of ten in `mes/gamebless.mes` or `mes/gamecurse.mes`. Classic follows CE's `logbook_ui_format_blessing_or_curse` and prints the acquisition timestamp followed by the original name (field 0). Blessings use blue ink and curses use plain red. Field 1 selects the stat effect. The bottom message panel uses field 2 for the acquisition description.
+
+Within each list the book keeps acquisition order. CE's merge takes the next blessing when the two head timestamps differ and the next curse when they match. RS compares game seconds. Older saves provide only minutes and use numeric ID order for ties within one list.
+
+SCR actions 25–28 add and remove blessings and curses on the PC. A new acquisition produces the module's message 1000 and the matching interface sound. Explicit removal clears that grant. Reading the book, repeating an award and restoring an existing save are silent. Character statistics resolve the same active records alongside background, equipment and other character effects. [M147 checkpoint](KNOWN_ISSUES.md#m147-arbalah-checkpoint-and-native-checks)
+
 ## Installed-data fixture
 
 Use `rpc coc 5000 70111 92211` near the waterfront **Halfling Wizard** at
