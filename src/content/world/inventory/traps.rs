@@ -732,6 +732,138 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires the installed campaign maps and trap scripts"]
+    fn installed_entangle_placements() {
+        use crate::content::sector::{read_base_sector, read_static_prototype};
+        use objects::AppearanceFields;
+        let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(game, crate::vfs::Policy::Ce).unwrap();
+        let mut prototypes = Prototypes::default();
+        let mut defaults = BTreeMap::new();
+        let mut hits = BTreeSet::new();
+        let mut sectors = 0;
+        let mut containers = 0;
+        let mut crash_chest = None;
+        let mut cave_sectors = 0;
+        for map in crate::content::maps::Catalog::load(&mut vfs).unwrap().maps {
+            let mut check = |tile: Tile,
+                             record: std::fmt::Arguments<'_>,
+                             fields: AppearanceFields,
+                             parent: AppearanceFields| {
+                let id = fields.use_script.or(parent.use_script).unwrap_or_default();
+                if map.id == 5000 && tile == (92999, 82591) {
+                    eprintln!("Crash Site chest {record} Use SCR {id}");
+                    crash_chest = Some(id);
+                }
+                if !(30000..=30006).contains(&id) {
+                    return;
+                }
+                let counters = fields
+                    .use_local
+                    .or(parent.use_local)
+                    .unwrap_or_default()
+                    .counter_bytes();
+                let crash = map.id == 5078
+                    || (map.id == 5000
+                        && tile.0.abs_diff(92958) <= 150
+                        && tile.1.abs_diff(82592) <= 150);
+                if crash || counters[3] == 51 {
+                    eprintln!(
+                        "{} {} {tile:?} {record} SCR {id} {counters:?}",
+                        map.id, map.name
+                    );
+                }
+                if counters[3] == 51 {
+                    hits.insert((map.id, tile));
+                }
+            };
+            let prefix = format!("maps/{}/", map.directory);
+            // Some catalog entries have no sectors. Still check their mobiles.
+            let has_sectors = vfs
+                .paths_with_prefix(&prefix)
+                .into_iter()
+                .any(|path| path.ends_with(".sec"));
+            let ids = if has_sectors {
+                map.files(&mut vfs).unwrap().sectors
+            } else {
+                BTreeSet::new()
+            };
+            if map.id == 5078 {
+                cave_sectors += ids.len();
+            }
+            for id in ids {
+                let sector = Coordinates::from_id(id).unwrap();
+                let (_, bytes) = read_base_sector(&mut vfs, &map.directory, sector).unwrap();
+                let list =
+                    objects::decode(&bytes).unwrap_or_else(|e| panic!("{} {id}: {e}", map.name));
+                sectors += 1;
+                let floors = list
+                    .traps
+                    .iter()
+                    .map(|t| (t.index, t.prototype, t.stored_tile, t.fields));
+                let scenery = list
+                    .incomplete_scenery
+                    .iter()
+                    .map(|t| (t.index, t.prototype, t.stored_tile, t.fields));
+                let placed = list
+                    .portals
+                    .iter()
+                    .chain(&list.scenery)
+                    .chain(&list.walls)
+                    .map(|t| (t.index, t.prototype, Some(t.stored_tile), t.fields));
+                for (index, proto, tile, fields) in floors.chain(scenery).chain(placed) {
+                    let parent = defaults.entry(proto).or_insert_with(|| {
+                        let (_, bytes) = read_static_prototype(&mut vfs, proto).unwrap();
+                        let category = crate::prototype::decode_header(&bytes).unwrap().object_type;
+                        objects::prototype_defaults(&bytes, proto, category)
+                            .unwrap()
+                            .appearance
+                    });
+                    if let Some((x, y)) = tile {
+                        let tile = sector.world_tile((x & 63) as u8, (y & 63) as u8).unwrap();
+                        check(
+                            tile,
+                            format_args!("{id}:{index} proto {}", proto.0),
+                            fields,
+                            *parent,
+                        );
+                    }
+                }
+            }
+            for path in mobile::population::paths(&vfs, &map.directory) {
+                let (_, bytes) = read_bounded(&mut vfs, &path, MAX_PROTOTYPE_BYTES).unwrap();
+                let obj =
+                    objects::decode_instance(&bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+                if obj.category == 2 {
+                    containers += 1;
+                    let p = prototypes.get(&mut vfs, &obj).unwrap();
+                    check(
+                        obj.tile().unwrap(),
+                        format_args!("{}", obj.id.key()),
+                        obj.appearance(),
+                        p.defaults.appearance,
+                    );
+                }
+            }
+        }
+        eprintln!(
+            "{sectors} sectors ({cave_sectors} Crash Site Cave), {containers} containers, {} Entangle sites",
+            hits.len()
+        );
+        assert!(cave_sectors > 0);
+        assert!(crash_chest.is_some());
+        assert_eq!(
+            hits,
+            BTreeSet::from([
+                (5003, (104, 108)),
+                (5003, (105, 110)),
+                (5003, (106, 112)),
+                (5014, (67, 67))
+            ])
+        );
+    }
+
+    #[test]
     #[ignore = "uses the installed magical trap SCR and Harm spell"]
     fn installed_magical_trap_uses_the_attachment_spell() {
         let (mut w, mut reader) = npc::tests::scene_at("5002", Some((101, 78)), None);

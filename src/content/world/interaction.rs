@@ -1752,7 +1752,7 @@ impl SectorCache {
         goal: Tile,
         run: bool,
     ) -> Result<(usize, Option<WorldOrder>), String> {
-        if self.player_spell_flags() & 0x01000000 != 0 {
+        if prevents_movement(self.player_spell_flags()) {
             return Err("Movement prevented by Entangle".into());
         }
         let origin = self
@@ -2036,13 +2036,18 @@ impl SectorCache {
             _ => true,
         };
         let origin = self.player.as_ref()?.route_origin();
+        let mut goals = std::iter::once(tile).chain(
+            directions
+                .iter()
+                .filter_map(|&direction| neighbor(tile, direction)),
+        );
+        // AG_USE_OBJECT and AG_USE_CONTAINER try reach before AG_MOVE_NEAR_OBJ.
+        // Keep door side, corner and item checks, without planning a step.
+        if prevents_movement(self.player_spell_flags()) {
+            return (goals.any(|from| from == origin) && reachable(origin)).then_some(0);
+        }
         let movement = self.movement_cells(None, can_jump);
-        let choice = std::iter::once(tile)
-            .chain(
-                directions
-                    .iter()
-                    .filter_map(|&direction| neighbor(tile, direction)),
-            )
+        let choice = goals
             .filter(|&from| reachable(from))
             .filter_map(|goal| {
                 super::super::player::path::find(origin, goal, |at| movement.cell(at, Some(goal)))
@@ -2396,6 +2401,7 @@ mod tests {
     mod companion_passage;
     mod crash_site_loot;
     mod doors;
+    mod entangle;
     mod falcons_ache;
     mod fatigue;
     mod gifts;

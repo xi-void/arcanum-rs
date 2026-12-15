@@ -14,6 +14,15 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 - Record user-confirmed native acceptance as milestone verification evidence.
 - These requests do not authorize automated mouse or keyboard input.
 
+## Branch discipline
+
+- The maintainer creates milestone branches manually.
+- Before modifying any files, verify the current branch using `git branch --show-current`.
+- Never implement milestones directly on master.
+- If the expected milestone branch is missing or incorrect, stop and notify the maintainer.
+- Do not create branches, stage, commit, push or merge changes unless explicitly instructed.
+- Leave implementation changes unstaged and uncommitted for native acceptance.
+
 ## Mandatory execution policy
 
 - Native GUI verification is opt-in and requires explicit user authorization for each milestone.

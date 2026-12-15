@@ -2188,11 +2188,7 @@ impl InteractiveWorld {
         self.cache.inventory.combat.rescan();
         self.cache.inventory.refresh_magick();
         self.cache.update_character_movement();
-        if self.cache.player_spell_flags() & 0x01000000 != 0
-            && let Some(player) = &mut self.cache.player
-        {
-            player.cancel_route();
-        }
+        self.interrupt_entangled_movement();
         self.cache.activate(&self.cache.active.clone());
     }
     pub fn maintained_spells(&self) -> impl Iterator<Item = usize> + '_ {

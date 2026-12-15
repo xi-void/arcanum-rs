@@ -1077,16 +1077,20 @@ impl InteractiveWorld {
     }
 
     pub fn cancel_player_route(&mut self) {
+        self.cache.remove_cast_overlay();
+        self.ability.cancel();
+        self.npc_request = None;
+        self.cancel_movement_order();
+    }
+
+    fn cancel_movement_order(&mut self) {
         if let Some(theft) = &mut self.theft {
             theft.cancel_approach();
         }
         self.cache.inventory.combat.object_request = None;
         self.cache.inventory.combat.repeat_structure = None;
         self.cache.inventory.combat.request = None;
-        self.cache.remove_cast_overlay();
-        self.ability.cancel();
         self.pending_use = None;
-        self.npc_request = None;
         self.route_goal = None;
         self.wait_for_door = None;
         if let Some(player) = &mut self.cache.player {
@@ -1096,10 +1100,30 @@ impl InteractiveWorld {
 
     pub(in crate::content::world) fn interrupt_player_movement(&mut self) {
         self.cancel_player_route();
+        self.stop_stride();
+    }
+
+    fn stop_stride(&mut self) {
         if let Some(player) = &mut self.cache.player {
             // A stride commits its destination and tile-entry scripts only at its end.
             player.relocate(player.tile());
         }
+    }
+
+    pub(super) fn interrupt_entangled_movement(&mut self) -> bool {
+        // player_moving() also includes stationary Use and casting. Only interrupt
+        // a physical path (including a wait to cross an opening door).
+        if (self.route_goal.is_some() || self.cache.player.as_ref().is_some_and(Player::moving))
+            && prevents_movement(self.cache.player_spell_flags())
+        {
+            if self.ability.pending.is_some() {
+                self.ability.cancel();
+            }
+            self.cancel_movement_order();
+            self.stop_stride();
+            return true;
+        }
+        false
     }
 
     pub fn take_bed_request(&mut self) -> bool {
@@ -1269,6 +1293,9 @@ impl InteractiveWorld {
         let stationary_camera = camera.is_none();
         if !self.player_started {
             return false;
+        }
+        if self.interrupt_entangled_movement() {
+            return true;
         }
         if self.cache.inventory.character.fatigue_damage > 0
             && self.player_moving()

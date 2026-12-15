@@ -4,6 +4,13 @@ pub(crate) use crate::content::vitals::Channel;
 use crate::mes::Mes;
 use serde::Serialize;
 
+const OSF_ENTANGLED: u32 = 0x0100_0000;
+
+/// CE anim.c sub_425BF0 gates path creation, independently of action eligibility.
+pub(super) fn prevents_movement(spell_flags: u32) -> bool {
+    spell_flags & OSF_ENTANGLED != 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) enum Phase {
     Begin,
@@ -144,7 +151,7 @@ pub(crate) fn flag(s: &str) -> Result<(Field, u32), String> {
         "osf_shrunk" => (Spell, 0x00080000),
         "osf_water_walking" => (Spell, 0x00200000),
         "osf_charmed" => (Spell, 0x00800000),
-        "osf_entangled" => (Spell, 0x01000000),
+        "osf_entangled" => (Spell, OSF_ENTANGLED),
         "osf_spoken_with_dead" => (Spell, 0x02000000),
         "osf_tempus_fugit" => (Spell, 0x04000000),
         "osf_mind_controlled" => (Spell, 0x08000000),
