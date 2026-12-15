@@ -1,6 +1,6 @@
 use super::*;
 use crate::content::{inventory::Grid, quest::Status};
-use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+use crate::developer::PlayerCommand;
 use npc::tests::{actors, reply};
 
 const GARRET: &str = "000000000000000018f12f6202b2b97900077bb700000001";
@@ -44,32 +44,6 @@ fn named(w: &InteractiveWorld, r: &mut InventoryReader, npc: &str, name: u32) ->
 fn replies(w: &mut InteractiveWorld, r: &mut InventoryReader, ids: &[i32]) {
     for &id in ids {
         reply(r, w, id);
-    }
-}
-
-// Use a light, single-cell item already carried in this campaign. The sole
-// fixture adjustment is backpack occupancy. All additions use normal fit checks.
-fn fill_pack(w: &mut InteractiveWorld, r: &mut InventoryReader) {
-    let inv = w.inspect_inventory(r.resources(), "player").unwrap();
-    let entries = inv["items"].as_array().unwrap();
-    let cells: u64 = entries
-        .iter()
-        .filter(|i| i["slot"].as_u64().is_some_and(|s| s < 120))
-        .map(|i| i["footprint"][0].as_u64().unwrap() * i["footprint"][1].as_u64().unwrap())
-        .sum();
-    let proto = entries
-        .iter()
-        .filter(|i| i["footprint"] == serde_json::json!([1, 1]) && i["category"] == "generic")
-        .min_by_key(|i| i["item_statistics"]["weight"].as_i64().unwrap_or_default())
-        .expect("one-cell pack filler")["prototype"]
-        .as_u64()
-        .unwrap() as u32;
-    if cells < 120 {
-        w.player_command(
-            r.resources(),
-            PlayerCommand::AddItem(SerializedPrototypeId(proto), (120 - cells) as u32),
-        )
-        .unwrap();
     }
 }
 

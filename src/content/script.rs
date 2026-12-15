@@ -141,6 +141,8 @@ pub struct State {
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) last_item_event: Option<serde_json::Value>,
     #[serde(skip)]
+    pub(super) item_feedback: Option<String>,
+    #[serde(skip)]
     pub(super) item_hidden: Option<bool>,
     #[serde(skip)]
     pub(super) item_off: Option<bool>,

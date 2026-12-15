@@ -1262,6 +1262,10 @@ impl InteractiveWorld {
         self.cache.inventory.revision
     }
 
+    pub fn take_inventory_feedback(&mut self) -> Option<String> {
+        self.cache.scripts.item_feedback.take()
+    }
+
     fn records<'a>(&'a self, vfs: &'a mut Vfs) -> Records<'a> {
         Records {
             actors: Some(&self.cache.inventory),
@@ -1731,7 +1735,7 @@ impl InteractiveWorld {
                             records.vfs,
                             &mut staged,
                             &program,
-                            self,
+                            self.cache.inventory.character.gender() == 0,
                         )?;
                         if result.outcome != (script::Outcome::Return { run_default: true }) {
                             return Err(feedback
@@ -2005,8 +2009,12 @@ impl InteractiveWorld {
         };
         let event_base = &self.cache.scripts;
         let pc = self.cache.player.as_ref().map(Player::tile);
-        let key_containers = matches!(item.category, 11 | 12)
-            .then(|| self.item_event_containers(&item, &destination));
+        let key_context = matches!(item.category, 11 | 12).then(|| {
+            (
+                self.item_event_containers(&item, &destination),
+                self.inventory_owner_female(&destination),
+            )
+        });
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
@@ -2048,12 +2056,14 @@ impl InteractiveWorld {
             && let (Place::Owned(owner), Some(layout)) = (&destination, layout.as_mut())
             && matches!(item.category, 11 | 12)
         {
+            let (containers, owner_female) = key_context.as_ref().expect("key or key ring");
             let context = InventoryEvents {
                 world: None,
                 base: event_base,
                 hour: self.cache.hour,
+                owner_female: *owner_female,
                 pc,
-                containers: key_containers.as_deref().unwrap_or_default(),
+                containers,
                 rules: &session.rules.progression,
             };
             layout.insert_with(
@@ -2138,11 +2148,34 @@ impl InteractiveWorld {
             world: Some(self),
             base: &self.cache.scripts,
             hour: self.cache.hour,
+            owner_female: self.inventory_owner_female(place),
             pc: self.cache.player.as_ref().map(Player::tile),
             containers: &self.item_event_containers(item, place),
             rules: self.progression_rules(),
         }
         .stage(vfs, staged, item, place, event)
+    }
+
+    fn inventory_owner_female(&self, place: &Place) -> bool {
+        match place {
+            Place::Equipped(_) | Place::Owned(Owner::Player) => {
+                self.cache.inventory.character.gender() == 0
+            }
+            Place::WornBy(_, id, _) | Place::Owned(Owner::OriginalObject(_, id)) => self
+                .actor_order(*id)
+                .and_then(|key| self.cache.npc(key))
+                .is_some_and(|(r, _)| {
+                    r.prototype.as_ref().is_some_and(|proto| {
+                        self.cache
+                            .inventory
+                            .npc_vitals(*id, &proto.defaults, &r.instance())
+                            .0
+                            .gender()
+                            == 0
+                    })
+                }),
+            _ => false,
+        }
     }
 
     fn item_event_containers(&self, item: &Item, place: &Place) -> Vec<ScriptContainer> {
@@ -2236,6 +2269,7 @@ struct InventoryEvents<'a> {
     world: Option<&'a InteractiveWorld>,
     base: &'a crate::content::script::State,
     hour: u8,
+    owner_female: bool,
     pc: Option<Tile>,
     containers: &'a [ScriptContainer],
     rules: &'a crate::content::character::progression::ProgressionRules,
@@ -2330,9 +2364,21 @@ impl InventoryEvents<'_> {
         });
         staged.item_off = item.effective.flags.value().map(|flags| flags & 2 != 0);
         staged.item_written_start = (item.category == 13).then_some(item.stats.written_start);
+        // A transfer can run inside another script. Resolve this callback's
+        // print against its own DLG and publish it only if placement commits.
+        let outer_lines = staged.print_lines.replace(Vec::new());
         let execution = program
             .execute_in(vfs, &invocation, staged)
             .map_err(|e| format!("{}: {e}", program.source))?;
+        if let Some(message) = interaction::printed_feedback(
+            vfs,
+            staged,
+            &program,
+            event != Event::Destroy && self.owner_female,
+        )? {
+            staged.item_feedback = Some(message);
+        }
+        staged.print_lines = outer_lines;
         if event == Event::Destroy && execution.outcome != (Outcome::Return { run_default: true }) {
             return Err(format!("{} prevented key consolidation", program.source));
         }
