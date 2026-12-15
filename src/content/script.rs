@@ -1039,6 +1039,17 @@ pub(crate) enum Actor {
     None,
 }
 
+impl Actor {
+    fn owner_key(self) -> Option<String> {
+        match self {
+            Self::Player => Some("player".into()),
+            Self::Npc(id, _) => Some(id.key()),
+            // A category or item name alone cannot identify a persistent owner.
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Outcome {
@@ -2289,14 +2300,8 @@ impl Code {
                         .or_else(|| view.state().player_context.as_ref()?.tile);
                     None
                 }
-                15 if action.focus(0) == 1
-                    && action.focus(1) == 0
-                    && matches!(input.triggerer, Actor::Player | Actor::Npc(..)) =>
-                {
-                    attachee = match input.triggerer {
-                        Actor::Npc(id, _) => id.key(),
-                        _ => "player".to_owned(),
-                    };
+                15 if action.focus(0) == 1 && action.focus(1) == 0 => {
+                    attachee = input.triggerer.owner_key().ok_or_else(unresolved)?;
                     input.locations[1] = input.locations[0];
                     None
                 }
@@ -3155,8 +3160,9 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                54 | 55 if matches!(action.focus(3), 1 | 10 | 12 | 21) => {
+                54 | 55 => {
                     let owner = match action.focus(3) {
+                        0 => input.triggerer.owner_key().ok_or_else(unresolved)?,
                         1 => attachee.clone(),
                         21 => "player".to_owned(),
                         12 => view
@@ -3167,10 +3173,11 @@ impl Code {
                             .ok_or_else(unresolved)?
                             .0
                             .clone(),
-                        _ => match current_actor {
+                        10 => match current_actor {
                             Some(Actor::Npc(id, _)) => id.key(),
                             _ => return Err(unresolved()),
                         },
+                        _ => return Err(unresolved()),
                     };
                     let script = value(action, 0).filter(|&n| n > 0).ok_or_else(unresolved)?;
                     let line = value(action, 1)
@@ -3267,6 +3274,21 @@ impl Code {
                     let target = action.operand(0).ok_or_else(unresolved)?;
                     view.assign(locals, target, assigned, &mut temporaries)
                         .ok_or_else(unresolved)?;
+                    None
+                }
+                14 => {
+                    // CE adds here, but the original SAT_DIVIDE skips the write on
+                    // zero and uses signed IDIV (Arcanum.exe 0x4474f6–0x447501).
+                    let dividend = value(action, 1).ok_or_else(unresolved)?;
+                    let divisor = value(action, 2).ok_or_else(unresolved)?;
+                    if divisor != 0 {
+                        let quotient = dividend
+                            .checked_div(divisor)
+                            .ok_or_else(|| fault("SAT_DIVIDE signed quotient overflow".into()))?;
+                        let target = action.operand(0).ok_or_else(unresolved)?;
+                        view.assign(locals, target, quotient, &mut temporaries)
+                            .ok_or_else(unresolved)?;
+                    }
                     None
                 }
                 16 | 17 => {
@@ -5741,6 +5763,86 @@ pub(super) mod tests {
         assert_eq!(state.read(&other_slot, Slot::LocalFlag(3)), Some(0));
         assert_eq!(state.read(&first, Slot::Counter(2)), Some(15));
         assert_eq!(state.read(&second, Slot::GlobalVariable(9)), Some(1));
+    }
+
+    #[test]
+    fn divide_reads_both_sources_before_writing_and_skips_zero() {
+        let owner = attachment("item", Event::InsertItem);
+        for (lhs, rhs, expected) in [
+            (17, 4, 4),
+            (-17, 4, -4),
+            (17, -4, -4),
+            (-17, -4, 4),
+            (0, 3, 0),
+            (17, 0, 17),
+        ] {
+            let mut state = State::default();
+            state.write(&owner, Slot::GlobalVariable(7), lhs).unwrap();
+            let code = fixture(
+                2,
+                &[
+                    (108, 14),
+                    (112, 0x030101),
+                    (120, 7),
+                    (124, 7),
+                    (128, rhs as u32),
+                    (240, 2),
+                ],
+            );
+            let result = code.execute(&invocation(&owner), &mut state).unwrap();
+            assert_eq!(result.statement, 1);
+            assert_eq!(state.read(&owner, Slot::GlobalVariable(7)), Some(expected));
+        }
+    }
+
+    #[test]
+    fn divide_rejects_bad_operands_and_signed_overflow_without_writing() {
+        let owner = attachment("fixture", Event::Dialogue);
+        for (types, lhs, rhs) in [
+            (0x030201, 10, 1), // invalid temporary
+            (0x010301, 1, -1), // invalid global
+            (0x0303ff, 1, 1),  // unknown destination
+            (0x030301, i32::MIN, -1),
+        ] {
+            let code = fixture(
+                1,
+                &[
+                    (108, 14),
+                    (112, types),
+                    (120, 7),
+                    (124, lhs as u32),
+                    (128, rhs as u32),
+                ],
+            );
+            let mut state = State::default();
+            let fault = code.execute(&invocation(&owner), &mut state).unwrap_err();
+            assert_eq!(fault.statement, Some(0));
+            assert_eq!(state, State::default());
+        }
+    }
+
+    #[test]
+    fn delayed_owner_resolves_the_invocation_triggerer_independently() {
+        let item = attachment("item", Event::InsertItem);
+        let id = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [7; 16],
+        };
+        // Explicit PC triggerer, original recipient as attachee.
+        let code = fixture(
+            1,
+            &[(108, 54), (112, 0x00150303), (116, 3), (120, 101), (136, 2)],
+        );
+        let mut state = State::default();
+        let mut input = invocation(&item);
+        input.triggerer = Actor::Container;
+        assert!(code.execute(&input, &mut state).is_err());
+        assert!(state.calls.is_empty());
+        input.triggerer = Actor::Npc(id, None);
+        code.execute(&input, &mut state).unwrap();
+        let call = &state.calls[&16][0];
+        assert_eq!(call.owner, id.key());
+        assert_eq!(call.triggerer, Actor::Player);
     }
 
     #[test]

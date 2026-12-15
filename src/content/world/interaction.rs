@@ -2392,6 +2392,7 @@ mod tests {
     }
 
     mod arbalah;
+    mod bank;
     mod companion_passage;
     mod crash_site_loot;
     mod doors;

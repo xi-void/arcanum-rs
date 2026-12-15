@@ -6,6 +6,25 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M148 bank safe callback
+
+[SH-007](KNOWN_ISSUES.md#shrouded-hills--world-interactions) closed after all eight native checks passed. The gold’s InsertItem script receives the original stack as attachee and the recipient as triggerer. Actions 54/55 now support focus 0 for the scheduled attachee independently of the scheduled triggerer. SCR 1309 uses focus 0 for both, so SCR 1308 runs on the player even after the stack merges. The [installed regressions](../src/content/world/interaction/tests/bank.rs) check rollback and restoration of a single pending call. [Quest outcome and remaining comparisons](QUESTS.md#m148--shrouded-hills-bank-safe)
+
+### SAT_DIVIDE discrepancy
+
+**Upstream reproduction for action 14.** In [Arcanum-CE `fb721982`, `script_execute_action`](https://github.com/alexbatalov/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/script.c#L1585-L1595), `SAT_DIVIDE` reads operands 1 and 2, skips the write when operand 2 is zero and otherwise writes `value1 + value2` to operand 0.
+
+The installed `Arcanum.exe` (SHA-256 `57efb05733949d3b094251811a786fa3bbe9ca9c5382433163c4787adebab077`) dispatches action 14 to `0x4474ce`. It tests the divisor at `0x4474f6`, skips the write on zero and executes `CDQ` / `IDIV ECX` at `0x447500` / `0x447501`. The next instruction pushes the signed quotient from EAX for the setter. RS follows this truncation toward zero and reports signed overflow as a script fault.
+
+To reproduce, inspect local 0 before and after statement 7 of `Arcanum2.dat`’s `scr/01309money_in_safe_ins.scr` when taking the gold during hour 11. The script computes 90,000 seconds and uses local 0 as both dividend and destination with divisor 8. Statement 8 schedules SCR 1308 through [action 54](https://github.com/alexbatalov/arcanum-ce/blob/fb721982c5d539857953d431c5a793d1baa9d09f/src/game/script.c#L1981-L2012), which scales the delay by eight (executable `0x4487a9`).
+
+| Evidence | Local 0 after statement 7 | Delay in game seconds |
+|---|---:|---:|
+| Installed executable arithmetic, verified in RS | 11,250 | 90,000 |
+| CE addition, predicted from source | 90,008 | 720,064 |
+
+The CE result is a calculation from the cited revision. A live vanilla comparison of the precise cutoff remains optional.
+
 ## M145 inventory callbacks
 
 M82-R introduced action 24 (`PRINT_LINE`) for callers that collect printed lines. M128 supplied that context to item Examine. The Crash Site amulet’s Examine and InsertItem attachments both point to SCR 1341, so examining it succeeded on M144 while acquiring it faulted. M145 supplies the print context to inventory callbacks, resolves the callback’s companion DLG and publishes its feedback on commit. An enclosing script retains its own pending lines. [Original instance and branch](ORIGINAL_TRANSITIONS.md#crash-site-ogre-bandit)
@@ -138,7 +157,7 @@ The vicinity implementation uses the active original NPC list and the existing v
 
 `Handler` means the main interpreter dispatches the operation for its normal operand domain. `Partial` denotes restricted object focus, event, effect sink, or behavior. `Gap` means no general dispatch arm on master. Specialized teleport, trap, equipment and slide readers can consume specific shapes independently. All numeric handlers share a limitation: CE's per-PC variable/flag operand types 5/6 are unavailable. A handler classification does not certify every script or CE edge case.
 
-Known semantic differences include single-actor tests where CE aggregates every/any focus and action 69 storing a walk destination without CE's near-tile goal semantics. The baseline also derived the list type from the true arm even when the else arm started the loop. M105 corrects that lookup. CE action 14 is named DIVIDE but this CE revision adds its operands on the nonzero-divisor path. CE action 30 reads operand type 2 with operand value 1, while Praetor supplies the desired literal or temporary in value 2. Verify these discrepancies against original execution before enabling either general opcode.
+Known semantic differences include single-actor tests where CE aggregates every/any focus and action 69 storing a walk destination without CE's near-tile goal semantics. The baseline also derived the list type from the true arm even when the else arm started the loop. M105 corrects that lookup. The tables retain the M105 baseline. [M148 resolved action 14](#sat_divide-discrepancy) using the installed executable. CE action 30 reads operand type 2 with operand value 1, while Praetor supplies the desired literal or temporary in value 2. Verify that discrepancy against original execution before enabling the general opcode.
 
 <details>
 <summary>142 actions (SAT)</summary>

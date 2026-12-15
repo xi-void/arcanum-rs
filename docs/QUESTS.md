@@ -42,6 +42,25 @@ CE references are `game/quest.c`, `game/dialog.c`, `game/script.c`,
 loads the original logbook ART, fonts, and tab and page geometry through
 the [theme system](UI_THEMES.md).
 
+## M148 — Shrouded Hills bank safe
+
+**SH-007 resolved.** The player confirmed all eight native checks passed.
+Accepting Jacob Bens’s job (quest 1059) grants a slip with the combination.
+Opening the safe sets flag 2106. Taking the 500 gold starts the
+[deadline](SCR_COVERAGE.md#m148-bank-safe-callback), including through Take All.
+
+With the job accepted and 2106 set, the standard reply requires and deducts
+250 gold. Timely payment completes the job once (+1,000 XP, −25 alignment).
+If the deadline passes first, flag 2115 blocks payment and Jacob gives line
+136. The journal still shows Accepted. A completed or botched job ignores
+the pending callback. [Replay saves and evidence](KNOWN_ISSUES.md#shrouded-hills--world-interactions)
+
+Two comparisons remain **non-blocking**. After a pickup at 11:06:56, check
+in live vanilla whether payment closes at noon or 12:06:56 the next day.
+With Intelligence 4 or below, compare gold and quest status before and
+after DLG 1278 reply 15. It checks for 250 gold but omits reply 9’s
+explicit deduction.
+
 ## M122 — Pillar of Truth
 
 The player confirmed that the Pillar of Truth works in the corrected native
