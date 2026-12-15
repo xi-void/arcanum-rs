@@ -194,7 +194,7 @@ impl SectorCache {
     ) -> Option<WorldOrder> {
         let (_, reference) = self.inventory_context.as_ref().expect("playable map");
         let state = &self.inventory.magick;
-        let runtime_source = self.dropped_targets.remove(&old).is_some();
+        self.dropped_targets.remove(&old);
         let visible = self.active.contains(&tile_sector_id(to));
         let (blocks, action, raster) = if let Some(spawn) = state.spawn(id) {
             (
@@ -207,9 +207,6 @@ impl SectorCache {
         } else {
             let resident = &state.moved[&id].0;
             let placement = &state.offsets[&id.key()];
-            if !runtime_source && resident.blocks {
-                self.door_states.vacated.entry(from).or_default().mobiles += 1;
-            }
             (
                 resident.blocks_when_active(),
                 interaction::Action::Npc(id),
@@ -219,10 +216,8 @@ impl SectorCache {
             )
         };
         if blocks && !self.inventory.flat_corpse(id, self.effect_time) {
-            if runtime_source || state.moved.get(&id).is_some_and(|(r, _)| r.initially_off) {
-                self.door_states.leave_actor_tile(from);
-            }
-            self.door_states.occupy_actor_tile(to);
+            self.door_states.leave_actor_tile(from, id);
+            self.door_states.occupy_actor_tile(to, id);
         }
         let see_invisible = self.player_spell_flags() & 0x200 != 0;
         let raster = raster.map(|mut raster| {
@@ -274,7 +269,7 @@ impl SectorCache {
             .flat_map(|r| &r.summons)
             .filter(|s| s.blocks && &s.map == map && !flat(s.id))
         {
-            self.door_states.occupy_actor_tile(s.tile);
+            self.door_states.occupy_actor_tile(s.tile, s.id);
         }
         self.door_states.vacated.clear();
         for sector in &self.active {
@@ -291,12 +286,12 @@ impl SectorCache {
                     off.insert(r.id);
                 }
                 if !state.moved.contains_key(&r.id) {
-                    if disabled || flat(r.id) {
-                        if r.blocks {
-                            self.door_states.vacated.entry(tile).or_default().mobiles += 1;
-                        }
-                    } else if r.initially_off && r.blocks_when_active() {
-                        self.door_states.occupy_actor_tile(tile);
+                    // Replace the anonymous baked count with this actor's identity.
+                    if r.blocks {
+                        self.door_states.vacated.entry(tile).or_default().mobiles += 1;
+                    }
+                    if !disabled && !flat(r.id) && r.blocks_when_active() {
+                        self.door_states.occupy_actor_tile(tile, r.id);
                     }
                 }
             }
@@ -335,7 +330,7 @@ impl SectorCache {
                 }
                 let disabled = self.scripts.actor_off(&id.key(), resident.initially_off);
                 if !disabled && resident.blocks_when_active() && !flat(*id) {
-                    self.door_states.occupy_actor_tile(p.tile);
+                    self.door_states.occupy_actor_tile(p.tile, *id);
                 }
                 if !self.active.contains(&tile_sector_id(p.tile)) {
                     continue;

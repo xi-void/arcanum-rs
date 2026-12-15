@@ -9,7 +9,7 @@ pub(in crate::content::world::inventory) use action::Cast;
 const MIND_CONTROLLED: u32 = 0x08000000;
 
 impl State {
-    pub(in crate::content::world::inventory) fn controlled_orders(
+    pub(in crate::content::world) fn controlled_orders(
         &self,
     ) -> impl Iterator<Item = (OriginalId, &FollowerOrders)> {
         self.active

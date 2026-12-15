@@ -4,6 +4,7 @@ use super::super::script::{Actor, Attachment, Event, Invocation, Outcome, Script
 use super::*;
 use crate::compositor::scaled_sprite_rect;
 use crate::content::portal::Kind;
+use crate::sector::objects::OriginalId;
 
 type Tile = (u32, u32);
 type Id = (u64, usize);
@@ -29,6 +30,34 @@ impl NpcDoorAccess {
 pub(super) enum NpcDoorStep {
     Move(u8, Tile),
     Opened(Option<i32>),
+}
+
+/// CE checks an ordinary path's destination separately from its traversal edges.
+/// Keep all physical occupants for placement, interactions and combat.
+pub(super) struct MovementCells<'a> {
+    cache: &'a SectorCache,
+    through_party: bool,
+    player: Option<Tile>,
+    can_jump: bool,
+}
+
+impl MovementCells<'_> {
+    pub(super) fn cell(&self, tile: Tile, destination: Option<Tile>) -> Option<collision::Cell> {
+        let transit = self.through_party && Some(tile) != destination;
+        let (sector, _) = self.cache.entries.get(&tile_sector_id(tile))?;
+        let cell = self
+            .cache
+            .door_states
+            .cell(sector, tile, sector.collision.as_ref()?.cell(tile), |id| {
+                transit && self.cache.passage_companion(id)
+            })
+            .for_window_traversal(self.can_jump);
+        Some(if Some(tile) == self.player && !transit {
+            cell.occupied()
+        } else {
+            cell
+        })
+    }
 }
 
 pub(super) fn handler(
@@ -808,7 +837,7 @@ pub struct DoorStates {
     last_tick: Duration,
     developer_unlocked: BTreeSet<Id>,
     // Includes overlapped followers on arrival and script-enabled original mobiles.
-    actor_occupancy: BTreeMap<Tile, usize>,
+    actor_occupancy: BTreeMap<Tile, Vec<OriginalId>>,
     pub(super) vacated: BTreeMap<Tile, Vacancy>,
     pub(super) spell_holds: BTreeSet<abilities::LockId>,
     pub(super) locks: BTreeMap<abilities::LockId, abilities::LockChange>,
@@ -1094,17 +1123,21 @@ impl DoorStates {
         self.actor_occupancy.clear();
     }
 
-    pub(super) fn occupy_actor_tile(&mut self, tile: Tile) {
-        *self.actor_occupancy.entry(tile).or_default() += 1;
+    pub(super) fn occupy_actor_tile(&mut self, tile: Tile, id: OriginalId) {
+        self.actor_occupancy.entry(tile).or_default().push(id);
     }
 
-    pub(super) fn leave_actor_tile(&mut self, tile: Tile) {
-        let count = self
+    pub(super) fn leave_actor_tile(&mut self, tile: Tile, id: OriginalId) {
+        let occupants = self
             .actor_occupancy
             .get_mut(&tile)
             .expect("projected actor occupancy");
-        *count -= 1;
-        if *count == 0 {
+        let index = occupants
+            .iter()
+            .position(|&actor| actor == id)
+            .expect("moving occupant");
+        occupants.swap_remove(index);
+        if occupants.is_empty() {
             self.actor_occupancy.remove(&tile);
         }
     }
@@ -1114,6 +1147,7 @@ impl DoorStates {
         sector: &CachedSector,
         tile: Tile,
         base: collision::Cell,
+        can_pass: impl Fn(OriginalId) -> bool,
     ) -> collision::Cell {
         let mut cell = base;
         if let Some(v) = self.vacated.get(&tile) {
@@ -1122,7 +1156,11 @@ impl DoorStates {
                 cell = cell.portal_state(dir, false, true);
             }
         }
-        if self.actor_occupancy.contains_key(&tile) {
+        if self
+            .actor_occupancy
+            .get(&tile)
+            .is_some_and(|ids| ids.iter().any(|&id| !can_pass(id)))
+        {
             cell = cell.occupied();
         }
         for key in sector.doors_at.get(&tile).into_iter().flatten() {
@@ -1553,26 +1591,45 @@ impl SectorCache {
         art.is_some_and(|art| collision::can_jump_window(art, self.player_spell_flags()))
     }
 
+    fn passage_companion(&self, id: OriginalId) -> bool {
+        self.scripts
+            .followers
+            .get(&id.key())
+            .is_some_and(|f| !f.dead)
+            || self
+                .inventory
+                .magick
+                .controlled_orders()
+                .any(|(controlled, _)| controlled == id)
+    }
+
+    pub(super) fn movement_cells(
+        &self,
+        mover: Option<OriginalId>,
+        can_jump: bool,
+    ) -> MovementCells<'_> {
+        let combat = &self.inventory.combat;
+        let through_party = match mover {
+            Some(id) => !combat.contains_actor(id) && self.passage_companion(id),
+            None => !combat.armed && !combat.active(),
+        };
+        MovementCells {
+            cache: self,
+            through_party,
+            player: mover.and_then(|_| self.player.as_ref().map(|p| p.tile())),
+            can_jump,
+        }
+    }
+
     /// The planning edge may open a single portal. Movement still uses
     /// the real collision grid and never executes that edge while it is closed.
     fn planned_edge(
         &self,
         tile: Tile,
         direction: u8,
-        can_jump: bool,
-        occupied: Option<Tile>,
+        cell: impl Fn(Tile) -> Option<collision::Cell>,
     ) -> Option<(Tile, Option<(WorldOrder, &Door)>)> {
-        let cell = |tile| {
-            Self::player_cell(&self.entries, &self.door_states, tile).map(|c| {
-                if Some(tile) == occupied {
-                    c.occupied()
-                } else {
-                    c
-                }
-                .for_window_traversal(can_jump)
-            })
-        };
-        if let Some(next) = collision::step(tile, direction, cell) {
+        if let Some(next) = collision::step(tile, direction, &cell) {
             return Some((next, None));
         }
         if direction & 1 == 0 {
@@ -1615,29 +1672,18 @@ impl SectorCache {
         now: Duration,
         user: &NpcDoorAccess,
     ) -> Option<NpcDoorStep> {
-        let player = self.player.as_ref()?.tile();
-        let occupied = (player != from).then_some(player);
-        Self::player_cell(&self.entries, &self.door_states, goal)?;
+        let Actor::Npc(id, _) = user.actor else {
+            return None;
+        };
+        let movement = self.movement_cells(Some(id), user.can_jump);
+        let cell = |tile| movement.cell(tile, Some(goal));
+        cell(goal)?;
         let route = super::super::player::path::find_with(from, goal, |tile, dir| {
             let next = neighbor(tile, dir)?;
-            if next == goal
-                && collision::can_reach_container(tile, next, |at| {
-                    Self::player_cell(&self.entries, &self.door_states, at).map(|c| {
-                        if Some(at) == occupied {
-                            c.occupied()
-                        } else {
-                            c
-                        }
-                        .for_window_traversal(user.can_jump)
-                    })
-                })
-            {
+            if next == goal && collision::can_reach_container(tile, next, cell) {
                 return Some((next, 0));
             }
-            if next == player {
-                return None;
-            }
-            let (next, door) = self.planned_edge(tile, dir, user.can_jump, occupied)?;
+            let (next, door) = self.planned_edge(tile, dir, cell)?;
             if let Some((_, door)) = door {
                 if door.destination.is_some() {
                     return None;
@@ -1658,10 +1704,7 @@ impl SectorCache {
             Some((next, if door.is_some() { 20 } else { 0 }))
         })?;
         let dir = *route.front()?;
-        let (next, door) = self.planned_edge(from, dir, user.can_jump, occupied)?;
-        if next == player {
-            return None;
-        }
+        let (next, door) = self.planned_edge(from, dir, cell)?;
         if let Some((key, door)) = door {
             let access = user.authorized(self, door, from);
             let (sector, _) = self.entries.get(&tile_sector_id((key.1.2, key.1.1)))?;
@@ -1732,10 +1775,20 @@ impl SectorCache {
                 .follow_route(route, run);
             return Ok((count, None));
         }
-        let can_jump = self.player_can_jump_window();
+        let movement = self.movement_cells(None, self.player_can_jump_window());
+        let cell = |tile| movement.cell(tile, None);
+        let approach_party = !collision::can_stand(movement.cell(goal, Some(goal)))
+            && collision::can_stand(cell(goal));
         let find = |allow_locked: bool| {
             super::super::player::path::find_with(origin, goal, |tile, direction| {
-                let (next, door) = self.planned_edge(tile, direction, can_jump, None)?;
+                let (next, door) = self.planned_edge(tile, direction, cell)?;
+                if next == goal
+                    && approach_party
+                    && tile != origin
+                    && !collision::can_stand(movement.cell(tile, Some(tile)))
+                {
+                    return None;
+                }
                 if !allow_locked && let Some((_, door)) = door {
                     door.may_open(
                         &self.door_states,
@@ -1758,12 +1811,15 @@ impl SectorCache {
             })
         };
         if let Some(mut route) = find(false) {
+            if approach_party {
+                route.pop_back();
+            }
             let count = route.len();
             let mut tile = origin;
             let mut pending = None;
             for (index, &direction) in route.iter().enumerate() {
                 let (next, door) = self
-                    .planned_edge(tile, direction, can_jump, None)
+                    .planned_edge(tile, direction, cell)
                     .expect("planned edge");
                 if let Some((key, _)) = door {
                     pending = Some(key);
@@ -1781,7 +1837,7 @@ impl SectorCache {
         let mut tile = origin;
         for direction in find(true).into_iter().flatten() {
             let (next, door) = self
-                .planned_edge(tile, direction, can_jump, None)
+                .planned_edge(tile, direction, cell)
                 .expect("planned edge");
             if let Some((_, door)) = door {
                 door.may_open(
@@ -1844,7 +1900,11 @@ impl SectorCache {
         tile: Tile,
     ) -> Option<collision::Cell> {
         let (sector, _) = entries.get(&tile_sector_id(tile))?;
-        Some(states.cell(sector, tile, sector.collision.as_ref()?.cell(tile)))
+        Some(
+            states.cell(sector, tile, sector.collision.as_ref()?.cell(tile), |_| {
+                false
+            }),
+        )
     }
 
     pub(super) fn interaction_frame<'a>(
@@ -1975,16 +2035,24 @@ impl SectorCache {
             Action::Pickup(_) => Self::can_reach_item(from, tile, cell),
             _ => true,
         };
-        let candidates: Vec<_> = std::iter::once(tile)
+        let origin = self.player.as_ref()?.route_origin();
+        let movement = self.movement_cells(None, can_jump);
+        let choice = std::iter::once(tile)
             .chain(
                 directions
                     .iter()
                     .filter_map(|&direction| neighbor(tile, direction)),
             )
             .filter(|&from| reachable(from))
-            .collect();
-        let player = self.player.as_mut()?;
-        player.destination_near(&candidates, run, cell)
+            .filter_map(|goal| {
+                super::super::player::path::find(origin, goal, |at| movement.cell(at, Some(goal)))
+            })
+            .min_by_key(|route| route.len());
+        let count = choice.as_ref().map(|route| route.len());
+        self.player
+            .as_mut()?
+            .follow_route(choice.unwrap_or_default(), run);
+        count
     }
 
     pub(super) fn use_target(
@@ -2323,6 +2391,7 @@ mod tests {
         (world, reader)
     }
 
+    mod companion_passage;
     mod crash_site_loot;
     mod doors;
     mod falcons_ache;
@@ -2586,11 +2655,13 @@ mod tests {
     fn leaving_a_shared_actor_tile_preserves_the_other_occupant() {
         let mut doors = DoorStates::default();
         let tile = (10, 10);
-        doors.occupy_actor_tile(tile);
-        doors.occupy_actor_tile(tile);
-        doors.leave_actor_tile(tile);
-        assert_eq!(doors.actor_occupancy.get(&tile), Some(&1));
-        doors.leave_actor_tile(tile);
+        let a = inventory::parse_id("2:1d902fc1ce710c4cbb0482040169b2f3").unwrap();
+        let b = inventory::parse_id("2:021c021825d2a1478af9ac7853c33327").unwrap();
+        doors.occupy_actor_tile(tile, a);
+        doors.occupy_actor_tile(tile, b);
+        doors.leave_actor_tile(tile, a);
+        assert_eq!(doors.actor_occupancy[&tile], [b]);
+        doors.leave_actor_tile(tile, b);
         assert!(!doors.actor_occupancy.contains_key(&tile));
     }
 
