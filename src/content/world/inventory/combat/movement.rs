@@ -147,7 +147,7 @@ impl InventoryReader {
         let minimum = w.progression_rules().ai_packets.get(&packet)?[15];
         let close = minimum > 1
             && distance(actor.tile, enemy) < minimum as u32
-            && actor.spell & 0x01000000 == 0;
+            && !prevents_movement(actor.spell);
         let inv = &mut w.cache.inventory;
         let index = inv.combat.party.iter().position(|p| p.actor == Some(id))?;
         let retreat =
@@ -353,7 +353,7 @@ impl InventoryReader {
             let Ok(t) = self.fighter(w, Some(id)) else {
                 continue;
             };
-            if t.unable() || t.spell & 0x01000000 != 0 {
+            if t.unable() || prevents_movement(t.spell) {
                 continue;
             }
             // A separated member walks towards the leader through a short loaded section of the route.

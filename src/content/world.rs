@@ -6,6 +6,7 @@ use super::{
     collision::{self, Collision},
     lighting::{self, Ambient, LightGrid, LightImport, SectorLights, StaticLight, WallFace},
     load_mes,
+    magick::prevents_movement,
     mobile::{self, Caster, DirectionalFidget, FidgetPlayback, MobileShadows, Walk, WalkStep},
     player::Player,
     roof,

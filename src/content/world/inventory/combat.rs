@@ -1532,7 +1532,7 @@ impl InventoryReader {
             let command = w.follower_orders(id);
             if let Some(goal) = command.and_then(|f| f.destination) {
                 if goal != t.tile
-                    && t.spell & 0x01000000 == 0
+                    && !prevents_movement(t.spell)
                     && let Some((dir, to)) = combat_step(w, &t, goal, false)
                 {
                     let result = w
@@ -1764,7 +1764,7 @@ impl InventoryReader {
         c.check(source, cost, fatigue)?;
         let ammo = self.ammo_plan(w, source, &weapon)?;
         let direction = if approach {
-            if attacker.spell & 0x01000000 != 0 {
+            if prevents_movement(attacker.spell) {
                 return Err("Entangle prevents movement".into());
             }
             Some(
@@ -2018,6 +2018,18 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn entangle_blocks_movement_without_incapacitating_the_attacker() {
+        let mut pc = Target::new(Subject::Player, (10, 10), None, Kind::Actor);
+        pc.maximum = 10;
+        let (_, flag) = crate::content::magick::flag("osf_entangled").unwrap();
+        pc.spell |= flag;
+        assert!(prevents_movement(pc.spell));
+        assert!(!pc.unable());
+        pc.spell &= !flag;
+        assert!(!prevents_movement(pc.spell));
+    }
 
     #[test]
     #[ignore = "requires installed campaign actors, directional ART and fatigue potions"]

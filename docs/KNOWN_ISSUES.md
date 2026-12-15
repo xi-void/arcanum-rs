@@ -296,10 +296,50 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
   - **Vanilla reference.** In the player's capture set `20261203-091636`, frames 0008–0010 show the learned Teleportation spell on the hotbar, the purple caster effect and then the picker. Frames 0016–0018 show the Ancient Temple selection and party arrival. Fatigue changes from 697 at selection to 672 on arrival. The second cast changes fatigue from 672 in frame 0022 to 647 in frame 0023 as the picker opens. CE's eligible marker callback charges the player spell again on arrival. A scroll supplies its own spell and incurs neither player charge.
   - **Arcanum-RS native check.** From an unrestricted area, cast Teleportation, capture the effect before the map opens, then select a different discovered location. Record the origin, selected marker and arrival. Repeat with Escape to check the cancelled journey and scroll count.
   - **Blocked travel.** In Fal'kins Maze the installed AntiTeleport rules block both Teleportation and Exiting. CE checks Teleportation at invocation, before the caster animation or fatigue charge. Exiting checks during its Movement component. Either attempted item use consumes one scroll and leaves the party in place with feedback.
-- **MAG-004 — Entangle allows movement toward a portal · P2 · Open.** In the post-M99 native campaign, clicking the ground correctly kept the entangled player in place. Clicking an interactive portal while still entangled started the walk toward it. Compare the ground movement order with the portal's approach order from the same tile. CE's path builder in `anim.c` checks `OSF_ENTANGLED`. Trace that flag through route creation and the first step, accounting for legitimate dispels and any movement exceptions allowed by CE.
-  - **Entangle trap.** While affected by a trap’s Entangle, the technologist could still move by clicking interactive objects. This reproduces the apparent approach-movement bypass with a trap as the source.
+- **MAG-004 — Entangle allows movement toward an object · P2 · [Implemented in M150](#m150-entangled-approaches), native acceptance pending.** Ground clicks held the player in place but Use could walk to a passage or chest. Both spell and trap effects now prevent automatic movement while preserving actions within reach.
 - **MAG-006 — Existing summons replay their arrival animation · P2 · Open, native observation.** Cast Summon Familiar, then Hellgate. The familiar replays the summoning ground animation when the demon appears. Cast Hellgate again and both earlier summons replay it. Drinking a fatigue potion with summons present also reproduced the replay.
   - The arrival animation should play once beneath each new summon. Existing summons should keep their authored persistent effects, and the potion should retain its own presentation. Possible causes to investigate include EyeCandy ownership and lifetime, rebuilding a summoned actor from active spell state, or refreshing actor presentation after inventory or vital changes. The cause remains unverified.
+
+#### M150 entangled approaches
+
+**First divergence.** CE queues Use in `intgame.c`. In `anim.c`, `AG_USE_OBJECT` and `AG_USE_CONTAINER` check reach and obstruction (`sub_425130`, `sub_425840`) before requesting `AG_MOVE_NEAR_OBJ`. That approach, ground movement and `AG_MOVE_NEAR_OBJ_COMBAT` all reach `sub_425BF0`, which rejects `OSF_ENTANGLED` before path creation. Attacks in range and spell casting have separate action checks. Applying the flag interrupts movement goals in `magictech_component_obj_flag`.
+
+In Rust, ground orders already rejected movement in `plan_route`. Use went directly through `approach_adjacent` to pathfinding, installed the route and queued `pending_use`. Before the fix, the post-combat chest at (96,115) planned an approach to (97,115) and committed (104,108) → (103,109) with the flag still set. The shared check now allows a valid zero-step Use and rejects the approach before pathfinding. Applying Entangle also drops a pending walk, unfinished stride, door continuation or associated Use. Expiry requires a fresh order. Combat already checked approaches separately from attacks and now uses the same predicate.
+
+**Player checkpoints.** The four originals are Raethrys Telvanni in Tarant, P. Schuyler & Sons level 2 (map 5003), hour 447. Tests use copies. The last name below is the on-disk spelling of the requested `entanglepostcombat2`.
+
+| Save name | Tile | Game second | State on load |
+|---|---|---:|---|
+| `entangle?` | (107,99) | 1609872 | Out of combat, no binding. The floor trap at (104,108) is armed. |
+| `entangleindeed` | (104,108) | 1609907 | Fast turn-based, round 1, enemy turn, 6 AP. Trap triggered, two ticks left. |
+| `entanglepostcombat` | (104,108) | 1609926 | Combat ended, two ticks left. Both the chest and passage need movement. About 17.5 unpaused seconds remain. |
+| `entangleposcombat2` | (96,111) | 1610019 | Combat ended, one tick left. Passage (95,111) to map 5004 is in reach, chest (96,115) still requires movement. About 6 seconds remain. |
+
+The three active saves share the same spent trap, origin (104,108), spell 51, effect 62 and player flag `0x01000000`. The binding began at 1609906, ticks at 1609986 and expires at 1610066. The final tile is also the destination of a legal approach from the earlier save after expiry. The saves do not record the click that got the player there.
+
+**Installed traps.** CE `trap.c` reads trap flags from the Use SCR and the spell from the high byte of its placed counters. The [campaign scan](../src/content/world/inventory/traps.rs) checked winning sector records and mobile containers, including inherited Use fields, for SCR 30000–30006. Across 1,663 sectors and 906 containers it found four placements, all floor prototype 26020 in sector 67108865 with SCR 30000 and counters `[0,0,0,51]`.
+
+| Map | Record and tile |
+|---|---|
+| 5003 · P. Schuyler & Sons, level 2 | 237 (104,108), 246 (105,110), 252 (106,112) |
+| 5014 · Cave of the Bangellian Scourge | 47 (67,67) |
+
+No such placement appeared at the Crash Site on map 5000 or in Crash Site Cave (5078). The magickal chest at (92999,82591) has no Use SCR. This scan covers authored placements, excluding spells added dynamically by scripts.
+
+**Headless evidence.** The [regressions](../src/content/world/interaction/tests/entangle.rs) walked from `entangle?` onto record 237, triggering the installed `Arcanum2.dat` magical trap (SCR flags 6). The installed `rules/spelllist.mes` entries 3550–3559 apply and clear the movement flag. Entangle excludes self, so the spell control gives Virgil Reflection Shield and casts learned Entangle at him. The resulting player binding survives reload and allows Shield of Protection. The door control applies the effect during a stride and again while waiting to cross. Rejected attacks spent no AP. An adjacent attack spent AP without moving.
+
+**Native acceptance pending.** From the repository root, launch the optimized windowed build against the isolated eight-slot store. Reload each case as needed. The four `M150` controls are derived test setups.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m150-playtest" \
+  ./target/release/arcanum-rs play --windowed --ui classic --no-rpc \
+  --load-slot 000000000000000018f17a96706556a200093dc400000000
+```
+
+1. In `entanglepostcombat`, try open ground, the passage and the chest. Expect no step and no remote Use. Let Entangle expire. Nothing should resume until a fresh click. Retry and cancel an approach.
+2. In `entangleposcombat2`, immediately use the adjacent passage. In `M150 Chest` (moved beside the chest), open it in place. In `M150 Door` (Bates Mansion), try the door before and after expiry.
+3. In `entangleindeed`, wait for the PC turn and attack a distant foe. Expect no advance or movement AP. In `M150 Melee` (PC placed beside a foe), attack in place.
+4. In `M150 Reflected Entangle`, cast a valid stationary spell and check movement before and after expiry. Save to a new slot while bound and reload to check the remaining duration.
 
 ### DLG-001 — Dialogue requires unimplemented script and game state
 
