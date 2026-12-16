@@ -175,7 +175,21 @@ impl InventoryReader {
             }
             Aim::Object(key) => {
                 if let Some((r, tile)) = w.cache.npc(key) {
-                    return w.npc_target(key, r, tile);
+                    let mut target = w.npc_target(key, r, tile)?;
+                    // The RS rule opts in a prototype and verifies its effective
+                    // monster ART family. Other occupants of that family keep
+                    // their own death behavior.
+                    if let Some(art) = r.current_art.value()
+                        && art >> 28 == 12
+                    {
+                        target.vanish_after_fall = self
+                            .vanish_rules
+                            .as_ref()
+                            .and_then(|rules| rules.get(r.prototype_id as i32))
+                            .and_then(|species| species.parse::<u32>().ok())
+                            == Some((art >> 23) & 31);
+                    }
+                    return Ok(target);
                 }
                 if let Some(s) = w.cache.structure(key)
                     && s.category == 3

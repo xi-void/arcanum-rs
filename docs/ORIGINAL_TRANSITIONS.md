@@ -187,6 +187,53 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m135-playtest" 
 | M135 - Inside Kerghan's fortress | `000000000000000018f01d442ccb430000039f1600000002` | After the entry fight, use the exit at (703,94), re-enter, and follow the halls to the pads at (653,93) and (553,106). |
 | M135 - Before Kerghan encounter | `000000000000000018f01edd30db11a80003d5af00000000` | At (427,112), step onto (428,112). Check Kerghan’s opening dialogue, the camera and Virgil on arrival. Stop at the first line. |
 
+### Castle deaths
+
+**M154 · NPC-014.** On map 5072 the winning placements come from `modules/Arcanum.dat` under `maps/void-kerghans castle`. The table identifies one placement per encounter by the first part of its MOB filename and the winning loose prototype under `data/proto`.
+
+| Creature | MOB | Basic prototype | Serialized prototype file |
+|---|---|---:|---|
+| Dark Champion | `g_fb4f86f6` | 28407 | `028427 - 6675 Dark Champion.pro` |
+| Berserker | `g_6b62b803` | 28406 | `028426 - NPC.pro` |
+| Bludgeoner | `g_b0c8e75e` | 28411 | `028431 - NPC.pro` |
+
+All three have effective flags `0x4030`, critter flags `0x0c00a004`, critter flags 2 zero and empty inventories. SCR 2973 (`Arcanum2.dat`) is Will KOS, slot 22. Dying, slot 12, is empty. The exterior guards have Dying 2972. A separate Phantom Knight entry (basic 28325) in `rules/monster.txt` attaches Dying 3015. Its `03015phantom-death-spell.scr` invokes spell 217, which hides the subject and creates a proxy. None of the three interior placements inherits this spell.
+
+CE's `critter_notify_killed` returns early if Dying suppresses default handling (as in [M138](#kerghans-shell-and-endings)) or destroys the subject. With no attachment the default runs, removes the actor from combat, credits the kill, starts the death goal and schedules decay unless `OCF2_NO_DECAY` is set. Undead skip the blood effect in `sub_432D90`. On ordinary ground the actor holds the last frame and becomes `OF_FLAT | OF_NO_BLOCK`. The body retains its inventory until looted or decayed. After one game day the decay event drops eligible items and destroys the body. RS [processes due bodies](../src/content/world/inventory/casting/lifecycle.rs) when their sector is active.
+
+With the violence filter off, CE's `combat_dmg` selects fall-down (7) for forced death or damage up to 20. Higher damage selects head (17), leg (19) or torso (18). The installed `ArcanumXBetaPhantom.dat` overrides the 14-frame, 10 fps fall in `Arcanum1.dat` and is the only mounted source of the torso clip. Compare timing with the same archives enabled. The last column gives the RS time to the last frame using integer milliseconds per frame.
+
+| Requested animation | ART under `art/monster/pha` | Frames / fps | Action and final frame (zero-based) | Elapsed |
+|---|---|---|---:|---:|
+| 7, also 17 and 19 via `art/missing.dat` | `phauwxah.art` | 14 / 12 | 13 | 1,079 ms |
+| 18, including the lethal Fireflash replays | `phauwxas.art` | 29 / 24 | 28 | 1,148 ms |
+
+**Method comparison.** CE uses the sum of normal, electrical and fire damage after adjustments. In `rules/spelllist.mes`, Fireflash (22, row 2105) applies scaled fire damage of 15–45. EyeCandy 222 and 223 layer ART 98 and 349 on the target. Rows 2108–2110 destroy only the empty-tile proxy. The 29-frame animation seen on strong Fireflash kills is the shared torso death. Harm (55, row 3755) deals scaled normal damage of 3–40. Either spell can cross the damage threshold. Weapon hits can also specify a body location.
+
+The player saw Bludgeoners vanish after Fireflash, fall and remain after Harm or melee, and Dark Knights retain partial remains after Fireflash. Repeated UAP loads of the same encounter then produced different appearances. [Decoding every frame](../src/content/world/interaction/tests/spectral.rs) found colored pixels in all eight directions. For Bludgeoner palette 2, the normal fall ends with 2,096–2,603 covered pixels. The torso death ends with 2,564–4,868, but its brightest color component reaches only 47/255. Additive blending (`TAB_BLEND_ADD`) can make this frame hard to see. Neither terminal frame is fully transparent. The separate Dark Knight (basic 28447, serialized 28467, monster 29) resolves 7 and 18 to `dknuwxah.art` and `dknuwxas.art` in `Arcanum5.dat`. Both run through visible frame 13 at 11 fps. This is a resource comparison. Without a matching live UAP object trace, the observed visual differences cannot establish removal, hover state or the exact animation requested on each original run.
+
+These are the measured RS results for the Bludgeoner at (401,110) on Easy. Damage is the change in recorded health damage, including overkill.
+
+| Method | Channel | Damage | Death request | Resolved sequence | Creature cue |
+|---|---|---:|---|---|---:|
+| Fireflash | Fire | 31 | 18 | `phauwxas` 0–28 | 342 |
+| Harm | Normal | 9 | 7 | `phauwxah` 0–13 | 341 |
+| Staff | Normal | 4 | 7 | `phauwxah` 0–13 | 341 |
+| Short Bow | Normal | 4 | 7 | `phauwxah` 0–13 | 341 |
+| Disintegrate | Electrical | 40,500 | 18 | EyeCandy 342 takes over | 342 |
+
+**M154 passed native acceptance.** The maintainer deliberately retained Harm’s fall-down animation. The replay’s 9 points of normal damage select animation 7 through the shared damage rule. The Bludgeoner completes all 14 frames before disappearing. Higher damage can still select a different death animation.
+
+**RS choice.** The maintainer chose a consistent disappearance for new ordinary deaths. Nine entries in `rules/monster.txt` share monster ART 13 (`pha`), including actors with their own scripts. The [replaceable rule](../rules/rs_vanish.mes) pairs each opted-in serialized prototype with its required monster ART number. A VFS `rules/rs_vanish.mes` replaces the embedded table. An empty table opts out. Neither undead flags nor visual blending select this behavior.
+
+The lethal transition records the decision once. Dying suppression cancels it. After the whole sequence, including the final frame interval (1,162 ms for 7 and 1,189 ms for 18), the next combat update uses normal body disposal to drop eligible contents, retire hidden items, vacate the tile and remove the actor from targeting. The three placements carry no loot. A mid-fall save retains progress and the pending disposition. A completed save retains the removed identity. Older corpses without the marker keep their original decay times. No kill or reward runs during disposal.
+
+Disintegrate (34, rows 2705–2707) applies 30,000 electrical damage and requests EyeCandy 342 (ART 158, sound 15055, `Callback | Destroy`). On lethal impact the effect takes over from the ordinary fall, plays the creature cue once and retains its own hide, destruction and inventory retirement path. Its callback can resume from a save without repeating the cue. One-shot audio belongs to the mixer and can outlast the actor.
+
+**Sound.** CE's `AGbeginAnimDying` calls `sfx_critter_sound` once at the start of the fall. The later ART marker and the scripts contribute no death cue here. For sound base 340, animation 7 selects 341 and the other death animations select 342. Both rows of `sound/snd_critter.mes` (`Arcanum5.dat`) resolve to `sound/death_knight_die.wav` (`Arcanum2.dat`, mono 16-bit PCM, 22,050 Hz, 3.145 s). The sound can continue past the final frame.
+
+Static inspection of the installed `Arcanum.exe` (SHA-256 `57efb05733949d3b094251811a786fa3bbe9ca9c5382433163c4787adebab077`) agrees with CE on the Dying and decay gates (`0x45DA20`), death goal (`0x5A93D0`), flat and nonblocking flags (`0x42FF94`) and sound branch (`0x42D570`). The branch tests animation 7 before playback. Missing ART substitution in path resolution leaves the requested animation ID intact. RS previously tested the resolved filename. A [lethal head hit](../src/content/world/inventory/combat/resolution.rs) reproduced 341 where the original selects 342. [Fall startup](../src/content/world/inventory/combat/presentation.rs) now uses the animation ID. This changes the event ID for those fallback frames while preserving the sample for these three actors. [Replay and listening checks](KNOWN_ISSUES.md#m154-spectral-death-compatibility)
+
 ### Kerghan's conversation
 
 **M136 passed native acceptance.** The player confirmed that “Then what? What is it you want?” plays Kerghan’s cinematic and that the opposing replies in the resumed conversation reach his hostile farewell. QUEST-025 is resolved. M137 follows the choice from the portal save through Kerghan’s transformation and first attack on refusal, or through the authored party changes and next dialogue, transition or ending on joining him. [Four native findings and reproduction steps](KNOWN_ISSUES.md#kerghan-confrontation-follow-up)

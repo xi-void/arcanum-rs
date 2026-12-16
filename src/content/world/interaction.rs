@@ -1887,7 +1887,8 @@ impl SectorCache {
             .interactions
             .get(&key)?;
         // An immutable sector still contains the authored target after the actor leaves.
-        if matches!(target.action, Action::Npc(id) if self.inventory.displaced_actor(id).is_some())
+        if matches!(target.action, Action::Npc(id) if self.inventory.displaced_actor(id).is_some()
+            || self.inventory.magick.decayed(&id.key()))
         {
             return None;
         }
@@ -2413,6 +2414,7 @@ mod tests {
     mod pit;
     mod qintarra;
     mod ship;
+    mod spectral;
     mod stun;
     mod targeting;
     mod temple;

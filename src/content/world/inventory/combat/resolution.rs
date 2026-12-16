@@ -812,6 +812,66 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed castle actors and their directional death ART"]
+    fn installed_m154_death_sound_with_fallback_art() {
+        let (mut w, mut r) = npc::tests::scene_at("5072", Some((551, 95)), None);
+        let mut pc = r.fighter(&w, None).unwrap();
+        let mut weapon = w.cache.inventory.weapon(None, &pc);
+        weapon.bounds[0] = [200; 2];
+        weapon.ignore_resistance = true;
+        // All three use the fall-down clip. Only SAT_KILL requests the fall-down animation.
+        for (actor, location, sound) in [
+            ("2:f6864ffbfac9ae43a94e0658d721f047", None, 341),
+            (
+                "2:94a0ab9d4924a64cb11e440ffe410c48",
+                Some(Location::Head),
+                342,
+            ),
+            (
+                "2:6d873a074fe42847b8e55e06c657fd17",
+                Some(Location::Leg),
+                342,
+            ),
+        ] {
+            let id = parse_id(actor).unwrap();
+            if let Some(location) = location {
+                let mut target = r.fighter(&w, Some(id)).unwrap();
+                let inv = &mut w.cache.inventory;
+                let mut roll = inv.roll_strike(&pc, &target, &weapon, None);
+                roll.hit = true;
+                roll.critical = false;
+                roll.critical_impact = false;
+                roll.location = location;
+                inv.finish_strike(&mut pc, &mut target, &weapon, 0, roll, true);
+                r.run_dying_scripts(&mut w);
+                r.downed_pose(&mut w, Some(id), Duration::ZERO, true);
+            } else {
+                r.script_kill(&mut w, id, Duration::ZERO).unwrap();
+            }
+            let pose = w
+                .cache
+                .inventory
+                .combat
+                .pose(Some(id), Duration::ZERO)
+                .unwrap();
+            assert_eq!(pose.source.virtual_path, "art/monster/pha/phauwxah.art");
+            let f = &pose.decoded;
+            assert_eq!(
+                (f.frame_count, f.frames_per_second, f.action_frame),
+                (14, 12, 13)
+            );
+            let played: Vec<_> = w
+                .take_sounds()
+                .filter_map(|s| match s {
+                    SoundEvent::Effect(id) => Some(id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(played, [sound], "{actor}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed weapon, critter and effect data"]
     fn installed_critical_leg_scar_and_worn_weapon_survive_restart() {
         use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};

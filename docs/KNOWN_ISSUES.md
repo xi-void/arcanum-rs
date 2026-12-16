@@ -514,7 +514,7 @@ To start directly at the potion check, close the first instance and run this in 
 
 In **pre unconscious, cast fire flash**, cast Fireflash near a defeated actor. Watch Raethrys fall, click a walk destination while down, then wait for positive fatigue and watch her stand. Walk in the same area. Repeat from **unconscious no animaton** using the Load menu. Open the backpack and drag **Light Fatigue Restore** onto **Use**. Check the fatigue gain, the loss of one dose and the first ordinary walk. Save into new slots while down and after getting up, then reload each. Capture the fall, held pose, rise and first walking step with the fatigue bar visible. Matching vanilla frames for natural recovery and an observation of whether the sprite moved between clicks are the outstanding presentation evidence. [Void save replays](../src/content/world/interaction/tests/fatigue.rs) · [Wheel Clan scripted fatigue](../src/content/world/interaction/tests/wheel.rs)
 
-**NPC-014 · P2 · Spectral corpses, open and player-confirmed.** Dark Champions, Berserkers and Bludgeoners incorrectly left visible bodies after death. The Bludgeoner checkpoint precedes the lethal cast. The original disappearance trigger and timing still need investigation. Ordinary corpse looting and decay have their own lifecycle.
+**NPC-014 · P2 · Resolved in M154, native acceptance passed.** The player reported variable corpse appearances across UAP reloads and chose consistent disappearance for new Dark Champion, Berserker and Bludgeoner deaths in RS. The two M141 aftermath saves and the Bludgeoner pre-death save document the original observation. [M154 verification](#m154-spectral-death-compatibility)
 
 The original files are in `$HOME/.local/share/arcanum-rs/regression-fixtures/m140-playtest/arcanum-rs/saves/`. Hashes cover the entire `.ars` file.
 
@@ -527,6 +527,48 @@ The original files are in `$HOME/.local/share/arcanum-rs/regression-fixtures/m14
 | berserker bodies persisting | `000000000000000018f0e0714bf4873f0006828500000003` | `3efc9e9d78f91e61d945b87dcc19237c7b3645ee1927fa958e64c75999211c0c` |
 | dark champion bodies persisting | `000000000000000018f0e0557248c3780006828500000002` | `de405cdbeb22e197b3c92d75e5582d77b85ed3f47ea51b1c44b0c6e92baa3b1c` |
 | bludgeoner bodies persisting pre death - cast fireflash | `000000000000000018f0e08351c66f5f0006828500000004` | `8a233a5a84c5517d298cab4eb4d28143650f1d5cdab4fef25c7992fe89f695d1` |
+
+### M154 spectral death compatibility
+
+**NPC-014 · Native acceptance passed.** The maintainer accepted M154 and explicitly chose to keep Harm’s fall-down animation. In the Bludgeoner replay, the full 14-frame fall plays before the actor disappears.
+
+**Deliberate RS presentation choice.** The player first saw Bludgeoners disappear visually after Fireflash and remain visible after Harm and melee. Fireflash left partially disintegrated Dark Knights. Repeated UAP loads of the same encounter produced different appearances. Neither the winning ART nor the reference code establishes general removal. RS now removes newly killed Dark Champions, Berserkers and Bludgeoners after their ordinary death animation. Disintegrate retains its own effect and destruction callback. The rule leaves existing saved bodies on their original decay schedule. [Winning resources, CE, executable and RS behavior](ORIGINAL_TRANSITIONS.md#castle-deaths)
+
+**Sound.** RS selected the normal death sound when missing head or leg artwork resolved to the fall-down clip. The original selects the gruesome sound from the requested animation. M154 corrects this shared choice. Both sound IDs use the same WAV for these three actors. Disintegrate now emits the death cue once at lethal impact alongside its spell effect.
+
+**Save evidence.** The three original M141 files and their isolated copies matched the SHA-256 values above. At (551,95) the Dark Champion save restored four bodies. At (410,124) the Berserker save restored six. The Bludgeoner save at (400,111) starts with two living opponents. For fresh Dark Champion and Berserker encounters the [installed tests](../src/content/world/interaction/tests/spectral.rs) took a copy of **M135 - Fortress entrance accessible** directly to the respective rooms on map 5072. All three prepared encounters use the player's Fireflash hotkey. Each **before Fireflash** slot follows one nonlethal cast.
+
+**Headless verification.** All three Fireflash encounters used the 29-frame torso death and queued sound 342 once per kill. A save at frame 10 resumed there and ran through frame 28. Harm, melee and the arrow impact used the 14-frame fall and sound 341. Disintegrate used the spell effect and creature sound 342. Removal left no actor, pose, hover, interaction, attack target or collision after reload and sector reactivation. XP and death audio did not repeat. A final Fireflash killed the remaining Bludgeoner and ended combat. Controls cover the Ogre Bandit, Schuyler undead, Ristezze, the bridge quest, the fortress guards, M138 suppression and ordinary decay across restart and inactive sectors. The [in-memory mixer test](../src/viewer/audio.rs) checks output beyond the fall and separate normal and gruesome human samples.
+
+**Validation.** All 20 focused installed checks passed across the runs, along with the installed mixer test, formatting, strict Clippy, both portable suites (350 default, 399 windowed) and both optimized Linux builds. The first ranged setup ran out of pack space and the late-game zombie had already died. The reruns used the isolated equipment swap and a fresh Schuyler scene. For M154 headless reruns use `XDG_DATA_HOME=$HOME/.local/share/arcanum-rs/regression-fixtures/m154-replay`, `ARCANUM_GAME_DIR=$HOME/Work/arcanum-ce-test` and `cargo test --locked --release --lib installed_m154_ -- --ignored --test-threads=2`. Setting `ARCANUM_M154_EXPORT=1` also writes new checkpoints in that replay store.
+
+**Native regression replay.** Use Easy difficulty and fast turn-based combat. The launch command opens the Bludgeoner Fireflash checkpoint. Load the other isolated checkpoints from the same window.
+
+```sh
+cd "$HOME/Work/arcanum-rs"
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m154-uap" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --follow --no-rpc \
+  --load-slot 000000000000000018f1c3b1798ac068000acc5e00000009
+```
+
+| M154 encounter | Before | After | Action |
+|---|---|---|---|
+| Bludgeoner, Fireflash | `000000000000000018f1c3b1798ac068000acc5e00000009` | `000000000000000018f1c3b17a50d735000acc5e0000000a` | **2** at (401,111) between the enemies. Repeat to finish the survivor. |
+| Dark Champion, Fireflash | `000000000000000018f1c3b79bb16efb000acc5e00000011` | `000000000000000018f1c3b79c481e04000acc5e00000012` | **2** at (544,90), three tiles from Raethrys. |
+| Berserker, Fireflash | `000000000000000018f1c3b0fdd18daf000acc5e00000007` | `000000000000000018f1c3b0feaea162000acc5e00000008` | **2** at (392,125), three tiles from Raethrys. Expect two kills. |
+| Bludgeoner, Harm | `000000000000000018f1c3bf18cca368000acc5e0000001b` | `000000000000000018f1c3bf195990e0000acc5e0000001c` | **1** on (401,110). |
+| Bludgeoner, melee | `000000000000000018f1c3bf3eb1cfe1000acc5e0000001d` | `000000000000000018f1c3bf3f75b17d000acc5e0000001e` | Attack (401,110) with the equipped staff. |
+| Bludgeoner, ranged | `000000000000000018f1c4331a8ff882000ad0c700000005` | `000000000000000018f1c43323900478000ad0c700000006` | Shoot (401,110) with the equipped Short Bow. |
+| Bludgeoner, Disintegrate | `000000000000000018f1c3b7d283f5af000acc5e00000013` | `000000000000000018f1c3b7d3764407000acc5e00000014` | **3** on (401,110). |
+| Lesser zombie | — | `000000000000000018f1c4020b3018a3000ad0c700000001` | Inspect (97,115) on Schuyler level 2. |
+| Ogre Bandit | — | `000000000000000018f13cb39a7904270007c92400000001` | Open the adjacent body. |
+
+The Harm, melee and ranged copies start the victim at 1 HP. The weapon copies have Critical Hit fate selected. In the ranged copy a sword and railroad spike already lie at Raethrys’s feet (400,111) to make room for the equipment swap. Disintegrate uses the original 84 HP target. The zombie control uses a fresh placement and a script kill.
+
+1. Watch the complete fall (about 1.2 seconds) and disappearance, or the distinct Disintegrate effect. Listen for one death cue at the start of the fall or lethal spell impact and its natural tail beyond removal. Simultaneous deaths may overlap. Capture impact and settled frames and a short recording if anything differs.
+2. Hover, click and walk across the vacated tile. Expect no outline, attack or loot target, dropped items or obstruction from the victim. Check that killing the last hostile ends combat.
+3. If saving mid-sequence is available, verify a silent resume. Reload **after** and leave and re-enter the sector. Check for no actor, extra XP, effect or repeated cue across rounds or reload.
+4. Load **M154 - Ordinary undead corpse** and check the lesser zombie remains. In **crashshiteogre**, take the adjacent Ogre Bandit's amulet and save in a new slot. After reload the corpse should be empty and the player should have one amulet. [Loot control](ORIGINAL_TRANSITIONS.md#crash-site-ogre-bandit)
 
 ### SAVE-002 — Prepared Falchion checkpoints fail to load from the native Load Game menu
 
@@ -860,7 +902,7 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m152-playtest" 
 
 #### UI-026 — Ability cursors and targeting presentation
 
-**P2 · Implemented in M153, native acceptance pending.** The HUD previously
+**P2 · Closed in M153, native acceptance passed.** The HUD previously
 treated all targeted item actions as skills and replaced the cursor with
 the ordinary arrow whenever M152 found no eligible aim. The selected
 [ability cursor](UI_THEMES.md#m153-ability-cursors) now remains visible
