@@ -213,11 +213,20 @@ impl InventoryReader {
         if t.kind == Kind::Actor {
             let light = w.cache.combat_light(t.tile);
             let roll = w.cache.inventory.roll_strike(a, t, weapon, light);
-            if (roll.hit || roll.critical)
+            // CE calculates damage after Hit and CriticalHit. A rewield
+            // can change the wielder's strength on this very strike.
+            let victim = if roll.hit { &*t } else { &*a };
+            let aptitude = victim.stats.as_ref().unwrap().aptitude;
+            let updated;
+            let weapon = if (roll.hit || roll.critical)
                 && let Some(id) = weapon.id
+                && self.weapon_hit_scripts(w, id, a, aptitude, roll.critical_impact)
             {
-                self.weapon_hit_scripts(w, id, a, roll.critical_impact);
-            }
+                updated = w.cache.inventory.weapon(a.mobile(), a);
+                &updated
+            } else {
+                weapon
+            };
             let allow_damage = if roll.hit {
                 self.allow_actor_damage(w, t, Some(&a.subject))
             } else {

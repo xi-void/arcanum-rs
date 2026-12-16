@@ -395,6 +395,15 @@ impl ItemStats {
         (100 * self.effective_power(aptitude) / complexity) as i32
     }
 
+    // CE sub_461620. Only the target's opposing aptitude resists the
+    // item, and a compatible user's aptitude mitigates that resistance.
+    pub(crate) fn opposition(&self, user: i32, target: i32) -> i32 {
+        let sign = self.complexity.unwrap_or_default().signum();
+        let aligned = (user.clamp(-100, 100) * sign).max(0);
+        let opposed = (-target.clamp(-100, 100) * sign).max(0);
+        opposed * (100 - aligned) / 100
+    }
+
     pub(crate) fn adjust_magic(&self, value: Option<i32>, aptitude: i32) -> i64 {
         let value = i64::from(value.unwrap_or_default());
         let complexity = i64::from(self.complexity.unwrap_or_default());

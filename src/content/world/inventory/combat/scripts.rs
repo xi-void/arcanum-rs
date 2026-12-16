@@ -47,13 +47,15 @@ impl InventoryReader {
         &mut self,
         w: &mut InteractiveWorld,
         weapon: OriginalId,
-        attacker: &Target,
+        attacker: &mut Target,
+        target_aptitude: i32,
         critical: bool,
-    ) {
+    ) -> bool {
         let Some(change) = w.cache.inventory.state.changes.get(&weapon) else {
-            return;
+            return false;
         };
         let slots = change.item.stats.hit_scripts;
+        let mut rewielded = false;
         for (index, event) in [Event::Hit, Event::CriticalHit].into_iter().enumerate() {
             let (script, initial) = slots[index];
             if script <= 0 || index == 1 && !critical {
@@ -98,15 +100,61 @@ impl InventoryReader {
                 };
                 let mut staged = w.cache.scripts.clone();
                 staged.player_context = Some(w.player_script_context());
+                let inv = &w.cache.inventory;
+                let item = &inv.state.changes[&weapon].item;
+                let aptitude = attacker.stats.as_ref().unwrap().aptitude;
+                let wearer = attacker.mobile();
+                staged.weapon_hit = Some(script::WeaponHit {
+                    power_ratio: item.stats.power_ratio(aptitude),
+                    opposition: item.stats.opposition(aptitude, target_aptitude),
+                    remove_entry: inv
+                        .worn(wearer, EquipmentSlot::Weapon)
+                        .filter(|item| item.id == weapon)
+                        .and_then(|_| inv.wielded.get(&weapon))
+                        .and_then(|effect| effect.remove_entry),
+                    ..Default::default()
+                });
                 let execution = program
                     .execute_in(&mut self.vfs, &input, &mut staged)
                     .map_err(|e| format!("{}: {e}", program.source))?;
                 staged.player_context = None;
+                let hit = staged.weapon_hit.take().unwrap();
+                if hit.removed && !hit.reapplied {
+                    return Err(format!("{}: incomplete weapon rewield", program.source));
+                }
+                // A projectile can outlive its wielder. Validate the live
+                // actor before publishing either the script or the new effects.
+                if hit.reapplied {
+                    self.fighter(w, wearer)?;
+                }
                 w.cache.replace_scripts(staged);
+                if hit.reapplied {
+                    // The script called the removal entry, changed its inputs
+                    // and called WieldOn again. Replace just this item's copies.
+                    w.cache.inventory.wielded[&weapon].applied.set(None);
+                    let after = if wearer.is_some() {
+                        w.cache.bind_wield_flags();
+                        w.capture_npc_wield(weapon)
+                            .ok_or("Weapon wearer unavailable")?
+                    } else {
+                        w.cache.update_character_movement();
+                        w.character_statistics()
+                    };
+                    w.cache.inventory.preserve_effect_vitals(
+                        wearer,
+                        attacker.stats.as_ref().unwrap(),
+                        &after,
+                    );
+                    w.present_wield(&mut self.vfs, weapon);
+                    *attacker = self.fighter(w, wearer)?;
+                    w.cache.inventory.revision += 1;
+                    rewielded = true;
+                }
                 Ok(execution)
             })();
             w.cache.inventory.combat.log(json!({"event":"weapon_script","attachment":event,"actor":attacker.subject,"weapon":weapon,"script":script,"result":result}));
         }
+        rewielded
     }
 
     /// CE ai_should_flee and SF_SURRENDER_SPEECH for a scripted opponent facing the PC.

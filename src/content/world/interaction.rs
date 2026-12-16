@@ -2285,7 +2285,7 @@ pub(super) fn neighbor((x, y): Tile, direction: u8) -> Option<Tile> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::content::save;
 
@@ -2330,7 +2330,12 @@ mod tests {
         panic!("Could not walk to {tile:?}: {}", w.debug_navigation());
     }
 
-    fn save_at(w: &InteractiveWorld, state: &mut save::State, store: &save::Store, name: &str) {
+    pub(in crate::content::world) fn save_at(
+        w: &InteractiveWorld,
+        state: &mut save::State,
+        store: &save::Store,
+        name: &str,
+    ) {
         state.map = w.map.clone();
         state.tile = w.player_map_position().unwrap().0;
         state.scripts = w.script_state().clone();
@@ -2368,7 +2373,7 @@ mod tests {
         assert_eq!(pickable_frame(w, key), expected);
     }
 
-    fn pickable_frame(w: &InteractiveWorld, key: WorldOrder) -> &str {
+    pub(in crate::content::world) fn pickable_frame(w: &InteractiveWorld, key: WorldOrder) -> &str {
         let index = w.cache.raster_index(key).unwrap();
         let raster = &w.cache.ordered[index];
         let camera = w.region.camera(w.reference).unwrap();
@@ -2411,7 +2416,7 @@ mod tests {
     mod gifts;
     mod nasrudin;
     mod pillar;
-    mod pit;
+    pub(in crate::content::world) mod pit;
     mod qintarra;
     mod ship;
     mod spectral;
@@ -2419,7 +2424,7 @@ mod tests {
     mod targeting;
     mod temple;
     mod tsen_ang;
-    mod tulla;
+    pub(in crate::content::world) mod tulla;
     mod tulla_runes;
     mod void;
     mod wheel;

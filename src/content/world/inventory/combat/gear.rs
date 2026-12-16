@@ -120,7 +120,7 @@ impl InventoryReader {
                 .insert(identity, (cell, item.footprint.cells));
             stock.push((item, Place::Owned(owner.clone()), Some(cell)));
         }
-        let first_wield = effects.first().map(|(item, _)| *item);
+        let wielded: Vec<_> = effects.iter().map(|(item, _)| *item).collect();
         let session = &mut w.cache.inventory;
         session.wielded.extend(effects);
         session.state.next_generated = next;
@@ -128,8 +128,16 @@ impl InventoryReader {
             session.state.put(item, place, cell)
         }
         session.combat.prepared.insert(id);
-        if let Some(item) = first_wield {
-            w.capture_npc_wield(item);
+        if let Some(&item) = wielded.first() {
+            w.cache.bind_wield_flags();
+            if let Some(after) = w.capture_npc_wield(item) {
+                w.cache
+                    .inventory
+                    .preserve_effect_vitals(Some(id), &stats, &after);
+            }
+            for item in wielded {
+                w.present_wield(&mut self.vfs, item);
+            }
         }
         Ok(())
     }
@@ -248,6 +256,7 @@ impl InventoryReader {
             loot.push((item, slot));
         }
         for (item, slot) in loot {
+            w.cache.inventory.wielded.remove(&item.id);
             w.cache
                 .inventory
                 .state

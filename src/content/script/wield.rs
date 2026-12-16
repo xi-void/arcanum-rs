@@ -10,6 +10,7 @@ impl WieldEffect {
         start: usize,
         removal: usize,
         visual: &mut Option<i32>,
+        flag: &mut Option<i32>,
     ) -> Option<Vec<(i32, i32, WieldScaling)>> {
         let action = |pc: usize, opcode| {
             let row = code.get(pc)?;
@@ -68,19 +69,46 @@ impl WieldEffect {
                     return None;
                 }
                 pc += 2;
+                // A flag comparison may skip the entire effect group, but must
+                // still reach this counter's decrement on both paths.
+                let guard = code.get(pc)?;
+                let branch = if guard.condition.opcode == 4 {
+                    let Operand::State(Slot::GlobalFlag(index)) = guard.condition.operand(0)?
+                    else {
+                        return None;
+                    };
+                    if !(0..GLOBAL_FLAGS).contains(&index)
+                        || *flag.get_or_insert(index) != index
+                        || guard.action.opcode != 0
+                        || guard.otherwise.opcode != 3
+                    {
+                        return None;
+                    }
+                    pc += 1;
+                    Some(match guard.condition.literal(1)? {
+                        0 => false,
+                        1 => true,
+                        _ => return None,
+                    })
+                } else {
+                    None
+                };
                 while let Some(op) = action(pc, if adding { 77 } else { 78 }) {
                     if op.focus(0) != 0 || (adding && op.literal(2) != Some(5)) {
                         return None;
                     }
                     let id = op.literal(1)?;
-                    ids.push((counter, id));
+                    ids.push((counter, branch, id));
                     if adding {
-                        modifiers.push((id, strength, WieldScaling::PowerRatio));
+                        let scaling =
+                            branch.map_or(WieldScaling::PowerRatio, WieldScaling::PowerRatioWhen);
+                        modifiers.push((id, strength, scaling));
                     }
                     pc += 1;
                 }
                 let dec = action(pc, 12)?;
-                if !variable(dec, 0, 2, 0)
+                if branch.is_some() && guard.otherwise.literal(0) != Some(pc as i32)
+                    || !variable(dec, 0, 2, 0)
                     || !variable(dec, 1, 2, 0)
                     || dec.literal(2) != Some(1)
                     || !jumps(pc + 1, check)
@@ -96,6 +124,9 @@ impl WieldEffect {
                     return None;
                 }
             }
+            // CE removes one copy by effect ID. Order within the same
+            // counter and branch is immaterial, multiplicity is not.
+            ids.sort_unstable();
             Some((pc, ids))
         };
         let (end, added) = read_loops(pc, true)?;
@@ -129,6 +160,7 @@ impl WieldEffect {
             )
         };
         let mut identified_visual = None;
+        let mut remove_entry = None;
         let mut decode = || {
             wear.code.check_flags().ok()?;
             unwear.code.check_flags().ok()?;
@@ -232,13 +264,24 @@ impl WieldEffect {
             }
             let start = wear.code.statements.len() - rows.len();
             if rows.first().is_some_and(|s| op(s, 0, 3)) {
+                let mut flag = None;
                 modifiers.extend(Self::counter_loops(
                     &wear.code.statements,
                     start,
                     usize::try_from(call.action.literal(2)?).ok()?,
                     &mut identified_visual,
+                    &mut flag,
                 )?);
-                return Some((modifiers, None));
+                if start == 0 {
+                    remove_entry = call.action.literal(2);
+                }
+                return Some((
+                    modifiers,
+                    flag.map(|index| WieldCondition::GlobalFlag {
+                        index,
+                        value: false,
+                    }),
+                ));
             }
             if let Some(eye) = Self::identified_appearance(&wear.code.statements, start) {
                 identified_visual = Some(eye);
@@ -320,7 +363,7 @@ impl WieldEffect {
                 scale,
                 save,
                 done,
-                add,
+                body @ ..,
                 decrement,
                 jump,
                 restore,
@@ -332,7 +375,19 @@ impl WieldEffect {
             else {
                 return None;
             };
-            if wear.code.statements.iter().any(|s| s.otherwise.opcode != 0) {
+            // Some scripts put ADD_EFFECT in the nonzero arm of the
+            // termination test instead of the next statement.
+            let (add, inline) = match body {
+                [] => (&done.otherwise, true),
+                [add] if add.condition.opcode == 0 => (&add.action, false),
+                _ => return None,
+            };
+            if remove.condition.opcode != 0
+                || rows
+                    .iter()
+                    .enumerate()
+                    .any(|(i, s)| !(inline && i == 2) && s.otherwise.opcode != 0)
+            {
                 return None;
             }
             let (strength, scaling) = match scale.action.opcode {
@@ -355,12 +410,13 @@ impl WieldEffect {
                 }
                 _ => return None,
             };
-            let id = paired_effect(add, remove)?;
+            let id = pair(add, &remove.action, initial)?;
             let stop = |s: &Statement| {
                 op(s, 4, 2) && var(&s.condition, 0, 2, 0) && s.condition.literal(1) == Some(0)
             };
             let branch = |s: &Statement, to| op(s, 0, 3) && s.action.literal(0) == Some(to);
             let offset = i32::try_from(wear.code.statements.len() - rows.len()).ok()?;
+            let remove_at = offset + 6 - i32::from(inline);
             if !(0..=255).contains(&strength)
                 || !copy(save)
                 || !copy(restore)
@@ -369,8 +425,8 @@ impl WieldEffect {
                 || !dec(decrement)
                 || !dec(reduce)
                 || !branch(jump, offset + 2)
-                || !branch(again, offset + 7)
-                || call.action.literal(2) != Some(offset + 6)
+                || !branch(again, remove_at + 1)
+                || call.action.literal(2) != Some(remove_at)
             {
                 return None;
             }
@@ -397,8 +453,21 @@ impl WieldEffect {
             modifiers,
             condition,
             identified_visual,
+            remove_entry,
             applied: Default::default(),
             sources: [wear.source, unwear.source],
+        })
+    }
+
+    pub fn active_modifiers(
+        &self,
+        item: &crate::sector::objects::ItemStats,
+    ) -> impl Iterator<Item = (&WieldModifier, usize)> {
+        let applied = self.applied.get();
+        self.modifiers.iter().filter_map(move |modifier| {
+            let input = applied?;
+            let count = modifier.count(item, input.aptitude, input.branch);
+            (count > 0).then_some((modifier, count))
         })
     }
 
@@ -407,13 +476,10 @@ impl WieldEffect {
         item: &crate::sector::objects::ItemStats,
         rules: &mut character::Rules,
     ) {
-        if let Some(input) = self.applied.get() {
-            for modifier in &self.modifiers {
-                rules.worn.extend(std::iter::repeat_n(
-                    modifier.adjustment.clone(),
-                    modifier.count(item, input.aptitude, input.branch),
-                ));
-            }
+        for (modifier, count) in self.active_modifiers(item) {
+            rules
+                .worn
+                .extend(std::iter::repeat_n(modifier.adjustment.clone(), count));
         }
     }
 }
@@ -427,17 +493,14 @@ impl WieldModifier {
         let power_ratio = match self.scaling {
             WieldScaling::Fixed => return self.strength as usize,
             WieldScaling::When(branch) => return usize::from(Some(branch) == selected),
-            WieldScaling::PowerRatio => true,
+            WieldScaling::PowerRatioWhen(branch) if Some(branch) != selected => return 0,
+            WieldScaling::PowerRatio | WieldScaling::PowerRatioWhen(_) => true,
             WieldScaling::MagicTech => false,
         };
         let ratio = if power_ratio {
             i64::from(stats.power_ratio(aptitude))
         } else {
-            100 - if stats.complexity.unwrap_or_default().signum() * aptitude.signum() < 0 {
-                i64::from(aptitude).abs()
-            } else {
-                0
-            }
+            100 - i64::from(stats.opposition(aptitude, aptitude))
         };
         ((i64::from(self.strength) * ratio + if power_ratio { 50 } else { 0 }) / 100) as usize
     }

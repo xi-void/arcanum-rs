@@ -150,6 +150,8 @@ pub struct State {
     pub(super) item_off: Option<bool>,
     #[serde(skip)]
     pub(super) item_event: Option<ItemEvent>,
+    #[serde(skip)]
+    pub(super) weapon_hit: Option<WeaponHit>,
     #[serde(default)]
     pub(super) story_state: i32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2804,6 +2806,26 @@ impl Code {
                     }
                     None
                 }
+                81 if matches!(attachment.event, Event::Hit | Event::CriticalHit)
+                    && action.focus(0) == 1
+                    && action.focus(3) == 0
+                    && attachee == attachment.owner
+                    && value(action, 1) == Some(24) =>
+                {
+                    let entry = value(action, 2).ok_or_else(unresolved)?;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let hit = state.weapon_hit.as_mut().ok_or_else(unresolved)?;
+                    // Only a validated removal followed by a fresh WieldOn
+                    // can replace a live attachment in this transaction.
+                    match (hit.removed, hit.reapplied) {
+                        (false, false) if Some(entry) == hit.remove_entry => hit.removed = true,
+                        (true, false) if entry == 0 => hit.reapplied = true,
+                        _ => return Err(unresolved()),
+                    }
+                    None
+                }
                 81 if action.focus(0) == 1 && view.state().scenery_object.is_some() => {
                     let object = &view.state().scenery_object.as_ref().unwrap().object;
                     if object.owner() != attachee || value(action, 1) != Some(1) {
@@ -3395,21 +3417,34 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
-                91 if action.focus(1) == 1 && extra_target(action.focus(2)) => {
-                    let ratio = view
-                        .state()
-                        .interaction
-                        .as_ref()
-                        .unwrap()
-                        .item_use
-                        .as_ref()
-                        .unwrap()
-                        .power_ratio;
+                80 | 91 if action.focus(1) == 1 => {
+                    let hit = view.state().weapon_hit.as_ref().filter(|_| {
+                        matches!(attachment.event, Event::Hit | Event::CriticalHit)
+                            && attachee == attachment.owner
+                    });
+                    let (ratio, rounding, out) = match (action.opcode, action.focus(2)) {
+                        (91, 12) if extra_target(12) => {
+                            let item = view
+                                .state()
+                                .interaction
+                                .as_ref()
+                                .unwrap()
+                                .item_use
+                                .as_ref()
+                                .unwrap();
+                            (item.power_ratio, 50, 3)
+                        }
+                        (91, 0) => (hit.ok_or_else(unresolved)?.power_ratio, 50, 3),
+                        (80, 0) if action.focus(3) == 12 => {
+                            (100 - hit.ok_or_else(unresolved)?.opposition, 0, 4)
+                        }
+                        _ => return Err(unresolved()),
+                    };
                     let amount = value(action, 0).ok_or_else(unresolved)?;
                     view.assign(
                         locals,
-                        action.operand(3).ok_or_else(unresolved)?,
-                        ((i64::from(amount) * i64::from(ratio) + 50) / 100) as i32,
+                        action.operand(out).ok_or_else(unresolved)?,
+                        ((i64::from(amount) * i64::from(ratio) + rounding) / 100) as i32,
                         &mut temporaries,
                     )
                     .ok_or_else(unresolved)?;
@@ -3968,6 +4003,15 @@ impl Code {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct WeaponHit {
+    pub power_ratio: i32,
+    pub opposition: i32,
+    pub remove_entry: Option<i32>,
+    pub removed: bool,
+    pub reapplied: bool,
+}
+
 /// A checked pair of WieldOn and WieldOff scripts and their worn effects.
 #[derive(Clone)]
 pub(super) struct WieldEffect {
@@ -3975,6 +4019,7 @@ pub(super) struct WieldEffect {
     pub sources: [Source; 2],
     pub condition: Option<WieldCondition>,
     pub identified_visual: Option<i32>,
+    pub remove_entry: Option<i32>,
     pub applied: std::cell::Cell<Option<AppliedWield>>,
 }
 
@@ -3991,6 +4036,7 @@ pub(super) struct AppliedWield {
 pub(super) enum WieldCondition {
     AttributeAtMost(usize, i32),
     RaceEquals(i32),
+    GlobalFlag { index: i32, value: bool },
 }
 
 #[derive(Clone)]
@@ -4004,6 +4050,7 @@ pub(super) struct WieldModifier {
 enum WieldScaling {
     Fixed,
     PowerRatio,
+    PowerRatioWhen(bool),
     MagicTech,
     When(bool),
 }

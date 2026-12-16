@@ -5,6 +5,8 @@ use crate::content::world::abilities::Aim;
 use crate::content::{player::path, vitals::Channel};
 use serde::{Deserialize, Serialize};
 mod critical;
+#[cfg(test)]
+mod entry;
 mod floaters;
 mod gear;
 pub use floaters::{CombatCaption, CombatLabel};

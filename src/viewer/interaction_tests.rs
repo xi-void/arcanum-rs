@@ -43,6 +43,54 @@ pub(super) fn rpc_interaction(
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "requires installed UAP and the isolated M155 playtest store"]
+fn installed_equipment_checkpoint_interactions() {
+    use arcanum_rs::content::character::EquipmentSlot;
+    let store = save::Store::user().unwrap();
+    let slots = store.slots().unwrap();
+    let mut reader = InventoryReader::new(resources());
+    let catalog = Catalog::load(reader.resources()).unwrap();
+    let server = arcanum_rs::developer_ipc::Server::bind_automatic(|| {}).unwrap();
+    for (name, actor) in [
+        (
+            "M155 - Kree woman - staff",
+            Some("2:04b413b3ab7ae04d9b96bd2fc154e9cd"),
+        ),
+        (
+            "M155 - Kree man - armor",
+            Some("2:27b2bab6beae4c48840f0695d64de88a"),
+        ),
+        (
+            "M155 - Magnus before recruitment",
+            Some("2:799f51fcb9f0d31194190048543afaa6"),
+        ),
+        ("M155 - Machined Plate in pack", None),
+    ] {
+        let slot = slots
+            .iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+            .unwrap();
+        let s = store.load(&slot.id).unwrap();
+        s.validate_maps(reader.resources(), &catalog).unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        if let Some(id) = actor {
+            let result = rpc_interaction(&server, &mut world, &mut reader, "attack", id);
+            assert_eq!(result["status"], "completed", "{name}: {result}");
+            reader.tick_combat(&mut world, Duration::ZERO);
+            assert_eq!(world.combat_report()["target"], id, "{name}");
+        } else {
+            let plate = "65535:a7010000000000000000000000000000";
+            let strength = world.character_statistics().attributes[0];
+            reader
+                .change_equipment(&mut world, EquipmentSlot::Armor, Some(plate), None)
+                .unwrap();
+            assert_eq!(world.character_statistics().attributes[0], strength + 3);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 #[ignore = "requires installed data and the three M140 playtest slots"]
 fn installed_arronax_checkpoint_interactions() {
     let store = save::Store::user().unwrap();
