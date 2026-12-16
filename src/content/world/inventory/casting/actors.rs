@@ -618,11 +618,13 @@ impl Session {
                         if d.dead && previously_alive {
                             // CE combat_dmg selects the torso death for untargeted hits over 20 HP.
                             d.death_anim = Some(if delta > 20 { 18 } else { 7 });
-                            d.decay_at = (t.critter2 & 0x40 == 0)
+                            d.vanish_after_fall = t.vanish_after_fall;
+                            d.decay_at = (!d.vanish_after_fall && t.critter2 & 0x40 == 0)
                                 .then(|| self.game_second.saturating_add(86400));
                             self.combat.falls.insert(*id);
                         } else if !d.dead {
                             d.death_handled_by_script = false;
+                            d.vanish_after_fall = false;
                             if !previously_alive {
                                 self.combat.clear_actor_pose(*id);
                             }

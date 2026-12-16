@@ -36,6 +36,8 @@ struct VitalChanges {
     death_anim: Option<u8>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     death_handled_by_script: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    vanish_after_fall: bool,
     #[serde(default)]
     decay_at: Option<u64>,
     #[serde(default)]
@@ -213,6 +215,7 @@ struct Placement {
     sequence: u64,
 }
 pub(super) struct Target {
+    vanish_after_fall: bool,
     pub(super) has_dying_script: bool,
     pub(super) stats: Option<CharacterStatistics>,
     pub(super) party: bool,
@@ -296,6 +299,7 @@ impl Target {
     }
     pub(super) fn new(subject: Subject, tile: Tile, key: Option<WorldOrder>, kind: Kind) -> Self {
         Self {
+            vanish_after_fall: false,
             has_dying_script: false,
             party: false,
             critter2: 0,
@@ -608,9 +612,15 @@ impl State {
     pub(super) fn skip_default_death(&mut self, id: OriginalId) {
         if let Some(actor) = self.actors.get_mut(&id.key()).filter(|a| a.dead) {
             actor.death_handled_by_script = true;
+            actor.vanish_after_fall = false;
             actor.death_anim = None;
             actor.decay_at = None;
         }
+    }
+    pub(super) fn vanish_after_fall(&self, id: OriginalId) -> bool {
+        self.actors
+            .get(&id.key())
+            .is_some_and(|d| d.vanish_after_fall)
     }
 
     pub(super) fn death_handled_by_script(&self, id: OriginalId) -> bool {
@@ -1962,6 +1972,19 @@ impl InventoryReader {
                     }
                     _ => (),
                 }
+            }
+            // Destroying EyeCandy owns the animation and callback. Consume just
+            // the fresh fall's sound here, before a save can suspend the effect.
+            if binding.destroy
+                && let Subject::Mobile(actor) = t.subject
+                && w.cache.inventory.combat.falls.remove(&actor)
+            {
+                if let Some(d) = w.cache.inventory.magick.actors.get_mut(&actor.key()) {
+                    d.vanish_after_fall = false;
+                    d.decay_at = None;
+                }
+                let anim = w.cache.inventory.magick.death_anim(actor);
+                w.death_sound(Some(actor), t.sound, anim);
             }
             applied.push(json!({"target":t.subject,"tile":t.tile,"health_damage_before":hp_before,"health_damage":t.hp,"max_hp":t.maximum,"remaining_hp":t.maximum.saturating_sub(t.hp).max(0),"poison":t.poison,"resistance":resistance}));
             if program.cancels != 0 {

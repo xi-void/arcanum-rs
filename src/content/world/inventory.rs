@@ -908,6 +908,7 @@ pub struct InventoryEntry {
 }
 
 pub struct InventoryReader {
+    vanish_rules: Option<crate::mes::Mes>,
     resolving_damage_spell: bool,
     surrender_scripts: BTreeMap<i32, bool>,
     ground_examination: Option<(String, OriginalId, u64, ItemExamination)>,
@@ -998,7 +999,22 @@ impl InventoryReader {
         let item_effects = ["mes/item_effect.mes", "mes/gameitemeffect.mes"]
             .map(|path| super::super::load_mes(&mut vfs, path).ok());
         let ammo_names = super::super::load_mes(&mut vfs, "mes/item.mes").ok();
+        let vanish_rules = match super::super::load_mes(&mut vfs, "rules/rs_vanish.mes") {
+            Ok(table) => Some(table.mes),
+            Err(crate::content::Error::Resource {
+                error: crate::vfs::Error::NotFound(_),
+                ..
+            }) => Some(
+                crate::mes::Mes::parse(include_bytes!("../../../rules/rs_vanish.mes"))
+                    .expect("invalid embedded death rules"),
+            ),
+            Err(error) => {
+                eprintln!("Disabling removal after death animation: {error}");
+                None
+            }
+        };
         Self {
+            vanish_rules,
             written: None,
             resolving_damage_spell: false,
             surrender_scripts: BTreeMap::new(),

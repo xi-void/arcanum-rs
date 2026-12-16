@@ -24,6 +24,7 @@ enum Action {
     Fall {
         dead: bool,
         settled: bool,
+        vanish: bool,
         elapsed: Duration,
     },
     GetUp {
@@ -75,6 +76,20 @@ impl Motion {
     }
     pub(super) fn animating(&self, now: Duration) -> bool {
         match self.action {
+            // A permanent corpse holds its last frame. A disappearing actor
+            // still needs to display that frame for its full authored period.
+            Action::Fall {
+                vanish: true,
+                settled,
+                elapsed,
+                ..
+            } => {
+                !settled
+                    && self
+                        .clip
+                        .one_shot_index(elapsed + now.saturating_sub(self.start))
+                        .is_some()
+            }
             Action::Fall { settled, .. } => {
                 !settled && self.index(now) != Some(self.clip.frames.len() - 1)
             }
@@ -615,13 +630,8 @@ impl InventoryReader {
         if dead
             && matches!(start, FallStart::New)
             && let Ok(t) = self.fighter(w, id)
-            && let Some(base) = t.sound.filter(|n| *n > 0)
         {
-            let gruesome = clip
-                .as_ref()
-                .is_ok_and(|c| !c.frames[0].source.virtual_path.ends_with("h.art"));
-            w.queue_sound(SoundEvent::Effect(base + if gruesome { 2 } else { 1 }));
-            w.cache.inventory.combat.log(json!({"event":"death_sound","actor":subject(id),"sound":base+if gruesome{2}else{1}}));
+            w.death_sound(id, t.sound, anim);
         }
         self.install_pose(
             w,
@@ -630,6 +640,7 @@ impl InventoryReader {
             now,
             Action::Fall {
                 dead,
+                vanish: dead && id.is_some_and(|id| w.cache.inventory.magick.vanish_after_fall(id)),
                 settled: matches!(start, FallStart::Settled),
                 elapsed: if let FallStart::Resume(age) = start {
                     age
@@ -861,6 +872,27 @@ impl Combat {
     }
 }
 
+impl InteractiveWorld {
+    pub(in crate::content::world::inventory) fn death_sound(
+        &mut self,
+        id: Actor,
+        base: Option<i32>,
+        anim: u8,
+    ) {
+        let Some(base) = base.filter(|n| *n > 0) else {
+            return;
+        };
+        // AGbeginAnimDying reads the animation ID. Resolving missing ART
+        // to fall-down changes the frames, but leaves that ID intact.
+        let sound = base + if anim == 7 { 1 } else { 2 };
+        self.queue_sound(SoundEvent::Effect(sound));
+        self.cache
+            .inventory
+            .combat
+            .log(json!({"event":"death_sound","actor":subject(id),"sound":sound}));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -882,6 +914,7 @@ mod tests {
             dir: 1,
             action: Action::Fall {
                 dead: true,
+                vanish: false,
                 settled: false,
                 elapsed: period * 2,
             },

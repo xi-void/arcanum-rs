@@ -1191,6 +1191,45 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed critter sounds"]
+    fn installed_m154_critter_death_audio() {
+        let vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            arcanum_rs::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let status = Mutex::new(Status::default());
+        let (output, mut samples) = rodio::mixer::mixer(2, 44100);
+        let mut mixer = Mixer::new(&output, vfs, Volumes::default(), &status).unwrap();
+        for (id, path) in [
+            (341, "sound/death_knight_die.wav"),
+            (342, "sound/death_knight_die.wav"),
+            (21, "sound/human_male_dying.wav"),
+            (22, "sound/human_male_dyinggruesome.wav"),
+        ] {
+            mixer.command(Command::Effect { id, world: true });
+            let clip = mixer.clips.last().unwrap();
+            assert_eq!(clip.key, (path.to_owned(), Channel::Effects));
+            assert!(!clip.looping);
+            let mut peak = |count| {
+                samples
+                    .by_ref()
+                    .take(count)
+                    .map(f32::abs)
+                    .fold(0., f32::max)
+            };
+            assert!(peak(2 * 44100) > 0.001, "{path}");
+            // Both PHA death animations have reached their last frame by 1.2 s.
+            if id == 341 || id == 342 {
+                peak(44100);
+                assert!(peak(2 * 44100) > 0.001, "{path}");
+            }
+            peak(2 * 44100 * 4);
+            assert!(clip.sink.empty(), "{path}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed interface sounds"]
     fn installed_book_audio_decodes_once_and_obeys_effects_volume() {
         let vfs = Vfs::from_game(

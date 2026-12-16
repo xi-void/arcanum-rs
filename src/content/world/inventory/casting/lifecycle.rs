@@ -575,10 +575,7 @@ impl InventoryReader {
                         && let Subject::Mobile(id) = binding.target
                     {
                         let inv = &mut w.cache.inventory;
-                        if let Some(d) = inv.magick.actors.get_mut(&id.key()) {
-                            d.decayed = true;
-                            d.decay_at = None;
-                        }
+                        inv.remove_mobile(id);
                         for c in inv.state.changes.values_mut().filter(|c|matches!(&c.place, Place::WornBy(_,owner,_) | Place::Owned(Owner::OriginalObject(_,owner)) if *owner==id)){
                             c.place=Place::Retired;
                             c.slot=None;
@@ -773,6 +770,7 @@ impl super::super::Session {
         let key = id.key();
         let d = self.magick.actors.entry(key.clone()).or_default();
         d.decayed = true;
+        d.vanish_after_fall = false;
         d.decay_at = None;
         self.magick.moved.remove(&id);
         self.magick.offsets.remove(&key);
@@ -905,10 +903,16 @@ impl InteractiveWorld {
         let actors = &self.cache.inventory.magick.actors;
         let mut due = Vec::new();
         for (&key, &id) in &self.cache.active_actors {
-            if actors
-                .get(&id.key())
-                .is_some_and(|d| d.dead && d.decay_at.is_some_and(|at| at <= self.game_second))
-            {
+            if actors.get(&id.key()).is_some_and(|d| {
+                d.dead
+                    && (d.decay_at.is_some_and(|at| at <= self.game_second)
+                        || d.vanish_after_fall
+                            && !self
+                                .cache
+                                .inventory
+                                .combat
+                                .falling(id, self.cache.effect_time))
+            }) {
                 due.push((id, (key.1.2, key.1.1)));
             }
         }

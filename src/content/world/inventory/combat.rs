@@ -873,7 +873,10 @@ impl InteractiveWorld {
         let Aim::Object(key) = InventoryReader::subject_aim(self, &Subject::Mobile(id))? else {
             return None;
         };
-        if self.cache.inventory.magick.destroying(id) || self.cache.inventory.magick.has_spawn(id) {
+        if self.cache.inventory.magick.destroying(id)
+            || self.cache.inventory.magick.vanish_after_fall(id)
+            || self.cache.inventory.magick.has_spawn(id)
+        {
             return None;
         }
         if let Some((r, tile)) = self.cache.npc(key) {
