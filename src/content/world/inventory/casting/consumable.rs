@@ -4,6 +4,12 @@ use super::*;
 use crate::content::script::{self, Interaction, ItemUse, Transfer};
 use crate::content::written::{Document, Request};
 
+pub(super) struct ConsumableTarget<'a> {
+    item: &'a Item,
+    target: Target,
+    programs: Vec<(usize, Arc<Program>)>,
+}
+
 impl InteractiveWorld {
     pub(super) fn consume_scroll(&mut self, id: OriginalId) {
         let inv = &mut self.cache.inventory;
@@ -388,12 +394,11 @@ impl InventoryReader {
         result
     }
 
-    pub(in crate::content::world::inventory) fn use_script_item(
-        &mut self,
-        w: &mut InteractiveWorld,
+    pub(super) fn script_item_target(
+        w: &InteractiveWorld,
         id: OriginalId,
         aim: Aim,
-    ) -> Result<(String, Value), String> {
+    ) -> Result<(&Item, WorldOrder, Tile), String> {
         let change = w
             .cache
             .inventory
@@ -419,7 +424,20 @@ impl InventoryReader {
         {
             return Err("Cannot reach the target".into());
         }
-        let container = if let interaction::Action::Container(id) = target.action {
+        Ok((item, key, at))
+    }
+
+    pub(in crate::content::world::inventory) fn use_script_item(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        aim: Aim,
+    ) -> Result<(String, Value), String> {
+        let (item, key, at) = Self::script_item_target(w, id, aim)?;
+        let container = if let Some(interaction::Action::Container(id)) =
+            w.cache.target(key).map(|t| &t.action)
+        {
+            let id = *id;
             let r = w
                 .cache
                 .original_mobile(key, id)
@@ -534,16 +552,15 @@ impl InventoryReader {
         Ok(("Item used".into(), report))
     }
 
-    pub(in crate::content::world::inventory) fn consume(
+    pub(super) fn consumable_target<'a>(
         &mut self,
-        w: &mut InteractiveWorld,
+        w: &'a InteractiveWorld,
         id: OriginalId,
         aim: Aim,
-        now: Duration,
-    ) -> Result<(String, Value), String> {
-        let item = w.food(id)?.clone();
+    ) -> Result<ConsumableTarget<'a>, String> {
+        let item = w.food(id)?;
         let fatigue_only = w.fatigue_restorer_only(matches!(aim, Aim::Player))?;
-        let mut target = self.target(w, aim)?;
+        let target = self.target(w, aim)?;
         if target.kind != Kind::Actor || target.hp >= target.maximum {
             return Err("Select a living recipient".into());
         }
@@ -557,13 +574,8 @@ impl InventoryReader {
         {
             return Err("Cannot reach the recipient".into());
         }
-        let method = Method::Consumable(id);
-        let mut report = json!({"method":method,"prototype":item.prototype,"item":id.key(),"target":target.subject,
-            "prototype_source":item.prototype_source.to_string(),"before":[target.hp,target.fatigue,target.poison]});
-        if let Some(script) = item.effective.appearance.use_script.filter(|&n| n > 0) {
-            self.use_food_script(w, &item, script, &mut target, now, &mut report)?;
-        } else {
-            let mut programs = Vec::new();
+        let mut programs = Vec::new();
+        if item.effective.appearance.use_script.unwrap_or_default() == 0 {
             for spell in item
                 .stats
                 .spells
@@ -623,6 +635,33 @@ impl InventoryReader {
             if programs.is_empty() {
                 return Err("Item has no recovery effect".into());
             }
+        }
+        Ok(ConsumableTarget {
+            item,
+            target,
+            programs,
+        })
+    }
+
+    pub(in crate::content::world::inventory) fn consume(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        aim: Aim,
+        now: Duration,
+    ) -> Result<(String, Value), String> {
+        let ConsumableTarget {
+            item,
+            mut target,
+            programs,
+        } = self.consumable_target(w, id, aim)?;
+        let item = item.clone();
+        let method = Method::Consumable(id);
+        let mut report = json!({"method":method,"prototype":item.prototype,"item":id.key(),"target":target.subject,
+            "prototype_source":item.prototype_source.to_string(),"before":[target.hp,target.fatigue,target.poison]});
+        if let Some(script) = item.effective.appearance.use_script.filter(|&n| n > 0) {
+            self.use_food_script(w, &item, script, &mut target, now, &mut report)?;
+        } else {
             report["programs"] = json!(programs.iter().map(|(id, _)| id).collect::<Vec<_>>());
             report["source"] = json!(
                 w.progression_rules()

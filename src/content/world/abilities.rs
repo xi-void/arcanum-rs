@@ -90,6 +90,7 @@ pub(super) enum Aim {
 #[derive(Default)]
 pub(super) struct UseState {
     pub selected: Option<Method>,
+    pub pointer_valid: bool,
     pub pending: Option<Method>,
     pub request: Option<(Aim, Method)>,
     pub finish_at: Option<Duration>,
@@ -105,6 +106,7 @@ impl UseState {
         self.selected = Some(method);
     }
     pub fn cancel(&mut self) -> bool {
+        self.pointer_valid = false;
         let method = self
             .selected
             .take()
@@ -164,6 +166,9 @@ impl InteractiveWorld {
     pub fn selecting_skill(&self) -> bool {
         self.ability.selected.is_some_and(Method::is_skill)
     }
+    pub fn ability_pointer_valid(&self) -> bool {
+        self.ability.pointer_valid
+    }
     pub fn combat_ready(&self) -> bool {
         self.cache.inventory.combat.armed
     }
@@ -192,6 +197,7 @@ impl InteractiveWorld {
     }
     pub fn cancel_ability(&mut self) -> bool {
         if self.follower_aim.take().is_some() || self.ability.cancel() {
+            self.cache.hover = None;
             self.cancel_player_route();
             true
         } else {
@@ -223,11 +229,7 @@ impl InteractiveWorld {
                 return;
             }
         };
-        let auto = program.targets.iter().any(|s| s == "tgt_self")
-            && !program
-                .targets
-                .iter()
-                .any(|s| s.starts_with("tgt_tile") || s == "tgt_cone");
+        let auto = program.targets.iter().any(|s| s == "tgt_self") && !self.aims_at_ground(id);
         self.ability.message = format!("{name} — select a target");
         self.ability.selected = Some(method);
         if auto || program.targets == ["tgt_none"] || program.targets == ["tgt_obj_radius"] {

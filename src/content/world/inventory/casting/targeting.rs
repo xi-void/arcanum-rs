@@ -2,6 +2,13 @@
 use super::*;
 
 impl Target {
+    // CE magictech_build_aoe_info adds NO_INVULNERABLE except for
+    // Unlocking Cantrip, Unseen Force and Divine Magick.
+    pub(super) fn selectable(&self, spell: usize) -> bool {
+        self.object_flags & 3 == 0
+            && (matches!(spell, 1 | 2 | 9) || self.object_flags & 0x0040_0000 == 0)
+    }
+
     fn structure(&mut self, s: &destruction::Structure, cache: &SectorCache) {
         let states = &cache.door_states;
         self.object_flags = s.effective_flags(cache)
@@ -94,6 +101,53 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    /// Validate one pointer candidate without running a cast, scanning an
+    /// impact area, preparing gear or advancing any random stream.
+    pub(in crate::content::world) fn accepts_aim(
+        &mut self,
+        w: &InteractiveWorld,
+        method: Method,
+        aim: Aim,
+    ) -> bool {
+        match method {
+            Method::Spell(id) | Method::Scroll(_, id) => {
+                let Ok(p) = w.cache.inventory.program(id) else {
+                    return false;
+                };
+                let Some(player) = &w.cache.player else {
+                    return false;
+                };
+                let from = player.tile();
+                if let Aim::Tile(tile) = aim {
+                    return w.aims_at_ground(id)
+                        && p.check_reach(w, from, tile, false).is_ok()
+                        && (!has(&p.targets, "tgt_tile_empty")
+                            || has(&p.targets, "tgt_tile_radius_wall")
+                            || has(&p.targets, "tgt_tile_radius")
+                            || empty(w, from, tile));
+                }
+                let Ok(t) = self.target(w, aim) else {
+                    return false;
+                };
+                t.selectable(id)
+                    && t.matches(&p.targets).unwrap_or(false)
+                    && !(p.aggressive && !w.force_attack && (t.party || t.spell & 0x0800_4000 != 0))
+                    && !t.incompatible(&w.cache.inventory, id, &p)
+                    && p.check_reach(w, from, t.tile, t.kind == Kind::Portal)
+                        .is_ok()
+            }
+            Method::Explosive(id) => self.device_target(w, id, aim).is_ok(),
+            Method::Consumable(id) => self.consumable_target(w, id, aim).is_ok(),
+            Method::HealingKit(_) => self.healing_target(w, aim).is_ok(),
+            Method::Skill(15) => self.discovered_trap(w, aim).is_ok(),
+            Method::Skill(5) => matches!(aim, Aim::Object(k) if w.cache.npc(k)
+                .is_some_and(|(r, _)| w.check_theft_target(r.id, true).is_ok())),
+            Method::PickLocks(_) => matches!(aim, Aim::Object(k) if w.lock_id(k).is_some()),
+            Method::ScriptItem(id) => Self::script_item_target(w, id, aim).is_ok(),
+            Method::Skill(_) | Method::Trap(_) | Method::ScriptSpell { .. } => false,
+        }
+    }
+
     pub(in crate::content::world::inventory) fn target(
         &mut self,
         w: &InteractiveWorld,
@@ -216,6 +270,54 @@ pub(super) fn sees(w: &InteractiveWorld, from: Tile, to: Tile, portal: bool) -> 
     let cell = |t| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t);
     collision::sight(from, to, portal, cell)
 }
+impl Program {
+    pub(super) fn object_rules(&self) -> impl Iterator<Item = &str> + Clone {
+        self.targets
+            .iter()
+            .map(String::as_str)
+            .filter(|s| !s.starts_with("tgt_tile") && !matches!(*s, "tgt_self" | "tgt_cone"))
+    }
+
+    fn check_reach(
+        &self,
+        w: &InteractiveWorld,
+        from: Tile,
+        to: Tile,
+        portal: bool,
+    ) -> Result<(), String> {
+        if distance(from, to) > self.range {
+            return Err("Target outside spell range".into());
+        }
+        if !sees(w, from, to, portal) {
+            return Err("Target is outside line of sight".into());
+        }
+        let cell = |t| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t);
+        if has(&self.targets, "tgt_tile_pathable_to")
+            && crate::content::player::path::find(from, to, cell).is_none()
+        {
+            return Err("Destination is unreachable".into());
+        }
+        Ok(())
+    }
+}
+
+fn empty(w: &InteractiveWorld, from: Tile, tile: Tile) -> bool {
+    tile != from
+        && collision::can_stand(SectorCache::player_cell(
+            &w.cache.entries,
+            &w.cache.door_states,
+            tile,
+        ))
+        && !w.cache.ordered.iter().any(|r| {
+            r.key.1.2 == tile.0
+                && r.key.1.1 == tile.1
+                && matches!(
+                    w.cache.target(r.key).map(|t| &t.action),
+                    Some(interaction::Action::Npc(_) | interaction::Action::Summon(_))
+                )
+        })
+}
+
 impl InventoryReader {
     pub(super) fn program_targets(
         &mut self,
@@ -231,12 +333,7 @@ impl InventoryReader {
             Subject::Tile(_, tile) => *tile,
             _ => player_tile,
         };
-        if distance(from, main.tile) > p.range {
-            return Err("Target outside spell range".into());
-        }
-        if !sees(w, from, main.tile, main.kind == Kind::Portal) {
-            return Err("Target is outside line of sight".into());
-        }
+        p.check_reach(w, from, main.tile, main.kind == Kind::Portal)?;
         let area = has(&p.targets, "tgt_obj_radius") || has(&p.targets, "tgt_cone");
         let tile_area =
             has(&p.targets, "tgt_tile_radius") || has(&p.targets, "tgt_tile_radius_wall");
@@ -244,24 +341,7 @@ impl InventoryReader {
         if tile_aim && main.kind != Kind::Tile && !area {
             return Err("Select a ground tile".into());
         }
-        let cell = |t| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, t);
-        if has(&p.targets, "tgt_tile_pathable_to")
-            && crate::content::player::path::find(from, main.tile, cell).is_none()
-        {
-            return Err("Destination is unreachable".into());
-        }
-        let on_tile = |tile: Tile| {
-            tile == from
-                || w.cache.ordered.iter().any(|r| {
-                    r.key.1.2 == tile.0
-                        && r.key.1.1 == tile.1
-                        && matches!(
-                            w.cache.target(r.key).map(|t| &t.action),
-                            Some(interaction::Action::Npc(_) | interaction::Action::Summon(_))
-                        )
-                })
-        };
-        let empty = |tile| collision::can_stand(cell(tile)) && !on_tile(tile);
+        let empty = |tile| empty(w, from, tile);
         let mut targets = vec![];
         if area {
             // target_context_build_list adds the impact location separately,
@@ -276,19 +356,11 @@ impl InventoryReader {
             } else {
                 main.tile
             };
-            let flags: Vec<_> = p
-                .targets
-                .iter()
-                .filter(|s| {
-                    !s.starts_with("tgt_tile") && !matches!(s.as_str(), "tgt_self" | "tgt_cone")
-                })
-                .cloned()
-                .collect();
             if distance(center, player_tile) <= p.radius
                 && (device || sees(w, center, player_tile, false))
             {
                 let player = self.target(w, Aim::Player)?;
-                if player.matches_from(&flags, source)? {
+                if player.matches_rules(p.object_rules(), source)? {
                     targets.push(player)
                 }
             }
@@ -313,7 +385,7 @@ impl InventoryReader {
                 }
                 // CE target.c enumerates the radius square for self-centered TGT_CONE.
                 let t = self.target(w, Aim::Object(r.key))?;
-                if t.matches_from(&flags, source)?
+                if t.matches_rules(p.object_rules(), source)?
                     && (device || sees(w, center, tile, t.kind == Kind::Portal))
                 {
                     targets.push(t)
@@ -402,5 +474,32 @@ impl InventoryReader {
             return Err("No eligible target in the area".into());
         }
         Ok(targets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn location_and_portal_masks_respect_object_flags() {
+        let at = (1, 1);
+        let ground = Target::new(Subject::Tile("map".into(), at), at, None, Kind::Tile);
+        let mut door = Target::new(
+            Subject::Lock("map".into(), LockId::Door((0, 0))),
+            at,
+            None,
+            Kind::Portal,
+        );
+        let no_wall = ["tgt_obj_no_t_wall".into()];
+        assert!(!ground.matches(&no_wall).unwrap());
+        assert!(door.matches(&no_wall).unwrap());
+        assert!(!door.matches(&["tgt_obj_t_critter".into()]).unwrap());
+        assert!(door.selectable(34));
+        door.object_flags = 0x0040_0000;
+        assert!(!door.selectable(34));
+        assert!(door.selectable(1));
+        door.object_flags |= 1;
+        assert!(!door.selectable(1));
     }
 }

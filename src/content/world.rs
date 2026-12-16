@@ -2298,13 +2298,16 @@ impl SectorCache {
             .partition_point(|raster| !raster.key.0 || !raster.key.1.0);
         let player = self.player_draw(viewport, elapsed);
         let hover = self.hover.filter(|key| key.1.0).and_then(|key| {
-            let index = self
-                .ordered
-                .binary_search_by_key(&key, |raster| raster.key)
-                .ok()?;
-            let mut draw = self.visible_raster(index, viewport, elapsed)?;
-            draw.modulation = Modulation::AdditiveTint([200; 3]);
-            Some(draw)
+            let modulation = Modulation::AdditiveTint([200; 3]);
+            if let Some((_, draw)) = player.as_ref().filter(|(k, _)| *k == key) {
+                Some(WorldDraw {
+                    modulation,
+                    ..*draw
+                })
+            } else {
+                let draw = self.visible_raster(self.raster_index(key)?, viewport, elapsed)?;
+                Some(WorldDraw { modulation, ..draw })
+            }
         });
         // A foreground overlay on a flat object is above normal scenery
         // (CE overlay_order). The flat body and its tint stay below it.

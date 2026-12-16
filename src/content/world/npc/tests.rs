@@ -1468,6 +1468,17 @@ fn installed_overlapping_actors_and_corpses_keep_individual_targets() {
             .iter()
             .map(|id| w.active_npc(&id.key()).unwrap())
             .collect::<Vec<_>>();
+        for &key in &keys {
+            let aim = abilities::Aim::Object(key);
+            assert_eq!(
+                reader.accepts_aim(&w, abilities::Method::Spell(55), aim),
+                !dead
+            );
+            assert_eq!(
+                reader.accepts_aim(&w, abilities::Method::Spell(56), aim),
+                dead
+            );
+        }
         let sprites: Vec<_> = keys
             .iter()
             .map(|&key| {
@@ -1500,13 +1511,13 @@ fn installed_overlapping_actors_and_corpses_keep_individual_targets() {
             (point.0 - i64::from(cx) + 640) as u32,
             (point.1 - i64::from(cy) + 360) as u32,
         );
-        w.update_hover(None, size, &camera, now);
-        w.update_hover(Some(screen), size, &camera, now);
+        w.update_hover(None, size, &camera, now, Some(&mut reader));
+        w.update_hover(Some(screen), size, &camera, now, Some(&mut reader));
         let mut selected = BTreeSet::new();
         for _ in 0..2 {
             let id = w.hovered_npc().unwrap();
             assert!(selected.insert(id.clone()));
-            w.set_player_destination(screen, size, &camera, false, now);
+            w.set_player_destination(screen, size, &camera, false, now, Some(&mut reader));
             if dead {
                 w.advance_player(now, None);
                 reader.start_npc_interaction(&mut w).unwrap().unwrap();
@@ -1517,7 +1528,7 @@ fn installed_overlapping_actors_and_corpses_keep_individual_targets() {
                 assert!(w.hover_attack_cursor());
             }
             w.cycle_hovered_actor(screen, size, &camera, now);
-            w.update_hover(Some(screen), size, &camera, now);
+            w.update_hover(Some(screen), size, &camera, now, Some(&mut reader));
         }
         assert_eq!(selected, pair.iter().map(|id| id.key()).collect());
     }

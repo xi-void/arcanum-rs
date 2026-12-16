@@ -163,30 +163,40 @@ impl InventoryReader {
         Ok(true)
     }
 
-    pub(in crate::content::world::inventory) fn use_explosive(
+    pub(super) fn device_target(
         &mut self,
-        w: &mut InteractiveWorld,
+        w: &InteractiveWorld,
         id: OriginalId,
         aim: Aim,
-        now: Duration,
-    ) -> Result<(String, Value), String> {
+    ) -> Result<(Tile, usize, bool), String> {
         let inv = &w.cache.inventory;
-        let item = inv
+        let item = &inv
             .state
             .changes
             .get(&id)
             .filter(|c| c.place == Place::Owned(Owner::Player))
             .ok_or("Device is no longer carried")?
-            .item
-            .clone();
-        let (spell, thrown) = explosive(&item).ok_or("Invalid explosive device")?;
+            .item;
+        let (spell, thrown) = explosive(item).ok_or("Invalid explosive device")?;
         if let Some(reason) = w.incapacity() {
             return Err(reason.into());
         }
         let from = w.cache.player.as_ref().ok_or("Missing player")?.tile();
         let tile = match aim {
             Aim::Tile(tile) => tile,
-            Aim::Object(k) => (k.1.2, k.1.1),
+            // Resolve the original object before converting to coordinates.
+            // The blast radius and component filters run only after scatter.
+            Aim::Object(_) => {
+                let target = self.target(w, aim)?;
+                if !target.selectable(spell)
+                    || thrown
+                        && !target
+                            .matches_rules(inv.program(spell)?.object_rules(), &Subject::Player)?
+                {
+                    return Err("Invalid device target".into());
+                }
+                target.tile
+            }
             Aim::Player => from,
             _ => return Err("Select a location in the world".into()),
         };
@@ -208,6 +218,21 @@ impl InventoryReader {
             return Err("Device target is out of reach".into());
         }
         inv.combat.check(None, 4, stats.current_fatigue)?;
+        Ok((tile, spell, thrown))
+    }
+
+    pub(in crate::content::world::inventory) fn use_explosive(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        aim: Aim,
+        now: Duration,
+    ) -> Result<(String, Value), String> {
+        let (tile, spell, thrown) = self.device_target(w, id, aim)?;
+        let inv = &w.cache.inventory;
+        let item = inv.state.changes[&id].item.clone();
+        let from = w.cache.player.as_ref().unwrap().tile();
+        let stats = w.character_statistics();
         let program = inv.program(spell)?;
         let mut result = json!({"method":Method::Explosive(id),"spell":spell,"source":item.prototype_source.to_string(),"tile":tile,"radius":program.radius,"item":id.key()});
         if thrown {

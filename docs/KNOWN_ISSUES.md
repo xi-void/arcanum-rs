@@ -828,15 +828,45 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m149-playtest" 
 - **COMBAT-003 — Overlapping actors obstruct target selection · Resolved in M88-R.** The ordinary pick follows sprite opacity, scale, depth order and roof occlusion, as in CE’s `sub_43D9F0`. Middle-click adds an explicit way to cycle through overlapping actors. Hover and attack use the same selected identity. The bridge regression selects both living actors before repeating the check on their corpses.
 - **COMBAT-004 — Combat cursor persists after combat · Resolved in M88-R.** Leaving combat clears the pending attack order and hover target. The HUD reads the current stance and hovered target each time it chooses a cursor. The control-box regression exits with an outstanding repeat and verifies that the attack cursor and further strikes stop.
 - **COMBAT-005 — Repeated clicks on destructible scenery · Resolved in M88-R.** Ctrl + left-click orders an attack. In real time, further strikes use the weapon cooldown and stop when the object breaks or the player cancels the order. During an active turn, ordinary and fast turn-based combat both spend AP for one strike per order. This follows CE’s enabled auto-attack path in `anim.c` (`sub_429760`). The installed control-box regression exercises all three modes.
-- **COMBAT-006 — Ordinary walls selectable with spells, grenades and potions · P2 · Open.** M101 first reproduced wall selection in the Crash Site cave. M106 native play reproduced it with spells, hotbar grenades and potions. Ordinary melee, bow and firearm targeting behaved normally. The M88-R weapon regression rejects an ordinary wall and accepts a forced attack on a damageable control box.
-  - **Shared hover path.** With an ability selected, `InteractiveWorld::update_hover` accepts the frontmost opaque raster from `pick_raster` and filters for eligible objects only for Pick Locks. A visible wall can therefore become the hover object before the selected spell or consumable has checked its target rules.
-  - **Click resolution.** Ground-targeted spells project the pointer to a map tile. A grenade can use the picked object's tile as its destination. Potions check for a living recipient. These paths can produce the same wall highlight with different cast outcomes. The reports establish selectable walls. Damage to a wall or consumption of a potion on a wall remains unverified. A future correction should apply the selected ability's object filters during hover and preserve ground targeting for area effects.
-  - **M151 finding.** `use_explosive` converts `Aim::Object` to coordinates before scatter. Impact enumeration runs later and cannot correct an invalid hover or the chosen destination. CE checks wall type in `target_context_evaluate`. RS currently treats `tgt_obj_no_t_wall` as satisfied in the program matcher. [Proposed immediately after M151](BACKLOG_TRIAGE.md#c-proposed-milestones) as a dedicated selection change. Verify valid ground casts, destructible scenery, potion recipients and ordinary weapon targeting alongside wall rejection.
+- **COMBAT-006 — Ordinary walls selectable with spells, grenades and potions · Closed in M152, [native acceptance passed](#m152-ability-targeting).** M101 first reproduced wall selection in the Crash Site cave. M106 native play reproduced it with spells, hotbar grenades and potions. Melee, bow and firearm targeting behaved normally.
+  - **First divergence.** With Harm selected in `walltest`, `update_hover` accepted the first opaque raster from `pick_raster`. Only Pick Locks filtered candidates. The spell and potion handlers checked eligibility later, while `use_explosive` could already have converted an invalid object to its coordinates. M151's impact enumeration runs after scatter, too late to correct the destination.
+  - **Correction.** [Ability targeting](CONTENT_FORMATS.md#m152-ability-target-selection) now checks visible candidates in depth order for hover and click. A valid location under the pointer can still receive a ground spell or throw. Ordinary structural walls never receive the object highlight. Locks, living actors, corpses, items and scenery retain their individual targeting rules.
 - **COMBAT-009 — Entering combat leaves the player in the exploration pose · P2 · Open.** In the fresh native campaign, pressing `R` changed combat mode but left the player sprite in its ordinary stance, both unarmed and with a staff or other weapon equipped. Expect an unarmed combat stance or a visibly drawn equipped weapon with the appropriate original animation. Trace stance entry through weapon visibility and idle/draw animation selection in CE and Arcanum-RS. UI-014 covers the separate AP display.
 - **COMBAT-007 — Friendly combat targeting · Resolved in M91-R.** The combat cursor and attack order now check party allegiance, including controlled followers and allied summons. An ordinary click in combat stance leaves a living ally unharmed. Ctrl + click permits an intentional attack through the same combat path. Arcanum-RS uses Ctrl for the override that CE checks with Alt in `sub_54ED30`. After Virgil joined, RPC rejected an ordinary attack. A forced order produced a player attack roll against him.
 - **INV-004 — Empty loot piles remain visible · Resolved in M88-R.** Cleanup previously considered only generated piles. Transfers and Take All now apply CE’s `sub_463540` rule to authored junk piles too. An empty pile disappears. A sole remaining item moves to the pile tile with its original ID. The Crash Site Cave regression covers a rejected transfer, individual transfers, Take All and reload. Live RPC confirmed the pile’s removal and pickup of the surviving item.
 
 M88-R native pointer appearance, middle-click routing and manual gameplay acceptance remain unverified.
+
+#### M152 ability targeting
+
+**Native acceptance passed.** The player confirmed that ordinary structural walls no longer highlight or become selectable object targets. This closes COMBAT-006. [UI-026](#ui-026--ability-cursors-and-targeting-presentation) tracks the separate cursor observations.
+
+The [installed cave tests](../src/content/world/interaction/tests/targeting.rs) use a copy of Raethrys Telvanni's `walltest` at (2082, 2016). The original SHA-256 is `91b8c7b537788c92eab622ba7f66d37d79398f2d23b24156792a47a39ef09ec4`. At one foreground wall pixel the raster belongs to (2087, 2018), while the pointer projects to visible ground at (2085, 2016). The Molotov request uses the latter and spends one of four bottles. A blocked projection issues no request and leaves saved gameplay state unchanged. [Classic cursor checks](../src/viewer/hud/inventory.rs) run headlessly.
+
+Both checkpoints passed headless restore and map validation. The overlap copy changes Virgil's position from (2084, 2018) to (2086, 2017) and recenters the camera. It omits the preview and transient item examination event. For the ignored Rust tests, use `ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test"` and `XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m152"`. The playtest has a separate save directory.
+
+Launch the isolated playtest from the repository root.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m152-playtest" \
+  ./target/release/arcanum-rs play --windowed --ui classic --no-rpc \
+  --load-slot 000000000000000018f1ac51575e9ac2000a14d600000000
+```
+
+1. Select **1 Harm**, **3 Disintegrate**, **4 Molotov** and **6 Light Fatigue Restore** in turn. Try the high cave wall above and left of Raethrys. Expect no wall tint or cost on rejection. Right-click to cancel.
+2. Aim **2 Fireflash** and **4 Molotov** at nearby floor and the lower wall edge. A valid ground projection should accept the cast or throw without highlighting the wall. Throw once and check that three bottles remain. Reload between destructive checks.
+3. Use **6** on Raethrys. Expect a recipient highlight and one use. **5 Unlocking Cantrip** should reject the wall.
+4. Load **M152 Wall overlap** (slot `000000000000000018f1ad457294a9df000a1eba00000000`). This copy places Virgil behind the foreground wall. Aim **1** at his sprite while holding Ctrl. Check that only Virgil highlights, then right-click to cancel.
+
+#### UI-026 — Ability cursors and targeting presentation
+
+**P2 · Open · Proposed for M153.** The player reported these cursor behaviors during M152 acceptance. Some predate M152. They do not block COMBAT-006.
+
+- **Consumable selection.** Selecting a magickal potion fails to activate the magick cursor. Healing potions, Restore Fatigue, Grand Restore Fatigue and Morgana's Tears should use the magick cursor. Technological consumables, including healing salves, should use the technological cursor.
+- **Eligible recipients.** Hovering over an eligible recipient currently changes the cursor to **Use**. Preserve this contextual feedback where appropriate. Check the transition back to the selected ability's cursor when the pointer leaves the recipient.
+- **Walls and ground.** With a spell selected, hovering over an ineligible wall changes the magick cursor to the normal cursor in RS. Vanilla behavior remains unverified. Compare Harm and Fireflash over the high wall, the lower wall edge with reachable ground beneath the pointer, and open floor. Record the cursor, object highlight and whether the projected tile accepts the cast separately. The wall itself must remain unselectable throughout.
+
+For M153, capture matching vanilla and RS views on selection, over the recipient and at both wall positions. Keep the pointer and selected ability visible. Use the [M152 checkpoints](#m152-ability-targeting) for the RS cave comparison.
 
 #### Classic HUD
 

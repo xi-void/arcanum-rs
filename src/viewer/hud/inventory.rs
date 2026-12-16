@@ -1575,6 +1575,49 @@ pub(super) mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed Classic UI and the isolated M152 walltest save"]
+    fn installed_m152_ability_cursor() {
+        use crate::viewer::interaction_tests::{resources, scene};
+        use arcanum_rs::content::{maps::Catalog, save};
+        let s = save::Store::user()
+            .unwrap()
+            .load("000000000000000018f1ac51575e9ac2000a14d600000000")
+            .unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        let mut r = InventoryReader::new(resources());
+        let catalog = Catalog::load(r.resources()).unwrap();
+        let camera = catalog
+            .find(&s.map)
+            .unwrap()
+            .files(r.resources())
+            .unwrap()
+            .bounds()
+            .camera(s.tile)
+            .unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), r.resources(), Some(100)).unwrap();
+        let size = (1280, 720);
+        hud.layout(size);
+        let wall = (540, 240);
+        for (slot, valid, cursor) in [
+            (1, (560, 360), CursorMode::Spell),
+            (3, (560, 360), CursorMode::Skill),
+            (5, (640, 335), CursorMode::Skill),
+        ] {
+            r.activate_hotkey(&mut world, slot, false).unwrap();
+            for (p, mode) in [(wall, CursorMode::Default), (valid, cursor)] {
+                assert!(hud.hit(p) == Hit::World);
+                world.update_hover(Some(p), size, &camera, Duration::ZERO, Some(&mut r));
+                assert_eq!(hud.play_cursor_mode(&world, Some(p), false), mode);
+            }
+            assert!(world.cancel_ability());
+            assert_eq!(
+                hud.play_cursor_mode(&world, Some(valid), false),
+                CursorMode::Default
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed Classic UI and the crashshiteogre slot"]
     fn installed_m145_take_all_hud_feedback() {
         use crate::viewer::interaction_tests::{resources, scene};
