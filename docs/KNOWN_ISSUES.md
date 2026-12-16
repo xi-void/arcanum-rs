@@ -860,13 +860,46 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m152-playtest" 
 
 #### UI-026 — Ability cursors and targeting presentation
 
-**P2 · Open · Proposed for M153.** The player reported these cursor behaviors during M152 acceptance. Some predate M152. They do not block COMBAT-006.
+**P2 · Implemented in M153, native acceptance pending.** The HUD previously
+treated all targeted item actions as skills and replaced the cursor with
+the ordinary arrow whenever M152 found no eligible aim. The selected
+[ability cursor](UI_THEMES.md#m153-ability-cursors) now remains visible
+over an ineligible wall. An accepted item recipient temporarily shows
+**Use**. Wall highlights, ground projection, reach and costs still come
+from the shared gameplay paths. The player's vanilla captures confirm
+the potion, salve and thrown-item appearances. Vanilla recipient and
+wall comparisons remain open.
 
-- **Consumable selection.** Selecting a magickal potion fails to activate the magick cursor. Healing potions, Restore Fatigue, Grand Restore Fatigue and Morgana's Tears should use the magick cursor. Technological consumables, including healing salves, should use the technological cursor.
-- **Eligible recipients.** Hovering over an eligible recipient currently changes the cursor to **Use**. Preserve this contextual feedback where appropriate. Check the transition back to the selected ability's cursor when the pointer leaves the recipient.
-- **Walls and ground.** With a spell selected, hovering over an ineligible wall changes the magick cursor to the normal cursor in RS. Vanilla behavior remains unverified. Compare Harm and Fireflash over the high wall, the lower wall edge with reachable ground beneath the pointer, and open floor. Record the cursor, object highlight and whether the projected tile accepts the cast separately. The wall itself must remain unselectable throughout.
+**Isolated checks.** [Installed cave tests](../src/content/world/interaction/tests/targeting.rs)
+cover selection without spending resources, Virgil outside and inside
+potion reach, salve use and ground targeting. [Classic HUD tests](../src/viewer/hud/inventory.rs)
+exercise cursor choice and inventory actions headlessly. The playtest
+contains unchanged copies of **walltest** and **M152 Wall overlap** plus
+**M153 Cave items**. The latter recenters the camera, moves Virgil to
+(2082, 2017), assigns the carried Fatigue Restorer to **8** and adds a
+Healing Salve, a Stun Grenade and a Greater Healing potion. The potion
+replaces the spell in slot **0** on this copy. To regenerate the
+checkpoint, run the ignored `installed_m153_cave_items`
+test with `ARCANUM_M153_EXPORT=1` in an isolated M152 test store.
 
-For M153, capture matching vanilla and RS views on selection, over the recipient and at both wall positions. Keep the pointer and selected ability visible. Use the [M152 checkpoints](#m152-ability-targeting) for the RS cave comparison.
+Launch from the repository root.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m153-playtest" \
+  ./target/release/arcanum-rs play --windowed --window-size 1280 720 \
+  --ui classic --zoom 1 --no-follow --no-rpc \
+  --load-slot 000000000000000018f1bc9f5fc6681e000a71c800000008
+```
+
+At 1280 × 720 with the camera centered and zoom 1, the tested points in
+window pixels are (540, 240) on the high wall, (520, 425) at the lower
+edge, and (560, 360) on open floor.
+
+1. On open floor switch between **6 Light Fatigue Restore**, **7 Healing Salve**, **8 Fatigue Restorer** and **0 Greater Healing**. Expect animated blue for **6/0** and mechanical for **7/8**. Try Greater Fatigue Restore and Morgana's Tears via backpack **Use**. Check `[` and `]` without moving the pointer off its target.
+2. Aim **6** at Raethrys or adjacent Virgil, then move off. Expect **Use** and a highlight only within reach. In **walltest** Virgil starts two tiles away. Aim **7** at wounded Raethrys, click once and check that one salve is spent and the cursor clears.
+3. Right-click to cancel each selection. Try **1 Harm**, **2 Fireflash**, **4 Molotov** and **9 Stun Grenade** on the high wall above and left of Raethrys. Expect the spell or item pointer to persist, no wall tint and no cost. In **M152 Wall overlap**, Ctrl-aim Harm at Virgil through the wall and cancel.
+4. Reload **M153 Cave items** between casts or throws. Try Fireflash and the two throws on open floor and at the lower wall edge. Expect a ground impact without a wall highlight. The throw pointer combines the arrow with the selected item. Check that four Molotovs remain during selection and three after one throw.
+5. Toggle combat with **R**. Ctrl-hover Virgil, select Harm, then right-click. Expect the attack pointer to return. Compare vanilla and RS captures with the pointer and active quickbar visible over a recipient and each wall position.
 
 #### Classic HUD
 

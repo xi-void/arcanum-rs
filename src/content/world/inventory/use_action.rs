@@ -4,6 +4,13 @@ use crate::content::character::PoisonTimer;
 use abilities::{LockId, Method};
 const DARK_SIGHT_BACKGROUND: i32 = 78;
 
+/// Presentation data for the current item action. Zero complexity is neutral.
+pub struct TargetedItem {
+    pub complexity: i32,
+    pub throw_art: Option<u32>,
+    pub use_target: bool,
+}
+
 enum Incapacity {
     Fatigue,
     Other(&'static str),
@@ -79,6 +86,28 @@ impl Session {
 }
 
 impl InteractiveWorld {
+    pub fn targeted_item(&self) -> Option<TargetedItem> {
+        let method = self.ability.selected?;
+        let id = match method {
+            Method::Consumable(id)
+            | Method::HealingKit(id)
+            | Method::ScriptItem(id)
+            | Method::PickLocks(id)
+            | Method::Explosive(id) => id,
+            _ => return None,
+        };
+        let item = &self.cache.inventory.state.changes.get(&id)?.item;
+        Some(TargetedItem {
+            complexity: item.stats.complexity.unwrap_or_default(),
+            throw_art: item.inventory_art.filter(|_| item.use_is_throw()),
+            // Only a live, accepted object pick can offer Use. Devices aim
+            // at an impact location even when an actor supplied that location.
+            use_target: !matches!(method, Method::Explosive(_))
+                && self.ability_pointer_valid()
+                && self.cache.hover.is_some(),
+        })
+    }
+
     pub fn select_tool(&mut self, id: &str) -> Result<(), String> {
         let id = parse_id(id)?;
         self.cancel_player_route();
@@ -262,6 +291,13 @@ pub(super) struct Recharge {
 }
 
 impl InventoryReader {
+    pub fn inventory_art(
+        &mut self,
+        art: u32,
+    ) -> Result<Arc<LoadedFrame>, Box<dyn std::error::Error>> {
+        crate::content::inventory::inventory_frame(&mut self.vfs, &mut self.frames, Some(art))
+    }
+
     pub fn resolve_targeted_action(&mut self, world: &mut InteractiveWorld, now: Duration) -> bool {
         if self.finish_theft_approach(world) {
             return true;

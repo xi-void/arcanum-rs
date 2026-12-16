@@ -175,6 +175,10 @@ pub(super) struct Item {
 }
 
 impl Item {
+    pub fn use_is_throw(&self) -> bool {
+        self.flags & 0x10000 != 0
+    }
+
     pub fn set_off(&mut self, off: bool) {
         if let Some(flags) = self.effective.flags.value()
             && (flags & 2 != 0) != off

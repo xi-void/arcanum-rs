@@ -85,7 +85,7 @@ impl InteractiveWorld {
         if item.category != 9
             || item.flags & 0x80 == 0
             || !item_visible(item)
-            || item.flags & 0x10000 != 0
+            || item.use_is_throw()
         {
             return Err("This item cannot be used for recovery".into());
         }

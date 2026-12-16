@@ -1,6 +1,7 @@
 //! Declarative HUD layout, assets and hit testing, in physical window pixels.
 mod combat_text;
 mod controls;
+mod cursor;
 mod dialogue;
 mod hotkeys;
 mod inventory;
@@ -1094,6 +1095,9 @@ pub(super) enum CursorMode {
     Default,
     Spell,
     Skill,
+    Technology,
+    #[serde(skip_deserializing)]
+    Throw(u32),
     Combat,
 }
 struct CursorClip {
@@ -1135,6 +1139,9 @@ pub(crate) struct Hud {
     party_selection: Option<String>,
     party_messages: Option<arcanum_rs::mes::Mes>,
     cursors: BTreeMap<CursorMode, CursorClip>,
+    cursor_arrow: Option<SpriteFrame>,
+    unavailable_throw_art: Option<u32>,
+    cursor_started: Duration,
     cursor_frame: Option<(CursorMode, usize)>,
     cursor_hidden: bool,
     effective_scale: u32,
@@ -1555,41 +1562,25 @@ impl Hud {
             paths.insert(CursorMode::Spell, path);
         }
         let mut cursors = BTreeMap::new();
+        let mut cursor_arrow = None;
         for (mode, path) in paths {
             let first = resource(game, &mut files, &path, 0)?;
             let count = first.decoded.frame_count;
-            let period =
-                Duration::from_millis(1000 / first.decoded.frames_per_second.clamp(1, 1000) as u64);
-            let winner = first.source.to_string();
-            let mut sources = Vec::new();
-            let mut hotspots = Vec::new();
-            for i in 0..count {
-                let frame = resource(game, &mut files, &path, i)?.decoded.frame;
-                let x = frame.hotspot.0.clamp(0, frame.width as i32 - 1) as u16;
-                let y = frame.hotspot.1.clamp(0, frame.height as i32 - 1) as u16;
-                hotspots.push([x, y]);
-                sources.push(winit::window::CustomCursor::from_rgba(
-                    frame.pixels.into_flattened(),
-                    frame.width.try_into()?,
-                    frame.height.try_into()?,
-                    x,
-                    y,
-                )?);
+            if mode == CursorMode::Default {
+                cursor_arrow = Some(first.decoded.frame.clone());
             }
-            cursors.insert(
-                mode,
-                CursorClip {
-                    path,
-                    winner,
-                    hotspots,
-                    period,
-                    sources,
-                    handles: vec![],
-                },
-            );
+            let mut clip = CursorClip::new(&path, &first);
+            clip.push(first.decoded.frame)?;
+            for i in 1..count {
+                clip.push(resource(game, &mut files, &path, i)?.decoded.frame)?;
+            }
+            cursors.insert(mode, clip);
         }
         Ok(Self {
             cursors,
+            cursor_arrow,
+            unavailable_throw_art: None,
+            cursor_started: Duration::ZERO,
             combat_text: theme
                 .combat_text
                 .map(|style| combat_text::TextFloats::load(style, source, game, &typography))
@@ -2303,13 +2294,22 @@ impl Hud {
             || self.journal_open()
             || self.written_open()
             || world.conversation().is_some()
-            || (world.selected_spell().is_some() || world.selecting_skill())
-                && point.is_some_and(|p| self.hit(p) == Hit::World)
-                && !world.ability_pointer_valid()
         {
             CursorMode::Default
         } else if world.selected_spell().is_some() {
             CursorMode::Spell
+        } else if let Some(item) = world.targeted_item() {
+            if let Some(art) = item.throw_art {
+                CursorMode::Throw(art)
+            } else if item.use_target && point.is_some_and(|p| self.hit(p) == Hit::World) {
+                CursorMode::Skill
+            } else if item.complexity > 0 {
+                CursorMode::Spell
+            } else {
+                // The installed executable also uses ART 620 for neutral
+                // targeted items (0x571BE7). CE tests strictly negative.
+                CursorMode::Technology
+            }
         } else if world.selecting_skill() {
             CursorMode::Skill
         } else if point.is_some_and(|p| self.hit(p) == Hit::World) && world.hover_attack_cursor() {
@@ -2331,19 +2331,16 @@ impl Hud {
             window.set_cursor_visible(!dragging);
             self.cursor_hidden = dragging;
         }
-        let mode = if self.cursors.contains_key(&mode) {
-            mode
-        } else {
-            CursorMode::Default
-        };
         if let Some(clip) = self.cursors.get_mut(&mode) {
             clip.handles.extend(
                 clip.sources
                     .drain(..)
                     .map(|s| event_loop.create_custom_cursor(s)),
             );
-            let i =
-                ((now.as_millis() / clip.period.as_millis()) % clip.handles.len() as u128) as usize;
+            if self.cursor_frame.is_none_or(|(last, _)| last != mode) {
+                self.cursor_started = now;
+            }
+            let i = clip.frame_at(now.saturating_sub(self.cursor_started));
             if self.cursor_frame != Some((mode, i)) {
                 window.set_cursor(clip.handles[i].clone());
                 self.cursor_frame = Some((mode, i));
@@ -2364,6 +2361,12 @@ impl Hud {
         }
         let (mode, frame) = self.cursor_frame?;
         let clip = &self.cursors[&mode];
+        if let CursorMode::Throw(art) = mode {
+            return Some(
+                serde_json::json!({"mode":"throw","inventory_art":art,"frame":frame,
+                "asset":clip.path,"winner":clip.winner,"hotspot":clip.hotspots[frame]}),
+            );
+        }
         Some(
             serde_json::json!({"mode":mode,"frame":frame,"asset":clip.path,"winner":clip.winner,"hotspot":clip.hotspots[frame]}),
         )
