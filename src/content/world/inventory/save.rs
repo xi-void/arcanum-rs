@@ -624,9 +624,7 @@ impl Objects {
             let index = map_index(vfs, catalog, &mut indices, map)?;
             for (key, account) in accounts {
                 let id = parse_id(key)?;
-                if (index.category(id) != Some(16) && !session.magick.owns_spawn(map, id))
-                    || account.gold > i32::MAX as u32
-                {
+                if !merchant_exists(&session, index, map, id) || account.gold > i32::MAX as u32 {
                     return Err("Invalid saved merchant account".into());
                 }
             }
@@ -670,14 +668,19 @@ impl Objects {
         for (map, events) in &self.restocks {
             let index = map_index(vfs, catalog, &mut indices, map)?;
             for (key, event) in events {
-                if !matches!(index.category(parse_id(key)?), Some(2 | 16))
-                    || index.category(parse_id(&event.merchant)?) != Some(16)
+                let merchant = parse_id(&event.merchant)?;
+                let stock = parse_id(key)?;
+                // Resolve the same NPC and substitute inventory as open_trade.
+                // Generated residents have already been rebuilt by restore_magick.
+                let mut records = records(vfs, map, Some(index));
+                records.actors = Some(&session);
+                if !merchant_exists(&session, index, map, merchant)
+                    || records.npc_inventory(merchant)?.restock_owner(merchant) != Some(stock)
                 {
                     return Err("Invalid merchant restock identity".into());
                 }
                 if event.legacy_once_completed {
-                    let id = parse_id(key)?;
-                    if index.category(id) != Some(2) {
+                    if index.category(stock) != Some(2) {
                         return Err("Invalid completed merchant container identity".into());
                     }
                     session
@@ -685,7 +688,7 @@ impl Objects {
                         .spent_sources
                         .entry(map.clone())
                         .or_default()
-                        .insert(id);
+                        .insert(stock);
                 }
             }
         }
@@ -712,6 +715,10 @@ impl Objects {
         let appearance = Appearance::load(vfs, &mut frames, art)?;
         Ok((session, Arc::new(appearance)))
     }
+}
+
+fn merchant_exists(session: &Session, index: &Index, map: &str, id: OriginalId) -> bool {
+    index.category(id) == Some(16) || session.magick.owns_spawn(map, id)
 }
 
 pub(super) fn records<'a>(vfs: &'a mut Vfs, map: &'a str, index: Option<&'a Index>) -> Records<'a> {
@@ -755,6 +762,69 @@ fn exact_map<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Shrouded Hills merchants and NPC inventory sources"]
+    fn installed_m156_placed_and_generated_restock_identities() {
+        let tile = (90243, 84157);
+        let (mut w, mut r) = npc::tests::campaign_at(tile, None);
+        // Exercise direct NPC stock using an installed prototype with its own
+        // inventory source, alongside Lloyd's original substitute container.
+        let generated = w.cache.inventory.state.generated_id().key();
+        r.prepare_script_spawns(&w, &[(17305, tile)]).unwrap()(&mut w);
+        let placed = "2:b134117462fad3118f1d00e02920220c";
+        let chest = "2:7adf01cf2e3ad4118f1d00e02920220c";
+        for (actor, stock) in [(placed, chest), (generated.as_str(), generated.as_str())] {
+            w.open_trade(&mut r.vfs, actor, String::new(), 50, (0, 0))
+                .unwrap();
+            assert_eq!(w.cache.inventory.restocks[&w.map][stock].merchant, actor);
+            w.trade = None;
+        }
+        let (active, mut reader) = npc::tests::campaign_at(tile, Some(&w));
+        let snapshot = |w: &InteractiveWorld| {
+            json!([w.save_objects(), w.script_state(), w.player_map_position()])
+        };
+        let before = snapshot(&active);
+        assert_eq!(before[0]["restocks"], json!(w.cache.inventory.restocks));
+        assert_eq!(before[0]["accounts"], json!(w.cache.inventory.accounts));
+        let catalog = Catalog::load(&mut reader.vfs).unwrap();
+        let other_map = &catalog.find("5011").unwrap().directory;
+        let dangling = active.cache.inventory.state.generated_id().key();
+        for (map, stock, actor) in [
+            (&active.map, chest, dangling.as_str()),
+            (&active.map, chest, chest),
+            (&active.map, chest, generated.as_str()),
+            (&active.map, &generated, placed),
+            // The original generator is hidden, even though its references
+            // match the live child's substitute stock.
+            (
+                &active.map,
+                "2:f01210e3826fd4118f1d00a0cc6511c6",
+                "2:eb5b5fe1bf54314582da84da2bc623fc",
+            ),
+            (other_map, &generated, &generated),
+        ] {
+            let mut invalid = active.save_objects();
+            invalid
+                .restocks
+                .entry(map.clone())
+                .or_default()
+                .insert(stock.to_owned(), stock::Restock::new(actor));
+            let vfs = Vfs::from_game(
+                std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+                crate::vfs::Policy::Ce,
+            )
+            .unwrap();
+            let candidate = WorldStream::new(vfs, active.map.clone(), active.region, tile).unwrap();
+            let error = candidate
+                .with_saved_player(Default::default(), &invalid, &catalog)
+                .err()
+                .unwrap();
+            assert_eq!(error.to_string(), "Invalid merchant restock identity");
+            assert_eq!(snapshot(&active), before);
+        }
+    }
+
     #[test]
     #[ignore = "requires installed key and ring prototypes and Classic campaign rules"]
     fn installed_keyring_legacy_hotkeys_and_inconsistent_membership() {

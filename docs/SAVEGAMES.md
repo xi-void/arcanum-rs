@@ -27,6 +27,8 @@ loaded with an empty route.
 
 Merchant purses, trade reaction adjustments, identified items, named-item transfers, split stacks and pending restock events persist across maps and restarts. Opening a version-1 slot written before trading initializes the new fields from original data on demand.
 
+Accounts and restocks resolve original NPCs and saved generated actors on their owning map. After reconstructing the actors, the loader checks that each restock key matches the merchant’s direct inventory source or substitute container selected by barter. A generator template cannot stand in for its child. Existing version-1 events retain the original merchant ID, deadline and random stream.
+
 Spawn-once containers save their consumed inventory source by map and original object ID, including empty rolls. Generated loot uses the ordinary saved item IDs, prototypes, owners, quantities and slots. Each campaign starts with a fresh loot random stream and saves its position. When loading a pre-M98 save, completed merchant sources and spawn-once chests with recorded inventory transfers keep their saved contents. Untouched chests roll on first opening.
 
 Using a key retains its original inventory identity. The engine restores its code from the winning instance and prototype on load. Open doors retain their pose and collision state. Optional `scripts.sector_toggles` records overland sector block changes by map directory and sector ID. Older saves start with the authored `map.sbf` blocks.
@@ -109,3 +111,78 @@ The impact callback saves its remaining clip time, including a queued
 start delay. RS resumes a partially played flash silently. Once only stun
 remains, refresh and load discard stale one-shot attachments, including
 those in earlier M151 saves. Neither path repeats the throw or consumption.
+
+## M156 campaign evidence
+
+**SAVE-003 passed native acceptance.** The player recovered the original
+`learning schematic` save without migration and confirmed transactions,
+training, restocking and subsequent saves and reloads. [Original shop slots
+and checksums](KNOWN_ISSUES.md#preserved-campaign-saves) · [Acceptance checkpoints](KNOWN_ISSUES.md#m156-native-checkpoints)
+
+The five additional Esquire saves were written to the isolated store at
+`$HOME/.local/share/arcanum-rs/regression-fixtures/m156-playtest/arcanum-rs/saves/<slot>.ars`.
+The [campaign index](KNOWN_ISSUES.md#m156-campaign-findings) lists each
+embedded name, exact slot, map, tile and whole-file SHA-256. The mine save
+is named `nosarahtooneghost`. Use a separate working copy for future replay.
+
+Read-only copies and `SHA256SUMS` are in
+`$HOME/.local/share/arcanum-rs/regression-fixtures/post-m156-evidence/`.
+Each copy matched the original byte for byte and all five version-1 payloads
+passed CRC-32. Verify both sets against the preserved manifest with
+
+```sh
+fixtures="$HOME/.local/share/arcanum-rs/regression-fixtures"
+(cd "$fixtures/post-m156-evidence" && sha256sum --check SHA256SUMS)
+(cd "$fixtures/m156-playtest/arcanum-rs/saves" && sha256sum --check "$fixtures/post-m156-evidence/SHA256SUMS")
+```
+
+### Vermillion Station checkpoints for M157
+
+The reported `raethrystrainticket` is stored as **`raethrysticket`**. This
+is the new Raethrys save at the ticket counter. Use the embedded name in
+Load Game. Both characters are on map 5000 (`arcanum1-024-fixed`), tile
+**(62066, 65587)** in Tarant, one tile east of the agent.
+
+| Embedded name | Character and calculated station aptitude | Original slot ID | Whole-file SHA-256 |
+|---|---|---|---|
+| `raethrysticket` | Raethrys Telvanni · +100 magickal | `000000000000000018f1d428ae6e3249000b666300000000` | `41d62cce3cd0ad4267fd665d4fa63e37d19a26424e153e5a87d3c014a78373ca` |
+| `trainticketsesquire` | Esquire · −86 technological | `000000000000000018f1d386a205a148000b5fe30000000b` | `5cc27414c2bf1f683d15d571e7e00e4260395cb592396e94225506d7bc806c23` |
+
+Raethrys’s original is in `$HOME/.local/share/arcanum-rs/saves/<slot>.ars`.
+Esquire’s is in the isolated `m156-playtest` store above. The read-only
+copies in `post-m156-evidence` passed CRC-32 and byte comparison with their
+originals. The separate manifest covers the pair and leaves the original
+five-file manifest intact.
+
+```sh
+(cd "$HOME/.local/share/arcanum-rs/regression-fixtures/post-m156-evidence" && sha256sum --check SHA256SUMS.railway)
+```
+
+**Pre-interaction verification.** The installed station records place the
+agent (SCR 2232, `2:4ee615482f5cd4118f1d00a0cc6511c6`) at (62065, 65587)
+and the conductor (SCR 2234, `2:4fe615482f5cd4118f1d00a0cc6511c6`) at
+(62067, 65565). Neither save lists these NPCs in `scripts.met_npcs` or
+stores dialogue locals or replacement attachments for them. Both
+therefore start before any recorded conversation with those NPCs. A failed
+attempt that committed no state cannot be ruled out. The older
+[`vermillion station train fun`](KNOWN_ISSUES.md#preserved-campaign-saves)
+records both meetings and dialogue flags 128 for both actors. Retain it
+only as historical evidence in `post-m155-evidence`.
+
+**Aptitude basis.** Values are calculated from the saves and installed
+rules using [RS character aptitude](../src/content/character.rs). Sector
+`68719477705` in `modules/Arcanum.dat` applies −20. Raethrys has 22 saved
+magick points plus 3 from race and 4 from background (effects 66 and 341).
+Her result of 125 is capped at +100. Esquire’s 12 technological points
+give −66 before the sector adjustment. Live readings and conductor thresholds
+remain for [M157 verification](BACKLOG_TRIAGE.md#m157-vermillion-station-tickets).
+
+### Other campaign checkpoints
+
+For M158, reuse the pre-recruitment [`magnus` checkpoint](KNOWN_ISSUES.md#campaign-evidence)
+for opening and closing dialogue, alongside the [Raven and Hall of Records
+reproductions](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence) for long lines.
+
+Retain `nosarahtooneghost` as evidence of the confirmed [QUEST-031 side quest
+blocker](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost). Prepare the Percival
+and Sarah resolution checkpoints during the dedicated side quest correction phase.

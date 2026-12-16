@@ -1573,7 +1573,7 @@ pub(super) mod tests {
         (rect.x as u32 + 1, rect.y as u32 + 1)
     }
 
-    fn cave_hud(
+    fn saved_hud(
         slot: &str,
     ) -> (
         InteractiveWorld,
@@ -1606,7 +1606,7 @@ pub(super) mod tests {
     #[ignore = "requires installed Classic UI and the isolated M152 walltest save"]
     fn installed_m152_ability_cursor() {
         let (mut world, mut r, mut hud, camera) =
-            cave_hud("000000000000000018f1ac51575e9ac2000a14d600000000");
+            saved_hud("000000000000000018f1ac51575e9ac2000a14d600000000");
         let size = (1280, 720);
         let wall = (540, 240);
         let floor = (560, 360);
@@ -1711,7 +1711,7 @@ pub(super) mod tests {
                     .is_ok_and(|m| m.name == "M153 Cave items")
             })
             .unwrap();
-        let (mut world, mut r, mut hud, camera) = cave_hud(&slot.id);
+        let (mut world, mut r, mut hud, camera) = saved_hud(&slot.id);
         let size = (1280, 720);
         let before = json!(world.save_objects());
         for (slot, icon) in [(3, "i_molitov.art"), (8, "i_stun_grenade.art")] {
@@ -2049,6 +2049,48 @@ pub(super) mod tests {
                 .len(),
             4096
         );
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic UI and the M156 learning schematic slot"]
+    fn installed_m156_schematic_quick_use_and_found_pages() {
+        use super::super::sheet::{Control, Value::Recipe};
+        let (mut world, mut reader, mut hud, _) =
+            saved_hud("000000000000000018f1ce568e748920000b220d00000003");
+        for (prototype, discipline, id, title) in
+            [(14099, 1, 4220, "Fortifier"), (14100, 3, 4230, "Fuel")]
+        {
+            assert!(reader.found_recipes(&world, discipline).unwrap().is_empty());
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            hud.layout((1280, 720));
+            let item = reader
+                .contents(&world, None)
+                .unwrap()
+                .entries
+                .into_iter()
+                .find(|i| i.prototype == prototype)
+                .unwrap();
+            let point = backpack_point(&hud, &item.id);
+            hud.quick_inventory_transfer(&mut reader, &mut world, point);
+            // UI-027 is tracked separately. Observe the panel without requiring closure.
+            eprintln!(
+                "{title} inventory open after use = {}",
+                hud.inventory_open()
+            );
+            hud.close_inventory();
+            assert_eq!(reader.found_recipes(&world, discipline).unwrap(), [id]);
+            hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+            for control in [Control::Found, Control::Discipline(discipline)] {
+                hud.sheet_action(Action::Sheet(control), &mut world, &mut reader);
+            }
+            let label = hud
+                .components
+                .iter()
+                .find(|c| matches!(c.config.sheet_value, Some(Recipe)))
+                .unwrap();
+            assert_eq!(label.label.as_ref().unwrap().value, title);
+            hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
+        }
     }
 
     #[test]

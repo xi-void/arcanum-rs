@@ -13,6 +13,134 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## Post-M155 native findings
+
+**16 December 2026 · [M156 merchant save integrity](BACKLOG_TRIAGE.md#merchant-save-integrity) passed native acceptance in full.** The player reported these issues while preparing Esquire for Vermillion Station. The note, room reaction and inventory reports remain separate. [Additional Esquire campaign findings](#m156-campaign-findings)
+
+### Preserved campaign saves
+
+Originals are in `$HOME/.local/share/arcanum-rs/saves/<slot>.ars`. Read-only, byte-compared copies are in `$HOME/.local/share/arcanum-rs/regression-fixtures/post-m155-evidence/<slot>.ars`. All five version-1 payloads pass CRC-32. The hashes cover whole files. Replay only on further copies in an isolated store. Never overwrite, repair in place or remove the failing slot.
+
+| Embedded name | Slot ID | SHA-256 |
+|---|---|---|
+| `learning schematic` | `000000000000000018f1ce568e748920000b220d00000003` | `b452e24b01ced7f2e0f056247b56b91a9425ec2acee32933d3c76f3fbb350647` |
+| `shrouded hills herbalist` | `000000000000000018f1ce36a79dafe3000b220d00000002` | `fbff5df21243b065a28e1bb06f813e64c1ec11771add987f74678c0cc0f268a1` |
+| `JoachimsNoteToVirgil` | `000000000000000018f1ce0b24ba7175000b220d00000001` | `737b8f8bbcfb0d2fa5e272c2f1c401cdffaa974d320f3c6372e6fb9128325051` |
+| `shrouded hills can't read virgils note` | `000000000000000018f1cdf8e1458cbf000b220d00000000` | `29f19ff2997b13711bcf0936e582791c06be556889fd9b1c59d82d1a4d29c7b1` |
+| `vermillion station train fun` | `000000000000000018ef82b6bff634b000000cbd00000002` | `54f9da2556e76b45b82d4901953da13e2a4f5351214ff8a7bf745ebb44d7e8a3` |
+
+### SAVE-003 Merchant restock identity
+
+**P1 · Resolved in M156 · Native acceptance passed in full.** The player confirmed recovery of Esquire’s unchanged `learning schematic` save, merchant transactions, apprentice training, restocking and subsequent saves and reloads. The original loader rejected these bytes with `Invalid merchant restock identity`. Opening barter with Gaylin is sufficient to create the affected record on `arcanum1-024-fixed`. The later request to change when visible merchants restock is tracked separately under [TRADE-004](#trade-004-merchant-restocking-and-camera-visibility).
+
+- **Before interaction.** In `shrouded hills herbalist` at (90216,84110), group 14 generator `2:eb5b5fe1bf54314582da84da2bc623fc` already has child `65535:5b000000000000000000000000000000` at (90215,84107). She is absent from the met list, merchant accounts and restock events. This is a verified pre-barter checkpoint. For an earlier approach use the [Esquire bank saves](#shrouded-hills-bank-checkpoints).
+- **After interaction.** At (90221,84110) the same child is the speaker in DLG 2816 line 119’s quest 1160 record and holds 2,533 gold. A new restock for substitute container `2:f01210e3826fd4118f1d00a0cc6511c6` names that child as merchant and is due at game minute 10179. Esquire’s gold fell from 94,734 to 93,344, Heal changed to Apprentice and both new schematics remain in the pack. The pending event predates their consumption.
+- **Load boundary.** CE’s `inven_ui_create` selects substitute or direct stock and `item.c` schedules respawn on that owner. [Opening trade](../src/content/world/inventory/trade.rs) schedules nonzero stock sources before any purchase. [Restore](../src/content/world/inventory/save.rs) accepted map-owned generated accounts but required original map records for both ends of a restock. That excluded generated merchants generally, including those with direct stock. Accounts and timers now share the map identity check after actor reconstruction. A timer must also identify a live NPC record with the corresponding direct or substitute stock source. No ID, item, account or timer is rewritten.
+- **M126 control.** QUEST-012 established a pending off-screen heartbeat and corrected two weapons cloned into one worn slot. Both Esquire saves already have one weapon equipped (6117) and the other (6049) in Gaylin’s inventory. The same generator is involved, but the restock check is a distinct persistence defect. The [M126 hand-in regression](../src/content/world/interaction/tests/qintarra.rs) covered generation, transfer and reload without barter. In `regression-fixtures/m126-playtest/arcanum-rs/saves/`, `gaylin in srhouded hills missing` (`000000000000000018ef9c47bfac8b4a0000eb9200000000`) has no child. `M126 - Gaylin hand-in` (`000000000000000018efa3963f382b2400010f1e00000001`) and `M126 - Gaylin - Qintarra revealed` (`000000000000000018efa3965887d36d00010f1e00000003`) have a child and no Gaylin restock.
+
+**Headless verification.** The [shared identity test](../src/content/world/inventory/save.rs) reloads Lloyd Gurloes with his original chest alongside a script-generated NPC (prototype 17305) with direct stock. A dangling child, container used as an actor, wrong-map actor, hidden generator and both mismatched owner combinations fail before the candidate world can replace the active campaign. Active objects, scripts and player position compare equal after each rejection. [Campaign tests](../src/content/world/inventory/stock/merchants.rs) also reconstruct a distant sector and return with the same child, event and account. A fresh greeting and training alone leave the timer absent. Opening barter creates it even without a purchase.
+
+The original slot retains the complete saved item list, accounts, event deadline and random stream. The replay holds stock until the deadline, replenishes once, reloads without repeating the roll, then buys through the trade transaction and persists the next deadline. This last purchase opens trade directly in the test. The fresh purchase sequence uses Gaylin’s dialogue. No native input or overnight navigation was automated.
+
+**M156 verification.** All seven M156 installed checks and 15 adjacent checks passed, including M126’s Gaylin hand-in and fresh-process campaign endings. Formatting, strict all-targets/all-features Clippy, 351 default and 400 windowed portable tests and both optimized Linux builds passed. All 73 original save hashes matched.
+
+#### M156 native checkpoints
+
+The isolated `m156-playtest` store contains byte copies of the two shop slots [listed above](#preserved-campaign-saves) and separate headless checkpoints. From the repository, start on the unchanged recovered slot. Switch saves with **Load Game**. Use fresh slots for manual saves.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m156-playtest" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1ce568e748920000b220d00000003
+```
+
+In `learning schematic`, verify 93,344 gold, Heal Apprentice and both papers in the pack. Save, restart and reload. The following **M156 -** slots branch from this save. The restock branch uses a controlled clock advance and the ordinary off-screen stock update. It does not simulate overnight NPC activity.
+
+| Load Game suffix | Isolated slot | Check |
+|---|---|---|
+| Before restock | `000000000000000018f1d083b1d3aad1000b46a80000000d` | At 01:35 pan the shop off screen before 01:39. Opening barter replaces the deadline and a visible chest can postpone the roll. |
+| Restocked | `000000000000000018f1d0874c3b7c7e000b46a80000000f` | The due event fired once. Check stock on returning to trade, buy something and reload. |
+| Bought after restock | `000000000000000018f1d08b04287da8000b46a800000011` | 93,236 gold, training retained and next timer due at minute 11458. |
+| Fortifier learned | `000000000000000018f1d07c3840cf56000b46a800000009` | Found → Chemistry lists Fortifier. Fuel is still in the pack. |
+| Fuel learned | `000000000000000018f1d080ad465edd000b46a80000000c` | Both papers consumed. Fuel also appears under Found → Explosives. |
+
+For the full interaction start from `shrouded hills herbalist`. Open and close barter, buy Fuel, buy Fortifier, complete the remaining purchases and request Heal training. Finish with the farewell. Save and reload after each step. The replay bought the 12 original item instances in saved transaction order. The **M156 -** slots below let the player resume between operations.
+
+| Load Game suffix | Isolated slot | Esquire’s gold and state |
+|---|---|---|
+| Barter only | `000000000000000018f1d0d58419a43d000b4c9f00000004` | 94,734 · no purchases, timer pending |
+| Fuel bought | `000000000000000018f1d0d8facd8423000b4c9f00000007` | 94,344 · Fuel in pack |
+| Fortifier bought | `000000000000000018f1d0dc878aeb84000b4c9f0000000a` | 93,981 · both papers in pack |
+| All purchases | `000000000000000018f1d0e0016676ce000b4c9f0000000d` | 93,488 · 12 purchases, no training |
+| Heal apprentice | `000000000000000018f1d0e37db2a152000b4c9f0000000f` | 93,368 · training completed, same timer due at 10372 |
+| Restocked after training | `000000000000000018f1d0e6f79e729d000b4c9f00000011` | 93,368 · timer fired, training retained |
+| Greeting only | `000000000000000018f1d0d22fc4436a000b4c9f00000002` | 94,734 · separate branch without barter |
+| Training only | `000000000000000018f1d0d5a84b4918000b4c9f00000006` | 94,590 · Heal Apprentice, no timer |
+| Training then purchases | `000000000000000018f1d0dc9d874dad000b4c9f0000000b` | 93,344 · all 12 purchases after training |
+
+The order changes the fee. Trading increased Gaylin’s reaction by 12, reducing subsequent training from 144 to 120 gold. Training first reproduced the original item list, accounts, basic skills and generated identity. This comparison does not establish the player’s exact input order. Each fresh barter has its own schedule. Only the original branch should retain deadline 10179.
+
+To repeat the installed campaign checks, set `ARCANUM_GAME_DIR` to the UAP installation and `XDG_DATA_HOME` to the isolated store above. Run `cargo test --locked --lib installed_m156 -- --ignored --test-threads=2` and `cargo test --locked --features windowed --bin arcanum-rs installed_m156 -- --ignored --nocapture`. The library tests use temporary saves by default. Setting `ARCANUM_M156_EXPORT=1` writes additional named slots to the selected store.
+
+### M156 campaign findings
+
+The player reported five additional observations during native play with Esquire. These are follow-ups only. The originals are in `$HOME/.local/share/arcanum-rs/regression-fixtures/m156-playtest/arcanum-rs/saves/<slot>.ars`. [Save preservation and verification](SAVEGAMES.md#m156-campaign-evidence) covers the separate read-only copies and SHA-256 manifest. Tiles identify Esquire’s saved position. The mine slot reported as `no sarahtooneghost` is stored as `nosarahtooneghost` and displays “Shrouded Hills” in its metadata.
+
+| Embedded name | Slot ID | Saved map and tile | SHA-256 of the entire file |
+|---|---|---|---|
+| [`nosarahtooneghost`](#quest-031-bessie-toones-ghost) | `000000000000000018f1d25d8ea70edf000b5fe300000001` | `bessietoonesmine-fixed` (120, 91) | `a75e3d0b450e2f0cbde669421a17a56c69375915b3ad03a28f473e3adbc3299e` |
+| [`testrestock`](#trade-004-merchant-restocking-and-camera-visibility) | `000000000000000018f1d2a46201148d000b5fe300000002` | `arcanum1-024-fixed` (90223, 84111) | `da73e8d1fc6a25fa8e59ca1e40c1cc7eb6041e99c50c460a94a5ce4b15089560` |
+| [`testarrows`](#trade-003--ammunition-quantity-selection) | `000000000000000018f1d333c816cd55000b5fe300000008` | `arcanum1-024-fixed` (90258, 84152) | `5303c993380cbacc8eebcc2af7ba24894c91b7d3a58ea9b111743f5953e67806` |
+| [`trashrestock`](#inv-013-renewable-trash-containers) | `000000000000000018f1d33f08fbeed1000b5fe300000009` | `arcanum1-024-fixed` (90257, 84167) | `1af9d03cb6a177f56a562afe981408c75c8f36971957c88b525ed3df8ba55a3c` |
+| [`trainticketsesquire`](#tarant-vermillion-station) | `000000000000000018f1d386a205a148000b5fe30000000b` | `arcanum1-024-fixed` (62066, 65587) | `5cc27414c2bf1f683d15d571e7e00e4260395cb592396e94225506d7bc806c23` |
+
+#### QUEST-031 Bessie Toone’s ghost
+
+**P1 · Confirmed side quest progression blocker · Implementation deferred to the dedicated side quest correction phase.** In [`nosarahtooneghost`](#m156-campaign-findings), Bessie Toone’s ghost did not appear in the mine near Shrouded Hills. The player also confirmed that Percival Toone’s corresponding dialogue is unavailable, blocking further progress. Sarah Toone’s related dialogue in Dernholm may also be affected. It has not been tested.
+
+**Future investigation.** Trace the complete authored encounter from the original placed actor through spawn and activation conditions, concealment, scripts, dialogue and quest flags. Compare the actor record, live simulation and visible scene on entry and after reload. Distinguish an absent actor, an inactive or concealed actor and an active actor missing from the rendered scene. Follow the resulting quest state into both Percival’s and Sarah’s dialogue branches and check the authored resolution and persistence of each.
+
+**Future native acceptance.** Preserve a common checkpoint before the ghost trigger, verifying first whether the mine slot precedes it. Prepare separate playable checkpoints before each resolution with Percival in Shrouded Hills and Sarah in Dernholm. Verify the ghost encounter, available responses, quest outcome and reload on each path. The current mine save documents the blocker.
+
+#### TRADE-004 Merchant restocking and camera visibility
+
+**P2 · Future merchant lifecycle · Explicit RS design decision.** Gaylin’s inventory replenished only with the relevant area out of view. The player considers this consistent with vanilla. [Current RS stock handling](../src/content/world/inventory/stock.rs) can reschedule a visible stock container. In `testrestock` the saved game minute is 12048 and Gaylin’s next event is due at 12868. The save provides a starting point for the next deadline.
+
+**Elapsed game time and the merchant’s authored interval must govern restocking regardless of camera visibility.** Preserve merchant-specific intervals and inventory generation rules. Compare the same deadline with the shop visible and off screen. Protect active barter, including pending selections, and apply each due refresh once across closing trade and reloading. This policy change leaves SAVE-003 accepted.
+
+#### INV-013 Renewable trash containers
+
+**P2 · Open.** In `trashrestock`, trash cans near the Shrouded Hills blacksmith and Ristezze’s shop did not replenish. RS should roll fresh contents once per game day for renewable trash containers. Inspect the placed objects, original prototypes, inventory sources and scheduling before classifying them. Check the day boundary, repeat visits and save/load. Preserve ordinary persistent containers, quest containers, player storage and the spawn-once behavior covered by INV-005. A shared inventory source alone is insufficient to opt a container into daily renewal.
+
+### QUEST-030 Joachim’s note to Virgil
+
+**P2 · Open.** Reading the note reports `unresolved script action 18 at statement 4`. The player confirmed Virgil’s subsequent “Sorry to interrupt...” conversation still opens. Preserve it exactly once.
+
+- Both inn saves at (90228,84211) already have the note (`2:2d3ea5c66c5c964eb49a39e86585da11`, written entry 1080) in Esquire’s pack. InsertItem 1691 set flag 2302. Flag 2301 is clear. In both later shop saves 2301 is set by DLG 1687 line 1. Flag 1100 and rumor 2146 are absent in all four saves.
+- Installed Use SCR 1567 in `Arcanum2.dat` stages 1100 and rumor 2146, skips the search if 2301 is set, then assigns the PC as attachee. Row 4 loops over nearby actors (focus 8) to find name 6409 and schedule SCR 1687 after 20 seconds. [Written Use](../src/content/world/inventory/casting/consumable.rs) supplies heartbeat vicinity, while [the loop](../src/content/script.rs) looks for player vicinity after reassignment. An error exits before publishing those writes, scheduling the call or opening the default reader. A later tile event can independently open the conversation. Which event opened it in play remains unverified.
+- Replay from `JoachimsNoteToVirgil` before moving, then compare a separate tile crossing. Check reader opening, first-read flag and rumor, pending call, dialogue and silent reread across reload. Keep the [existing installed regression](../src/content/world/npc/tests.rs) as a control.
+
+### DLG-012 Virgil’s room-entry reaction
+
+**P2 · Open.** The player missed Virgil’s reaction to the bodies. Installed `modules/Arcanum.dat` sector `88248157569.sec` binds SCR 1688 to five tiles at x = 90233, y = 84207–84211. The stepping actor must match Virgil (name 6409, free of mind control). The PC crossing alone cannot trigger it. With 2303 clear, the tile calls SCR 1687 at statement 6 and sets 2303. There is no corpse inspection requirement.
+
+DLG 1687 line 24 in `Arcanum3.dat` reads `Good god!  What's happened here?  These men...I've never seen them before...` in both text fields. SCR 1687 uses action 23. CE’s `script_float_line` and `dialog_ui_float_line` present a timed white bubble over Virgil with speech 7. The module supplies `sound/speech/01687/v7_m.mp3`. On later crossings with 2301 clear, 2302 clear selects line 25’s note hint and 2302 set selects the line 1 conversation. Both SCRs are in `Arcanum2.dat`.
+
+Both inn saves already have 2303 set. They cannot replay the first line or establish that it was visible or audible. In [both earlier Esquire bank saves](#shrouded-hills-bank-checkpoints) Virgil follows and 2301–2303 are clear. Check his entry before pickup and capture the first overhead line and audio separately from the next hint. [RS script speech](../src/content/world/heartbeat.rs) writes floating text to the ability message. The M86-R test checks that message after injecting tile entries. Natural follower movement and native presentation need separate verification.
+
+### UI-027 Learning a schematic closes inventory
+
+**P2 · Open, independent of SAVE-003.** The player confirmed “learning a schematic” refers to the same 16 December `learning schematic` slot. No second slot of that name was found. The older `learn schematic` belongs to J.G. Landje. In Esquire’s save, the serialized `found_schematics` field defaults to an empty list. The restored list is empty and neither recipe is available in Found. The separate degree vector is `[0,0,2,1,3,0,1,0]`. This establishes the saved state independently of the two papers in the pack. The original sequence of clicks is unknown.
+
+| Purchased paper | Instance in Esquire’s pack | Prototype / slot | Recipe and page after use | Manufacturing expertise |
+|---|---|---|---|---|
+| Fortifier | `2:9e3bb4002b11a049a04cd161de690c75` | 14099 / 90 | 4220 · Found → Chemistry | Chemistry 10 |
+| Fuel | `2:e03e8da71d634c4584931d5ff487a34f` | 14100 / 88 | 4230 · Found → Explosives | Chemistry 25 |
+
+- **Learning.** CE’s `written_ui_start_obj` routes a schematic to `tech_learn_schematic`. A new ID is appended once and consumes the paper. An already known ID leaves the duplicate intact. Learning requires neither expertise nor materials. In RS the [headless Classic check](../src/viewer/hud/inventory.rs) reproduced closure after successful quick use of each paper and displayed both titles under Found. The [save replay](../src/content/world/inventory/stock/merchants.rs) checked ownership and recipe lookup before use and after each reload. Each original instance became consumed, both IDs persisted and the restock was unchanged. No learning failure was found.
+- **Manufacturing.** Installed UAP `rules/schematic.mes` groups 4220 and 4230 resolve to `mes/schematic_text.mes` keys 564 and 570. CE `schematic_ui.c` and [RS crafting](../src/content/world/inventory/crafting.rs) check each ingredient’s discipline and negated complexity against effective expertise. Wine (prototype 10113) contributes zero. The other component prototypes 10087 and 10108 have discipline 1 and signed complexity −10 and −25 respectively. The product determines the Found page. Materials and effective expertise, including carried Technical Manuals, gate manufacturing. The [manual regression](../src/content/world/inventory/creation.rs) covers the Chemistry bonus on carry and its removal. Reserve follower manufacturing using each follower’s own learned disciplines and expertise for the follower milestone.
+- **Requested RS behavior.** Keep inventory open and refresh the grid after successful schematic use, regardless of original panel behavior. Check quick use and drag to Use separately, including the duplicate case. The current [inventory handlers](../src/viewer/hud/inventory.rs) dismiss the panel on success even though [learning](../src/content/world/inventory/casting/consumable.rs) needs no reader. No live UAP comparison or native input check was performed. M156 leaves the UI unchanged.
+
 ## Open issues
 
 - **Falcon’s Ache · P1 · Resolved in M127. Native acceptance passed.** The player completed the encounter, continued the main quest through Qintarra and travelled to T’sen-Ang.
@@ -408,10 +536,12 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m151-playtest" 
 
 ### GAME-OVER-001 — Original player-death lifecycle
 
-- **M108 implemented · Native acceptance pending.** Previously the local PC could reach the corpse pose and gameplay continued indefinitely. The frontend now observes the PC's current health, finishes the directional dying ART, holds the final frame for five seconds and runs the death slides. A replacement playerless menu world releases the campaign and its sector worker. Existing slots remain available through Load Game and Last Save. [CE death callback and menu reset](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/anim_ui.c#L159) · [CE delay](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/tb_ui.c#L289)
+- **Resolved · Native observation at M156 closure.** The player confirmed that dying displays the death screen and returns to the main menu correctly.
+- **M108 implementation.** Previously the local PC could reach the corpse pose and gameplay continued indefinitely. The frontend now observes the PC's current health, finishes the directional dying ART, holds the final frame for five seconds and runs the death slides. A replacement playerless menu world releases the campaign and its sector worker. Existing slots remain available through Load Game and Last Save. [CE death callback and menu reset](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/anim_ui.c#L159) · [CE delay](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/tb_ui.c#L289)
 - **ART and actor audio.** Zero current health qualifies as death. Fatigue collapse, stun and nonfatal knockdown have separate conditions. Ordinary lethal hits use fall-down (7). Damage over 20 can select head, torso or leg death (17–19) using the hit location and available directional ART. The dying goal plays the actor's original sound-effect bank offset +1 for fall-down or +2 for a gruesome death. [Combat selection](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L1853) · [Dying animation and sound](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/anim.c#L9594)
 - **Slide selection and playback.** Installed `00998pcdeath.scr` checks global flag 2632. The ordinary outcome is slide 0, `slide/death.bmp` with `sound/speech/slide/DeathSound.mp3`. The alternate is slide 2, `slide/DeadWorld.bmp` with `sound/speech/slide/v40_m.mp3`. The interpreter reads the active campaign and resolves each pair through `rules/slide.mes`. The original bitmap supplies the complete 800×600 image. After the world fades out, the outgoing audio fades and looping `sound/music/DwarvenMusic.mp3` starts on the music channel. The slide recording starts on the voice channel after fade-in. Playback ends with the recording or on a key or left/middle/right mouse release. Escape release skips the remaining slides. The slide fades out, its music stops, and the Classic menu and its sound scheme return. The original UI requests 48 steps over two seconds per visual fade. [CE slide presentation, audio and input](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/ui/slide_ui.c#L101)
-- **Vanilla evidence and player check.** The supplied 800×600 captures `20261203-130438/0013.png`, `0014.png` and `0016.png` show the fallen PC, the transition and the full grave artwork. The player confirmed hearing audio in vanilla. For native Arcanum-RS acceptance, die with a disposable unsaved change, let the recording finish, load the earlier slot, then die again and release a key or mouse button during playback. Compare the artwork, fades and sound at 800×600 / 100% and at the larger Classic HUD scale.
+- **Vanilla evidence.** The supplied 800×600 captures `20261203-130438/0013.png`, `0014.png` and `0016.png` show the fallen PC, the transition and the full grave artwork. The player confirmed hearing audio in vanilla.
+- **Minor regressions still unverified in native RS.** Check explicit dismissal during slide playback by key or mouse release. After returning to the main menu, load an earlier save and verify that the saved campaign resumes intact.
 
 ### PROG-001 — Remaining character and ability execution
 
@@ -509,12 +639,13 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m150-playtest" 
 
 ### DLG-006 — Conversation-ending line appears in the lower HUD
 
-- **Post-M154 native recurrence.** When the NPC ended the conversation, the final line appeared in the information box. The expected location was above the speaker in the world. M157 will check the closing line alongside DLG-005.
+- **Post-M154 native recurrence.** When the NPC ended the conversation, the final line appeared in the information box. The expected location was above the speaker in the world. [M158](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow) will reuse Magnus to check the opening voice and the NPC-initiated farewell alongside DLG-011.
 - **Technologist campaign.** In Shrouded Hills, the player initiated dialogue with Radcliffe and saw his final line in the lower HUD information area. DLG-003 tracks his approach separately.
 - **P2 · Open.** In the fresh native campaign, some closing NPC lines appeared in the lower HUD message box. The player expected the line to float above the speaker. During M127 the player again saw final lines in the lower HUD information box, often when the NPC ended the conversation. Check the authored presentation of each terminating line, including floating speech, against CE. Trace the panel closure and subsequent text dispatch in RS to determine why those lines reach the information box.
 
 ### DLG-011 — Long NPC speech ends mid-sentence
 
+- **[M158 priority](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow) · Voiced and unvoiced dialogue.** Every authored line must be readable in full before the player commits to a reply. Inspect CE and UAP layout, wrapping, clipping, scrolling and continuation controls. Use the available space while preserving Classic and Readable Classic typography. If needed, provide clickable **More** or equivalent within the current line. Paging must preserve uninterrupted voice playback without restarting it, repeating script effects or advancing the conversation branch. Verify across supported resolutions and interface scales.
 - **P2 · Open.** In the supplied playtest screenshots, Raven’s warning about the Silver Lady ends visibly at “what you wish to know, and” while her recorded speech continues. A second Raven passage stops at “because of”. The Hall of Records clerk’s passage about Terwilliger stops at “Oh”.
 - **Reproduction context.** The local configuration at closeout uses the `readable-classic` typography preset with bundled IM Fell English. The dialogue, speech and response sizes are all 15 logical pixels per em at 100%. The saved UI, HUD and inventory scales are 175%, 125% and 150% respectively. Typography and scaling are possible factors. Compare the complete authored NPC line with the string passed to layout, then with the visible last word. Inspect wrapping, available height and clipping at those settings. The cause remains open.
 
@@ -733,11 +864,17 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 
 #### Tarant, Vermillion Station
 
+- **[M157](BACKLOG_TRIAGE.md#m157-vermillion-station-tickets) · Deferred until M156 is merged.** Both [dedicated checkpoints](SAVEGAMES.md#vermillion-station-checkpoints-for-m157) are at (62066, 65587) on `arcanum1-024-fixed`, beside the ticket agent. Neither save records a meeting or dialogue state for the agent or conductor. The [older Raethrys slot](#preserved-campaign-saves) records both interactions and is retained for comparison only.
+  - **High magickal aptitude.** Raethrys Telvanni’s reported `raethrystrainticket` is named `raethrysticket` in slot `000000000000000018f1d428ae6e3249000b666300000000`. Calculated station aptitude +100, starting gold 91,589.
+  - **High technological aptitude.** Esquire’s `trainticketsesquire` is slot `000000000000000018f1d386a205a148000b5fe30000000b`. Calculated station aptitude −86, starting gold 90,896.
+- **Sales and boarding are separate questions.** The player recalls that the vendor sells tickets regardless of aptitude and that the conductor checks travel eligibility with a magick detector pocket watch. Verify sales, refunds and boarding separately against the installed scripts. Confirm first-class carriage, mage’s caboose, refusal and Persuasion branches, including detector animation, dialogue and actual arrival. Exact thresholds remain unverified.
+- **Esquire · P1 · Open.** The player could not purchase a ticket. The diagnostic below is verbatim. During M157, capture the complete diagnostic, invoked script and call sequence to establish how the two statement references relate. Keep this condition failure distinct from the earlier action reports until reproduced.
 - **Ticket vendor name · P2 · Open.** Native Arcanum-RS displayed “NPC” as the ticket vendor’s name. UI-023 records the same displayed name for Geoffrey Tarellond-Ashe in Ashbury.
 - **Steam rail, tickets and travel · P1 · Open.** The player encountered the following runtime diagnostics at the station. The script responsible for each interaction and the cause of each failure remain unverified.
 
 | Interaction | Runtime diagnostic |
 | --- | --- |
+| Ticket vendor — Esquire purchase | `unresolved script condition 15 at statement 4 at statement 15` |
 | Use Tarant steam rail | Unresolved script action `18` at statement `0` |
 | Ticket vendor — buy Ashbury ticket | Dialogue blocked on unresolved script action `6` at statement `14` |
 | Ticket vendor — refund Ashbury ticket | Dialogue blocked on unresolved script action `6` at statement `17` |
@@ -777,7 +914,7 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
   - **Pending verification.** The Rust greeting path returns the override text, then looks up voice on the base `G:` line (DLG 1046, line 1, speech 1). Neither gender variant of that base clip resolves. Trace the dispatched ID during a repeat of Raethrys's encounter and compare playback on another Magnus greeting to establish the affected scope.
   - **Technologist campaign.** Voice playback was intermittent on the first line of voiced NPC conversations. Later lines could play normally. The dispatch path and clip availability in these cases remain unverified.
   - **M127 native recurrence.** The player consistently heard silence on the opening line when starting a conversation with a voiced NPC. Later voiced lines were audible. The earlier intermittent report predates M127. The cause of this recurrence remains open.
-  - **Post-M154 native recurrence.** The first voiced NPC dialogue line still played without audio. Use the pre-recruitment `magnus` checkpoint and a speaker with a known non-override clip for M157.
+  - **Post-M154 native recurrence.** The first voiced NPC dialogue line still played without audio. Use the pre-recruitment [`magnus` checkpoint](#campaign-evidence) and a speaker with a known non-override clip for [M158](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow).
 
 #### Sewer entrances
 
@@ -808,7 +945,7 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 
 These observations come from manual playtesting. The subsystem leads below are hypotheses. P1 marks a blocked gameplay action or quest step.
 
-**Technologist campaign coverage.** The player traversed the Crash Site, substantially completed Shrouded Hills and reached Tarant. Several optional Shrouded Hills interactions remain blocked, and Bessie Toone’s mine is still unchecked. The player spoke to the Bates Mansion guard (DLG-008) and accepted the saboteur investigation. After the factory guards attacked, the player abandoned the technological approach, killed Gilbert Bates using magick, obtained and read his journal, and reached the final chamber of Black Mountain Mines. The player accepted the M122 Pillar of Truth fix in a native playtest (QUEST-008). M123 restored the Tarant captain's Ashbury directions and Teach's paid voyage. The player reached the Isle of Despair with Virgil (DLG-010), accepted the M124 pit fights, Thorvald admission and championship reputation in native play, and continued to the Wheel Clan. The factory investigation remains unverified and potentially blocked (QUEST-007). Technological combat remains partially verified.
+**Technologist campaign coverage.** The player traversed the Crash Site, substantially completed Shrouded Hills and reached Tarant. Several optional Shrouded Hills interactions remain blocked. Esquire’s later mine visit revealed a [missing ghost](#quest-031-bessie-toones-ghost). The player spoke to the Bates Mansion guard (DLG-008) and accepted the saboteur investigation. After the factory guards attacked, the player abandoned the technological approach, killed Gilbert Bates using magick, obtained and read his journal, and reached the final chamber of Black Mountain Mines. The player accepted the M122 Pillar of Truth fix in a native playtest (QUEST-008). M123 restored the Tarant captain's Ashbury directions and Teach's paid voyage. The player reached the Isle of Despair with Virgil (DLG-010), accepted the M124 pit fights, Thorvald admission and championship reputation in native play, and continued to the Wheel Clan. The factory investigation remains unverified and potentially blocked (QUEST-007). Technological combat remains partially verified.
 
 **Wheel Clan and Stillwater.** The player accepted Kerghan’s encounter and the Dwarven Spectacles entrance, completed the Dredge, reached Loghaire and followed his entire dialogue. The persuasion option with Loghaire’s son that bypasses the Dredge remains untested. A full inventory interrupted Loghaire’s note handoff in a separate observation. The Myrth-dead campaign can continue through Gaylin (QUEST-012). [Full-inventory handoffs (INV-007)](#inv-007--scripted-item-handoff-loses-a-quest-item-when-the-players-inventory-is-full)
 
@@ -818,7 +955,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 - **SCR and quest execution.** INV-006 awaits the M145 native corpse-looting check. QUEST-006 has a separate reward regression. The assassin and Radcliffe still need their authored conditions checked (NPC-009, DLG-003). See NPC-010 for the Brehgo regression.
 - **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010). Machined Plate Mail passed M155 native acceptance (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
 - **Technological combat.** Check [Stun Grenade effects](#m151-stun-grenade) (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
-- **HUD, audio and interactions.** Check XP progress (UI-012), quest feedback (QUEST-001), crafting sounds (AUD-004), dialogue voice and closing text (DLG-005, DLG-006), hotbar drag feedback (UI-008), and container inspection and destruction (WORLD-004, WORLD-009).
+- **HUD, audio and interactions.** Check XP progress (UI-012), quest feedback (QUEST-001), crafting sounds (AUD-004), dialogue voice, closing text and overflow (DLG-005, DLG-006, DLG-011), hotbar drag feedback (UI-008), and container inspection and destruction (WORLD-004, WORLD-009).
 
 #### Crash Site
 
@@ -891,7 +1028,7 @@ These cases extend [SH-001](#sh-001--shrouded-hills-interaction-follow-up). Rela
   - On an i5-6300U, a single headless release executable alternated both implementations on identical per-location checkpoints. Each had five warm-up ticks and 31 measured ticks at 100 ms simulation intervals, repeated five times after a discarded warm-up run. The machine was 88–91% idle before measurement. Median/p95 combat and AI tick latency in milliseconds went from 35.51/42.80 to 0.18/0.32 in Shrouded Hills, 29.34/35.61 to 0.013/0.018 in the church and 43.27/90.53 to 0.52/44.09 in Tarant. The Shrouded Hills checkpoint used normal party travel so Virgil arrived with the player. A continuous church visit, outdoor return, Tarant arrival and reload also produced zero off-sector decay searches. Native frame pacing awaits manual acceptance.
   - **Tarant performance follow-up.** Both implementations completed 14 of 14 NPC route steps per 31 ticks with 98 actors present. Each step rebuilt the active scene through `SectorCache::activate`, accounting for 9.48 ms of the corrected 10.07 ms mean tick. Pathfinding averaged 0.03 ms and corpse processing 0.08 ms. Incremental scene updates after movement are a separate performance opportunity.
 - **QUEST-003 — Constable Owens · Resolved in M86-R.** All three bridge crew members run Dying script 1043. The third death sets flag 1016 and grants a fate point if the alternative resolution flag 1015 is clear. RPC verified the assignment, all three deaths through combat, and Owens's turn-in at line 125. The journal completed quest 1032 and the player gained 50 coins and 1,000 XP. The installed regression checks the repeat greeting after payment.
-- **INV-003 — Joachim’s note and Virgil · Resolved in M86-R.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat.
+- **INV-003 — Joachim’s note and Virgil · M86-R regression control.** Picking up the note runs InsertItem 1691. Reading it runs Use 1567. Virgil's NewSector callback gives the inn-near-the-bank hint in Shrouded Hills. His entry onto the room tiles drives lines 24 and 25 of dialogue 1687. The note conversation sets flag 2301 on opening, which also stops its delayed repeat. Track the post-M155 [reading fault](#quest-030-joachims-note-to-virgil) and [missing reaction](#dlg-012-virgils-room-entry-reaction) separately.
 - **NPC-005 — Cannot start conversation with Virgil inside the Shrouded Hills church · P2 · Needs investigation.** A player reported that Virgil was present in the church but attempting to talk to him did not open dialogue. The original conditions remain unverified. In a separate investigation, record party and quest state, check Virgil's installed dialogue attachment and greeting conditions against CE, and compare the same interaction inside and outside the church.
 
 - **SH-004 — Shrouded Hills herbalist missing · P2 · Open.** Visit the herbalist’s expected location in Shrouded Hills. The NPC is missing from the world, so the expected interaction is unavailable. Original mobile placement, visibility or activation conditions may be involved. SH-001 records the working Black Root Herbalist greeting and barter at that separate location.
@@ -1110,6 +1247,8 @@ edge, and (560, 360) on open floor.
 
 ### TRADE-003 — Ammunition quantity selection
 
+- **M156 native follow-up · P2 · Open.** In [`testarrows`](#m156-campaign-findings) the stack quantity selector opened correctly during purchase. Moving the pointer to the screen edge aborted the transaction. In a future UI milestone, trace edge scrolling, modal input capture and barter state. While the selector is active, suppress camera movement and unrelated world interaction. Keep the chosen quantity, quote and trade intact until explicit confirmation or cancellation.
+- **Regression check.** Repeat with both buying and selling stacks. Move to each screen edge and back, then confirm and separately cancel. Check both inventories and purses for exactly one transfer on confirmation and no change on cancellation.
 - **Corrected in M90-R, awaiting manual UI acceptance.** Right-clicking ammunition previously traded the whole stack immediately. In the starting shop and ordinary barter, right-clicking a stack or dragging it between owners opens the Classic quantity selector. Type an amount or use the plus, minus and all buttons. Enter or the check mark trades the selected units at the displayed unit price. Escape or the cancel button leaves both inventories and purses intact. Single units trade directly.
 - **Verified.** Installed-data regressions cover the starting shop’s arrow stack, all four ammunition types across the two shops, insufficient funds on either side, rejected quantities and restored inventory and merchant balances. During RPC barter, Ristezze paid 6 gold for three units of fuel. Buying back two cost 32 gold and left one in his stock.
 - **Manual check.** Right-click the starting merchant’s arrows, choose three and confirm. Right-click the purchased arrows, choose two and cancel, then repeat and confirm. Check the arrow count and both gold balances. The same controls apply to bullets, charges and fuel at merchants who stock or buy them.
