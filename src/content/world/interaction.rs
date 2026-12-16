@@ -1960,6 +1960,16 @@ impl SectorCache {
         self.raster_hits(point, reference, elapsed, inspect).next()
     }
 
+    pub(super) fn roof_hit(&self, point: (i64, i64), reference: Tile) -> bool {
+        let roof = point
+            .1
+            .checked_add(120)
+            .and_then(|y| crate::isometric::world_tile_at_pixel((point.0, y), reference))
+            .and_then(|tile| self.raster_index(roof_key(roof::cell_center(tile))))
+            .map(|index| &self.ordered[index]);
+        roof.is_some_and(|r| self.raster_revealed(r) && hits(r.frame_draw(&r.frame), point))
+    }
+
     pub(super) fn raster_hits(
         &self,
         point: (i64, i64),
@@ -1967,14 +1977,7 @@ impl SectorCache {
         elapsed: Duration,
         inspect: bool,
     ) -> impl Iterator<Item = WorldOrder> + '_ {
-        let roof = point
-            .1
-            .checked_add(120)
-            .and_then(|y| crate::isometric::world_tile_at_pixel((point.0, y), reference))
-            .and_then(|tile| self.raster_index(roof_key(roof::cell_center(tile))))
-            .map(|index| &self.ordered[index]);
-        let covered =
-            roof.is_some_and(|r| self.raster_revealed(r) && hits(r.frame_draw(&r.frame), point));
+        let covered = self.roof_hit(point, reference);
         self.ordered
             .iter()
             .rev()
@@ -2411,6 +2414,7 @@ mod tests {
     mod qintarra;
     mod ship;
     mod stun;
+    mod targeting;
     mod temple;
     mod tsen_ang;
     mod tulla;

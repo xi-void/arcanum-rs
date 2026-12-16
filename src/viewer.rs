@@ -2721,7 +2721,7 @@ impl ApplicationHandler for Viewer<'_> {
                                 hud.dismiss_inventory(world);
                                 hud.cancel_press();
                                 self.navigation = Navigation::default();
-                                world.update_hover(None, (0, 0), camera, elapsed);
+                                world.update_hover(None, (0, 0), camera, elapsed, None);
                                 if let Some(audio) = &self.audio {
                                     audio.voice(
                                         world.conversation().and_then(|c| c.turn.voice.as_deref()),
@@ -2777,7 +2777,7 @@ impl ApplicationHandler for Viewer<'_> {
                                         hud.cancel_press();
                                     }
                                     self.navigation = Navigation::default();
-                                    world.update_hover(None, (0, 0), camera, elapsed);
+                                    world.update_hover(None, (0, 0), camera, elapsed, None);
                                     if let Some(audio) = &self.audio {
                                         audio.voice(
                                             world
@@ -3860,6 +3860,7 @@ impl Viewer<'_> {
                     last_viewport,
                     last_zoom,
                     hud,
+                    inventory_reader,
                     ..
                 } = &mut self.content
                     && world.playing()
@@ -3883,6 +3884,7 @@ impl Viewer<'_> {
                         logical_size(view.window.inner_size(), *last_zoom),
                         camera,
                         play_elapsed,
+                        inventory_reader.as_deref_mut(),
                     )
                 {
                     view.window.request_redraw();
@@ -3945,6 +3947,7 @@ impl Viewer<'_> {
                         last_presented: Some(camera),
                         last_viewport,
                         last_zoom,
+                        inventory_reader,
                         ..
                     },
                 ) = (self.cursor, &mut self.content)
@@ -3966,6 +3969,7 @@ impl Viewer<'_> {
                             camera,
                             *shift ^ self.settings.run,
                             play_elapsed,
+                            inventory_reader.as_deref_mut(),
                         );
                         self.player_deadline = Some(Instant::now());
                         self.update_control_flow(event_loop);
@@ -4497,6 +4501,7 @@ impl WindowSurface {
                 viewport,
                 camera,
                 elapsed,
+                inventory_reader.as_deref_mut(),
             );
         }
         let examination = inventory_reader

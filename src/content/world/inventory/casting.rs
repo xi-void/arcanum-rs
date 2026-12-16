@@ -383,14 +383,22 @@ impl Target {
             && !program.no_reflect
     }
     fn matches_from(&self, flags: &[String], caster: &Subject) -> Result<bool, String> {
+        self.matches_rules(flags.iter().map(String::as_str), caster)
+    }
+
+    fn matches_rules<'a>(
+        &self,
+        flags: impl Iterator<Item = &'a str> + Clone,
+        caster: &Subject,
+    ) -> Result<bool, String> {
         let mut categories = false;
         let mut matched = false;
-        for flag in flags {
-            let allowed = match flag.as_str() {
+        for flag in flags.clone() {
+            let allowed = match flag {
                 "tgt_obj_t_critter" | "tgt_obj_t_portal" | "tgt_obj_t_container" => {
                     categories = true;
                     matched |= matches!(
-                        (self.kind, flag.as_str()),
+                        (self.kind, flag),
                         (Kind::Actor, "tgt_obj_t_critter")
                             | (Kind::Portal, "tgt_obj_t_portal")
                             | (Kind::Container, "tgt_obj_t_container")
@@ -408,7 +416,7 @@ impl Target {
                 "tgt_obj_m_stone" => {
                     self.material == Some(0)
                         || self.kind == Kind::Actor
-                            && flags.iter().any(|s| s == "tgt_obj_t_critter")
+                            && flags.clone().any(|s| s == "tgt_obj_t_critter")
                 }
                 "tgt_obj_no_self" => &self.subject != caster,
                 "tgt_obj_no_t_pc" => self.subject != Subject::Player,
@@ -435,7 +443,12 @@ impl Target {
                     self.kind != Kind::Tile && (self.kind != Kind::Item || self.key.is_some())
                 }
                 "tgt_obj_no_invulnerable" => self.object_flags & 0x00400000 == 0,
-                "tgt_obj_no_t_wall" => true,
+                // Structural wall records have no castable Subject. Only
+                // resolved object types can satisfy this object filter.
+                "tgt_obj_no_t_wall" => matches!(
+                    self.kind,
+                    Kind::Actor | Kind::Item | Kind::Portal | Kind::Container | Kind::Scenery
+                ),
                 s => {
                     return Err(format!(
                         "Target rule {s} requires additional world properties"
@@ -447,6 +460,17 @@ impl Target {
             }
         }
         Ok(!categories || matched)
+    }
+
+    fn incompatible(&self, inv: &Session, id: usize, program: &Program) -> bool {
+        self.spell & program.disallowed_target != 0
+            || self.critter & program.disallowed_critter != 0
+            || program.no_stack
+                && inv
+                    .magick
+                    .active
+                    .iter()
+                    .any(|r| r.spell == id && r.bindings.iter().any(|b| b.target == self.subject))
     }
 }
 
@@ -814,10 +838,11 @@ impl InteractiveWorld {
         self.queue_transition(dest, None);
     }
     pub(in crate::content::world) fn aims_at_ground(&self, id: usize) -> bool {
-        self.cache
-            .inventory
-            .program(id)
-            .is_ok_and(|p| p.targets.iter().any(|s| s.starts_with("tgt_tile")))
+        self.cache.inventory.program(id).is_ok_and(|p| {
+            p.targets
+                .iter()
+                .any(|s| s.starts_with("tgt_tile") || s == "tgt_cone")
+        })
     }
     pub fn selecting_spell_item(&self) -> bool {
         matches!(self.ability.selected, Some(Method::Skill(12)))
@@ -1113,13 +1138,7 @@ impl InventoryReader {
         let mut loadouts = BTreeMap::new();
         let mut source_random = w.cache.inventory.skill_random;
         for t in &targets {
-            if t.spell & program.disallowed_target != 0
-                || t.critter & program.disallowed_critter != 0
-                || program.no_stack
-                    && active
-                        .iter()
-                        .any(|r| r.spell == id && r.bindings.iter().any(|b| b.target == t.subject))
-            {
+            if t.incompatible(&w.cache.inventory, id, &program) {
                 return Err("Target already has an incompatible spell".into());
             }
             for c in &program.components {

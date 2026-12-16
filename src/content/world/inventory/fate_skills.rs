@@ -648,16 +648,15 @@ impl InventoryReader {
         })
     }
 
-    pub(super) fn use_healing_kit(
+    pub(super) fn healing_target(
         &mut self,
-        w: &mut InteractiveWorld,
-        id: OriginalId,
+        w: &InteractiveWorld,
         aim: Aim,
-    ) -> Result<(String, Value), String> {
+    ) -> Result<casting::Target, String> {
         if let Some(reason) = w.incapacity() {
             return Err(reason.into());
         }
-        let mut target = self.target(w, aim)?;
+        let target = self.target(w, aim)?;
         if target.kind != casting::Kind::Actor
             || target.hp >= target.maximum
             || !combat::reachable(
@@ -669,6 +668,16 @@ impl InventoryReader {
         {
             return Err("Select a living character within reach".into());
         }
+        Ok(target)
+    }
+
+    pub(super) fn use_healing_kit(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        aim: Aim,
+    ) -> Result<(String, Value), String> {
+        let mut target = self.healing_target(w, aim)?;
         let inv = &mut w.cache.inventory;
         let item = &inv
             .state

@@ -816,7 +816,14 @@ mod tests {
             let center = (origin.0 + 1, origin.1);
             let mut camera = w.region.camera(w.reference).unwrap();
             camera.follow(crate::isometric::project_world_tile(center, w.reference).unwrap());
-            w.set_player_destination((400, 300), (800, 600), &camera, false, Duration::ZERO);
+            w.set_player_destination(
+                (400, 300),
+                (800, 600),
+                &camera,
+                false,
+                Duration::ZERO,
+                Some(&mut r),
+            );
             assert!(matches!(w.ability.request, Some((abilities::Aim::Tile(t),_)) if t==center));
             assert!(r.resolve_targeted_action(&mut w, Duration::ZERO));
             assert_eq!(w.cache.inventory.state.changes[&id].place, carried);

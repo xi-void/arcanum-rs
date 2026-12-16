@@ -609,3 +609,40 @@ including on a miss.
   victim’s turn (0x427079). That turn is lost even if the counter expires.
   See [persistence](SAVEGAMES.md#m151-stun-recovery) and
   [the installed replays](../src/content/world/interaction/tests/stun.rs).
+
+## M152 ability target selection
+
+CE's `spell_ui_activate` and `item_ui_activate` install the current target
+mask. The same executable as M151 calls the raster picker at 0x4F29FF,
+validates its object at 0x4F2A31, then tries objects at the projected
+location and finally a location descriptor at 0x4F2B04–0x4F2B0E.
+`target_context_evaluate` tests object type 0 for the wall and no-wall
+masks at 0x4F3467–0x4F349F. CE's idle inspection in `sub_551910` can
+use a broader mask than the click. M152 shares the eligibility check
+between hover and click. The HUD reads whether the pointer has a valid
+aim, which can be a projected tile even when no object highlights.
+[UI-026](KNOWN_ISSUES.md#ui-026--ability-cursors-and-targeting-presentation)
+tracks cursor choice separately from the accepted wall selection fix.
+
+| Installed selection | Winning `rules/spelllist.mes` entry in `Arcanum5.dat` | Pointer behavior |
+|---|---|---|
+| Harm and Conjure Spirit | 3750 and 3800 | Harm needs a living critter other than the caster. Conjure Spirit needs a dead one and excludes animals and mechanical critters. |
+| Unlocking Cantrip and Disintegrate | 1050 and 2700 | The former accepts portals or containers. The latter excludes self, PCs, walls and invulnerable objects. CE's implicit invulnerability filter exempts programs 1, 2 and 9. |
+| Self-centered cone | 1600 | RS projects the direction to the ground. The critter filters apply when enumerating recipients. |
+| Fireflash | 2100 | Project to ground. Radius 2 and the object exclusions govern recipients. |
+| Molotov Cocktail, loose prototype 15229 | 13950, program 219 | Check the candidate before taking its position. A rejected object can leave a valid projected tile. The throwing roll determines the actual radius-2 center. |
+| Light Fatigue Restore and Fatigue Restorer | Loose 10155 uses a script. Loose 10080 uses 10550, program 151. | Both require a living recipient. Program 151 also excludes mechanical critters. |
+
+[World picking](../src/content/world/prefetch.rs) walks visible opaque hits
+in depth order, including the separately drawn player. It can skip an
+ineligible foreground hit while keeping roof coverage, faded walls,
+click-through flags and the existing sight checks. Ordinary wall records
+have no castable object identity. [Target resolution](../src/content/world/inventory/casting/targeting.rs)
+uses live actors, locks, pickups and original scenery structures. The
+player's Ctrl override applies to the automatic party protection of
+aggressive spells. Explicit program exclusions still apply.
+
+The pointer check never rolls scatter, spends resources or enumerates
+blast victims. The normal action resolver checks the live target again.
+See the [cave and weapon regressions](../src/content/world/interaction/tests/targeting.rs)
+and [native acceptance and checkpoints](KNOWN_ISSUES.md#m152-ability-targeting).

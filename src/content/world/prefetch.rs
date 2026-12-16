@@ -839,6 +839,64 @@ impl InteractiveWorld {
             self.cache.hover = target;
         }
     }
+
+    // As in CE target.c, an opaque pixel supplies a candidate, not an
+    // accepted descriptor. Merge the separately drawn PC at its draw depth.
+    fn ability_pick(
+        &self,
+        reader: &mut InventoryReader,
+        method: abilities::Method,
+        point: (i64, i64),
+        elapsed: Duration,
+    ) -> Option<(abilities::Aim, Option<WorldOrder>)> {
+        use abilities::{Aim, Method};
+        if self.ability.casting.is_some()
+            || self.ability.request.is_some()
+            || self.cache.roof_hit(point, self.reference)
+        {
+            return None;
+        }
+        let ground = |reader: &mut InventoryReader| {
+            crate::isometric::world_tile_at_pixel(point, self.reference)
+                .filter(|&tile| self.cache.active.contains(&tile_sector_id(tile)))
+                .map(Aim::Tile)
+                .filter(|&a| reader.accepts_aim(self, method, a))
+                .map(|a| (a, None))
+        };
+        if matches!(method, Method::Spell(id) | Method::Scroll(_, id) if self.aims_at_ground(id)) {
+            return ground(reader);
+        }
+        let pixel = Viewport::new((point.0.try_into().ok()?, point.1.try_into().ok()?), (1, 1));
+        let mut player = self
+            .cache
+            .player_draw(pixel, elapsed)
+            .filter(|(_, draw)| interaction::hits_scaled(draw.sprite, (0, 0), draw.scale))
+            .map(|(key, _)| key);
+        for key in self
+            .cache
+            .raster_hits(point, self.reference, elapsed, false)
+        {
+            if let Some(pc) = player.filter(|&pc| pc > key) {
+                if reader.accepts_aim(self, method, Aim::Player) {
+                    return Some((Aim::Player, Some(pc)));
+                }
+                player = None;
+            }
+            if reader.accepts_aim(self, method, Aim::Object(key)) {
+                return Some((Aim::Object(key), Some(key)));
+            }
+        }
+        if let Some(pc) = player
+            && reader.accepts_aim(self, method, Aim::Player)
+        {
+            return Some((Aim::Player, Some(pc)));
+        }
+        if matches!(method, Method::Explosive(_) | Method::Skill(15)) {
+            return ground(reader);
+        }
+        None
+    }
+
     pub fn set_player_destination(
         &mut self,
         screen: (u32, u32),
@@ -846,6 +904,7 @@ impl InteractiveWorld {
         presented: &Camera,
         run: bool,
         elapsed: Duration,
+        reader: Option<&mut InventoryReader>,
     ) {
         if !self.player_started {
             return;
@@ -865,76 +924,38 @@ impl InteractiveWorld {
             }
             return;
         }
-        if self.ability.selected.is_some() && self.ability.casting.is_some() {
-            return;
-        }
-        if let Some(method) = self.cancel_route_keep_spell() {
+        if let Some(method) = self.ability.selected {
+            if self.ability.casting.is_some() || self.ability.request.is_some() {
+                return;
+            }
             if let Some(reason) = self.incapacity() {
                 self.ability.reject(method, reason);
                 return;
             }
-            if !matches!(method, abilities::Method::PickLocks(_)) {
-                let picked = self
-                    .cache
-                    .pick_raster(point, self.reference, elapsed, false);
-                let player = self.cache.player.as_ref().unwrap().sample(elapsed);
-                let player_key = (
-                    true,
-                    super::super::scenery::order(player.tile, player.offset, false, usize::MAX),
+            let Some((aim, _)) = reader.and_then(|r| self.ability_pick(r, method, point, elapsed))
+            else {
+                self.cache.hover = None;
+                self.ability.pointer_valid = false;
+                self.ability.reject(
+                    method,
+                    match method {
+                        abilities::Method::PickLocks(_) => "Select a portal or container",
+                        abilities::Method::Consumable(_) => {
+                            "Select a living recipient within reach"
+                        }
+                        abilities::Method::Explosive(_) => "Device target is out of reach",
+                        _ => "Invalid target or outside reach",
+                    },
                 );
-                let self_allowed = match method {
-                    abilities::Method::Spell(id) | abilities::Method::Scroll(_, id) => {
-                        self.cache.inventory.program(id).is_ok_and(|p| {
-                            !p.targets
-                                .iter()
-                                .any(|s| s == "tgt_obj_no_self" || s == "tgt_obj_no_t_pc")
-                        })
-                    }
-                    _ => true,
-                };
-                let hit_self = self_allowed
-                    && picked.is_none_or(|k| k < player_key)
-                    && interaction::hits_scaled(
-                        SpriteDraw {
-                            frame: &self
-                                .cache
-                                .form_asset(elapsed)
-                                .unwrap_or(player.asset)
-                                .decoded
-                                .frame,
-                            anchor: self.cache.player_body_anchor(player.tile, player.anchor),
-                        },
-                        point,
-                        self.cache.player_scale(),
-                    );
-                let aim = if matches!(method, abilities::Method::Spell(id) | abilities::Method::Scroll(_, id) if self.aims_at_ground(id))
-                {
-                    crate::isometric::world_tile_at_pixel(point, self.reference)
-                        .map(abilities::Aim::Tile)
-                } else if hit_self {
-                    Some(abilities::Aim::Player)
-                } else if let Some(key) = picked {
-                    Some(abilities::Aim::Object(key))
-                } else {
-                    crate::isometric::world_tile_at_pixel(point, self.reference)
-                        .map(abilities::Aim::Tile)
-                };
-                if let Some(aim) = aim {
-                    self.ability.request = Some((aim, method))
-                } else {
-                    self.ability.reject(method, "Target is outside the map")
-                }
-                return;
-            }
-            let valid = self
-                .cache
-                .pick_raster(point, self.reference, elapsed, false)
-                .filter(|&key| self.lock_id(key).is_some());
-            let Some(key) = valid else {
-                self.ability.reject(method, "Select a portal or container");
                 return;
             };
-            if method.is_skill() && self.cache.approach(key, run).is_none() {
+            self.cancel_route_keep_spell();
+            let (abilities::Method::PickLocks(_), abilities::Aim::Object(key)) = (method, aim)
+            else {
+                self.ability.request = Some((aim, method));
+                return;
+            };
+            if self.cache.approach(key, run).is_none() {
                 self.ability.reject(method, "Cannot reach the lock");
             } else {
                 self.pending_use = Some(key);
@@ -942,6 +963,7 @@ impl InteractiveWorld {
             }
             return;
         }
+        self.cancel_player_route();
         if let Some(reason) = self.incapacity() {
             self.notice = Some(reason.into());
             return;
@@ -1002,18 +1024,16 @@ impl InteractiveWorld {
         viewport: (u32, u32),
         camera: &Camera,
         elapsed: Duration,
+        reader: Option<&mut InventoryReader>,
     ) -> bool {
+        let mut valid = false;
         let target = cursor
             .and_then(|screen| pointer_pixel(screen, viewport, camera))
             .and_then(|point| {
                 if let Some(method) = self.ability.selected {
-                    return self
-                        .cache
-                        .pick_raster(point, self.reference, elapsed, false)
-                        .filter(|&key| {
-                            !matches!(method, abilities::Method::PickLocks(_))
-                                || self.lock_id(key).is_some()
-                        });
+                    let (_, key) = self.ability_pick(reader?, method, point, elapsed)?;
+                    valid = true;
+                    return key;
                 }
                 let key = self.pointer_target(point, elapsed, false)?;
                 if self.force_attack && self.combat_ready() {
@@ -1035,10 +1055,11 @@ impl InteractiveWorld {
             self.cycled_actor = None;
         }
         let changed = std::mem::replace(&mut self.cache.hover, target) != target;
+        let cursor_changed = std::mem::replace(&mut self.ability.pointer_valid, valid) != valid;
         if changed {
             self.examined = None;
         }
-        changed
+        changed || cursor_changed
     }
 
     fn route_to(&mut self, tile: (u32, u32), run: bool) {
@@ -1623,7 +1644,7 @@ mod tests {
                 (x - cx + viewport.0 as i32 / 2) as u32,
                 (y - cy + viewport.1 as i32 / 2) as u32,
             );
-            world.set_player_destination(point, viewport, camera, false, tick);
+            world.set_player_destination(point, viewport, camera, false, tick, None);
         };
         assert!(
             world
@@ -1692,7 +1713,8 @@ mod tests {
                 Some((screen.0 / zoom, screen.1 / zoom)),
                 viewport,
                 &camera,
-                now
+                now,
+                None
             ));
             assert_eq!(world.cache.hover, Some(door));
             assert_eq!(
@@ -1705,7 +1727,7 @@ mod tests {
                     .count(),
                 1
             );
-            assert!(world.update_hover(None, viewport, &camera, now));
+            assert!(world.update_hover(None, viewport, &camera, now, None));
         }
         world.route_to(to, false);
         world.advance_player(Duration::ZERO, &mut camera);

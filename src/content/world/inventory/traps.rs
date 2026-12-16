@@ -420,11 +420,11 @@ impl InventoryReader {
         Ok(run_default)
     }
 
-    pub(super) fn disarm_trap(
+    pub(super) fn discovered_trap(
         &mut self,
-        w: &mut InteractiveWorld,
+        w: &InteractiveWorld,
         aim: Aim,
-    ) -> Result<(String, Value), String> {
+    ) -> Result<Trap, String> {
         let trap = match aim {
             Aim::Object(k) => self.object_trap(w, k)?.or_else(|| {
                 let sector = tile_sector_id((k.1.2, k.1.1));
@@ -447,6 +447,15 @@ impl InventoryReader {
         if trap.state(&w.cache.scripts) != TrapState::Discovered {
             return Err("Select a discovered trap".into());
         }
+        Ok(trap)
+    }
+
+    pub(super) fn disarm_trap(
+        &mut self,
+        w: &mut InteractiveWorld,
+        aim: Aim,
+    ) -> Result<(String, Value), String> {
+        let trap = self.discovered_trap(w, aim)?;
         let stats = w.character_statistics();
         w.cache
             .inventory
@@ -973,6 +982,11 @@ mod tests {
             )
             .unwrap();
         w.select_tool(tool["items"][0].as_str().unwrap()).unwrap();
+        let aim = Aim::Object(key);
+        assert!(r.accepts_aim(&w, w.ability.selected.unwrap(), aim));
+        assert!(r.accepts_aim(&w, Method::Spell(1), aim));
+        assert!(r.accepts_aim(&w, Method::Spell(34), aim));
+        assert!(!r.accepts_aim(&w, Method::Spell(55), aim));
         w.ability.request = Some((Aim::Object(key), w.ability.selected.unwrap()));
         r.resolve_targeted_action(&mut w, Duration::ZERO);
         let attempt = w.ability.last.as_ref().unwrap();
@@ -981,10 +995,12 @@ mod tests {
         assert!(Fate::DisarmTraps.active(w.fate_flags()));
         let trap = r.object_trap(&w, key).unwrap().unwrap();
         trap.mark(&mut w, TrapState::Discovered);
+        assert!(r.accepts_aim(&w, Method::Skill(15), aim));
         let (_, outcome) = r.disarm_trap(&mut w, Aim::Object(key)).unwrap();
         assert_eq!(outcome["critical"], true);
         assert_eq!(outcome["success"], true);
         assert_eq!(trap.state(&w.cache.scripts), TrapState::Disarmed);
+        assert!(!r.accepts_aim(&w, Method::Skill(15), aim));
         assert_eq!(w.fate_flags(), 0);
     }
 

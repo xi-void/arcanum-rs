@@ -2303,6 +2303,9 @@ impl Hud {
             || self.journal_open()
             || self.written_open()
             || world.conversation().is_some()
+            || (world.selected_spell().is_some() || world.selecting_skill())
+                && point.is_some_and(|p| self.hit(p) == Hit::World)
+                && !world.ability_pointer_valid()
         {
             CursorMode::Default
         } else if world.selected_spell().is_some() {
