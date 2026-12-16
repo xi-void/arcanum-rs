@@ -25,7 +25,74 @@ or **Shift+Tab** to move between available HUD actions and **Enter** or
 actions. World zoom is controlled separately by the wheel and **0**.
 Theme and scale choices can be specified at each launch. The configured pause package also supplies the main menu. Its `[creation]` section sets the identity and pre-generated character artwork, fields, selection arrows and description geometry on the shared canvas. The allocation and merchant screens use the character sheet and inventory components of the active HUD. If the gameplay package omits these panels or the HUD is switched off, the front end mounts the Classic panels during creation and restores the selected HUD on entry to gameplay.
 
-The HUD’s `[cursors]` table accepts `default`, `combat` and `skill` ART references. The existing `spell_cursor` selects the targeting clip. Frames, hot spots and animation cadence come from the resolved ART. The native pointer remains in window coordinates when the world zoom or shared panel scale changes.
+The HUD’s `[cursors]` table accepts `default`, `combat`, `skill`, `spell` and
+`technology` ART references. The top-level `spell_cursor` takes precedence
+over `cursors.spell`. Older packages without a technology cursor fall back
+to `skill`, then `default`. The native pointer remains in window pixels
+when the world zoom or shared panel scale changes.
+
+### M153 ability cursors
+
+The winning loose `art/interface/interface.mes` maps these IDs to files
+in `Arcanum1.dat`. Classic names the corresponding VFS resources in its
+[theme](../ui/classic/theme.toml).
+
+| ID | Interface ART | Pixels | Signed hotspot | Playback and use |
+|---|---|---|---|---|
+| 0 | `cursor.art` | 24 × 27 | (0, 3) | Static ordinary pointer |
+| 21 | `spellcur.art` | 25 × 27 | (1, 3) | Seven frames at 10 fps for spells, scrolls and positive-complexity items |
+| 352 | `skillcur.art` | 26 × 33 | (2, 3) | Static skill pointer, also RS contextual **Use** |
+| 353 | `battlecur.art` | 24 × 27 | (0, 3) | Static attack pointer |
+| 620 | `TechCur.ART` | 24 × 28 | (−1, 0) | Static technology pointer |
+
+TIG's `tig_mouse_cursor_set_art_frame` subtracts the signed hotspot from
+the pointer position. [Native cursor preparation](../src/viewer/hud/cursor.rs)
+pads out-of-bounds hotspots with transparency. ART 620 therefore has one
+transparent column on the left and a native hotspot of (0, 0). Animated
+clips start at frame zero and loop at the ART rate.
+
+**Selection.** CE's `intgame_mode_cursors` and `intgame_refresh_cursor`
+select a mode independently of the object under the pointer. Spell mode
+uses 21, skill mode uses 352 and item mode starts at 21. For targeted
+items, `item_use_on_obj` dispatches through `mp_item_activate` to
+`item_ui_activate`. CE substitutes 620 for negative
+`OBJ_F_ITEM_MAGIC_TECH_COMPLEXITY` and resets the item slot to 21 on
+deactivation. The [installed executable](CONTENT_FORMATS.md#ce-and-installed-executable)
+has the same table at 0x5C7178. At 0x571BD9–0x571BF6 it reads field 0x60
+and skips the substitution only for a strictly positive value. RS follows
+this branch for neutral items, which keep zero complexity in gameplay.
+Immediate self-use creates no targeting cursor.
+
+| Winning loose prototypes | Signed complexity | Default while targeting |
+|---|---|---|
+| Heal Lesser Wounds 10094, Light Fatigue Restore 10155 | +50 | Magick |
+| Greater Healing 10154, Greater Fatigue Restore 10156, Morgana's Tears 10158 | +80 | Magick |
+| Healing Salve 10079, Fatigue Restorer 10080, Potion of Persuasion 10089, Lockpicks 15104 | −65, −40, −56, −10 | Technology |
+| Water 10078 | 0 | Technology artwork, neutral item |
+| Molotov Cocktail 15229, Stun Grenade 15172 | −20, −30 | Throw |
+
+**Throws.** `OIF_USE_IS_THROW` takes precedence over complexity, including
+on the Molotov without the generic grenade flag. CE's hotkey path calls
+`sub_573740`. It sets the inventory ART, overlays the current arrow at
+(2, 2) and sets that as the composite hotspot. Classic uses the package's
+ordinary arrow over the selected instance's inventory frame. Loose
+`art/item/item_inven.mes` entries 9184 and 9121 resolve to
+`I_Molitov.ART` (32 × 31) and `i_stun_grenade.ART` (24 × 32) in
+`Arcanum2.dat`. The player's vanilla captures show the composite for
+Molotov and Explosive Grenade, blue for Light Fatigue Restore and the
+mechanical pointer for Healing Salve. Vanilla temporarily lowers the
+displayed throw stack. RS leaves ownership and count intact until use.
+
+**Hover.** CE's `sub_551910` and `sub_553A70` update inspection and
+hover without replacing the mode cursor. RS deliberately shows **Use**
+on an accepted recipient or tool target. Leaving it restores the selected
+cursor. Spells and throws keep their cursor over both rejected objects
+and valid ground. [M152 picking](CONTENT_FORMATS.md#m152-ability-target-selection)
+alone determines the highlight and whether a click can proceed. Range,
+sight and recipient restrictions still apply. A rejected click keeps the
+selection. Cancellation restores ordinary hover or the attack cursor.
+Inventory drag takes priority, and ordinary modal panels suppress targeting
+except for a spell picking an inventory item.
 
 ## Classic typography
 

@@ -3,6 +3,7 @@ use abilities::{Aim, Method};
 use serde_json::json;
 
 const WALLTEST: &str = "000000000000000018f1ac51575e9ac2000a14d600000000";
+const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
 const SIZE: (u32, u32) = (1280, 720);
 const NOW: Duration = Duration::ZERO;
 
@@ -144,10 +145,88 @@ fn installed_m152_walltest() {
 
 #[test]
 #[ignore = "requires installed data and the isolated M152 walltest save"]
+fn installed_m153_cave_items() {
+    use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+
+    let mut s = save::Store::user().unwrap().load(WALLTEST).unwrap();
+    let (mut w, mut r) = tulla::restore(&s);
+    // Free a cell in the crowded pack before granting each new hotkey.
+    let restorer = r
+        .contents(&w, None)
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|i| i.prototype == 10080)
+        .unwrap();
+    r.assign_hotkey(&mut w, 7, None, Some(&restorer.id))
+        .unwrap();
+    for (slot, proto) in [(6, 10079), (8, 15172), (9, 10154)] {
+        let grant = w
+            .player_command(
+                r.resources(),
+                PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+            )
+            .unwrap();
+        r.assign_hotkey(&mut w, slot, None, grant["items"][0].as_str())
+            .unwrap();
+    }
+    // Light Fatigue Restore has OIF_NO_RANGED_USE. Virgil is initially
+    // two tiles away. Put him within reach for the native comparison.
+    let id = inventory::parse_id(VIRGIL).unwrap();
+    let old = w.actor_order(id).unwrap();
+    let from = w.cache.npc(old).unwrap().1;
+    r.activate_hotkey(&mut w, 5, false).unwrap();
+    assert!(!r.accepts_aim(&w, w.ability.selected.unwrap(), Aim::Object(old)));
+    w.cancel_ability();
+    let adjacent = (2082, 2017);
+    assert!(collision::can_stand(SectorCache::player_cell(
+        &w.cache.entries,
+        &w.cache.door_states,
+        adjacent
+    )));
+    w.relocate_actor(id, Some(old), from, adjacent);
+    s.objects = w.save_objects();
+    s.camera_offset = None;
+    let (mut w, mut r) = tulla::restore(&s);
+    let catalog = crate::content::maps::Catalog::load(r.resources()).unwrap();
+    s.validate_maps(r.resources(), &catalog).unwrap();
+    let before = json!(w.save_objects());
+    r.activate_hotkey(&mut w, 5, false).unwrap();
+    hover(&mut w, &mut r, (680, 355), true);
+    assert_eq!(w.cache.hover, w.actor_order(id));
+    assert!(w.targeted_item().unwrap().use_target);
+    for (slot, complexity) in [(5, 50), (6, -65), (7, -40), (9, 80), (3, -20), (8, -30)] {
+        r.activate_hotkey(&mut w, slot, false).unwrap();
+        let item = w.targeted_item().unwrap();
+        assert_eq!(item.complexity, complexity);
+        assert!(!item.use_target);
+        let thrown = matches!(slot, 3 | 8);
+        assert_eq!(item.throw_art.is_some(), thrown);
+        hover(&mut w, &mut r, (540, 240), false);
+        assert!(!w.targeted_item().unwrap().use_target);
+        hover(&mut w, &mut r, (640, 335), true);
+        assert_eq!(w.targeted_item().unwrap().use_target, !thrown);
+        hover(&mut w, &mut r, (520, 425), thrown);
+        assert!(!w.targeted_item().unwrap().use_target);
+    }
+    assert!(w.cancel_ability());
+    assert!(before == json!(w.save_objects()));
+    if std::env::var_os("ARCANUM_M153_EXPORT").is_some() {
+        pit::write_playtest(&s, "M153 Cave items", None);
+    }
+    r.activate_hotkey(&mut w, 6, false).unwrap();
+    click(&mut w, &mut r, (640, 335));
+    assert!(r.resolve_targeted_action(&mut w, NOW));
+    assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "consumed");
+    assert!(w.targeted_item().is_none() && w.hotkeys()[6].is_none());
+}
+
+#[test]
+#[ignore = "requires installed data and the isolated M152 walltest save"]
 fn installed_m152_overlap() {
     let mut s = save::Store::user().unwrap().load(WALLTEST).unwrap();
     let (mut w, mut r) = tulla::restore(&s);
-    let id = inventory::parse_id("2:a09dcd637a15d4118f1d00e02920220c").unwrap();
+    let id = inventory::parse_id(VIRGIL).unwrap();
     let old = w.actor_order(id).unwrap();
     let from = w.cache.npc(old).unwrap().1;
     let tile = (2086, 2017);

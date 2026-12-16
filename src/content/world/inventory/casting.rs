@@ -1009,7 +1009,7 @@ impl InventoryReader {
                     .state
                     .changes
                     .get(id)
-                    .is_some_and(|c| c.item.flags & 0x10000 != 0)
+                    .is_some_and(|c| c.item.use_is_throw())
             })
             .map(Subject::Item);
         let trigger = match (&device_source, device) {

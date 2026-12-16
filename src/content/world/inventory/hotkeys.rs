@@ -196,9 +196,7 @@ impl InventoryReader {
         } else if let Some(c) = w.hotkey_item(index) {
             let item = &c.item;
             let key = item.id.key();
-            if matches!(item.category, 5 | 7)
-                && (item.flags & 0x80 == 0 || item.flags & 0x10000 != 0)
-            {
+            if matches!(item.category, 5 | 7) && (item.flags & 0x80 == 0 || item.use_is_throw()) {
                 let slot = EquipmentSlot::ALL
                     .into_iter()
                     .find(|s| {

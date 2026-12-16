@@ -113,7 +113,7 @@ fn explosive(item: &Item) -> Option<(usize, bool)> {
     }
     let flags = item.stats.equipment_flags?;
     // intgame dispatches OIF_USE_IS_THROW even on items without OGF_IS_GRENADE.
-    let thrown = item.flags & 0x10000 != 0;
+    let thrown = item.use_is_throw();
     if !thrown && flags & 4 == 0 {
         return None;
     }

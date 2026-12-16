@@ -608,8 +608,7 @@ impl Hud {
         button: MouseButton,
         state: ElementState,
     ) -> bool {
-        if (button, state) == (MouseButton::Right, ElementState::Released) {
-            world.cancel_ability();
+        if state == ElementState::Released && crate::viewer::release_target_button(world, button) {
             self.dismiss_inventory(world);
             return false;
         }
@@ -1574,18 +1573,21 @@ pub(super) mod tests {
         (rect.x as u32 + 1, rect.y as u32 + 1)
     }
 
-    #[test]
-    #[ignore = "requires installed Classic UI and the isolated M152 walltest save"]
-    fn installed_m152_ability_cursor() {
+    fn cave_hud(
+        slot: &str,
+    ) -> (
+        InteractiveWorld,
+        InventoryReader,
+        Hud,
+        arcanum_rs::camera::Camera,
+    ) {
         use crate::viewer::interaction_tests::{resources, scene};
         use arcanum_rs::content::{maps::Catalog, save};
-        let s = save::Store::user()
-            .unwrap()
-            .load("000000000000000018f1ac51575e9ac2000a14d600000000")
-            .unwrap();
-        let mut world = scene(s.tile, Some(&s));
+        let s = save::Store::user().unwrap().load(slot).unwrap();
+        let world = scene(s.tile, Some(&s));
         let mut r = InventoryReader::new(resources());
         let catalog = Catalog::load(r.resources()).unwrap();
+        s.validate_maps(r.resources(), &catalog).unwrap();
         let camera = catalog
             .find(&s.map)
             .unwrap()
@@ -1594,26 +1596,221 @@ pub(super) mod tests {
             .bounds()
             .camera(s.tile)
             .unwrap();
-        let mut hud = Hud::load(&ThemeSource::hud(), r.resources(), Some(100)).unwrap();
+        let mut hud = Hud::load(&ThemeSource::hud(), r.resources(), Some(150)).unwrap();
+        hud.refresh_hotkeys(&mut r, &world);
+        hud.layout((1280, 720));
+        (world, r, hud, camera)
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic UI and the isolated M152 walltest save"]
+    fn installed_m152_ability_cursor() {
+        let (mut world, mut r, mut hud, camera) =
+            cave_hud("000000000000000018f1ac51575e9ac2000a14d600000000");
         let size = (1280, 720);
-        hud.layout(size);
         let wall = (540, 240);
-        for (slot, valid, cursor) in [
-            (1, (560, 360), CursorMode::Spell),
-            (3, (560, 360), CursorMode::Skill),
-            (5, (640, 335), CursorMode::Skill),
-        ] {
+        let floor = (560, 360);
+        let edge = (520, 425);
+        let player = (640, 335);
+        let before = json!(world.save_objects());
+        for slot in [0, 1, 3, 5] {
             r.activate_hotkey(&mut world, slot, false).unwrap();
-            for (p, mode) in [(wall, CursorMode::Default), (valid, cursor)] {
+            let base = hud.play_cursor_mode(&world, Some(wall), false);
+            if slot == 3 {
+                assert!(matches!(base, CursorMode::Throw(_)));
+                assert_eq!(hud.prepare_cursor(base, Some(&mut r)), base);
+                assert_eq!(hud.cursors[&base].hotspots, [[2, 2]]);
+            } else {
+                assert_eq!(base, CursorMode::Spell);
+            }
+            for p in [wall, floor, edge, player, wall] {
                 assert!(hud.hit(p) == Hit::World);
                 world.update_hover(Some(p), size, &camera, Duration::ZERO, Some(&mut r));
+                let valid = match slot {
+                    1 | 3 => p != wall,
+                    5 => p == player,
+                    _ => false,
+                };
+                assert_eq!(world.ability_pointer_valid(), valid, "slot {slot} at {p:?}");
+                let mode = if slot == 5 && valid {
+                    CursorMode::Skill
+                } else {
+                    base
+                };
                 assert_eq!(hud.play_cursor_mode(&world, Some(p), false), mode);
             }
-            assert!(world.cancel_ability());
+            world.set_player_destination(wall, size, &camera, false, Duration::ZERO, Some(&mut r));
+            assert!(!r.resolve_targeted_action(&mut world, Duration::ZERO));
+            assert_eq!(hud.play_cursor_mode(&world, Some(wall), false), base);
+            assert!(!crate::viewer::release_target_button(
+                &mut world,
+                MouseButton::Left
+            ));
+            assert!(crate::viewer::release_target_button(
+                &mut world,
+                MouseButton::Right
+            ));
             assert_eq!(
-                hud.play_cursor_mode(&world, Some(valid), false),
+                hud.play_cursor_mode(&world, Some(wall), false),
                 CursorMode::Default
             );
+        }
+        assert!(before == json!(world.save_objects()));
+        r.activate_hotkey(&mut world, 5, false).unwrap();
+        world.toggle_combat();
+        assert!(world.combat_ready() && world.targeted_item().is_none());
+        world.set_force_attack(true);
+        let virgil = Some((640, 415));
+        world.update_hover(virgil, size, &camera, Duration::ZERO, Some(&mut r));
+        assert_eq!(
+            hud.play_cursor_mode(&world, virgil, false),
+            CursorMode::Combat
+        );
+        r.activate_hotkey(&mut world, 0, false).unwrap();
+        world.update_hover(virgil, size, &camera, Duration::ZERO, Some(&mut r));
+        assert!(world.ability_pointer_valid());
+        assert_eq!(
+            hud.play_cursor_mode(&world, virgil, false),
+            CursorMode::Spell
+        );
+        assert!(world.cancel_ability());
+        world.update_hover(virgil, size, &camera, Duration::ZERO, Some(&mut r));
+        assert_eq!(
+            hud.play_cursor_mode(&world, virgil, false),
+            CursorMode::Combat
+        );
+        world.set_force_attack(false);
+        world.toggle_combat();
+        assert_eq!(
+            hud.play_cursor_mode(&world, virgil, false),
+            CursorMode::Default
+        );
+
+        r.activate_hotkey(&mut world, 3, false).unwrap();
+        world.set_player_destination(edge, size, &camera, false, Duration::ZERO, Some(&mut r));
+        assert!(r.resolve_targeted_action(&mut world, Duration::ZERO));
+        assert_eq!(
+            hud.play_cursor_mode(&world, Some(edge), false),
+            CursorMode::Default
+        );
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic UI and the exported M153 Cave items checkpoint"]
+    fn installed_m153_cave_cursors() {
+        use CursorMode::{Default, Skill, Spell, Technology};
+        use arcanum_rs::content::save::Store;
+        let slot = Store::user()
+            .unwrap()
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|s| {
+                s.metadata
+                    .as_ref()
+                    .is_ok_and(|m| m.name == "M153 Cave items")
+            })
+            .unwrap();
+        let (mut world, mut r, mut hud, camera) = cave_hud(&slot.id);
+        let size = (1280, 720);
+        let before = json!(world.save_objects());
+        for (slot, icon) in [(3, "i_molitov.art"), (8, "i_stun_grenade.art")] {
+            let index = hud
+                .components
+                .iter()
+                .position(|c| c.config.action == Some(Action::Hotkey(slot)))
+                .unwrap();
+            let rect = hud.placed[index].as_ref().unwrap().rect;
+            let p = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
+            assert!(hud.press(p));
+            let Some(Action::Hotkey(n)) = hud.release(p) else {
+                panic!("hotkey release")
+            };
+            r.activate_hotkey(&mut world, n, false).unwrap();
+            let mode = hud.play_cursor_mode(&world, Some(p), false);
+            assert!(matches!(mode, CursorMode::Throw(_)));
+            assert_eq!(hud.prepare_cursor(mode, Some(&mut r)), mode);
+            assert!(hud.cursors[&mode].path.ends_with(icon));
+        }
+        // Change abilities without a pointer event. A previous recipient
+        // must not leak Use into the initial cursor of the next action.
+        let player = (640, 335);
+        for (slot, mode) in [(5, Spell), (7, Technology), (9, Spell), (6, Technology)] {
+            r.activate_hotkey(&mut world, slot, false).unwrap();
+            assert_eq!(hud.play_cursor_mode(&world, Some(player), false), mode);
+            world.update_hover(Some(player), size, &camera, Duration::ZERO, Some(&mut r));
+            assert_eq!(hud.play_cursor_mode(&world, Some(player), false), Skill);
+            assert_eq!(hud.play_cursor_mode(&world, None, false), mode);
+        }
+        assert!(before == json!(world.save_objects()));
+        world.set_player_destination(player, size, &camera, false, Duration::ZERO, Some(&mut r));
+        assert!(r.resolve_targeted_action(&mut world, Duration::ZERO));
+        assert!(world.hotkeys()[6].is_none());
+        assert_eq!(hud.play_cursor_mode(&world, Some(player), false), Default);
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic cursor ART, potions and technological items"]
+    fn installed_m153_inventory_cursors() {
+        use CursorMode::{Default, Skill, Spell, Technology};
+        let (mut world, mut r, mut hud) = installed_inventory_hud();
+        let size = (800, 600);
+        for (mode, id, hotspot, frames) in [
+            (Default, 0, [0, 3], 1),
+            (Spell, 21, [1, 3], 7),
+            (Skill, 352, [2, 3], 1),
+            (CursorMode::Combat, 353, [0, 3], 1),
+            (Technology, 620, [0, 0], 1),
+        ] {
+            let clip = &hud.cursors[&mode];
+            assert!(clip.path[4..].eq_ignore_ascii_case(&world.progression_rules().interface[&id]));
+            assert_eq!(clip.hotspots, vec![hotspot; frames]);
+            assert_eq!(clip.sources.len(), frames);
+        }
+        let spell = &hud.cursors[&Spell];
+        for (ms, frame) in [(0, 0), (99, 0), (100, 1), (699, 6), (700, 0)] {
+            assert_eq!(spell.frame_at(Duration::from_millis(ms)), frame);
+        }
+
+        for (proto, expected) in [
+            (10094, Spell),
+            (10154, Spell),
+            (10079, Technology),
+            (10155, Spell),
+            (10080, Technology),
+            (10156, Spell),
+            (10158, Spell),
+            (10089, Technology), // Potion of Persuasion, complexity -56
+            (10078, Technology), // Neutral Water, executable cursor 620
+            (15104, Technology),
+        ] {
+            let grant = world
+                .player_command(
+                    r.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                )
+                .unwrap();
+            let id = grant["items"][0].as_str().unwrap();
+            hud.open_inventory(&mut r, &world, None).unwrap();
+            hud.layout(size);
+            let p = backpack_point(&hud, id);
+            assert_eq!(hud.play_cursor_mode(&world, Some(p), false), Default);
+            let before = json!(world.save_objects());
+            hud.begin_inventory_drag(p).unwrap();
+            assert!(hud.inventory_cursor().is_some());
+            let (rect, _) = hud.bounds(Binding::InventoryUse).unwrap();
+            let point = Some((rect.x as u32 + 1, rect.y as u32 + 1));
+            hud.finish_inventory_drag(&mut r, &mut world, point, false);
+            assert!(!hud.inventory_open() && hud.inventory_cursor().is_none());
+            assert_eq!(
+                hud.play_cursor_mode(&world, point, false),
+                expected,
+                "{proto}"
+            );
+            assert_eq!(hud.play_cursor_mode(&world, point, true), Default);
+            assert!(before == json!(world.save_objects()));
+            assert!(world.cancel_ability());
+            assert_eq!(hud.play_cursor_mode(&world, point, false), Default);
         }
     }
 

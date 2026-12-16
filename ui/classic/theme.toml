@@ -103,6 +103,7 @@ color = [0, 0, 0, 255]
 default = "vfs:art/interface/cursor.art"
 combat = "vfs:art/interface/battlecur.art"
 skill = "vfs:art/interface/skillcur.art"
+technology = "vfs:art/interface/techcur.art"
 
 [fonts.body]
 role = "hud"

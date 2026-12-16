@@ -2950,6 +2950,7 @@ impl ApplicationHandler for Viewer<'_> {
             && let ViewContent::Stream {
                 world,
                 hud: Some(hud),
+                inventory_reader,
                 ..
             } = &mut self.content
         {
@@ -2958,7 +2959,12 @@ impl ApplicationHandler for Viewer<'_> {
                 self.cursor,
                 self.pause.is_some() || self.map_since.is_some(),
             );
+            let mode = hud.prepare_cursor(mode, inventory_reader.as_deref_mut());
+            let delay = hud.cursor_delay();
             hud.update_cursor(&view.window, event_loop, mode, cursor_time);
+            if delay != hud.cursor_delay() {
+                self.update_control_flow(event_loop);
+            }
         }
         // Map changes and native loads can make an existing deadline immediately due.
         let play = self.game_elapsed(Instant::now());
@@ -3925,11 +3931,11 @@ impl Viewer<'_> {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
-                button: MouseButton::Right,
+                button,
                 ..
             } => {
                 if let ViewContent::Stream { world, .. } = &mut self.content
-                    && world.cancel_ability()
+                    && release_target_button(world, button)
                 {
                     view.window.request_redraw();
                 }
@@ -4358,6 +4364,10 @@ fn inventory_inset(width: u32, height: u32) -> Arc<LoadedFrame> {
             pixels: Vec::new(),
         },
     )
+}
+
+fn release_target_button(world: &mut InteractiveWorld, button: MouseButton) -> bool {
+    button == MouseButton::Right && world.cancel_ability()
 }
 
 fn hotkey_digit(key: winit::keyboard::PhysicalKey) -> Option<usize> {
