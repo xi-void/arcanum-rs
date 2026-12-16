@@ -3,6 +3,9 @@ use super::*;
 use crate::random::Random;
 use serde::{Deserialize, Serialize};
 
+#[cfg(test)]
+mod merchants;
+
 pub(super) type Events = BTreeMap<String, BTreeMap<String, Restock>>;
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Restock {

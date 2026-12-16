@@ -122,7 +122,16 @@ pub(super) struct NpcInventory {
     flags: u32,
     pub(super) substitute: Option<OriginalId>,
     pub(super) source: u32,
+    stock_source: u32,
     audience: crate::content::reputation::Audience,
+}
+
+impl NpcInventory {
+    pub(super) fn restock_owner(&self, merchant: OriginalId) -> Option<OriginalId> {
+        // A generator is a template. Only its live copy can open barter.
+        (self.stock_source != 0 && self.flags & 0x80000 == 0)
+            .then_some(self.substitute.unwrap_or(merchant))
+    }
 }
 
 impl InventoryReader {
@@ -225,6 +234,7 @@ impl Records<'_> {
                     .get(usize::try_from(race?).ok()?)
                     .copied()
             });
+        let source = field(85).or(defaults.inventory_source).unwrap_or_default();
         let mut result = NpcInventory {
             audience: crate::content::reputation::Audience::npc(&obj, defaults),
             portrait,
@@ -234,7 +244,8 @@ impl Records<'_> {
             gold: field(78).unwrap_or(defaults.merchant_gold),
             retail: field(141).map_or(defaults.retail, |v| v as i32),
             flags: field(128).or(defaults.npc_flags).unwrap_or_default(),
-            source: field(85).or(defaults.inventory_source).unwrap_or_default(),
+            source,
+            stock_source: source,
             substitute: None,
         };
         if leader.is_none()
@@ -250,6 +261,7 @@ impl Records<'_> {
                 <= 20
             {
                 result.substitute = Some(candidate);
+                result.stock_source = stock.inventory_source.unwrap_or_default();
             }
         }
         Ok(result)
@@ -344,17 +356,13 @@ impl InteractiveWorld {
         let actor = self.actor_owner(id);
         let mut sources = vec![terms.source];
         let stock = if let Some(chest) = terms.substitute {
-            sources.extend(records.container(chest)?.inventory_source);
+            sources.push(terms.stock_source);
             Owner::Container(self.map.clone(), chest)
         } else {
             actor.clone()
         };
         sources.retain(|&id| id != 0);
-        let stock_source = if let Owner::Container(_, id) = stock {
-            records.container(id)?.inventory_source.unwrap_or_default()
-        } else {
-            terms.source
-        };
+        let restock = terms.restock_owner(id);
         let layout = records.owner_layout(&self.cache.inventory.state, &stock)?;
         let mut unidentified = BTreeSet::new();
         if self.follower_orders(id).is_none() {
@@ -485,12 +493,12 @@ impl InteractiveWorld {
             .or_default()
             .gold = gold;
         session.revision += 1;
-        if stock_source != 0 {
+        if let Some(owner) = restock {
             session
                 .restocks
                 .entry(self.map.clone())
                 .or_default()
-                .entry(stock.key())
+                .entry(owner.key())
                 .or_insert_with(|| super::stock::Restock::new(npc))
                 .schedule(self.cache.scripts.game_minute, npc);
         }
