@@ -467,4 +467,15 @@ fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
     }
     assert_eq!(stats(&w).attributes, before.attributes);
     assert_eq!(stats(&w).resistance, before.resistance);
+
+    // The party click is consumed without an order unless Ctrl is held.
+    let key = w.actor_order(actor).unwrap();
+    w.toggle_combat();
+    assert!(!w.can_attack(key));
+    assert!(w.combat_click(key));
+    assert!(w.cache.inventory.combat.request.is_none());
+    w.set_force_attack(true);
+    assert!(w.can_attack(key));
+    assert!(w.combat_click(key));
+    assert_eq!(w.cache.inventory.combat.request, Some(actor));
 }

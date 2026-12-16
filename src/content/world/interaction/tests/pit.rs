@@ -15,7 +15,7 @@ fn installed_pit_campaign_surrender() {
     campaign(true);
 }
 
-pub(super) fn write_playtest(s: &save::State, name: &str, slot: Option<&str>) {
+pub(in crate::content::world) fn write_playtest(s: &save::State, name: &str, slot: Option<&str>) {
     let user = save::Store::user().unwrap();
     user.write(
         slot,

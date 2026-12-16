@@ -172,11 +172,95 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
   - **Remaining exceptional hand equipment.** The campaign Baneful Gauntlets’ WieldOn schedules another script and changes a global flag. Equipping the pair remains blocked pending its timer and damage behavior. The installed Magnus fixture verifies +1 ST, +2 DX and +1 CN from his Iron Clan Gauntlets. Their quest-controlled transfers and critical hits need separate verification. Unsupported wield pairs report both virtual script paths.
   - **Post-fix native playtest.** The player confirmed helmet equipping and replacement, glove compatibility and equipped visual behavior. All equipment interactions they tested worked as intended.
   - The system-wide equipment-effect audit is tracked under [CHAR-001](#char-001--equipment-scripts-and-conditional-background-effects). Blocked casts and equip actions retain their P1 priority under EQUIP-001.
-  - **Machined Plate Mail · P1 · Open.** The technologist could not equip the armour. The HUD reported `Unsupported wield behavior` and listed `scr/30303tech_techplate_wield_on.scr` and `scr/28005magic_axe_strength_wield_off.scr` as installed zlib-mounted script resources. Verify the actual WieldOn and WieldOff bindings on the item against the winning installed records before drawing conclusions from the filenames.
+  - **Machined Plate Mail · M155 · Native acceptance passed.** The player confirmed that the armor works correctly. The recovered Machined Plate and all five checked UAP variants bind `scr/30303tech_techplate_wield_on.scr` and `scr/28005magic_axe_strength_wield_off.scr`. The second script calls the first at statement 5. The recovered plate grants +3 ST to J.G. Landje. [Fixtures and checks](#m155-equipment-and-combat-entry)
+  - **Kree combat entry · M155 · Native acceptance passed.** The Cursed Berserker Staff and Hexed Barbarian Armor previously blocked combat through the shared equipment decoder. The player can now attack both wearers and both fight back. See [COMBAT-008](#m155-equipment-and-combat-entry) and [authored effects](SCR_COVERAGE.md#m155-wield-scripts-and-combat-entry).
+  - **Hexed equipment removal · Explicit RS design decision.** Keep hexed items removable. A hex alone must never lock an item permanently into a worn slot. Preserve authored negative modifiers, curses and other effects while worn and honor the item's removal effects. Whether earlier vanilla releases restricted removal or UAP changed that behavior remains unverified. Future animation and sound work must preserve this rule.
+  - **Hexed equipment animation and sound · P2 · Open.** In [the Wise Woman save](#m155-campaign-saves), equipping the Cursed Berserker Staff or Hexed Barbarian Armor produced neither the expected animation nor the accompanying sound. These two items are confirmed. Check Gloves of Dark Magicks, Serpentine Amulet and Baneful Gauntlets individually before extending the finding. Installed `data/mes/gamedesc.mes` entry 30823 names the last item **Baneful Gauntlets** (“Baleful Gauntlets” in the report). Its timer and damage blocker remains separate.
+    - **Future presentation check.** Compare each winning WieldOn script and its conditions with CE. Follow effect dispatch through animation resources and sound mappings. Both confirmed scripts request EyeCandy 30 on an identified equip outside an aptitude rewield. Verify which steps actually run for each item. Preserve the authored bonuses, penalties and removal behavior. Check that loading an equipped save retains the effects without replaying a completed animation or sound.
 - **EQUIP-002 — Companions do not equip a second Arcane Ring · P2 · Open.** The player reports the same behaviour in `cantopentomb`, `strangeglassdevice`, `kanhuaofficedoor` and `panariitemplecaladon`. The second ring’s slot eligibility, the companion’s automatic equipment choice and the cause remain unverified.
 - **M79 character sheet (P2, open).** The Classic sheet omits the player’s name.
 - Classic **Options → Video → Floating Combat Text** controls damage numbers and combat captions. See [COMBAT-001](#combat-001--remaining-combat-compatibility) for the vanilla comparison and outstanding native checks.
 - **Audio output (P2, Needs reproduction).** One native Linux session repeatedly logged an ALSA `poll() returned POLLERR` after combat. The log reached 75 MiB before clean exit. A fresh launch completed the same gameplay checks. The device condition and recovery path need reproduction.
+
+### M155 equipment and combat entry
+
+**M155 complete · Native acceptance passed in full.** The player confirmed both Kree barbarians can be attacked and participate in combat, Machined Plate Mail works correctly and Magnus remains attackable before recruitment. This closes COMBAT-008 and the M155 cases of EQUIP-001. The separate audio and animation reports remain open.
+
+#### Campaign evidence
+
+The player reproduced both Kree failures on post-M154 master (`979797c`). The attacks reached the equipment checks. The HUD's 26 AP showed readiness before an encounter had started.
+
+The original files are in `/home/anon/.local/share/arcanum-rs/saves/<slot>.ars`. These positions are saved **player** tiles on map 5000 (`Arcanum1-024-fixed`). The first five slots belong to Raethrys Telvanni, the last three to J.G. Landje.
+
+| Save | Original slot | Player tile | Use |
+|---|---|---|---|
+| kree woman neutral | `000000000000000018f1c7b89ce2b35d000aedb500000003` | (40592, 76963) | Primary reproduction for both actors. Game clock (447, 109415), facing 7, camera offset (326, 32), fast turn-based, out of combat, Virgil recruited. Saved at 1797437322016 ms. |
+| magnus | `000000000000000018f1c70fe6e8dd55000aeba700000000` | (62116, 65641) | Outside P. Schuyler & Sons before recruitment, hour 446, camera offset (274, 120). |
+| seams | `000000000000000018f1c7948c2391b4000aedb500000000` | (62116, 65641) | Nearby roof view, hour 446, camera offset (29, 134). Neither the roof seam nor the inaccessible pavement tile has a recorded coordinate. |
+| kree test 01 | `000000000000000018f1c7a3b74e640f000aedb500000001` | (40689, 76973) | Earlier approach. |
+| kree test 02 | `000000000000000018f1c7b091df571f000aedb500000002` | (40624, 76967) | Earlier approach. |
+| bates? | `000000000000000018ee6e6b9b963564000a473c00000001` | (62002, 65684) | Source of the plate checkpoint, hour 535. |
+| killing bates | `000000000000000018ee6ee5fb79e810000a473c00000002` | (83690, 48174) | Same ground plate. |
+| rewind | `000000000000000018ee6f66e1990815000a473c00000003` | (83690, 48174) | Same ground plate. |
+
+`kree woman neutral` SHA-256 is `184bc3d05251e208c796266f3fd5b437bc2372d8f7eec5c39c2d3233719dccb5`. Both actors have reaction 52. The winning instance attachments come from `Arcanum2.dat` (mount 4, zlib).
+
+- **Woman** at (40592, 76961), prototype 17107, `2:04b413b3ab7ae04d9b96bd2fc154e9cd`. Slot 1004 holds staff 6057, `2:17e3c465d1cea84682c32c743c7ac617`. The HUD showed `scr/30059cursed_beserker_staff_wield_on.scr` and `scr/30060cursed_beserker_staff_wield_off.scr`. The earlier written 30096 belongs to Boorigan's Weight. Both Hit and CriticalHit bind 30056.
+- **Man** at (40593, 76967), prototype 17108, `2:27b2bab6beae4c48840f0695d64de88a`. Slot 1006 holds armor 8116, `2:464c660a45d8f9479c6d24a3f44e2a6d`. The HUD showed `scr/30153hexed_barbarian_armor_wield_on.scr` and `scr/30154hexed_barbarian_armor_wield_off.scr`. The woman's own 8116 uses 30287/30288.
+- **Machined Plate** 8093, `65535:a7010000000000000000000000000000`, is on the ground at (62106, 65651). The earlier `technologist-bates-factory` fixtures also contain copies of the first two technologist saves. No saved pack with the exact 8065 Machined Platemail was recovered. The installed test checks that prototype separately. Both items bind 30303/28005.
+
+#### Failure and correction
+
+An opaque actor pixel resolves to the actor's current world order. In combat stance `combat_click` consumes an ordinary party click. `request_attack` checks eligibility and queues the stable identity. Ctrl permits a deliberate attack on a follower. Hidden, click-through, dead and invulnerable targets retain their restrictions.
+
+The combat tick consumes the request through `order_attack` and `act_target`. Both ordinary Kree requests reproduced the HUD errors before the fix. In `engage`, `prepare_gear` validates the worn items before joining the fight. `prepare_wield` rejected the staff's flag guards and the armor's different removal order. The rejection canceled the queued attack before hostility and initiative. The same check applies when `scan_combat` acquires an enemy. The plate failed at a third pattern in the same decoder, an effect in the nonzero arm of a loop test.
+
+[Script semantics and CE references](SCR_COVERAGE.md#m155-wield-scripts-and-combat-entry) · [Installed regressions](../src/content/world/inventory/combat/entry.rs). Both Kree actors join as opponents, receive an attack and retaliate with their own weapons on ordinary and forced requests. A separate negative reaction triggers acquisition by the staff wielder. The tests cover her ST/DX/CN change from 20/19/9 to 18/16/6, the man's resistance bonus and Dodge/ST/DX/PE penalties, equipment removal, repeated application and reload. Magnus already accepted an ordinary attack on master. No historical fix has been attributed.
+
+#### M155 verification
+
+- **Installed data.** All five M155 regressions passed. The wider equipment and combat selection passed 22 of 23. The existing Doc Roberts reward test passed the follower checks, then SCR 1310 reported `Actor unavailable` for all three bank robbers, as in M143, M144 and M149. This remains a separate P2 baseline. The independent Virgil test confirmed that an ordinary party click queues nothing and Ctrl queues his identity after equipment transfer and reload.
+- **Checkpoints and RPC.** [The headless check](../src/viewer/interaction_tests.rs) loaded all four exported saves and validated their maps. Local RPC attack requests reached the selected Kree and Magnus actors through the combat tick. The plate equipped through the production inventory reader.
+- **Portable checks and builds.** Formatting and strict all-targets, all-features Clippy passed. All 351 default and 400 windowed portable tests passed. Both optimized Linux builds succeeded.
+- **Save integrity.** SHA-256 matched the original manifest for all 69 player saves. The three replay copies also matched their source files byte for byte.
+
+To repeat the installed checks, use the three source copies for the library tests and the four derived checkpoints for the RPC test.
+
+```sh
+export ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m155-replay" \
+  cargo test --locked --lib installed_m155 -- --ignored --test-threads=2
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m155-playtest" \
+  cargo test --locked --features windowed --bin arcanum-rs installed_equipment_checkpoint_interactions -- --ignored
+```
+
+#### M155 native checkpoints
+
+Run from the repository. This opens the woman's checkpoint. Use **Load Game** to switch in the same instance. Each row has a fresh slot under `$XDG_DATA_HOME/arcanum-rs/saves/` in this isolated store.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m155-playtest" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1c94049aa1570000aff7900000000
+```
+
+| Load Game | Isolated slot | Player check |
+|---|---|---|
+| M155 - Kree woman - staff | `000000000000000018f1c94049aa1570000aff7900000000` | Enter combat stance. Left-click the neutral staff wielder. Allow the strike, then end the turn so she can respond. Reload and repeat with Ctrl + left-click. |
+| M155 - Kree man - armor | `000000000000000018f1c940588e42f6000aff7900000001` | From the same untouched encounter, target the adjacent male barbarian. Check both attacks on separate loads and let him retaliate. Neither actor should produce an unsupported wield message. |
+| M155 - Machined Plate in pack | `000000000000000018f1c9509c48414f000aff7900000004` | Equip the medium Machined Plate from the backpack. ST should rise from 8 to 11. Save in a new slot and reload. ST should remain 11, then return to 8 on removal. Repeat once. |
+| M155 - Magnus before recruitment | `000000000000000018f1c9543525bf24000aff7900000005` | Enter combat stance and left-click Magnus before recruiting him. Confirm a normal attack starts. |
+
+Both Kree copies preserve the same starting state. For the plate only, a copy of `bates?` was moved to the dropped armor, items in the lower pack were put on the ground to make room and the original plate was picked up. No changes were made to the campaign inventory.
+
+#### M155 campaign saves
+
+The player made these two additional saves in `/home/anon/.local/share/arcanum-rs/regression-fixtures/m155-playtest/arcanum-rs/saves/<slot>.ars`. Both are Raethrys Telvanni on map 5000 (`Arcanum1-024-fixed`). The coordinates are the saved player positions.
+
+| Save | Exact slot | Location | Native evidence |
+|---|---|---|---|
+| kree statue | `000000000000000018f1cbaff239b952000b1a9800000000` | Kree (40581, 76965), hour 447 | [Statue container and altar accepted](#kree-statue-and-altar). |
+| identifz wise woman with divine magick | `000000000000000018f1cbdaed78b74d000b1a9800000003` | Shrouded Hills (90158, 84179), hour 448 | Missing [identification service audio](#trade-001--merchant-service-and-equipment-dependencies) and hexed equip animation and sound (EQUIP-001). |
 
 ### M113 — Black Magick Shoppe movement and music
 
@@ -192,6 +276,8 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
 - **Resolved in native play.** Original dialogue can establish and release an NPC's leader, including a waiting follower who resumes or leaves. Virgil followed from the Crash Site through the cave and overland to Shrouded Hills. His atlas instructions now discover the intended destinations. His staff retained its identity through removal, return and travel. Sogg’s own greeting override and Charisma branches work in the inn. In a saved-state replay his original AI packet made him leave when his reaction fell below its threshold. Vollinger joined through his original Dernholm dialogue.
 - **Resolved in combat replays.** Recruited actors use the encounter scheduler, original AI packet and learned spells. Virgil used Minor Healing and earned kill credit in all three modes. Vollinger expended ammunition. Casting the original Resurrection spell on Virgil restored the same actor and party portrait. A summoned Familiar accompanied its caster through the cave exit, survived restart, fought and gained a level when its caster leveled.
 - **P2, open.** Follower casting handles direct and callback vital effects. Tactical selection of maintained buffs, projectile spells and inventory spell devices needs broader caster support. Complex quest-specific SCR actions, interjections involving a second dialogue speaker and unsupported equipment scripts retain their interpreter diagnostics.
+- **Automatic weapon selection · RS requirement for the [follower equipment milestone](BACKLOG_TRIAGE.md#follower-equipment-and-character-sheets).** First trace CE's follower equipment selection, switching triggers and handling of deliberate player choices. Followers should automatically equip the best suitable weapon they carry. Compare relevant skills and proficiency, Strength requirements, expected damage per action point, available ammunition, magickal aptitude and technological compatibility, weapon condition and harmful equipment effects. Price or maximum listed damage alone cannot establish suitability.
+  - Reevaluate after relevant inventory changes, weapon breakage and ammunition depletion. Respect deliberate player equipment choices where applicable. Keep a suitable weapon equipped when switching offers no meaningful benefit. Test the loss and return of usable ammunition, a broken weapon and a harmful alternative alongside EQUIP-002's second-ring investigation.
 
 ### PARTY-002 — Follower gait repeatedly stops and restarts
 
@@ -211,13 +297,17 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
 - **P2 · Open.** In the post-M105 native playtest, Virgil equipped weapons and armour transferred to his inventory. His paperdoll showed the previously transferred Dread Armour in his worn slot. His in-world sprite still looked the same.
 - **Earlier evidence.** The first report recorded no visible change after the transfer and inferred that Virgil had left the armour unequipped. The later worn-slot inspection establishes that he selected it. M91-R separately verified Dread Armour’s size checks and player equip effects.
 - **M124 native observations.** Virgil equips both Arcane Robes and Dread Armour. His behavior when equipping an ordinary robe after the player takes back Dread Armour needs reproduction. With Dread Armour equipped, Virgil appears naked while stationary and displays the armour when moving. Changing maps or teleporting restores his armoured appearance while stationary. The cause remains open.
-- **Investigate appearance.** Compare Virgil’s authoritative worn slot and current actor ART before equip, after equip and after unequip. Repeat in CE with the same armour variant, race and body type to identify the expected appearance and compatible animation resources. Check the sprite after a sector or area transition and after save/load. Compare other armour on Virgil and the same armour on another eligible follower.
+- **M155 native recurrence.** Virgil's inventory shows Dread Armour equipped while his world sprite lacks the armour. The greyed-out dialogue response in [PARTY-005](#party-005--virgils-dialogue-does-not-open-his-character-sheet) prevents checking his effective statistics through the native sheet. Whether the armour bonuses apply correctly remains open.
+- **Reproduction saves.** Use `identifz wise woman with divine magick`, slot `000000000000000018f1cbdaed78b74d000b1a9800000003`, or `kree statue`, slot `000000000000000018f1cbaff239b952000b1a9800000000`, in the [M155 playtest store](#m155-campaign-saves). Both record identified, unbroken medium Dread Armour (prototype 8068, item `65535:8f000000000000000000000000000000`) as `WornBy` Virgil (`2:a09dcd637a15d4118f1d00e02920220c`) in the `armor` slot. The player wears a separate copy. These records establish the equipped item. Reload may change the visible symptom, as observed in M124.
+- **Verify effects and appearance together.** In the [follower equipment milestone](BACKLOG_TRIAGE.md#follower-equipment-and-character-sheets), use installed-data tests to compare Virgil's simulated armor class, resistances and scripted modifiers before equip, while worn and after removal. Check the selected follower's sheet against those values. Trace torso ART selection and body sprite substitution against CE for the same race, gender and body type. Check idle, movement and combat animations with different weapon variants. Compare another armour on Virgil and the same armour on another eligible follower.
+  - Check the worn item, effective statistics and sprite immediately after equipping, unequipping, bartering and automatic equipment changes. Repeat after save/load and sector re-entry. Capture the stationary and moving appearances before leaving the area.
 
 ### PARTY-005 — Virgil’s dialogue does not open his character sheet
 
 - **P2 · Open.** At Dernholm Castle during King Praetor’s quest interaction, the player selected “I'd like to know a few things about you, Virgil...” while Virgil was an active recruited follower. His character sheet did not open. Other followers remain unverified.
-- **Expected.** The response opens Virgil’s sheet so the player can inspect his attributes, skills, level, experience and progression, and allocate available character points where CE permits.
-- **Investigate.** Trace the installed dialogue response through its CE operation to the sheet-opening call. Compare how the player and follower sheets select their subject. Check how CE handles manual allocation with a follower’s auto-level scheme, then try the equivalent response with another recruited follower. PROG-001 records existing follower auto-level behavior.
+- **M155 native recurrence.** The follower character-sheet dialogue option remains greyed out and unavailable. The inventory paperdoll shows worn items, but the player cannot inspect the follower's attributes, skills, resistances or effective equipment bonuses through the sheet. This blocks native verification of Virgil's Dread Armour statistics under PARTY-004.
+- **[Follower equipment milestone](BACKLOG_TRIAGE.md#follower-equipment-and-character-sheets).** Trace the original dialogue eligibility checks and CE sheet-opening operation. Restore access through the authored response for eligible followers. Bind the sheet to the selected follower's identity and effective simulation values, including level, experience, attributes, skills, resistances and equipment adjustments. Verify that changing equipment updates the sheet and world appearance. Compare Virgil with a second recruit and the player to catch stale or player-derived values.
+- **Progression boundaries.** Inspection must leave player-only progression controls unavailable and must never spend player points. Check CE's follower-specific allocation permissions and auto-level scheme before enabling any follower progression actions. PROG-001 records existing follower auto-level behavior.
 
 ### PARTY-006 — Repeated paid Minor Healing casts after loading “identify scroll test”
 
@@ -419,6 +509,7 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m150-playtest" 
 
 ### DLG-006 — Conversation-ending line appears in the lower HUD
 
+- **Post-M154 native recurrence.** When the NPC ended the conversation, the final line appeared in the information box. The expected location was above the speaker in the world. M157 will check the closing line alongside DLG-005.
 - **Technologist campaign.** In Shrouded Hills, the player initiated dialogue with Radcliffe and saw his final line in the lower HUD information area. DLG-003 tracks his approach separately.
 - **P2 · Open.** In the fresh native campaign, some closing NPC lines appeared in the lower HUD message box. The player expected the line to float above the speaker. During M127 the player again saw final lines in the lower HUD information box, often when the NPC ended the conversation. Check the authored presentation of each terminating line, including floating speech, against CE. Trace the panel closure and subsequent text dispatch in RS to determine why those lines reach the information box.
 
@@ -665,22 +756,20 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 - **WORLD-005 — Missing Tarant terrain · Corrected, pending manual acceptance.** Approaching Bates Mansion from Tarant's arrival, sectors (968, 1025) and (968, 1026) retained only 4,012 and 3,780 of their 4,096 surfaces. Intel HD 520 and Lavapipe drew the same black bridge diamond and missing mansion facade. The frame cache refused new artwork once all 4,096 entries had live owners. Partial sector import then omitted those cells on every activation of the cached sector. The installed regression failed on M92 and M93.
   - The cache now evicts its own reference and shares any frame still held by a scene. On the corrected Intel release, all 12 resident sectors supplied 4,096 surfaces at the mansion. The bridge tile matched a direct load pixel for pixel. The installed regression checks the original bridge and mansion frames through a camera pan and return. [Installed regression](../tests/installed_sector.rs)
 - **MOVE-001 — Repeated destination rejection · Needs exact endpoints.** The installed Tarant route crosses the bridge from (62004, 65664) to (62015, 65664). Its edge piece at (62013, 65665) and the Bates facade at (61955, 65667) have the original walkable bit clear, which CE checks in `tile_is_blocking`. Both affected sectors retained their collision data during WORLD-005. Other reported clicks, including apparently clear ground at the Crash Site, still need their start and destination tiles.
+  - **Post-M154 native report.** A visually clear pavement tile near P. Schuyler & Sons was inaccessible. The exact attempted destination was not recorded. Capture the selected ground tile and check its walkability, occupants and approach path in the Tarant navigation investigation.
+- **WORLD-005 · Tarant rendering follow-up · P2 · Open.** The player saw a visible seam in the nearby roof artwork after M154. Load `seams`, slot `000000000000000018f1c7948c2391b4000aedb500000000` in `~/.local/share/arcanum-rs/saves/` (`.ars`). The saved player is on map 5000, `Arcanum1-024-fixed`, at (62116, 65641), camera offset (29, 134), hour 446. The roof seam’s coordinates were not recorded. Its connection to the earlier missing terrain is unknown.
 
 #### P. Schuyler & Sons
 
-- **DLG-009 — Magnus’s etiquette response · P2 · Open.** In conversation with Magnus, select the response beginning “Forgive me, I wasn't aware it was such a breach in etiquette”. The response was blocked with `unresolved script action 99 at statement 42`. COMBAT-008 tracks the separate failure to attack Magnus.
+- **DLG-009 — Magnus’s etiquette response · P2 · Open.** In conversation with Magnus, select the response beginning “Forgive me, I wasn't aware it was such a breach in etiquette”. The response was blocked with `unresolved script action 99 at statement 42`. COMBAT-008 records the separate attack retest.
 - **NPC-003 — Missing burial-complex encounters · P1 · Corrected in M99, pending native acceptance.** The player saw no buried undead emerge or attack beneath P. Schuyler & Sons. A fresh headless load reproduced the cause. The mobile importer rejected concealed critters before registering their sprites and combat targets. An older save was unnecessary to reproduce the failure.
   - **Original encounter.** `Arcanum.dat` places eight zombies on map 5002 and sixteen on 5003 in sector 67108865. They use basic prototype 28322 (serialized 28342), object flags `0x4030` and critter flags `0x0400a007`, including undead, concealed and moving silently. Their current ART holds frame 12 of the lesser zombie's `lz1uwxaf.art`. There is no activating heartbeat or spawn script. CE's `ai_find_target` checks perception, hearing or sight, and kill-on-sight hostility. A movement or attack goal pushes `AG_UNCONCEAL`, which reverses the current conceal-fidget at its stored 10 fps before returning to standing ART.
   - **Headless verification.** `installed_schuyler_buried_encounters` checks all 24 original identities and exercises the actors at (93, 92) on 5002 and (97, 115) on 5003. It checks the dormant pose, proximity acquisition, all 13 emergence frames, an attack by the original actor, and sector exit and re-entry. Reloads before activation, halfway through emergence, after the attack and after death preserve the corresponding state. Native acceptance remains pending for the existing campaign and a fresh campaign.
 - **TRAP-001 — Poisoned chests · Corrected in M96, pending native acceptance.** The chests on Schuyler maps 5002 and 5003 attach `30006trap_poison.scr` with counters 10 and 50. The SCR contains no statements. CE identifies it by its file flags and applies poison in engine code. A jammed chest stays armed. First discovery interrupts opening, and triggering an undetected chest applies poison once. Disarm Traps uses the Classic skill target and hotbar. Installed regressions exercise both chests, save/load, sector reactivation and a mechanical floor trap in Vendigroth.
 - **NPC-004 — Pelonius Schuyler's seated corpse · P2 · Open.** The patriarch's seated corpse sprite was missing. Check the placed object's artwork, pose and visibility flags. Whether the dialogue can summon his spirit remains a separate, untested interaction.
-- **COMBAT-008 — Magnus initial encounter and attack targeting · P1 · Open.** At the entrance to P. Schuyler & Sons in Tarant, the player met Magnus for the first time. He had never been recruited and was outside the party. While Magnus was neutral, neither an ordinary left-click in combat mode nor Ctrl + left-click started an attack. When Magnus became hostile during the encounter, he did not initiate combat, and the player still could not attack him.
-  - **Kree native reproduction.** The player could not attack a barbarian wielding a **Cursed Berserker Staff** with an ordinary attack. The HUD displayed `Unsupported wield behavior`. The barbarian’s hostility state and the result of Ctrl + left-click are still unknown.
-  - **Script evidence.** The player’s capture `cursed_berserker_staff.webp` shows `scr/30059cursed_beserker_staff_wield_on.scr` and `scr/30060cursed_beserker_staff_wield_off.scr`, both from `Arcanum2.dat` (mount 4). The written report gives the WieldOn path as `scr/30096cursed_beserker_staff_wield_on.scr`. The installed archive confirms the two paths shown in the capture and lists `scr/30096boorigans_weight_wield_on.scr` at 30096.
-  - **Possible shared cause.** In Arcanum-RS, `request_attack` checks target eligibility before queuing the attack. When the target must join combat, `engage` calls `prepare_gear`. An unsupported WieldOn/WieldOff pair can return an error from `prepare_wield` and abort that queued attack. Which step failed in either native encounter remains unverified. EQUIP-001 records working stat bonuses on Magnus’s Iron Clan Gauntlets and outstanding transfer and critical-hit checks.
-  - **Reproduction trace.** For each NPC, record the picked actor, eligibility decision and attack request for ordinary and Ctrl + left-click. Follow the actor’s hostility and entry into combat, then check whether NPC equipment initialization returns a wield-script error for that same actor and attack. Compare the first failing step across the two encounters.
-  - **Scope.** Ordinary combat-mode left-click already attacks neutral, non-party NPCs elsewhere. Current followers (COMBAT-007) and eligible destructible world objects (COMBAT-005) require the deliberate Ctrl + left-click override. Both clicks failed on Magnus before recruitment.
-  - **Investigation.** Compare the initial encounter with vanilla/CE. Inspect Magnus's original object flags, faction and allegiance at placement and after dialogue. Trace the hostility transition into his combat AI. His first encounter rules out a prior recruitment in this playthrough.
+- **COMBAT-008 — Kree equipment blocks combat entry · Resolved in M155, native acceptance passed.** The player confirmed attacks and combat participation for both barbarians. On post-M154 master the woman was neutral. The HUD showed 26 AP and reported 30059/30060 for her staff and 30153/30154 for the adjacent man’s armor. Both messages identify `Arcanum2.dat`, mount 4. [Reproduction and results](#m155-equipment-and-combat-entry)
+  - **Magnus · Working control.** The player confirms that Magnus can now be attacked before recruitment outside P. Schuyler & Sons on master at `979797c`. Previously neither ordinary nor Ctrl + left-click worked and he did not initiate combat when hostile. The earlier failure has no equipment trace or identified historical fix. Before M155 changes, replaying `magnus` reached a normal strike against `2:799f51fcb9f0d31194190048543afaa6` (DLG 1046).
+  - **Scope.** Current followers (COMBAT-007) and eligible destructible world objects (COMBAT-005) still require the deliberate Ctrl + left-click override. EQUIP-001 tracks the remaining Iron Clan Gauntlets transfer and critical-hit questions.
   - **Planned manual comparison.** For Virgil, Geoffrey Tarellond-Ashe, Jayna Stiles, Vollinger and Sogg Mead Mug, try an ordinary combat-mode left-click before recruitment, then check the forced attack after recruitment. Virgil was attackable earlier in development. Current results for all five are pending, so the scope across recruitable NPCs remains open.
   - **Later Schuyler betrayal · Needs reproduction.** The earlier entry also called for following the betrayal dialogue under its authored conditions and observing Magnus's scripted reaction, allegiance and hostility without issuing an attack. That scenario remains a separate follow-up.
 - **DLG-005 — Magnus's initial greeting displays without voice · P2 · Open.** Outside P. Schuyler & Sons, the evil-aligned Raethrys saw Magnus's hostile introductory greeting without hearing it. The installed wording is “What?  You're bothering me...” in `dlg/01868magnus_overrides.dlg` (line 11001, speech 15). CE selects this first-meeting override for a suspicious or disliking reaction. Raethrys's alignment is playtest context.
@@ -688,6 +777,7 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
   - **Pending verification.** The Rust greeting path returns the override text, then looks up voice on the base `G:` line (DLG 1046, line 1, speech 1). Neither gender variant of that base clip resolves. Trace the dispatched ID during a repeat of Raethrys's encounter and compare playback on another Magnus greeting to establish the affected scope.
   - **Technologist campaign.** Voice playback was intermittent on the first line of voiced NPC conversations. Later lines could play normally. The dispatch path and clip availability in these cases remain unverified.
   - **M127 native recurrence.** The player consistently heard silence on the opening line when starting a conversation with a voiced NPC. Later voiced lines were audible. The earlier intermittent report predates M127. The cause of this recurrence remains open.
+  - **Post-M154 native recurrence.** The first voiced NPC dialogue line still played without audio. Use the pre-recruitment `magnus` checkpoint and a speaker with a known non-override clip for M157.
 
 #### Sewer entrances
 
@@ -726,7 +816,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 
 - **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, the M138 ending cinematics and Falchion pickup and equipment, and the M141 alternative ending (QUEST-029). Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 - **SCR and quest execution.** INV-006 awaits the M145 native corpse-looting check. QUEST-006 has a separate reward regression. The assassin and Radcliffe still need their authored conditions checked (NPC-009, DLG-003). See NPC-010 for the Brehgo regression.
-- **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010) and the blocked Machined Plate Mail equip (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
+- **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010). Machined Plate Mail passed M155 native acceptance (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
 - **Technological combat.** Check [Stun Grenade effects](#m151-stun-grenade) (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
 - **HUD, audio and interactions.** Check XP progress (UI-012), quest feedback (QUEST-001), crafting sounds (AUD-004), dialogue voice and closing text (DLG-005, DLG-006), hotbar drag feedback (UI-008), and container inspection and destruction (WORLD-004, WORLD-009).
 
@@ -1010,6 +1100,8 @@ edge, and (560, 360) on open floor.
 - Classic barter accepts a merchant item dropped on the original gambling box. NPC equipment selection and inventory scripts with unsupported side effects need their corresponding gameplay systems. A purchase predicate that the interpreter cannot evaluate rejects the sale. Shop stock uses original item records and probability tables for replacement.
 - **Wise Woman identification · Accepted in native play in M103-R.** The installed Shrouded Hills dialogue offers the service through its original Intelligence branches. The player's vanilla captures show the sword identification taking gold from 80,518 to 80,418. In Arcanum-RS, identifying a staff took gold from 50,527 to 50,427 and changed the quote to the already-identified reply. The player confirmed the result. The installed-data regression also covers insufficient funds, repeat attempts and Divine Magick on an equipped Ring of Protection. The ring's actual armor and resistance bonuses apply before identification and persist through the reveal.
 
+- **Identification service audio · P2 · Open.** In [the Wise Woman save](#m155-campaign-saves), successful identification of an unidentified item through her service lacked the sound expected from Divine Magick. The service transaction remains accepted. In a future audio milestone, trace the original service dialogue, identification script and sound dispatch against Divine Magick on equivalent unidentified items. Verify the cue on successful identification.
+
 ### TRADE-002 — Barter dialogue response requires a second click
 
 - **P2 · Open.** Speak to a merchant who offers the original **Barter** response, such as the Wise Woman. Click that response once and wait for the trading interface. The player reports that it opens only after a second click.
@@ -1106,10 +1198,11 @@ CE’s `written_ui_message_filter` and `logbook_ui_message_filter` turn spreads 
 
 - **P2 · Open.** Entering combat did not switch the music to the original combat track. Track combat entry separately from ambient playback and the M113 doorway sound-scheme correction (AUD-003).
 
-### AUD-001 — Missing resources in the authored wasteland scheme
+### AUD-001 — Environmental ambient audio
 
 - **Priority:** P2 | **Status:** Open
-- The installed `sound/schemelist.mes` entries 4300–4302 reference
+- **Kree and Glimmering Forest · Native report during M155.** Environmental ambient sounds remain missing in both locations. The affected sound resources and cause are unknown. Check the original map and sector sound definitions, environmental scheduling and playback lifecycle through entry, transitions, reload and exit. Track music and positional object sounds separately. No link to the wasteland spelling discrepancy has been established.
+- **Wasteland scheme.** The installed `sound/schemelist.mes` entries 4300–4302 reference
   `wastland_day.wav` and `wastland_night.wav`. The VFS resolves the
   `wasteland_day.wav` spelling and reports the authored day path as missing.
   A content override can correct the scheme entry.
@@ -1462,8 +1555,11 @@ These are not open defects. Retain focused regression coverage and reopen only i
   long VFS override at 800×600 and select a response after scrolling.
 - UI-007. Classic item hover text and counters display original stack quantities. Native checks use the authored Crash Site Cave ammunition.
 - UI scale changes trigger expensive asset reconstruction, texture uploads or noticeable stalls.
-- Scenery-ART containers fail to render or open. M63-R reports generic classification and reachability corrections; verify ordinary locked containers still reject access.
 - Inventory transfers lose object identity, duplicate items, or mutate state on rejected placements. M62-R reports atomic whole-object transactions across map changes and sector eviction.
+
+### Kree statue and altar
+
+**Native acceptance passed for both interactions.** The scenery-ART container watchlist tracks M63-R's classification and reachability corrections. In [`kree statue`](#m155-campaign-saves), the player confirmed the statue opens as the container for the Golden Idol of Kree and the Kree altar interaction works. Related quest branches and the separate locked-container rejection check remain unverified.
 
 ### MAG-002 — Wrong wall, summon and elemental ART
 

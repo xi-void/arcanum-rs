@@ -145,6 +145,7 @@ impl Session {
                         <= maximum
                 }
                 WieldCondition::RaceEquals(race) => character.race() == race,
+                WieldCondition::GlobalFlag { value, .. } => value,
             });
             program.applied.set(Some(AppliedWield {
                 aptitude: character.aptitude(rules),
@@ -623,7 +624,20 @@ impl SectorCache {
         }
     }
 
+    // Stat queries have no script context. Supply the live input before
+    // applying new slots, leaving existing AppliedWield snapshots intact.
+    pub(super) fn bind_wield_flags(&mut self) {
+        for program in self.inventory.wielded.values_mut() {
+            if let Some(script::WieldCondition::GlobalFlag { index, value }) =
+                &mut program.condition
+            {
+                *value = self.scripts.global_flag(*index);
+            }
+        }
+    }
+
     pub(in crate::content::world) fn update_character_movement(&mut self) {
+        self.bind_wield_flags();
         self.inventory.refresh_worn();
         if let Some(player) = &mut self.player {
             let statistics = self.inventory.statistics();
@@ -832,7 +846,7 @@ impl InteractiveWorld {
         }
     }
 
-    pub(super) fn capture_npc_wield(&self, item: OriginalId) {
+    pub(super) fn capture_npc_wield(&self, item: OriginalId) -> Option<CharacterStatistics> {
         let inventory = &self.cache.inventory;
         if inventory
             .wielded
@@ -844,8 +858,13 @@ impl InteractiveWorld {
             && let Some((resident, _)) = self.cache.npc(key)
             && let Some(proto) = &resident.prototype
         {
-            inventory.npc_vitals(actor, &proto.defaults, &resident.instance());
+            return Some(
+                inventory
+                    .npc_vitals(actor, &proto.defaults, &resident.instance())
+                    .1,
+            );
         }
+        None
     }
 
     pub fn player_appearance(&self) -> Option<u32> {
@@ -1034,6 +1053,11 @@ impl InteractiveWorld {
             .or(displaced.as_ref().map(|(item, _)| item))
             .map(|item| item.handling_sound(false, inventory.aptitude()));
         let equipped = incoming.as_ref().map(|item| item.id);
+        let before = (program.is_some()
+            || displaced
+                .as_ref()
+                .is_some_and(|(item, _)| inventory.wielded.contains_key(&item.id)))
+        .then(|| inventory.statistics());
         let unequipped = displaced
             .as_ref()
             .map(|(item, cell)| (item.id.key(), *cell));
@@ -1072,6 +1096,10 @@ impl InteractiveWorld {
             self.cache.activate(&self.cache.active.clone());
         }
         self.cache.update_character_movement();
+        if let Some(before) = before {
+            let inv = &mut self.cache.inventory;
+            inv.preserve_effect_vitals(None, &before, &inv.statistics());
+        }
         if let Some(id) = equipped {
             self.present_wield(vfs, id);
         }
@@ -1143,11 +1171,17 @@ impl InteractiveWorld {
             .inventory
             .wielded
             .iter()
-            .flat_map(|(id, program)| {
-                program.modifiers.iter().map(move |modifier| {
-                    json!({"item": id.key(), "effect": modifier.id,
-                "scripts": program.sources.each_ref().map(ToString::to_string)})
-                })
+            .filter_map(|(id, program)| {
+                let change = self.cache.inventory.state.changes.get(id)?;
+                Some((id, program, &change.item.stats))
+            })
+            .flat_map(|(id, program, item)| {
+                program
+                    .active_modifiers(item)
+                    .map(move |(modifier, count)| {
+                        json!({"item": id.key(), "effect": modifier.id, "count": count,
+                        "scripts": program.sources.each_ref().map(ToString::to_string)})
+                    })
             })
             .collect::<Vec<_>>();
         json!({

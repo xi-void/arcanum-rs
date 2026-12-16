@@ -512,6 +512,34 @@ impl Session {
         }
     }
 
+    // CE effect_add and effect_remove adjust damage by the change in
+    // maximum. A stat bonus must not heal the wearer on every equip.
+    pub(in crate::content::world::inventory) fn preserve_effect_vitals(
+        &mut self,
+        actor: Option<OriginalId>,
+        before: &CharacterStatistics,
+        after: &CharacterStatistics,
+    ) {
+        let damage = |max: i64, current: i64| (max - current).clamp(0, i64::from(i32::MAX)) as i32;
+        if before.max_health != after.max_health {
+            let hp = damage(after.max_health, before.current_health);
+            if let Some(id) = actor {
+                self.magick.actors.entry(id.key()).or_default().health = Some(hp);
+            } else {
+                self.character.health_damage = hp;
+            }
+        }
+        if before.max_fatigue != after.max_fatigue {
+            let fatigue = damage(after.max_fatigue, before.current_fatigue);
+            if let Some(id) = actor {
+                self.magick.actors.entry(id.key()).or_default().fatigue = Some(fatigue);
+            } else {
+                self.character.fatigue_damage = fatigue;
+            }
+            self.combat.invalidate_fatigue();
+        }
+    }
+
     pub(in crate::content::world::inventory) fn change_vitals(
         &mut self,
         t: &mut Target,

@@ -6,6 +6,24 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M155 wield scripts and combat entry
+
+CE `item_equipped` and `item_unequipped` call the item with its wearer as triggerer. The installed `Arcanum.exe` pushes 24 at 0x46783D and 25 at 0x467D3F before calling 0x441980. The winning instance or prototype supplies those attachments. CE `sub_44B170` (action 81) can call the item's WieldOn attachment at a specified statement, including its removal code. Statement numbers below are zero-based.
+
+| Winning UAP pair | Effect on the wearer | Removal via attachment 24 |
+|---|---|---|
+| 30059 / 30060, Cursed Berserker Staff | Global flag 2531 clear selects strength 3 for effects 221, 223, 225 (+1 ST, DX, CN per copy). Set selects strength 4 for 220, 222, 224 (−1 each). | Entry 1 jumps to 36. Both sides test the same flag in each populated counter loop. |
+| 30153 / 30154, Hexed Barbarian Armor | Strength 20 for 219 (+1% to each of five resistances per copy). Strength 3 for 257, 220, 222, 230 (−1 Dodge, ST, DX, PE per copy). Both groups apply together. | Entry 1 jumps to 33. The second group removes 257 last. Each counter, flag branch, effect ID and copy count must balance. |
+| 30303 / 28005, Machined Plate | Strength 3 for 103 (+1 ST per copy). The nonzero arm of the exit test at 2 adds the effect. | Entry 5 copies counter 0 and removes one effect per iteration. The axe filename is incidental. |
+
+Both Kree pairs and 28005 resolve from `Arcanum2.dat` (mount 4). The winning 30303 is the ten-statement `Arcanum5.dat` version (mount 7), ahead of eleven statements in `Arcanum4.dat`. The loose prototypes 8065, 8081, 8093, 8101 and 8311 all bind 30303/28005 and have complexity −30. The recovered campaign item is 8093. The effect definitions come from loose `rules/effect.mes`.
+
+Action 91 uses CE `item_effective_power_ratio` and rounds `(strength × power + 50) / 100`. The attachment stores its activation inputs with the original item ID. Rebuilding statistics and restoring a save use that snapshot. Removal withdraws the copies contributed by that instance. Both Kree WieldOn programs also request script EyeCandy 30 for an identified equip outside an aptitude rewield. None of these pairs schedules a timer.
+
+The staff binds **30056 to both Hit and CriticalHit** (7 and 34). CE dispatches Hit first, then CriticalHit on critical impact. Action 91 scales 100 by the staff's power. Action 80 reduces it by the target's opposing aptitude under `sub_461620`, with the wielder mitigating that opposition. If the inclusive 1–100 roll succeeds, a 1–2 roll chooses clear or set. The SCR calls entry 1, writes flag 2531 and calls entry 0. The interpreter stages the draws, flag write and matching callback pair together. Other equipment stays applied. An unmatched callback or unsupported pair remains diagnostic, including the unrelated Baneful Gauntlets timer.
+
+[Campaign evidence and native checks](KNOWN_ISSUES.md#m155-equipment-and-combat-entry) · [Installed tests](../src/content/world/inventory/combat/entry.rs)
+
 ## M149 bank dialogue and alarm
 
 **[Native acceptance passed](KNOWN_ISSUES.md#m149-native-checks).** SH-006 is closed. The player confirmed the M149 reputation behavior under PROG-003.

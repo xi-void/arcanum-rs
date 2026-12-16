@@ -198,10 +198,7 @@ impl Session {
         self.restore_awards(next);
         self.refresh_worn();
         let after = self.statistics();
-        // CE effect_add/remove preserve current HP and fatigue up to the new maxima.
-        let damage = |max: i64, current: i64| (max - current).clamp(0, i64::from(i32::MAX)) as i32;
-        self.character.health_damage = damage(after.max_health, before.current_health);
-        self.character.fatigue_damage = damage(after.max_fatigue, before.current_fatigue);
+        self.preserve_effect_vitals(None, &before, &after);
         self.revision += 1;
         true
     }

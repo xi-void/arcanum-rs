@@ -1,5 +1,20 @@
 use super::*;
 
+#[test]
+fn opposing_aptitude_is_mitigated_only_by_an_aligned_wielder() {
+    for sign in [1, -1] {
+        let item = ItemStats {
+            complexity: Some(75 * sign),
+            ..Default::default()
+        };
+        assert_eq!(item.opposition(0, 60 * sign), 0);
+        assert_eq!(item.opposition(-10 * sign, -60 * sign), 60);
+        assert_eq!(item.opposition(50 * sign, -60 * sign), 30);
+        assert_eq!(item.opposition(100 * sign, -60 * sign), 0);
+    }
+    assert_eq!(ItemStats::default().opposition(0, -100), 0);
+}
+
 fn sector_header(marker: u32) -> Vec<u8> {
     let mut bytes = vec![0; 4 + SIDE * SIDE * 4];
     bytes.extend(1u32.to_le_bytes()); // Empty roof list.
