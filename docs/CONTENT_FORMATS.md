@@ -541,3 +541,71 @@ behavior and ART structure remain separate.
 - CE `src/ui/schematic_ui.c` (`tech_from_schematic`, `schematic_ui_info_get`, `schematic_ui_parse_items`, `schematic_ui_draw_component`, `schematic_ui_process`) and `src/game/tech.c` (`tech_degree_level_get`, `tech_learn_schematic`, `tech_schematic_get`).
 - CE `src/game/item.c` (`sub_462540`, `item_weight`, `item_worth`), `item.h`, `invensource.c`, `map.c` (`map_apply_obj_patch`), `script.c` (`SAT_TRANSFORM_ATTACHEE_INTO_BASIC_PROTOTYPE`).
 - CE `src/game/description.c`, `oname.c`, `item_effect.c`, `a_name.c` and `first_party/tig/src/art.c` for text and art resolution.
+
+## M151 area targets and stun
+
+### Installed records
+
+Esquire’s two instances come from `modules/Arcanum.dat`, under
+`maps/crash site cave/` as `g_48040521_8eb6_4b17_a236_85eebd70c2b8.mob`
+and `g_49e744f3_790f_40a2_900a_a84c3a9420ff.mob`. The winning loose
+`data/proto/015172 - Generic.pro` has `OGF_IS_GRENADE`, `OIF_USE_IS_THROW`
+and program **179** in its first spell slot. **15152** is the description
+key. `Arcanum5.dat` wins over `Arcanum3.dat` for `mes/description.mes`
+and `rules/spelleyecandy.mes`, and over both 4 and 3 for
+`rules/spelllist.mes`.
+
+| Program | Recipients and application | Presentation |
+|---|---|---|
+| 179, records 11950–11961 | Begin enumerates the impact tile and objects within radius 3, excluding the thrower and party critters. Only critters match 11955, a Damage component with the Stunned flag and zero damage. Technology skips the magical save. | 11956–11957 select EyeCandy 1792 (ART 369, palette 1, sound 8808) and empty 1793. The tile summons basic 4050 (loose `004070 - Scenery.pro`) for the same effect with a destroy callback. The thrown item is spent once. |
+| 36, records 2800–2806 | One living, non-mechanical critter other than the caster. Begin checks magic resistance and Willpower −5. Extraordinary Willpower rejects the spell. An ordinary save reduces numerical damage, leaving the flag intact. Instant End invokes the same Damage flag. | Cast 360 and target 362 use sounds 16020 and 16025. |
+
+`Arcanum1.dat` supplies `art/eye_candy/tech-stungrenade_f.art` (nine frames
+at 15 fps). The actor uses its directional Stunned animation (23, `xbx`)
+and `mes/combat.mes` entry 16 from `Arcanum3.dat`. The impact callback
+can finish while actors still have turns to lose.
+
+CE's `MTComponentEyeCandy_ProcFunc` and `animfx_add` create an ordinary
+EyeCandy goal on each recipient and a callback goal on the summoned object.
+Entry 1792 requests a front overlay and animation without `anim_forever`.
+`AGbeginAnimEyeCandy` starts the sound, `AGupdateAnimEyeCandy` reaches
+the last frame and `AGendAnimEyeCandy` clears the overlay and light.
+Record 11961 destroys the summoned object. The stunned pose has its own
+goal. Advancing a combat round never invokes the impact components again.
+
+### CE and installed executable
+
+Static comparison used `Arcanum.exe` with SHA-256
+`57efb05733949d3b094251811a786fa3bbe9ca9c5382433163c4787adebab077`.
+CE's `intgame.c` and `combat.c` route a thrown item through projectile impact
+to `mt_item_notify_parent_attacks_loc`. In `mt_item.c` the item is the source
+and its parent is the attacker. The final landing tile anchors the area,
+including on a miss.
+
+- `target_context_build_list` (0x4F40B0) adds the location, clears the tile bit
+  for object enumeration, then evaluates objects in the inclusive rectangle.
+  The unrestricted radius mask at 0x4F435C is 0x3FFEF (all except projectiles).
+  CE resolves a scenery occupant through `OBJ_F_SCENERY_WHOS_IN_ME` at
+  0x4F2C60 before evaluating the candidate.
+  `location_dist` (0x4B96F0) uses the larger absolute coordinate difference.
+  There is no second sight test from the explosion. The leader comparisons
+  at 0x4F35F7–0x4F3658 confirm CE's party exclusions despite its inversion TODO.
+- The dispatch loop builds the list at 0x451259, checks shielding and reflection
+  at 0x45133D, checks saves at 0x45134D and evaluates each component at
+  0x4513AA before invoking it. A Dweomer Shield can block either program.
+  A thrown source cannot receive a reflected critter goal. The executable
+  bypasses the shield check for the parent itself (0x455571–0x455581).
+  CE moves that check below the shield. Neither program targets its parent here.
+  CE also includes equipment in magic resistance where vanilla reads stored
+  resistance. RS retains its existing effective resistance for aggressive spells.
+- `MTComponentDamage_ProcFunc` and `combat_dmg` honor TakingDamage script
+  rejection, invulnerability and nigh invulnerability. An inactive actor
+  cannot start the goal. Repeated stun does not restart it. Simultaneous
+  knockout or knockdown takes precedence in CE.
+- `anim_goal_animate_stunned` (0x4357B0) interrupts at priority 4 and ends
+  the current turn. The loop count is integer `(20 − Constitution) / 2`,
+  with at least the initial animation. `AGendAnimStunAnim` counts real-time
+  clips. In turn-based combat `sub_427000` subtracts three loops on the
+  victim’s turn (0x427079). That turn is lost even if the counter expires.
+  See [persistence](SAVEGAMES.md#m151-stun-recovery) and
+  [the installed replays](../src/content/world/interaction/tests/stun.rs).

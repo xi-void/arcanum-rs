@@ -131,6 +131,10 @@ impl Session {
             .clone()
     }
     pub(in crate::content::world::inventory) fn refresh_magick(&mut self) {
+        // Also retire completed one-shots carried by earlier saves.
+        for run in &mut self.magick.active {
+            run.retire_stun_impacts();
+        }
         self.rules.temporary = self.magick.effects(&Subject::Player, &self.rules);
         if self.character.scars > 0
             && let Some(scar) = self.rules.progression.spell_effects.get(&50)

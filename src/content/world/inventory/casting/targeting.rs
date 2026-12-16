@@ -264,6 +264,13 @@ impl InventoryReader {
         let empty = |tile| collision::can_stand(cell(tile)) && !on_tile(tile);
         let mut targets = vec![];
         if area {
+            // target_context_build_list adds the impact location separately,
+            // then enumerates objects in the inclusive location_dist square.
+            // Device use checked sight on the throw, not again from the blast.
+            let device = matches!(source, Subject::Item(_));
+            if device && has(&p.targets, "tgt_tile") {
+                targets.push(self.target(w, Aim::Tile(main.tile))?);
+            }
             let center = if has(&p.targets, "tgt_self") {
                 from
             } else {
@@ -277,7 +284,9 @@ impl InventoryReader {
                 })
                 .cloned()
                 .collect();
-            if distance(center, player_tile) <= p.radius && sees(w, center, player_tile, false) {
+            if distance(center, player_tile) <= p.radius
+                && (device || sees(w, center, player_tile, false))
+            {
                 let player = self.target(w, Aim::Player)?;
                 if player.matches_from(&flags, source)? {
                     targets.push(player)
@@ -304,7 +313,8 @@ impl InventoryReader {
                 }
                 // CE target.c enumerates the radius square for self-centered TGT_CONE.
                 let t = self.target(w, Aim::Object(r.key))?;
-                if t.matches_from(&flags, source)? && sees(w, center, tile, t.kind == Kind::Portal)
+                if t.matches_from(&flags, source)?
+                    && (device || sees(w, center, tile, t.kind == Kind::Portal))
                 {
                     targets.push(t)
                 }
@@ -349,6 +359,7 @@ impl InventoryReader {
                 }
             }
         } else if area
+            && !matches!(source, Subject::Item(_))
             && has(&p.targets, "tgt_tile")
             && p.components
                 .iter()

@@ -327,14 +327,16 @@ impl InventoryReader {
         let mut callback = None;
         for c in p.components.iter().filter(|c| c.phase == Phase::Begin) {
             match &c.operation {
-                Operation::Vital { .. } => self.apply_actor_vital(
-                    w,
-                    target,
-                    c,
-                    aptitude,
-                    resistance,
-                    Some(&Subject::Mobile(cast.caster)),
-                ),
+                Operation::Vital { .. } => {
+                    self.apply_actor_vital(
+                        w,
+                        target,
+                        c,
+                        aptitude,
+                        resistance,
+                        Some(&Subject::Mobile(cast.caster)),
+                    );
+                }
                 Operation::Eye { index, play, .. } => {
                     let (effect, fx) = self.start_attachment(
                         w,

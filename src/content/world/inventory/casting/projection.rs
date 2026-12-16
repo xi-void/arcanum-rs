@@ -454,6 +454,9 @@ impl SectorCache {
         &self,
         elapsed: Duration,
     ) -> Option<&Arc<LoadedFrame>> {
+        if let Some(clip) = self.player_stun_clip() {
+            return Some(&clip.frames[clip.index(0, elapsed)]);
+        }
         let model = self.player_form()?;
         let player = self.player.as_ref()?;
         let pose = player.sample(elapsed);
@@ -463,5 +466,11 @@ impl SectorCache {
             player.is_running(),
             elapsed,
         ))
+    }
+    pub(in crate::content::world) fn player_stun_clip(&self) -> Option<&FrameLoop> {
+        let state = &self.inventory.magick;
+        state
+            .bindings(&Subject::Player)
+            .find_map(|b| Some(state.stun.get(&b.stun?)?.as_ref()))
     }
 }

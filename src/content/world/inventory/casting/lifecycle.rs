@@ -120,6 +120,7 @@ impl InventoryReader {
             return fx;
         };
         let until = attachment.until;
+        let delay = attachment.start.saturating_sub(w.game_second);
         let run = w
             .cache
             .inventory
@@ -135,9 +136,11 @@ impl InventoryReader {
             && let Some(due) = until
         {
             run.callback = Some(run.callback.unwrap_or(due).max(due));
-            run.callback_left = Some(run.callback_left.unwrap_or_default().max(
-                Duration::from_millis(due.saturating_sub(w.game_second) * 125),
-            ));
+            // The game-second deadline rounds up. Use the actual clip length
+            // for animation and reload, including any queued Stack delay.
+            let left = Duration::from_millis(delay.saturating_mul(125))
+                + w.cache.effects[&(Some(k), entry)].duration();
+            run.callback_left = Some(run.callback_left.unwrap_or_default().max(left));
         }
         fx["entry"] = json!(entry);
         fx["owner"] = json!(id);
@@ -214,14 +217,16 @@ impl InventoryReader {
                     continue;
                 }
                 match &c.operation {
-                    Operation::Vital { .. } => self.apply_actor_vital(
-                        w,
-                        &mut t,
-                        c,
-                        aptitude,
-                        resisted,
-                        r.trap_origin.is_none().then_some(&source),
-                    ),
+                    Operation::Vital { .. } => {
+                        self.apply_actor_vital(
+                            w,
+                            &mut t,
+                            c,
+                            aptitude,
+                            resisted,
+                            r.trap_origin.is_none().then_some(&source),
+                        );
+                    }
                     Operation::Flag { field, mask, on } if phase == Phase::Callback => w
                         .cache
                         .inventory
@@ -282,16 +287,8 @@ impl InventoryReader {
             }
         }
         if run.ending || w.cache.inventory.magick.active[index].callback.is_none() {
-            for s in w.cache.inventory.magick.active.remove(index).summons {
-                for c in w.cache.inventory.state.changes.values_mut() {
-                    if matches!(&c.place,Place::WornBy(_,id,_) | Place::Owned(Owner::OriginalObject(_,id)) if *id==s.id)
-                    {
-                        c.place = Place::Retired;
-                        c.slot = None;
-                    }
-                }
-                w.cache.inventory.magick.actors.remove(&s.id.key());
-            }
+            Self::release_summons(w, index);
+            w.cache.inventory.magick.active.remove(index);
         }
         w.cache.inventory.refresh_magick();
         if !run.ending {
@@ -302,6 +299,19 @@ impl InventoryReader {
                 || "Item effect ended".to_owned(),
                 |s| format!("{} ended", s.name),
             );
+        }
+    }
+    fn release_summons(w: &mut InteractiveWorld, index: usize) {
+        let inv = &mut w.cache.inventory;
+        for s in std::mem::take(&mut inv.magick.active[index].summons) {
+            for c in inv.state.changes.values_mut() {
+                if matches!(&c.place,Place::WornBy(_,id,_) | Place::Owned(Owner::OriginalObject(_,id)) if *id==s.id)
+                {
+                    c.place = Place::Retired;
+                    c.slot = None;
+                }
+            }
+            inv.magick.actors.remove(&s.id.key());
         }
     }
     pub fn dismiss_spell(&mut self, w: &mut InteractiveWorld, slot: usize, now: Duration) {
@@ -471,7 +481,6 @@ impl InventoryReader {
     }
 
     pub fn tick_magick(&mut self, w: &mut InteractiveWorld, now: u64, elapsed: Duration) -> bool {
-        let mut changed = self.apply_script_spell_requests(w, elapsed);
         let dt = w
             .cache
             .inventory
@@ -479,6 +488,13 @@ impl InventoryReader {
             .animation_tick
             .replace(elapsed)
             .map_or(Duration::ZERO, |last| elapsed.saturating_sub(last));
+        let stun_dt = if w.cache.inventory.combat.timed() {
+            Duration::ZERO
+        } else {
+            dt
+        };
+        let mut changed = w.cache.inventory.magick.advance_stuns(None, stun_dt, now);
+        changed |= self.apply_script_spell_requests(w, elapsed);
         for r in &mut w.cache.inventory.magick.active {
             if let Some(left) = &mut r.callback_left {
                 *left = left.saturating_sub(dt);
@@ -576,7 +592,11 @@ impl InventoryReader {
                             c.phase == Phase::Callback && matches!(c.operation, Operation::Destroy)
                         }))
                 {
-                    self.end_spell(w, index, elapsed)
+                    if run.has_stuns() {
+                        Self::release_summons(w, index);
+                    } else {
+                        self.end_spell(w, index, elapsed)
+                    }
                 }
                 continue;
             }

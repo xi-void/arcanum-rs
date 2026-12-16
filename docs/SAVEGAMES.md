@@ -96,3 +96,16 @@ The combat record preserves both `turn_based` and `fast_turn_based`, including t
 
 
 Partial structural damage, busted state and respawn deadlines are stored per map. Sector objects retain their original record IDs and mobile containers their GUIDs. Item wear, broken appearance, generated junk piles and debris decay timers use the inventory record. Armed devices retain their location, original item and spell number, and absolute game-time deadline. Released grenades retain their destination and remaining flight alongside other combat projectiles. Older saves default to the original object state and an empty device queue.
+
+### M151 stun recovery
+
+Each affected actor’s magick binding stores the Stunned bit, directional ART
+ID (`stun`) and remaining animation time (`stun_left`). Load rebuilds the
+clip through the VFS. The first update converts an older single-target
+Stun deadline using 125 ms per remaining game second. Real time spends
+elapsed animation time. Turn-based combat spends three clip lengths per
+skipped turn for that actor alone. A summoned impact can finish independently.
+The impact callback saves its remaining clip time, including a queued
+start delay. RS resumes a partially played flash silently. Once only stun
+remains, refresh and load discard stale one-shot attachments, including
+those in earlier M151 saves. Neither path repeats the throw or consumption.
