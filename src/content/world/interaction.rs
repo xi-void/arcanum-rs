@@ -2410,6 +2410,7 @@ mod tests {
     mod pit;
     mod qintarra;
     mod ship;
+    mod stun;
     mod temple;
     mod tsen_ang;
     mod tulla;

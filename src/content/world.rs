@@ -1837,6 +1837,7 @@ impl SectorCache {
                 self.player_form()
                     .and_then(|m| m.delay(self.player.as_ref()?.facing(), elapsed)),
             )
+            .chain(self.player_stun_clip().map(|clip| clip.delay(elapsed, 1)))
             .chain(self.effect_delay(elapsed))
             .chain(self.walk_delay(&viewport, elapsed))
             .chain(self.door_delay(&viewport, elapsed))

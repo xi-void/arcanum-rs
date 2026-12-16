@@ -248,10 +248,10 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
 
 ### COMBAT-001 — Remaining combat compatibility
 
-- **Stun Grenade · P1 · Open.** In the native technologist campaign the player could throw Stun Grenades, but affected targets showed no stun. P1 reflects the loss of the grenade’s primary combat effect. The point at which the effect failed remains unverified.
+- **Stun Grenade · P1 · [Implemented in M151](#m151-stun-grenade), native acceptance pending.** A non-actor candidate aborted preparation of the whole impact before any recipient could be stunned.
 - **P2 · Partially resolved in M107.** The existing resolver provided half-AC hit adjustment, channel resistance, difficulty, skill and critical rolls, damage bonuses, XP, AP and initiative in all three modes. M107 adds CE's random location distribution (70% torso, 15% leg, 10% arm, 5% head), weapon and body charts, constitution saves, equipment condition and ambient light penalties. The weapon's aptitude-adjusted critical effects and the character's hit and fumble severity modifiers (including Born Under a Sign) feed the chart. Fate resolves the final attack outcome through the same chart. [Upstream attack and critical resolution](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L2327)
 - **Consequences.** Blindness and crippled limbs affect attacking, dodging, speed and equipment eligibility. Scars use installed effect 50. Injury flags, scars and equipment condition survive reload. Critical Heal and full healing spells can remove injuries. Fatigue knockouts use fatigue recovery. Fumbles can hurt the attacker, cause weapon wear, loss or destruction, and consume ammunition. Armour damage uses the struck location's slot. High-damage deaths select an available directional death sequence.
-- **Open engine dependencies.** Transient stun and non-fatigue knockdown require the original animation goals, action interruption and get-up timing. The chart records these rolls. Called shots, the injury logbook, arbitrary equipment damage/drop scripts and automatic weapon switching remain open. Ordinary combat sets facing directly. CE's incremental turn animation and tactical NPC spell or weapon selection remain separate work.
+- **Open engine dependencies.** Weapon critical stun and non-fatigue knockdown still require integration of the recorded rolls with the original goals and interruption rules. Called shots, the injury logbook, arbitrary equipment damage/drop scripts and automatic weapon switching remain open. Ordinary combat sets facing directly. CE's incremental turn animation and tactical NPC spell or weapon selection remain separate work.
 - **Floating feedback trace.** CE's melee impact and ranged impact (`sub_4B2F60`) call `combat_calc_dmg` and `combat_dmg`. Each damaging spell component calls `combat_dmg` for its recipient after the spell resistance check. That function applies resistance, totals health damage, commits the hit and sends combat.mes captions to `tf_add`. Verbose feedback includes an absorbed hit (zero HT), optional fatigue (FT) and a separate green poison line. A rejected spell and an ordinary miss produce no numeric caption. Dodge and critical outcomes use message entries. Healing uses `combat_heal` without a numeric caption. [Weapon damage and messages](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/combat.c#L1390) · [Spell damage](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/magictech.c#L2220) · [Healing](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/magictech.c#L2555)
 - **Vanilla presentation.** Supplied vanilla frames 0030–0033 show white `54 HT` and `21 HT` over separate recipients of an area attack. They establish amount-first ordering for health. Upstream formats that field as `HT 54`. Interface ART 229 resolves to Flare12Font. CE centers shadowed glyphs in a 200-pixel strip per target, with five line heights above a 90-pixel offset from its ground anchor. New hits queue one line apart on the same actor. At default speed the lines rise three original pixels every 50 ms, fade, and expire. The world draws them after objects, roofs and speech bubbles and before the interface. PC damage is red, party damage yellow and other damage white. The Classic switch defaults On, matching the supplied capture and the installed verbose preference. Upstream registers minimal as its fresh default. [Floater layout and lifetime](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/tf.c#L165) · [Draw order](https://github.com/alexbatalov/arcanum-ce/blob/a7ff41b300ef712f0e7d088183a3d08957110cdd/src/game/gamelib.c#L1702)
 - **Native verification.** The player checked the windowed release against vanilla at 800×600 / 100% and at the larger HUD scale, and confirmed the feedback works as intended. Capture `20261203-120553/0060.png` shows Fireflash's `45 HT` above the recipient in the 1280×720 Arcanum-RS window with the enlarged Classic HUD.
@@ -259,6 +259,62 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
 - Recruitable followers use the original dialogue, party orders, equipment, travel and kill credit. An allied summon can fight using its current form and ownership. Encounters use original hostility, sight, faction and supported script attachments. Some original dying and encounter scripts use operations beyond the script interpreter, reported by `rpc combat`.
 - **Virgil’s EnterCombat alignment script · P2 · Open.** In both M149 bank saves, after the guard attacks, Virgil’s separate `enter_combat_script_rejected` event reports `SAT_GET_STAT` at statement 1. The winning `Arcanum2.dat` SCR 1997 reads PC alignment at 0 and attachee alignment at 1 before adjusting the NPC and selecting a script. The second read is unsupported. Virgil still joins as an ally. This occurs after the teller’s transaction and does not roll it back.
 - **Installed regression baseline.** The M79-R installed-data run reproduced the pre-M78 failures in the Bates lighting composition, the dining-room mobile shadow probe and the Kna Tha rabbit position. The other 74 installed checks passed, including the external VFS smoke check with its mod fixture. M83-R and M84-R reproduced those same three failures in the 43 installed library checks. The other 40 passed, as did all 11 installed prototype and effect checks. The dropped-item eviction assertion follows the item's original identity through the rendered pickup target.
+
+#### M151 Stun Grenade
+
+**Reproduction.** The player’s `esquireb4bank` slot
+`000000000000000018f1673f588eafd10008896500000004` holds two instances
+of 15172. The original and both isolated source copies have SHA-256
+`58e1e12a94938b6ee5017975ff33049865afc6b0cf0d7c528bea11ffb2ba7cac`.
+Before the fix, Esquire walked to (90248,84173), aimed at the teller
+(90248,84171) and rolled 73 against 25. One grenade left inventory.
+It landed at (90248,84169) and dispatched program 179. Preparation then
+failed with `Missing actor ART for stun` before resistance, interruption
+or animation. The code requested an actor clip for every area candidate.
+
+**Correction.** [Component filters](CONTENT_FORMATS.md#m151-area-targets-and-stun)
+now gate preparation as well as execution. The location carries the impact
+effect. Eligible actors get the same stun goal as spell 36 with separate
+remaining times. The [installed replay](../src/content/world/interaction/tests/stun.rs)
+aims at (90249,84173) and lands on empty ground at (90249,84172).
+The guard and teller each lose two turns with unchanged health. The
+real-time replay interrupts a moving guard and saves with 4.968 seconds
+remaining. Reload preserves recovery and the guard resumes movement.
+M143 fatigue collapse and M150 Entangle remain separate controls.
+
+**Native follow-up, acceptance pending.** The player confirmed that both
+victims recovered after two turns but saw another flash in the next round.
+Replaying a copy of **M151 Before throw** showed a single detonation and
+one program 179 dispatch. The three initial overlays expired. The impact
+callback then rebuilt two silent actor overlays from stale bindings while
+the game clock was held. Reloading after impact also restored both flashes.
+RS now retires the finite overlays when only stun remains. The regression
+checks the three initial sound cues, no further impact sounds or rolls,
+silent mid-clip resume, both skipped turns and recovery.
+
+**Other area programs.** The only other installed Stunned components are
+single-target End records 2806 and 5956. Critter knockback at 11759, 11809,
+12258, 13059, 13959 and 14009 already checked its own targets. The installed
+175 control accepts scenery for damage and excludes it from knockback.
+No second instance of the same preparation failure was established.
+RS enumerates loaded actors, pickups and eligible structures. CE also
+resolves occupants of scenery before filtering. This broader case and
+the secondary sight checks in non-device area spells remain unverified.
+
+**Native acceptance pending.** Launch from the repository root. The isolated
+store contains the source copy and seven derived saves. Use Load Game to
+switch between them. The original player directory is outside this store.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m151-playtest" \
+  ./target/release/arcanum-rs play --windowed --ui classic --no-rpc \
+  --load-slot 000000000000000018f18ea050ac53ec0009b52600000009
+```
+
+1. In **M151 Before throw**, use the backpack grenade at Esquire’s feet to avoid scatter, or aim at the adjacent ground toward the guard. The other grenade is in quickbar slot 3. Check the impact flash, sound, one remaining grenade, two stunned NPCs and an unaffected party. Enable Floating Combat Text to see captions.
+2. Let the flash finish, then end two turns without throwing again. Expect no second flash or impact sound. Also load **M151 Stunned** or a fresh save made after the flash. Only the victims’ stun poses should continue until recovery. In **M151 Recovered**, end the turn and watch the guard act.
+3. In **M151 Real time**, watch the guard resume after about five seconds. In **M151 Shielded guard**, the guard has a scripted Dweomer Shield and the teller alone is stunned.
+4. In **M151 Before spell**, cast Stun on the guard. This copy grants the spell and Willpower 18. Compare **M151 Stun spell** for the single affected actor and recovery. For visual comparison, capture matching vanilla and RS frames at impact and during the stunned pose with both actors visible.
 
 ### GAME-OVER-001 — Original player-death lifecycle
 
@@ -296,7 +352,7 @@ The four player saves are successive points in Raethrys Telvanni’s story-16 ca
   - **Vanilla reference.** In the player's capture set `20261203-091636`, frames 0008–0010 show the learned Teleportation spell on the hotbar, the purple caster effect and then the picker. Frames 0016–0018 show the Ancient Temple selection and party arrival. Fatigue changes from 697 at selection to 672 on arrival. The second cast changes fatigue from 672 in frame 0022 to 647 in frame 0023 as the picker opens. CE's eligible marker callback charges the player spell again on arrival. A scroll supplies its own spell and incurs neither player charge.
   - **Arcanum-RS native check.** From an unrestricted area, cast Teleportation, capture the effect before the map opens, then select a different discovered location. Record the origin, selected marker and arrival. Repeat with Escape to check the cancelled journey and scroll count.
   - **Blocked travel.** In Fal'kins Maze the installed AntiTeleport rules block both Teleportation and Exiting. CE checks Teleportation at invocation, before the caster animation or fatigue charge. Exiting checks during its Movement component. Either attempted item use consumes one scroll and leaves the party in place with feedback.
-- **MAG-004 — Entangle allows movement toward an object · P2 · [Implemented in M150](#m150-entangled-approaches), native acceptance pending.** Ground clicks held the player in place but Use could walk to a passage or chest. Both spell and trap effects now prevent automatic movement while preserving actions within reach.
+- **MAG-004 — Entangle allows movement toward an object · P2 · [Resolved in M150](#m150-entangled-approaches).** Ground clicks held the player in place but Use could walk to a passage or chest. Both spell and trap effects now prevent automatic movement while preserving actions within reach.
 - **MAG-006 — Existing summons replay their arrival animation · P2 · Open, native observation.** Cast Summon Familiar, then Hellgate. The familiar replays the summoning ground animation when the demon appears. Cast Hellgate again and both earlier summons replay it. Drinking a fatigue potion with summons present also reproduced the replay.
   - The arrival animation should play once beneath each new summon. Existing summons should keep their authored persistent effects, and the potion should retain its own presentation. Possible causes to investigate include EyeCandy ownership and lifetime, rebuilding a summoned actor from active spell state, or refreshing actor presentation after inventory or vital changes. The cause remains unverified.
 
@@ -328,7 +384,7 @@ No such placement appeared at the Crash Site on map 5000 or in Crash Site Cave (
 
 **Headless evidence.** The [regressions](../src/content/world/interaction/tests/entangle.rs) walked from `entangle?` onto record 237, triggering the installed `Arcanum2.dat` magical trap (SCR flags 6). The installed `rules/spelllist.mes` entries 3550–3559 apply and clear the movement flag. Entangle excludes self, so the spell control gives Virgil Reflection Shield and casts learned Entangle at him. The resulting player binding survives reload and allows Shield of Protection. The door control applies the effect during a stride and again while waiting to cross. Rejected attacks spent no AP. An adjacent attack spent AP without moving.
 
-**Native acceptance pending.** From the repository root, launch the optimized windowed build against the isolated eight-slot store. Reload each case as needed. The four `M150` controls are derived test setups.
+**Native acceptance passed.** The player confirmed M150 and merged it. The isolated eight-slot store remains available for regression checks. The four `M150` controls are derived test setups.
 
 ```sh
 XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m150-playtest" \
@@ -629,7 +685,7 @@ These observations come from manual playtesting. The subsystem leads below are h
 - **Main campaign through Kerghan’s confrontation.** Native acceptance covers the M136 cinematic, the M137 transformation, attack and Virgil’s revolt, the M138 ending cinematics and Falchion pickup and equipment, and the M141 alternative ending (QUEST-029). Shell regeneration, the Falchion finisher, Void Ring handoff and slide lifecycle have installed regression coverage. [Checkpoints and choices](ORIGINAL_TRANSITIONS.md#kerghans-shell-and-endings)
 - **SCR and quest execution.** INV-006 awaits the M145 native corpse-looting check. QUEST-006 has a separate reward regression. The assassin and Radcliffe still need their authored conditions checked (NPC-009, DLG-003). See NPC-010 for the Brehgo regression.
 - **Tarant progression and equipment.** Prioritize reproducing the factory hostility and Repeater Rifle report (QUEST-007, COMBAT-010) and the blocked Machined Plate Mail equip (EQUIP-001). The Magnus reply (DLG-009) blocks a dialogue branch. Its broader impact is unknown.
-- **Technological combat.** Check Stun Grenade effects (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
+- **Technological combat.** Check [Stun Grenade effects](#m151-stun-grenade) (COMBAT-001), firearm sounds (AUD-005) and the combat music transition (AUD-006).
 - **HUD, audio and interactions.** Check XP progress (UI-012), quest feedback (QUEST-001), crafting sounds (AUD-004), dialogue voice and closing text (DLG-005, DLG-006), hotbar drag feedback (UI-008), and container inspection and destruction (WORLD-004, WORLD-009).
 
 #### Crash Site
@@ -775,6 +831,7 @@ XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m149-playtest" 
 - **COMBAT-006 — Ordinary walls selectable with spells, grenades and potions · P2 · Open.** M101 first reproduced wall selection in the Crash Site cave. M106 native play reproduced it with spells, hotbar grenades and potions. Ordinary melee, bow and firearm targeting behaved normally. The M88-R weapon regression rejects an ordinary wall and accepts a forced attack on a damageable control box.
   - **Shared hover path.** With an ability selected, `InteractiveWorld::update_hover` accepts the frontmost opaque raster from `pick_raster` and filters for eligible objects only for Pick Locks. A visible wall can therefore become the hover object before the selected spell or consumable has checked its target rules.
   - **Click resolution.** Ground-targeted spells project the pointer to a map tile. A grenade can use the picked object's tile as its destination. Potions check for a living recipient. These paths can produce the same wall highlight with different cast outcomes. The reports establish selectable walls. Damage to a wall or consumption of a potion on a wall remains unverified. A future correction should apply the selected ability's object filters during hover and preserve ground targeting for area effects.
+  - **M151 finding.** `use_explosive` converts `Aim::Object` to coordinates before scatter. Impact enumeration runs later and cannot correct an invalid hover or the chosen destination. CE checks wall type in `target_context_evaluate`. RS currently treats `tgt_obj_no_t_wall` as satisfied in the program matcher. [Proposed immediately after M151](BACKLOG_TRIAGE.md#c-proposed-milestones) as a dedicated selection change. Verify valid ground casts, destructible scenery, potion recipients and ordinary weapon targeting alongside wall rejection.
 - **COMBAT-009 — Entering combat leaves the player in the exploration pose · P2 · Open.** In the fresh native campaign, pressing `R` changed combat mode but left the player sprite in its ordinary stance, both unarmed and with a staff or other weapon equipped. Expect an unarmed combat stance or a visibly drawn equipped weapon with the appropriate original animation. Trace stance entry through weapon visibility and idle/draw animation selection in CE and Arcanum-RS. UI-014 covers the separate AP display.
 - **COMBAT-007 — Friendly combat targeting · Resolved in M91-R.** The combat cursor and attack order now check party allegiance, including controlled followers and allied summons. An ordinary click in combat stance leaves a living ally unharmed. Ctrl + click permits an intentional attack through the same combat path. Arcanum-RS uses Ctrl for the override that CE checks with Alt in `sub_54ED30`. After Virgil joined, RPC rejected an ordinary attack. A forced order produced a player attack roll against him.
 - **INV-004 — Empty loot piles remain visible · Resolved in M88-R.** Cleanup previously considered only generated piles. Transfers and Take All now apply CE’s `sub_463540` rule to authored junk piles too. An empty pile disappears. A sole remaining item moves to the pile tile with its original ID. The Crash Site Cave regression covers a rejected transfer, individual transfers, Take All and reload. Live RPC confirmed the pile’s removal and pickup of the surviving item.

@@ -290,6 +290,26 @@ impl Combat {
     pub(super) fn clear_actor_pose(&mut self, id: OriginalId) {
         self.poses.remove(&Some(id));
     }
+    pub(super) fn interrupt_for_stun(&mut self, t: &Target) {
+        let actor = t.mobile();
+        // A released shot is independent of the interrupted actor's motion.
+        self.poses.remove(&actor);
+        if let Some(i) = self
+            .casts
+            .iter()
+            .position(|cast| Some(cast.caster) == actor)
+        {
+            let cast = self.casts.remove(i);
+            self.log(cast.interruption("Stunned"));
+        }
+        if let Some(p) = self.party.iter_mut().find(|p| p.actor == actor) {
+            p.wait_ms = 0;
+        }
+        if self.timed() && self.party[self.turn].actor == actor {
+            self.next_turn();
+        }
+        self.caption(t, CombatCaption::Message(16));
+    }
     pub(super) fn log(&mut self, event: Value) {
         if self.history.len() == 32 {
             self.history.pop_front();
@@ -1470,6 +1490,12 @@ impl InventoryReader {
                 }
             }
             let c = &mut w.cache.inventory.combat;
+            if c.timed() && c.party[c.turn].actor == actor && t.stunned() {
+                // The turn is lost even if its decrement finishes the goal.
+                c.next_turn();
+                w.skip_stunned_turn(&t.subject);
+                continue;
+            }
             if let Some(id) = actor
                 && c.timed()
                 && c.party[c.turn].actor == actor

@@ -77,6 +77,8 @@ struct Binding {
     maximum: i32,
     #[serde(default)]
     stun: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stun_left: Option<Duration>,
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     overlays: Vec<i32>,
@@ -100,6 +102,7 @@ impl Binding {
             resistance: 0,
             maximum: 0,
             stun: None,
+            stun_left: None,
             overlays: vec![],
             destroy: false,
             visuals: vec![],
@@ -364,6 +367,20 @@ impl Target {
     }
     fn matches(&self, flags: &[String]) -> Result<bool, String> {
         self.matches_from(flags, &Subject::Player)
+    }
+    // The phase enumerates candidates. CE evaluates the component's own AoE
+    // against each candidate before invoking its operation.
+    fn accepts_component(&self, c: &Component, source: &Subject) -> Result<bool, String> {
+        Ok(self.spell & c.spell_flags == c.spell_flags && self.matches_from(&c.targets, source)?)
+    }
+    fn shielded(&self) -> bool {
+        self.spell & 0x800 != 0
+    }
+    fn reflects(&self, program: &Program, source: &Subject) -> bool {
+        &self.subject != source
+            && !self.shielded()
+            && self.spell & 0x2000 != 0
+            && !program.no_reflect
     }
     fn matches_from(&self, flags: &[String], caster: &Subject) -> Result<bool, String> {
         let mut categories = false;
@@ -678,18 +695,7 @@ fn stun_clip(vfs: &mut Vfs, frames: &mut FrameCache, art: u32) -> Result<Arc<Fra
     } else {
         path.clone()
     };
-    let mut pose = mobile::Pose::new(art, path);
-    let load = |f: &mut FrameCache, v: &mut Vfs, p: &mut mobile::Pose, index| {
-        p.load(v, f, index).map_err(|e| e.to_string())
-    };
-    let first = load(frames, vfs, &mut pose, 0)?;
-    let count = first.decoded.frame_count;
-    let fps = first.decoded.frames_per_second as u32;
-    let mut seq = vec![first];
-    for i in 1..count {
-        seq.push(load(frames, vfs, &mut pose, i)?)
-    }
-    Ok(Arc::new(FrameLoop::timed(seq, fps)?))
+    appearance::clip(vfs, frames, &mobile::Pose::new(art, path), true)
 }
 mod actors;
 mod appearance;
@@ -702,6 +708,7 @@ mod generators;
 mod lifecycle;
 mod loadout;
 mod projection;
+mod stun;
 mod targeting;
 mod transformation;
 use actors::npc_character;
@@ -1116,6 +1123,12 @@ impl InventoryReader {
                 return Err("Target already has an incompatible spell".into());
             }
             for c in &program.components {
+                if c.apply.is_empty()
+                    && (c.phase == Phase::Begin || c.stuns())
+                    && !t.accepts_component(c, &source)?
+                {
+                    continue;
+                }
                 match &c.operation {
                     Operation::Form(n) if *n >= 0 => {
                         let key = ModelKey::Form(*n as u32, c.palette.unwrap_or(0));
@@ -1192,29 +1205,22 @@ impl InventoryReader {
                             _ => return Err("Select a container, item or NPC".into()),
                         })
                     }
-                    Operation::Vital { flags, .. } if has(flags, "stunned") => {
-                        let art = match t.subject {
-                            Subject::Player => w.player_appearance(),
-                            Subject::Mobile(id) => {
-                                if let Some(s) = w.cache.inventory.magick.spawn(id) {
-                                    let (_, d) = spawn_defaults(&mut self.vfs, s.prototype)?;
-                                    d.current_art.or(d.original_art)
-                                } else {
-                                    t.key
-                                        .and_then(|k| w.cache.npc(k))
-                                        .and_then(|(r, _)| r.current_art.value())
-                                }
+                    Operation::Vital { .. } if c.stuns() && t.kind == Kind::Actor => {
+                        let reflected;
+                        let recipient = if t.reflects(&program, &source) {
+                            if environmental || caster_flags & 0x2000 != 0 {
+                                continue;
                             }
-                            _ => None,
+                            reflected = self.target(w, Aim::Player)?;
+                            &reflected
+                        } else {
+                            t
+                        };
+                        if recipient.can_stun() {
+                            stuns.insert(recipient.mobile(), self.prepare_stun(w, recipient)?);
                         }
-                        .ok_or("Missing actor ART for stun")?;
-                        let clip = stun_clip(&mut self.vfs, &mut self.frames, art)?;
-                        stuns.insert(t.key, (art, clip));
                     }
-                    Operation::Goal(goal)
-                        if goal == "anim_goal_knockback"
-                            && t.matches_from(&c.targets, &source)? =>
-                    {
+                    Operation::Goal(goal) if goal == "anim_goal_knockback" => {
                         let from = w.cache.player.as_ref().unwrap().tile();
                         let direction = npc::facing(from, t.tile).unwrap_or(4);
                         let mut to = t.tile;
@@ -1301,12 +1307,6 @@ impl InventoryReader {
                     }
                     _ => (),
                 }
-                if c.apply.is_empty()
-                    && c.phase == Phase::Begin
-                    && !matches!(c.operation, Operation::Summon { .. })
-                {
-                    t.matches_from(&c.targets, &source)?;
-                }
             }
         }
         let potential = targets
@@ -1380,8 +1380,12 @@ impl InventoryReader {
             ));
         }
         let cost = program.cost;
-        let ap_spent = if impact && !environmental {
-            if scroll.is_none() && !program.skip_begin_cost {
+        // The thrower is the attacker even when the device is the source.
+        // Release has already paid for the device and AP.
+        let thrown_stun =
+            device_source.is_some() && program.components.iter().any(Component::stuns);
+        if impact && (!environmental || thrown_stun) {
+            if !environmental && scroll.is_none() && !program.skip_begin_cost {
                 w.cache.inventory.charge_spell(
                     (id / 5) as u32,
                     cost,
@@ -1400,11 +1404,14 @@ impl InventoryReader {
                     if let Subject::Mobile(actor) = t.subject
                         && t.kind == Kind::Actor
                         && t.hp < t.maximum
+                        && (!thrown_stun || !t.shielded() && !t.reflects(&program, &source))
                     {
                         self.engage(w, actor, false, None)?;
                     }
                 }
             }
+        }
+        let ap_spent = if impact && !environmental {
             w.cache.inventory.pay_combat_ap(None, 4)
         } else {
             0
@@ -1497,11 +1504,10 @@ impl InventoryReader {
                 applied.push(json!({"target":t.subject,"outcome":"target_gone"}));
                 continue;
             }
-            if (trap.is_some() || t.subject != Subject::Player)
-                && t.spell & 0x2000 != 0
-                && !program.no_reflect
-            {
-                if trap.is_some() {
+            if t.reflects(&program, &source) {
+                // sub_455550 reflects onto the source object. A thrown device
+                // or trap is not its owner and cannot receive a critter goal.
+                if environmental {
                     applied.push(json!({"target":t.subject,"outcome":"reflected"}));
                     continue;
                 }
@@ -1512,7 +1518,9 @@ impl InventoryReader {
                 result["reflected_by"] = json!(t.subject);
                 *t = self.target(w, Aim::Player)?;
             }
-            let (passed, resistance) = if matches!(
+            let (passed, resistance) = if t.shielded() {
+                (false, 0)
+            } else if matches!(
                 method,
                 Method::ScriptSpell {
                     resistible: false,
@@ -1530,7 +1538,7 @@ impl InventoryReader {
                     &mut w.cache.inventory,
                 )
             };
-            if !passed || t.spell & 0x800 != 0 {
+            if !passed {
                 applied
                     .push(json!({"target":t.subject,"outcome":"resisted","resistance":resistance}));
                 continue;
@@ -1538,26 +1546,17 @@ impl InventoryReader {
             let mut binding = Binding::new(t.subject.clone());
             binding.resistance = resistance;
             binding.maximum = t.maximum;
-            if let Some((art, clip)) = stuns.remove(&t.key) {
-                let cycles = ((20 - t.attributes[2]) / 2).max(1) as u32;
-                let duration = clip
-                    .period()
-                    .saturating_mul(clip.frames.len() as u32)
-                    .saturating_mul(cycles);
-                binding.stun = Some(art);
-                binding.critter |= 0x20;
-                run.due = Some(
-                    w.game_second
-                        .saturating_add((duration.as_millis() * 8).div_ceil(1000) as u64),
-                );
-                w.cache.inventory.magick.stun.insert(art, clip);
-            }
             let hp_before = t.hp;
             let start_summons = run.summons.len();
             for c in program
                 .components
                 .iter()
-                .filter(|c| c.phase == Phase::Begin)
+                // Instant spells such as Stun reach End at impact. The combat
+                // goal outlives the spell, without replaying damage on recovery.
+                .filter(|c| {
+                    c.phase == Phase::Begin
+                        || c.phase == Phase::End && c.stuns() && run.due.is_none()
+                })
             {
                 if !c.apply.is_empty() {
                     if has(&c.apply, "tgt_summoned") {
@@ -1611,9 +1610,7 @@ impl InventoryReader {
                 {
                     continue;
                 }
-                if !t.matches_from(&c.targets, &source)?
-                    || c.spell_flags != 0 && t.spell & c.spell_flags == 0
-                {
+                if !t.accepts_component(c, &source)? {
                     continue;
                 }
                 match &c.operation {
@@ -1811,18 +1808,25 @@ impl InventoryReader {
                             };
                             self.damage_ground_item(w, t, amount, trigger)?;
                         } else {
-                            self.apply_actor_vital(
+                            let applied = self.apply_actor_vital(
                                 w,
                                 t,
                                 c,
                                 stats.aptitude,
                                 resistance,
-                                if environmental {
+                                if environmental && !thrown_stun {
                                     device_source.as_ref()
                                 } else {
                                     Some(&Subject::Player)
                                 },
                             );
+                            if applied
+                                && c.stuns()
+                                && t.can_stun()
+                                && let Some((art, clip)) = stuns.remove(&t.mobile())
+                            {
+                                w.begin_stun(t, &mut binding, art, clip);
+                            }
                         }
                     }
                     Operation::Dispel => {
@@ -1954,7 +1958,11 @@ impl InventoryReader {
             run.bindings.push(binding);
         }
         let all_resisted = run.bindings.is_empty();
-        if !all_resisted && (run.due.is_some() || run.callback.is_some() || !run.summons.is_empty())
+        if !all_resisted
+            && (run.due.is_some()
+                || run.callback.is_some()
+                || !run.summons.is_empty()
+                || run.has_stuns())
         {
             w.cache.inventory.magick.active.push(run)
         }
@@ -2015,11 +2023,11 @@ impl InventoryReader {
         apt: i32,
         resistance: i32,
         source: Option<&Subject>,
-    ) {
+    ) -> bool {
         if matches!(c.operation, Operation::Vital { heal: false, .. })
             && !self.allow_actor_damage(w, t, source)
         {
-            return;
+            return false;
         }
         if let Operation::Vital {
             heal: true, flags, ..
@@ -2036,13 +2044,14 @@ impl InventoryReader {
                 crate::content::script::Event::Resurrect,
             )
         {
-            return;
+            return false;
         }
         let alive = t.hp < t.maximum;
         apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source);
         if alive && t.hp >= t.maximum {
             self.run_dying_scripts(w);
         }
+        true
     }
 }
 fn vital_roll(
