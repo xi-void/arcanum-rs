@@ -314,6 +314,9 @@ impl InteractiveWorld {
         self.identification = None;
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
+            if reason == "cancelled" {
+                session.cancel(&mut self.cache.scripts);
+            }
             if matches!(reason, "completed" | "cancelled") {
                 self.cache.scripts.met_npcs.insert(session.target.clone());
             }
@@ -882,6 +885,16 @@ impl super::inventory::InventoryReader {
         balance: u64,
         open: bool,
     ) {
+        // CE starts a nested SAT_DIALOG during the response. When the speaker
+        // hands off to its replacement attachment, keep the conversation modal
+        // across the switch. Never drain older speech or a multi-actor sequence.
+        let resume = !open
+            && world.cache.scripts.speeches.is_empty()
+            && matches!(scripts.speeches.as_slice(), [next]
+                if next.dialogue && next.owner == session.target
+                    && next.script.is_some()
+                    && next.script == scripts.replacements.get(&next.owner)
+                        .and_then(|events| events.get(&Event::Dialogue)).copied());
         world.cache.replace_scripts(scripts);
         self.present_script_eyes(world);
         session.paid |= world.inventory_counters()[0] < balance;
@@ -894,6 +907,9 @@ impl super::inventory::InventoryReader {
             world.finish_floating_greeting();
         } else {
             world.close_dialogue("completed");
+            if resume && world.transition.is_none() && world.cache.scripts.written.is_none() {
+                self.present_script_speech(world);
+            }
         }
     }
 }

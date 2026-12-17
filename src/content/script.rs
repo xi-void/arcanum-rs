@@ -450,6 +450,7 @@ pub(super) struct Interaction {
     pub stats: [Option<i32>; 28],
     pub vitals: [[i32; 2]; 2],
     pub spell_flags: Option<u32>,
+    pub actor_spell_flags: BTreeMap<crate::sector::objects::OriginalId, u32>,
     pub gold: [i64; 2],
     pub items: Vec<(u8, u32, String)>,
     pub substitute: Option<String>,
@@ -643,6 +644,13 @@ impl Slot {
 }
 
 impl State {
+    pub(super) fn replace_attachment(&mut self, attachment: &Attachment, script: i32) {
+        self.replacements
+            .entry(attachment.owner.clone())
+            .or_default()
+            .insert(attachment.event, script);
+    }
+
     fn loop_actor_dead(&self, actor: Actor, owner: &str) -> Option<bool> {
         if let Some(facts) = &self.interaction
             && let Some(speaker) = &facts.speaker
@@ -1174,6 +1182,27 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    /// Some temporary Dialog attachments have a silent re-entry path
+    /// consisting solely of a literal script change followed by return.
+    pub(super) fn entry_redirect(&self) -> Option<i32> {
+        let mut rows = self
+            .statements
+            .iter()
+            .skip_while(|s| s.condition.opcode == 0 && s.action.opcode == 0);
+        let change = rows.next()?;
+        let end = rows.next()?;
+        if self.flags == 0
+            && change.condition.opcode == 0
+            && change.action.opcode == 6
+            && end.condition.opcode == 0
+            && end.action.opcode == 1
+        {
+            change.action.literal(0).filter(|id| *id > 0)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn heals_recipient_fatigue(&self) -> bool {
         self.statements.iter().any(|row| {
             [&row.action, &row.otherwise]
@@ -1759,11 +1788,14 @@ impl Code {
                 11 if actor(cond.focus(0)) == Some(0) => {
                     view.state().interaction.as_ref().map(|s| s.bad_associates)
                 }
-                12..=16 if actor(cond.focus(0)) == Some(0) => view
+                12..=16 => view
                     .state()
                     .interaction
                     .as_ref()
-                    .and_then(|s| s.spell_flags)
+                    .and_then(|s| match actor_target(cond.focus(0))? {
+                        None => s.spell_flags,
+                        Some(id) => s.actor_spell_flags.get(&id).copied(),
+                    })
                     .map(|flags| {
                         flags
                             & match cond.opcode {
@@ -2256,11 +2288,7 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state
-                        .replacements
-                        .entry(attachment.owner.clone())
-                        .or_default()
-                        .insert(attachment.event, script);
+                    state.replace_attachment(attachment, script);
                     None
                 }
                 5 if calls.depth == 0
@@ -4843,6 +4871,58 @@ pub(super) mod tests {
         input.triggerer = Actor::Npc(id(3), None);
         assert!(script.execute(&input, &mut state).is_err());
         assert!(state.interaction.unwrap().operations.is_empty());
+    }
+
+    #[test]
+    fn group_visibility_reads_each_loop_actor_and_requires_its_flags() {
+        let script = fixture(
+            4,
+            &[
+                (108, 18),
+                (112, 13), // everyone in the triggerer's group
+                (196, 15),
+                (200, 10), // current object is invisible
+                (284, 11),
+                (288, 0x030101),
+                (296, 7),
+                (300, 7),
+                (304, 1), // else gv7 += 1
+                (372, 19),
+                (504, 1),
+            ],
+        );
+        let id = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [7; 16],
+        };
+        let owner = attachment("speaker", Event::Dialogue);
+        let mut state = State {
+            interaction: Some(Interaction::default()),
+            ..Default::default()
+        };
+        state.followers.insert(
+            id.key(),
+            party::Follower {
+                name: 7,
+                leader_level: 1,
+                forced: false,
+                waiting: false,
+                dead: false,
+                orders: Default::default(),
+            },
+        );
+        let input = invocation(&owner);
+        let fault = script.execute(&input, &mut state).unwrap_err();
+        assert_eq!(fault.statement, Some(1));
+        assert_eq!(fault.operation.unwrap().opcode, 15);
+        for (pc, follower, count) in [(0, 0x200, 2), (0, 1, 1), (1, 0, 1), (1, 1, 0)] {
+            let facts = state.interaction.as_mut().unwrap();
+            facts.spell_flags = Some(pc);
+            facts.actor_spell_flags.insert(id, follower);
+            state.variables.clear();
+            assert_eq!(script.execute(&input, &mut state).unwrap().statement, 3);
+            assert_eq!(state.read(&owner, Slot::GlobalVariable(7)), Some(count));
+        }
     }
 
     #[test]

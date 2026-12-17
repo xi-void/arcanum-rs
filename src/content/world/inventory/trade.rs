@@ -890,10 +890,11 @@ impl InteractiveWorld {
                 && let Some((r, _)) = self.actor_order(id).and_then(|k| self.cache.npc(k))
                 && let Some(proto) = &r.prototype
             {
-                let (_, s) = self
-                    .cache
-                    .inventory
-                    .npc_vitals(id, &proto.defaults, &r.instance());
+                let (actor, s) =
+                    self.cache
+                        .inventory
+                        .npc_vitals(id, &proto.defaults, &r.instance());
+                facts.actor_spell_flags.insert(id, actor.spell_flags);
                 facts
                     .follower_fatigue
                     .insert(id, [s.current_fatigue as i32, s.max_fatigue as i32]);
@@ -907,11 +908,12 @@ impl InteractiveWorld {
                     return None;
                 };
                 let (r, _) = self.cache.npc(self.actor_order(*id)?)?;
-                let (_, stats) = self.cache.inventory.npc_vitals(
+                let (actor, stats) = self.cache.inventory.npc_vitals(
                     *id,
                     &r.prototype.as_ref()?.defaults,
                     &r.instance(),
                 );
+                facts.actor_spell_flags.insert(*id, actor.spell_flags);
                 Some((*id, stats.current_health))
             })
             .collect();

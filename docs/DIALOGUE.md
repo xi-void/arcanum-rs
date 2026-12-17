@@ -2,7 +2,8 @@
 
 With Classic active, hover an NPC to read their description in the bottom HUD.
 Left-click to approach and talk. Click a response to continue. **Escape**
-closes the conversation. **[** and **]** change the shared interface scale
+closes an unpaid conversation. After payment, finish with an authored reply.
+**[** and **]** change the shared interface scale
 while dialogue is open. Scroll over the speech or responses to read
 overflowing text. **Page Up** and **Page Down** advance by a page.
 The Voice slider under **Escape → Options → Sound**
@@ -97,11 +98,96 @@ Plain `G:` greetings use the original class or race tables and available
 character state. Several simple CE generic response directives use the installed `gd_*.mes`
 tables. More complex directives depend on their corresponding gameplay systems.
 
+### Switching dialogue attachments
+
+CE's `dialog_ui_process_option` runs the continuation before returning to
+input. A nested `SAT_DIALOG` calls the dialogue UI directly. RS previously
+closed the front conversation and waited for an unrelated timer to service
+the speech queue. A requested redraw alone could not open the next turn.
+During that interval, the world could receive input.
+
+When a completed reply queues one dialogue for the same speaker's replacement
+attachment, RS consumes it through `present_script_speech` before returning
+from the reply. The existing opener resolves the new resources, checks the
+speaker and evaluates live conditions. Older speech, sequences, floating
+lines, other speakers, travel, written messages and blocking fades retain
+their normal ordering. No dialogue data is cached across the switch.
+
+The HUD invalidates the old response hit targets until it lays out the new
+turn. Speaker, script and line together identify the scroll position since
+both dialogues may start at line 1. Escape can still cancel an unpaid
+conversation. The [normal and debug exit rules](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow)
+are a follow-up.
+
+#### M157 timing and input checks
+
+The player saw about 500 ms between selecting either destination and the
+next dialogue in RS, with effectively immediate transitions in vanilla/UAP.
+The release build previously returned from the reply with no conversation
+active. Only a later `ResumeTimeReached` event presented the queued dialogue.
+For stationary characters, sampled time to the earliest unrelated deadline
+ranged from 40 to 2,000 ms, including 426 and 635 ms. These are scheduled
+intervals. Other events can change them.
+
+Optimized Rust measurements used the windowed production paths on the
+i5-6300U with installed UAP and Classic at 1280×720, 100% scale. Each
+checkpoint ran both routes in opposite order, with a first selection and
+five repeats per route after cancellation. Timings cover response dispatch,
+opening the destination and refreshing the HUD. They exclude the initial
+conversation, idle wait and frame presentation.
+
+| Median across both campaigns | Before | After |
+|---|---:|---:|
+| First selection per route and character (4) | 8.87 ms | 8.41 ms |
+| Repeated selections (20) | 9.16 ms | 9.59 ms |
+| Selections requiring a subsequent timer event | 24/24 | 0/24 |
+
+Before the change, median nested execution including attachment changes
+and passenger counting took 0.14 ms. Two SCR resolutions took 0.08 ms
+combined, with 0.11 ms for reads and decoding. The destination DLG took
+0.17 ms to read and decompress, 1.20 ms including parsing. Building the
+turn and evaluating responses took 0.012 ms. Voice lookup and generic
+messages took 0.29 ms. Neither opening line requested an audio clip.
+The two inventory snapshots took 1.79 and 1.86 ms. Each state clone and
+the response commit took under 0.05 ms at the median. HUD refresh took
+3.03 ms. Both builds made eight VFS reads per selection. The improvement
+comes from removing the wait.
+
+The [Classic regression](../src/viewer/hud/dialogue.rs) checks repeated
+hits on the old response bounds and a point outside the rows before
+layout, cancellation before redraw, the paid Escape guard and single
+charges and refunds. With the [isolated store](SAVEGAMES.md#m157-native-checkpoints)
+and `ARCANUM_GAME_DIR` set, run
+`cargo test --locked --features windowed --bin arcanum-rs installed_m157_rapid_dialogue_input -- --ignored`.
+Physical input timing and the first visible frame require native verification.
+
 ## Trading and scripted transfers
 
 An available `B:` response opens the active NPC's inventory or nearby original substitute chest. Its response effects execute on selection. Closing barter follows the response destination with the current inventory and reaction. Classic reads its two panes, scroll controls, offer, portrait and purse from the shared HUD theme.
 
 The interpreter resolves named items against runtime ownership. DLG `in` transfers an existing named item. A negative number gives it to the player from the speaker or substitute stock. DLG `$$` awards gold for positive values and transfers payment to the speaker for negative values. SCR conditions 2 and 17 query gold and named items. Actions 35 and 41 change one actor's gold or move a named item between actors. All writes for an interaction commit together after the destination and inventory operations validate.
+
+### Payment confirmation
+
+Some DLG responses write a quantity one turn before collecting money. In
+the [Vermillion Station scripts](SCR_COVERAGE.md#m157-group-visibility-and-ticket-reservations),
+the refund menu checks only the quantity. Publishing it at the quote would
+allow a free refund after Escape or a save followed by reload.
+
+RS stages a single positive `gv` assignment from zero when the destination
+offers both payment and cancellation and every authored response either
+debits gold or clears that variable. This includes hidden responses. The
+speaker line and its conditions see the staged value. Only the next
+successful response can commit it, together with the live balance check,
+payment and other effects. A decline runs its original cleanup. Rejection
+keeps the quote open. The unpaid value never enters a campaign save.
+
+Escape also handles a temporary replacement whose normal entry consists
+only of optional no-ops, an unconditional literal action 6 and a return
+that skips default behavior. If that replacement is still attached, RS
+applies the redirect immediately so the next talk reaches the front
+dialogue. This is an RS cancellation safeguard. Normal farewells use the
+authored SCR continuation. General implicit exit scripts remain deferred.
 
 ## Voice packs and VFS overrides
 

@@ -174,8 +174,68 @@ rules using [RS character aptitude](../src/content/character.rs). Sector
 `68719477705` in `modules/Arcanum.dat` applies −20. Raethrys has 22 saved
 magick points plus 3 from race and 4 from background (effects 66 and 341).
 Her result of 125 is capped at +100. Esquire’s 12 technological points
-give −66 before the sector adjustment. Live readings and conductor thresholds
-remain for [M157 verification](BACKLOG_TRIAGE.md#m157-vermillion-station-tickets).
+give −66 before the sector adjustment. Restoring both worlds confirmed
+these aptitudes and effective Persuasion and Haggle levels of zero.
+
+### M157 native checkpoints
+
+The isolated store is `$HOME/.local/share/arcanum-rs/regression-fixtures/m157-playtest/arcanum-rs/saves/`.
+The original names identify byte copies of the pre-purchase saves above.
+Additional slots are named **M157 - Esquire -** or **M157 - Raethrys Telvanni -**
+followed by the stage below. The headless saves have no preview image.
+
+| Stage | Esquire slot ID | Raethrys slot ID |
+|---|---|---|
+| Before purchase | `000000000000000018f1d386a205a148000b5fe30000000b` | `000000000000000018f1d428ae6e3249000b666300000000` |
+| Ashbury purchased | `000000000000000018f1f9c89e54f9e5000bcad300000001` | `000000000000000018f1f9cf6a7c3aad000bcad300000005` |
+| Before refund | `000000000000000018f1f9de1b5a6922000bcad300000009` | `000000000000000018f1f9e40da12cdf000bcad30000000d` |
+| Refunded | `000000000000000018f1f9de345bd3b2000bcad30000000b` | `000000000000000018f1f9e424dff81c000bcad30000000f` |
+| Conductor | `000000000000000018f1f9cf0c75ac9d000bcad300000003` | `000000000000000018f1f9d4abc4787a000bcad300000007` |
+
+**Ashbury purchased** is at the counter after the farewell. **Before refund**
+is back at the counter after reconstructing a distant sector and returning.
+**Conductor** is a separate branch at (62066, 65566), within talk range
+of the front conductor before any recorded meeting. Each paid checkpoint
+has two seats for Ashbury, with `gf 2327 = 1` and `gv 1037 = 2`. The
+refund clears both. No ticket object is created. The existing script and
+gold records carry the transaction without changing the save format.
+
+**17 December 2026.** The player confirmed full native acceptance of the
+counter for both characters. Preserve both **Conductor** slots for the
+railway milestone. From either checkpoint, follow the reservation check
+to “Can we board then?” The player confirmed the [SCR 1748 failure at
+statement 18](KNOWN_ISSUES.md#tarant-vermillion-station) in native play.
+
+From the repository, start on Esquire. Use **Load Game** to switch to
+`raethrysticket` or any other stage. Use new slots for manual saves.
+
+```sh
+XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m157-playtest" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" --windowed --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1d386a205a148000b5fe30000000b
+```
+
+| Two regular seats | Before | Paid | Refunded |
+|---|---:|---:|---:|
+| Esquire | 90,896 | 90,746 | 90,846 |
+| Raethrys | 91,589 | 91,439 | 91,539 |
+
+1. Check that the agent offers Ashbury and Blackroot. Cancel at the quote. Reopen and request a refund for that destination. Expect no record and unchanged gold.
+2. Reserve two seats. Try the high-complexity answer with Raethrys and the first-class answers with Esquire. Confirm the 150 charge and finish the conversation.
+3. Save, restart and reload. Ask to reserve the same route again. The existing reservation should prevent a second charge. Check ownership here, since the pack has no paper ticket.
+4. Ask for the other destination's refund first. Then refund the booked route using the change-of-plans response. Expect 100 back once. Finish, save and reload. Confirm there is no further payout. Repeat from the original copy for the other route.
+
+To repeat the [headless tests](../src/content/world/interaction/tests/tickets.rs),
+use the same isolated store and UAP install. Setting `ARCANUM_M157_EXPORT=1`
+also writes new named slots. Keep it unset for normal tests.
+
+```sh
+fixtures="$HOME/.local/share/arcanum-rs/regression-fixtures"
+XDG_DATA_HOME="$fixtures/m157-playtest" ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked --lib installed_m157 -- --ignored --nocapture --test-threads=2
+sha256sum --check --quiet "$fixtures/m157-playtest/SHA256SUMS.originals"
+(cd "$fixtures/m157-playtest/arcanum-rs/saves" && sha256sum --check ../../SHA256SUMS.checkpoints)
+```
 
 ### Other campaign checkpoints
 

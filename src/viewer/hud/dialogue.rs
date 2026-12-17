@@ -4,7 +4,7 @@ use arcanum_rs::content::dialogue::Conversation;
 
 #[derive(Default)]
 pub(super) struct DialogueLayout {
-    turn: Option<(String, i32)>,
+    turn: Option<(String, i32, i32)>,
     responses: Scroll,
     speech: Scroll,
 }
@@ -57,10 +57,18 @@ impl Hud {
             .dialogue_layout
             .turn
             .as_ref()
-            .is_some_and(|(target, line)| *target == session.target && *line == session.turn.line)
+            .is_some_and(|(target, script, line)| {
+                *target == session.target
+                    && *script == session.script_id()
+                    && *line == session.turn.line
+            })
         {
             self.dialogue_layout = DialogueLayout {
-                turn: Some((session.target.clone(), session.turn.line)),
+                turn: Some((
+                    session.target.clone(),
+                    session.script_id(),
+                    session.turn.line,
+                )),
                 ..Default::default()
             };
         }
@@ -319,5 +327,92 @@ impl Hud {
             scroll.offset.saturating_add(step).min(scroll.limit)
         };
         self.clear_dialogue_choices();
+    }
+}
+
+#[test]
+#[ignore = "requires installed UAP and the isolated M157 playtest store"]
+fn installed_m157_rapid_dialogue_input() {
+    use crate::viewer::{
+        interaction_tests::{reply, resources, scene},
+        save,
+    };
+
+    // All these inputs arrive before another layout. Use the actual Classic
+    // row bounds and the same hit test as Viewer::dialogue_event.
+    fn select(hud: &mut Hud, reader: &mut InventoryReader, world: &mut InteractiveWorld, id: i32) {
+        let session = world.conversation().unwrap();
+        hud.set_dialogue(Some(session), Some((640, 360)), (1280, 720));
+        let row = session
+            .turn
+            .responses
+            .iter()
+            .position(|r| r.id == Some(id))
+            .unwrap();
+        let index = hud
+            .components
+            .iter()
+            .position(|c| c.config.response == Some(row))
+            .unwrap();
+        let rect = hud.placed[index].as_ref().unwrap().rect;
+        let point = (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2);
+        assert_eq!(hud.dialogue_choice(point), Some(row));
+        reply(world, reader, hud, id).assert_idle();
+        // The new conversation must capture even non-response presses, while
+        // the old row cannot select a choice in the new turn.
+        assert!(world.conversation().is_some() && world.script_state().written.is_none());
+        for p in [point, (640, 360), point] {
+            assert_eq!(hud.dialogue_choice(p), None);
+        }
+    }
+
+    const AGENT: &str = "2:4ee615482f5cd4118f1d00a0cc6511c6";
+    let store = save::Store::user().unwrap();
+    for (slot, buy, script, refund) in [
+        (
+            "000000000000000018f1d386a205a148000b5fe30000000b",
+            2,
+            1751,
+            13,
+        ),
+        (
+            "000000000000000018f1d428ae6e3249000b666300000000",
+            3,
+            2233,
+            14,
+        ),
+    ] {
+        let s = store.load(slot).unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        let mut reader = InventoryReader::new(resources());
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        let gold = world.inventory_counters()[0];
+
+        reader.talk_to_actor(&mut world, AGENT).unwrap();
+        select(&mut hud, &mut reader, &mut world, buy);
+        assert_eq!(world.conversation().unwrap().script_id(), script);
+        // Escape at the first possible opportunity, before the next redraw.
+        world.close_dialogue("cancelled");
+        assert!(world.conversation().is_none());
+        assert!(!reader.present_script_speech(&mut world));
+        assert_eq!(world.inventory_counters()[0], gold);
+
+        reader.talk_to_actor(&mut world, AGENT).unwrap();
+        select(&mut hud, &mut reader, &mut world, buy);
+        for id in [3, 68, 87, 95, 143, 18] {
+            reply(&mut world, &mut reader, &mut hud, id).assert_idle();
+        }
+        select(&mut hud, &mut reader, &mut world, 178);
+        world.close_dialogue("cancelled");
+        assert_eq!(world.conversation().unwrap().turn.line, 310);
+        assert_eq!(world.inventory_counters()[0], gold - 150);
+        reply(&mut world, &mut reader, &mut hud, 311).assert_idle();
+        reader.talk_to_actor(&mut world, AGENT).unwrap();
+        reply(&mut world, &mut reader, &mut hud, 5).assert_idle();
+        select(&mut hud, &mut reader, &mut world, refund);
+        select(&mut hud, &mut reader, &mut world, 369);
+        assert_eq!(world.inventory_counters()[0], gold - 50);
+        reply(&mut world, &mut reader, &mut hud, 326).assert_idle();
+        assert!(!reader.present_script_speech(&mut world));
     }
 }
