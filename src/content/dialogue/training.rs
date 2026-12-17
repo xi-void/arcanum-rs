@@ -178,6 +178,7 @@ impl Conversation {
                 effect: String::new(),
                 available: true,
                 barter: false,
+                world_map: false,
                 service: step,
             });
         };

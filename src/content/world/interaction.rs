@@ -2336,14 +2336,7 @@ pub(super) mod tests {
         store: &save::Store,
         name: &str,
     ) {
-        state.map = w.map.clone();
-        state.tile = w.player_map_position().unwrap().0;
-        state.scripts = w.script_state().clone();
-        state.objects = w.save_objects();
-        state
-            .doors
-            .insert(w.map.clone(), w.door_states().for_save());
-        state.facing = w.player_facing().unwrap();
+        snapshot(w, state);
         store
             .quicksave(
                 save::Metadata {
@@ -2356,6 +2349,17 @@ pub(super) mod tests {
                 &[],
             )
             .unwrap();
+    }
+
+    fn snapshot(w: &InteractiveWorld, state: &mut save::State) {
+        state.map = w.map.clone();
+        state.tile = w.player_map_position().unwrap().0;
+        state.scripts = w.script_state().clone();
+        state.objects = w.save_objects();
+        state
+            .doors
+            .insert(w.map.clone(), w.door_states().for_save());
+        state.facing = w.player_facing().unwrap();
     }
 
     fn use_scenery(w: &mut InteractiveWorld, reader: &mut InventoryReader, key: WorldOrder) {
@@ -2408,6 +2412,7 @@ pub(super) mod tests {
     mod arbalah;
     mod bank;
     mod companion_passage;
+    mod crash_site;
     mod crash_site_loot;
     mod doors;
     mod entangle;

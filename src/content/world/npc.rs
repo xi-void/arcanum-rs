@@ -677,6 +677,20 @@ impl super::inventory::InventoryReader {
             }));
             return Ok(());
         };
+        // CE ai_can_speak rejects combat focus. An attack from a DLG
+        // response can still be queued for the next combat tick here.
+        if !dead
+            && !controlled
+            && !surrendered
+            && spell & 0x00800000 == 0
+            && world.cache.inventory.combat.opposing_player(resident.id)
+        {
+            return if script_start.is_some() {
+                Ok(())
+            } else {
+                Err("NPC is hostile toward the player".into())
+            };
+        }
         // CE dialog_begin updates reaction after the entry SCR has requested dialogue.
         let force_reaction = crate::content::fate::Fate::GoodReaction.active(world.fate_flags())
             && staged
@@ -867,6 +881,18 @@ impl super::inventory::InventoryReader {
                         .map_err(ResponseRejection::Effect)?;
                     world.identification = Some(service);
                     return Ok(true);
+                } else if session
+                    .turn
+                    .responses
+                    .get(index)
+                    .is_some_and(|r| r.world_map)
+                {
+                    session.select(index, &stats, &mut staged)?;
+                    world
+                        .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
+                        .map_err(ResponseRejection::Effect)?;
+                    world.world_map_request = true;
+                    return Ok(false);
                 } else if session.turn.responses.get(index).is_some_and(|r| r.barter) {
                     if staged.following(&npc) {
                         let id = crate::sector::objects::OriginalId::parse_key(&npc)
@@ -988,6 +1014,10 @@ impl super::inventory::InventoryReader {
 }
 
 impl InteractiveWorld {
+    pub fn take_world_map_request(&mut self) -> bool {
+        std::mem::take(&mut self.world_map_request)
+    }
+
     fn present_turn(&mut self) {
         self.farewell = None;
         let Some(session) = self.conversation().filter(|s| s.after_fade.is_none()) else {
@@ -1005,7 +1035,13 @@ impl InteractiveWorld {
         }
     }
 
-    fn present_farewell(&mut self, target: String, line: i32, text: String, voice: Option<String>) {
+    pub(super) fn present_farewell(
+        &mut self,
+        target: String,
+        line: i32,
+        text: String,
+        voice: Option<String>,
+    ) {
         // CE tb_expire_in(TB_EXPIRE_DEFAULT). Expiry only removes the caption.
         self.farewell = Some(Farewell {
             target,

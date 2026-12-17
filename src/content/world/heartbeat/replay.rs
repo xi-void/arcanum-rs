@@ -2,6 +2,100 @@ use super::*;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 #[test]
+#[ignore = "requires installed UAP and M160 exit choice"]
+fn installed_m160_agent_pass() {
+    let s = crate::content::save::Store::user()
+        .unwrap()
+        .load("000000000000000018f20f471748b70b000c79160000000f")
+        .unwrap();
+    let agent = inventory::parse_id("2:5f34ca2e741b5b469e702fb1c5aff1bf").unwrap();
+    let size = (1280, 720);
+    for (with_virgil, run) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut w, mut r) = if with_virgil {
+            interaction::tests::tulla::restore(&s)
+        } else {
+            npc::tests::scene_at("5000", Some(s.tile), None)
+        };
+        assert_eq!(
+            w.script_state()
+                .following("2:a09dcd637a15d4118f1d00e02920220c"),
+            with_virgil
+        );
+        w.heartbeats.random = serde_json::from_str("1").unwrap();
+        // Compare first registration before and just after crossing S1716.
+        // The latter gives the two moving actors time to pass between pulses.
+        if run {
+            w.walk_to_tile((92964, 82670), true).unwrap();
+            w.advance_player(Duration::ZERO, None);
+            w.advance_player(Duration::from_secs(2), None);
+            r.tick_tile_scripts(&mut w);
+            assert!(w.script_state().global_flag(2320));
+        }
+        let mut tick = 0;
+        for goal in [(92964, 82690), (92965, 82670)] {
+            w.walk_to_tile(goal, run)
+                .unwrap_or_else(|e| panic!("{goal:?} {e}"));
+            for _ in 0..550 {
+                let now = Duration::from_millis(2000 + tick * 50);
+                tick += 1;
+                w.advance_effects(now);
+                r.tick_tile_scripts(&mut w);
+                r.present_script_speech(&mut w);
+                let pc = w.player_map_position().unwrap().0;
+                let sample = w
+                    .heartbeats
+                    .pending
+                    .get(&agent)
+                    .filter(|p| p.due <= now)
+                    .and_then(|p| w.cache.npc(p.key))
+                    .map(|(_, tile)| tile);
+                r.tick_heartbeats(&mut w, now, size);
+                if let Some(at) = sample {
+                    let near = pc.0.abs_diff(at.0).max(pc.1.abs_diff(at.1)) <= 4;
+                    assert_eq!(
+                        w.conversation().is_some(),
+                        near && w.script_state().global_flag(2320),
+                        "party {with_virgil} run {run} {now:?} {pc:?} {at:?}"
+                    );
+                }
+                if w.conversation().is_some() {
+                    break;
+                }
+                r.tick_combat(&mut w, now);
+                w.advance_player(now, None);
+                if goal.1 == 82690
+                    && pc == goal
+                    && !w.player_moving()
+                    && now >= Duration::from_secs(21)
+                {
+                    break;
+                }
+            }
+            assert!(w.script_state().global_flag(2320));
+            if goal.1 == 82690 {
+                assert_eq!(w.conversation().is_some(), !run);
+            }
+            if w.conversation().is_some() {
+                break;
+            }
+            assert_eq!(w.player_map_position().unwrap().0, goal);
+            assert!(!w.script_state().global_flag(2322));
+            assert_eq!(w.player_map_position().unwrap().1, 0);
+            let atlas = crate::content::map_atlas::Atlas::load(r.resources()).unwrap();
+            assert!(atlas.travel_available_from(0, 5000, w.player_map_position().unwrap().1));
+            assert!(!w.combat_blocks_travel());
+        }
+        let session = w.conversation().unwrap();
+        assert_eq!((session.script_id(), session.turn.line), (1714, 1));
+        assert!(w.script_state().global_flag(2322));
+        let pc = w.player_map_position().unwrap().0;
+        w.advance_player(Duration::from_secs(90), None);
+        assert!(w.player_map_position().unwrap().0.1.abs_diff(pc.1) <= 1);
+        assert!(!w.player_moving());
+    }
+}
+
+#[test]
 #[ignore = "requires installed NPC and item data"]
 fn installed_heartbeat_fault_preserves_inventory_and_allows_ai() {
     use crate::content::script::tests::fixture;

@@ -56,6 +56,7 @@ const MAX_SURFACE_PIXELS: usize = 16 * 1024 * 1024;
 struct InteractionUpdate {
     inventory: Option<Result<(), String>>,
     transition: Option<(Destination, u8, Option<i32>)>,
+    world_map: bool,
 }
 
 fn update_interactions(
@@ -79,6 +80,7 @@ fn update_interactions(
     InteractionUpdate {
         inventory,
         transition,
+        world_map: world.take_world_map_request(),
     }
 }
 
@@ -936,6 +938,9 @@ impl Viewer<'_> {
             view.window.request_redraw();
         }
         let Some((target, facing, arrival_eye)) = update.transition else {
+            if update.world_map {
+                self.open_map(event_loop, true);
+            }
             return;
         };
         if let Err(error) = self.enter_location(target, facing, LocationMode::Teleport) {
@@ -1387,7 +1392,7 @@ impl Viewer<'_> {
             hud::Action::Pause => self.pause_game(event_loop),
             hud::Action::ToggleRun => self.settings.run = !self.settings.run,
             hud::Action::ResetZoom => self.settings.zoom = 1,
-            hud::Action::OpenMap => self.open_map(event_loop),
+            hud::Action::OpenMap => self.open_map(event_loop, false),
             hud::Action::ToggleCharacter
             | hud::Action::ToggleSchematics
             | hud::Action::Sheet(_) => {
@@ -1988,7 +1993,7 @@ impl Viewer<'_> {
         true
     }
 
-    fn open_map(&mut self, event_loop: &ActiveEventLoop) {
+    fn open_map(&mut self, event_loop: &ActiveEventLoop, world_page: bool) {
         let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
             map_ui,
@@ -2034,7 +2039,7 @@ impl Viewer<'_> {
             if let Some(hud) = hud {
                 hud.dismiss_inventory(world);
             }
-            map.open(hud.as_ref().map(|hud| hud.scale()));
+            map.open(hud.as_ref().map(|hud| hud.scale()), world_page);
             if world.selecting_spell_destination()
                 && let Err(e) = map.select_teleport()
             {
@@ -2824,7 +2829,7 @@ impl ApplicationHandler for Viewer<'_> {
             if self.death.is_some() {
                 return;
             }
-            self.open_map(event_loop);
+            self.open_map(event_loop, false);
         }
         self.sync_turn_clock(now);
         self.update_control_flow(event_loop);
@@ -3265,7 +3270,7 @@ impl ApplicationHandler for Viewer<'_> {
             && !key.repeat
             && matches!(&key.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("m"))
         {
-            self.open_map(event_loop);
+            self.open_map(event_loop, false);
             return;
         }
         if let ViewContent::Stream {
@@ -4430,6 +4435,9 @@ impl WindowSurface {
             return Ok(false);
         }
         world.start_player()?;
+        if let Some(reader) = inventory_reader.as_deref_mut() {
+            reader.restore_corpse_poses(world, elapsed);
+        }
         let frame_start = Instant::now();
         world.enable_combat_text(
             settings.floating_combat_text

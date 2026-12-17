@@ -103,10 +103,9 @@ fn alarm(w: &mut InteractiveWorld, r: &mut InventoryReader, teller: &str, doc: O
             (&owner, Some(1279), statement, line)
         );
         assert!(r.present_script_speech(w));
-        assert!(
-            w.ability_message()
-                .contains(if line == 22 { "Thief!" } else { "NOBODY" })
-        );
+        let (speaker, id, text) = w.farewell().unwrap();
+        assert_eq!((speaker, id), (owner.as_str(), line));
+        assert!(text.contains(if line == 22 { "Thief!" } else { "NOBODY" }));
     }
     assert!(!r.present_script_speech(w));
 }

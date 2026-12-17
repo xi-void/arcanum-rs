@@ -204,7 +204,9 @@ impl Pose {
         cache: &mut FrameCache,
         frame: usize,
     ) -> Result<Arc<LoadedFrame>, Box<dyn Error>> {
-        let asset = cache.load_with_reflection(
+        // TIG aliases every direction to frame table zero for single-rotation
+        // ART. The decoder already selects that table, including for critters.
+        cache.load_with_reflection(
             vfs,
             &self.path,
             frame,
@@ -215,11 +217,7 @@ impl Pose {
             } else {
                 Reflection::None
             },
-        )?;
-        if !self.scenery && asset.decoded.rotation_count != 8 {
-            return Err("expected eight stored critter directions".into());
-        }
-        Ok(asset)
+        )
     }
 
     pub(super) fn load_facing_frame(

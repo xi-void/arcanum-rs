@@ -186,7 +186,7 @@ pub(super) fn reply(
 
 impl InteractionUpdate {
     pub(super) fn assert_idle(self) {
-        assert!(self.inventory.is_none() && self.transition.is_none());
+        assert!(self.inventory.is_none() && self.transition.is_none() && !self.world_map);
     }
 }
 
