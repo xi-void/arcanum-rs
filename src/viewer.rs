@@ -646,6 +646,7 @@ impl Viewer<'_> {
         }
         for sound in world.take_sounds() {
             match sound {
+                SoundEvent::Dialogue(path) => audio.voice(path.as_deref()),
                 SoundEvent::Inventory(id) => {
                     if front.is_none() || front == Some(classic_menu::Screen::Shop) {
                         audio.effect(id, false);
@@ -1163,9 +1164,6 @@ impl Viewer<'_> {
         }
         if world.in_dialogue_inventory() {
             reader.finish_trade(world);
-            if let Some(audio) = &self.audio {
-                audio.voice(world.conversation().and_then(|s| s.turn.voice.as_deref()));
-            }
         }
         true
     }
@@ -2722,11 +2720,6 @@ impl ApplicationHandler for Viewer<'_> {
                                 hud.cancel_press();
                                 self.navigation = Navigation::default();
                                 world.update_hover(None, (0, 0), camera, elapsed, None);
-                                if let Some(audio) = &self.audio {
-                                    audio.voice(
-                                        world.conversation().and_then(|c| c.turn.voice.as_deref()),
-                                    );
-                                }
                             } else {
                                 world.close_dialogue("theme_has_no_dialogue_components");
                             }
@@ -2778,13 +2771,6 @@ impl ApplicationHandler for Viewer<'_> {
                                     }
                                     self.navigation = Navigation::default();
                                     world.update_hover(None, (0, 0), camera, elapsed, None);
-                                    if let Some(audio) = &self.audio {
-                                        audio.voice(
-                                            world
-                                                .conversation()
-                                                .and_then(|s| s.turn.voice.as_deref()),
-                                        );
-                                    }
                                 }
                                 Ok(()) => {
                                     world.close_dialogue("theme_has_no_dialogue_components");
@@ -3719,8 +3705,12 @@ impl Viewer<'_> {
     }
 
     fn dialogue_event(&mut self, event: &WindowEvent) -> bool {
+        if self.pause.is_some() || self.map_since.is_some() {
+            return false;
+        }
         let ViewContent::Stream {
             world,
+            debug,
             hud: Some(hud),
             inventory_reader: Some(reader),
             ..
@@ -3728,11 +3718,27 @@ impl Viewer<'_> {
         else {
             return false;
         };
-        if world.conversation().is_none() || world.script_state().written.is_some() {
+        if world.script_state().written.is_some() {
             return false;
         }
         let view = self.view.as_ref().unwrap();
-        let mut sync_voice = false;
+        if let WindowEvent::MouseWheel { delta, .. } = event {
+            let y = match delta {
+                MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
+                MouseScrollDelta::PixelDelta(point) => point.y,
+            };
+            if y != 0.
+                && (world.conversation().is_some() || world.farewell().is_some())
+                && hud.scroll_dialogue(self.cursor, y > 0., false)
+            {
+                view.window.request_redraw();
+                return true;
+            }
+            return false;
+        }
+        if world.conversation().is_none() {
+            return false;
+        }
         let handled = match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x >= 0. && position.y >= 0.)
@@ -3752,8 +3758,7 @@ impl Viewer<'_> {
             } if key.state.is_pressed() && !key.repeat => {
                 match &key.logical_key {
                     Key::Named(NamedKey::Escape) => {
-                        world.close_dialogue("cancelled");
-                        sync_voice = true;
+                        world.escape_dialogue(*debug);
                     }
                     Key::Character(ch) if ch == "[" || ch == "]" => {
                         let previous = hud.scale();
@@ -3781,24 +3786,10 @@ impl Viewer<'_> {
                 state,
                 ..
             } if state.is_pressed() => {
-                if let Some(index) = self.cursor.and_then(|point| hud.dialogue_choice(point)) {
-                    sync_voice = match hud.choose_dialogue_response(reader, world, index) {
-                        Ok(accepted) => accepted,
-                        Err(error) => {
-                            view.window.set_title(&format!("Arcanum-RS | {error}"));
-                            true
-                        }
-                    };
-                }
-                true
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let y = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
-                    MouseScrollDelta::PixelDelta(point) => point.y,
-                };
-                if y != 0. {
-                    hud.scroll_dialogue(self.cursor, y > 0., false);
+                if let Some(index) = self.cursor.and_then(|point| hud.dialogue_choice(point))
+                    && let Err(error) = hud.choose_dialogue_response(reader, world, index)
+                {
+                    view.window.set_title(&format!("Arcanum-RS | {error}"));
                 }
                 true
             }
@@ -3809,12 +3800,6 @@ impl Viewer<'_> {
             }
             _ => false,
         };
-        if sync_voice
-            && !world.script_fade_pending()
-            && let Some(audio) = &self.audio
-        {
-            audio.voice(world.conversation().and_then(|s| s.turn.voice.as_deref()));
-        }
         if handled {
             view.window.request_redraw();
         }
@@ -4464,10 +4449,6 @@ impl WindowSurface {
             });
             hud.refresh_player_hud(world);
 
-            let dialogue = world
-                .conversation()
-                .filter(|_| world.script_state().written.is_none());
-            hud.set_dialogue(dialogue, npc_at, (size.width, size.height));
             if let Some(reader) = inventory_reader.as_deref_mut() {
                 if let Some(request) = world.script_state().written {
                     match hud.open_written(reader, &world.progression_rules().interface, request) {
@@ -4491,7 +4472,15 @@ impl WindowSurface {
                 hud.refresh_spellbook(reader, world);
                 hud.refresh_hotkeys(reader, world);
             }
-            hud.layout((size.width, size.height));
+            let dialogue = world
+                .conversation()
+                .filter(|_| world.script_state().written.is_none());
+            hud.set_dialogue(
+                dialogue,
+                world.farewell(),
+                npc_at,
+                (size.width, size.height),
+            );
             hud.hover(cursor);
         }
         let cursor = cursor.filter(|&point| {

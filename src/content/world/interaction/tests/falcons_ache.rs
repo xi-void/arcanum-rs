@@ -101,12 +101,18 @@ fn provocation_and_hand_in() {
     town.restore_door_states(DoorStates::from_save(&s.doors[&town.map]).unwrap());
     town.inherit_object_state(&mut w);
     let raven = actors(&town, Event::Dialogue, 1074)[0];
+    s.camera_offset = None;
+    speech_checkpoint(&town, &mut s, &store, "Raven - Silver Lady");
     let key = town.actor_order(raven).unwrap();
     pillar::approach(&mut town, &mut reader, key);
     let before = town.character_statistics().base[18];
-    for r in [52, 110, 281, 284, 287, 290, 293] {
+    for r in [52, 110, 281, 284, 287, 290] {
         reply(&mut reader, &mut town, r);
     }
+    let warning = &town.conversation().unwrap().turn;
+    assert_eq!(warning.speech_id, Some(45));
+    assert!(warning.voice.is_some() && warning.text.ends_with("come and find me..."));
+    reply(&mut reader, &mut town, 293);
     assert_eq!(
         town.script_state().quests.status(1019, false),
         Some(Status::Completed)
@@ -114,7 +120,7 @@ fn provocation_and_hand_in() {
     let rewarded = town.character_statistics().base[18];
     assert_eq!(rewarded - before, 6400);
     save_at(&town, &mut s, &store, "After Raven's hand-in");
-    let s = store.load("auto").unwrap();
+    let mut s = store.load("auto").unwrap();
     let (mut town, mut reader) = scene(&s);
     reader.talk_to_actor(&mut town, &raven.key()).unwrap();
     reply(&mut reader, &mut town, 52);
@@ -141,7 +147,51 @@ fn provocation_and_hand_in() {
     }
     assert_eq!(chambers.conversation().unwrap().turn.line, 63);
     assert!(chambers.script_state().global_flag(1083));
+    for id in [64, 67, 70, 73, 76, 80, 41, 44, 47, 50, 53, 56, 61, 86] {
+        reply(&mut reader, &mut chambers, id);
+    }
+    reader.present_script_speech(&mut chambers);
+    let (mut town, mut reader) = placed_scene(5018, s.tile);
+    town.restore_door_states(DoorStates::from_save(&s.doors[&town.map]).unwrap());
+    town.inherit_object_state(&mut chambers);
+    speech_checkpoint(&town, &mut s, &store, "Raven - Dark Elves");
+    reader.talk_to_actor(&mut town, &raven.key()).unwrap();
+    for id in [52, 111, 298, 319, 400, 403, 406, 410, 419] {
+        reply(&mut reader, &mut town, id);
+    }
+    let elves = &town.conversation().unwrap().turn;
+    assert_eq!(elves.speech_id, Some(72));
+    assert!(elves.voice.is_some() && elves.text.ends_with("picked to play..."));
+    for id in [423, 426, 434, 437, 440, 446, 454, 471, 475, 477, 488] {
+        reply(&mut reader, &mut town, id);
+    }
+    assert_eq!(
+        town.script_state().quests.status(1021, false),
+        Some(Status::Accepted)
+    );
+    let clerk = inventory::parse_id("2:5be00e36033cd4118f1d00e02920220c").unwrap();
+    let (mut hall, mut reader) = placed_scene(5022, (96, 93));
+    if let Some(doors) = s.doors.get(&hall.map) {
+        hall.restore_door_states(DoorStates::from_save(doors).unwrap());
+    }
+    hall.inherit_object_state(&mut town);
+    let key = hall.actor_order(clerk).unwrap();
+    speech_checkpoint(&hall, &mut s, &store, "Hall of Records");
+    pillar::approach(&mut hall, &mut reader, key);
+    for id in [2, 14, 21, 54, 69, 75, 80, 84, 89, 76, 92, 94] {
+        reply(&mut reader, &mut hall, id);
+    }
+    let obituary = &hall.conversation().unwrap().turn;
+    assert!(obituary.voice.is_none() && obituary.text.ends_with("what a dreadful incident."));
     std::fs::remove_dir_all(store.directory()).unwrap();
+}
+
+fn speech_checkpoint(w: &InteractiveWorld, s: &mut save::State, store: &save::Store, label: &str) {
+    assert!(w.conversation().is_none());
+    if std::env::var_os("ARCANUM_M158_EXPORT").is_some() {
+        save_at(w, s, store, label);
+        pit::write_playtest(s, &format!("M158 - {label}"), None);
+    }
 }
 
 pub(super) fn chamber_entrance(

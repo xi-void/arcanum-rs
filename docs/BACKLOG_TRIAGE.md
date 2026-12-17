@@ -1,6 +1,6 @@
 # M142 backlog triage and development roadmap
 
-**M157 · [Vermillion Station tickets](#m157-vermillion-station-tickets) passed native acceptance in full.** M156 merchant save integrity remains native-accepted. [M158 dialogue presentation and text overflow](#m158-dialogue-presentation-and-text-overflow) is separate. QUEST-031 remains a confirmed P1 blocker for the dedicated side quest correction phase. The M142 counts and M143 scope below are historical.
+**[M158 dialogue presentation and text overflow](#m158-dialogue-presentation-and-text-overflow) passed full native acceptance.** DLG-005, DLG-006 and DLG-011 are closed. M157 [Vermillion Station tickets](#m157-vermillion-station-tickets) and M156 merchant save integrity remain native-accepted. QUEST-031 remains a confirmed P1 blocker for the dedicated side quest correction phase. The M142 counts and M143 scope below are historical.
 
 ## A. Backlog after M141
 
@@ -102,8 +102,8 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | DLG-008 · Bates Mansion entrance guard · U/P1 | The first campaign lost access to an audience. The technologist later spoke to a guard and reached Bates. Captain SCR 1060 and house-guard SCR 1160 have different eligibility checks. M105’s Bates regression starts at Bates himself. | Identify the guard and entry conditions in the failing campaign before assigning an interpreter fix. |
 | QUEST-007 / COMBAT-010 · Bates factory guards / Repeater Rifle · U/P1 each | Same fight, separate questions about lawful entry and damage. Copies of `bates?` and `killing bates` exist. Establish timing first. The factory investigation is optional for the main route. | Record quest, entrance and first aggressor. Separately record one shot, ammo, hit result, resistance and HP delta. |
 | [Station reservations](KNOWN_ISSUES.md#tarant-vermillion-station) · I/P1 | The destination script needed the current group member's invisibility bit. Purchases and refunds pass on both campaigns. | [Native checklist](SAVEGAMES.md#m157-native-checkpoints). Conductor restrictions, rail Use and travel remain open. |
-| DLG-005 / DLG-006 · Opening voice and closing speech · C/P2 | Both recurred after M154. Magnus override 1868/15 has a resolved male clip, while the base greeting 1046/1 lacks a clip. NPC-initiated endings can send the last line to the information box. | [M158](#m158-dialogue-presentation-and-text-overflow) covers the opening clip and overhead farewell alongside text overflow. |
-| [DLG-011 · Long NPC speech cut off](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence) · C/P2 | A priority for M158. The player can lose the end of voiced and unvoiced lines. Raven and Hall of Records captures preserve the last visible words. | Verify every authored word is accessible before committing a reply, across supported resolutions, scales and typography settings. |
+| DLG-005 / DLG-006 · Opening voice and closing speech · R/P2 in M158 | M158 retains the override's recording identity and the final line's world speaker after panel closure. | The player confirmed opening voice and overhead closing speech. [Magnus checkpoint](SAVEGAMES.md#m158-native-checkpoints) |
+| [DLG-011 · Long NPC speech cut off](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence) · R/P2 in M158 | M158 adapts the speech rectangle to measured text and the world viewport, with scrolling on overflow. | Native acceptance covered full dialogue visibility, overflow scrolling and camera input isolation. |
 | [GAME-OVER-001 · Player death to menu](KNOWN_ISSUES.md#game-over-001--original-player-death-lifecycle) · R | The player confirmed that dying displays the death screen and returns to the main menu. | Minor regression checks only. Verify explicit slide dismissal and loading an earlier save after returning to the menu. |
 | NPC-003 · Concealed Schuyler undead · I/P1 | Installed regression covers all 24 original actors, emergence, attack and reload. The missing encounters no longer need a speculative spawn implementation. | Approach one concealed actor in a fresh game and in the affected campaign if available. |
 | MAG-001 · Spell interactions with combat and party · C/P1 umbrella | The 80 original programs decode. Remaining gaps include NPC equipment restoration after a form change and tactical device selection. A bounded next case is to trace one equipped NPC through transform, dismiss and reload against CE’s item and spell bindings. | Compare the same NPC’s worn gear and combat stats before transformation and after dismissal. |
@@ -145,7 +145,7 @@ The order favors isolated engine changes that can be tested through ordinary act
 | **M155 · Equipment blocking combat entry** · EQUIP-001, COMBAT-008 · Complete | [Native acceptance passed in full](KNOWN_ISSUES.md#m155-equipment-and-combat-entry). Both Kree barbarians can be attacked and fight back. Machined Plate Mail works. Magnus remains attackable before recruitment. His historical failure remains unexplained. | The player also confirmed the [Kree statue container and altar](KNOWN_ISSUES.md#m155-campaign-saves). Other quest branches remain unverified. Audio and animation follow-ups are separate. |
 | **M156 · Merchant save integrity** · SAVE-003 · Complete | [Generated and placed merchants](#merchant-save-integrity) retain their stock, account and schedule. Invalid identities fail before the candidate replaces the campaign. | [Native acceptance passed in full](KNOWN_ISSUES.md#m156-native-checkpoints). Camera-independent restocking is a separate design change. |
 | **M157 · Vermillion Station tickets** · DLG-001 · P1 · Native acceptance passed | [Counter transactions](#m157-vermillion-station-tickets) run through the shared SCR, DLG and currency paths. | The player confirmed reservations, purchases, refunds and persistence for [both characters](SAVEGAMES.md#m157-native-checkpoints). |
-| **M158 · Dialogue presentation and text overflow** · DLG-005, DLG-006, DLG-011 | Restore opening voice playback and NPC-initiated overhead farewells. Make every authored line readable in full, including long voiced and unvoiced passages. | [Scope and checks](#m158-dialogue-presentation-and-text-overflow). Reuse Magnus, Raven and the Hall of Records clerk across supported resolutions and interface scales. |
+| **M158 · Dialogue presentation and text overflow** · DLG-005, DLG-006, DLG-011 · Complete | Opening voice, overhead farewells and adaptive layout for voiced and unvoiced speech. | [Full native acceptance](#m158-dialogue-presentation-and-text-overflow) · [Regression checkpoints](SAVEGAMES.md#m158-native-checkpoints) |
 
 ### Merchant save integrity
 
@@ -157,21 +157,25 @@ QUEST-030, DLG-012 and UI-027 stay independent. Technical Manuals contribute to 
 
 **17 December 2026 · Native acceptance passed in full.** The player confirmed reservations, purchases, refunds and persistence for Raethrys and Esquire. [Esquire's failure](SCR_COVERAGE.md#m157-group-visibility-and-ticket-reservations) occurred in the nested group loop after a successful attachment change. The installed dialogue sells reservations for Ashbury and Blackroot to both characters. Answers influence the carriage recommendation. Neither aptitude blocks purchase. The [campaign tests](../src/content/world/interaction/tests/tickets.rs) check both destinations, refunds, independent and repeated bookings, cancellation, affordability, reload and sector replacement.
 
-**Post-acceptance responsiveness.** The [release measurements](DIALOGUE.md#m157-timing-and-input-checks) isolated a wait for an unrelated timer between dialogues. Matching replacement dialogues now open in the response handler. Native timing and rapid input remain to be checked.
+**Post-acceptance responsiveness.** The [release measurements](DIALOGUE.md#m157-timing-and-input-checks) isolated a wait for an unrelated timer between dialogues. Matching replacement dialogues now open in the response handler. The railway regression controls passed native acceptance in M158.
 
 **Separate railway follow-up.** Start from the two [Conductor slots](SAVEGAMES.md#m157-native-checkpoints), each with an unused Ashbury reservation. The player confirmed that “Can we board then?” reaches the [SCR 1748 blocker](KNOWN_ISSUES.md#tarant-vermillion-station) at statement 18 (`SAT_GET_STAT`, opcode 33). Detector presentation, actual aptitude thresholds, carriage assignment, refusals, Persuasion exceptions, boarding and arrival remain separate. Rail Use has its own historical action 18 report.
 
 ### M158 dialogue presentation and text overflow
 
-**Dialogue lifecycle and Escape.** M157 retains the development shortcut for leaving unpaid dialogue. In M158, restrict normal gameplay to authored exits and script-driven termination. Allow a forced Escape exit in debug mode only, preserving completed transactions and discarding uncommitted changes safely. Check pending continuations, payments and repeated input.
+**17 December 2026 · Full native acceptance passed.** The player confirmed
+[opening voice and overhead closing speech](DIALOGUE.md#speech-lifetime),
+[adaptive text dimensions](DIALOGUE.md#adaptive-dialogue-layout), overflow
+scrolling and camera input isolation. [Escape behavior](DIALOGUE.md#dialogue-exits)
+and the M157 railway regression controls also passed. DLG-005, DLG-006 and
+DLG-011 are closed. [Native checkpoints](SAVEGAMES.md#m158-native-checkpoints)
 
-**Full text access is a priority (DLG-011).** During M158, inspect the original dialogue layout, wrapping, clipping, scrolling and continuation controls in CE and UAP. Preserve the Classic interface and Readable Classic typography. Use the available text area efficiently and avoid unnecessary font reduction. If a line still overflows, offer a clickable **More** control or equivalent. Choose the exact mechanism after inspecting the original interface.
-
-Keep all pages within the current NPC line. The player must be able to read the entire line before committing to a reply. Turning a page must leave the conversation branch and response state intact, run no dialogue scripts again and allow any voice clip to continue without interruption or restart.
-
-- **Long lines.** Reuse [Raven’s two passages and the Hall of Records clerk’s Terwilliger passage](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence). Compare the full authored text with all displayed pages, including the final words. Check voiced and unvoiced dialogue at supported resolutions and interface scales, including the recorded Readable Classic settings.
-- **Opening voice (DLG-005).** Start from the pre-recruitment [`magnus` checkpoint](KNOWN_ISSUES.md#campaign-evidence). Compare the override, a plain voiced greeting and a missing clip. Trace the override identity, speech number and gender fallback through CE `dialog_copy_npc_override_msg` and playback. Verify opening and subsequent voiced lines play once.
-- **[Closing speech (DLG-006)](KNOWN_ISSUES.md#dlg-006--conversation-ending-line-appears-in-the-lower-hud).** Reuse Magnus for an NPC-initiated ending. Follow the speaker through panel closure. The authored farewell should appear once above the correct NPC for its intended duration. Keep legitimate information-box messages intact.
+**Automated verification.** The 15 focused installed-data checks passed,
+including the mixer, HUD, campaign replays and M157 transactions. The
+voiced handoff check supplies the result of a nested script call using
+installed recordings. The railway checks run the original replacement
+scripts. Both portable suites passed (352 default, 401 windowed), along
+with formatting and strict Clippy. SHA-256 matched all 503 original saves.
 
 ## D. M143 scope and acceptance
 

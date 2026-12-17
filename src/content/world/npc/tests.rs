@@ -3,6 +3,116 @@ use crate::content::quest::Status;
 use crate::content::save;
 use crate::sector::objects::OriginalId;
 
+fn magnus_scene() -> (InteractiveWorld, InventoryReader, String) {
+    let s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f1c70fe6e8dd55000aeba700000000")
+        .unwrap();
+    let (w, reader) = restored_scene(
+        &s.map,
+        Some(s.tile),
+        Some((&s.objects, &s.doors[&s.map], &s.scripts)),
+    );
+    let magnus = actors(&w, Event::Dialogue, 1046)[0].key();
+    (w, reader, magnus)
+}
+
+#[test]
+#[ignore = "requires installed UAP and an isolated pre-recruitment magnus save"]
+fn installed_m158_voiced_script_handoff() {
+    let (mut w, mut reader, magnus) = magnus_scene();
+    reader.talk_to_actor(&mut w, &magnus).unwrap();
+    reply(&mut reader, &mut w, 7);
+    w.take_sounds().for_each(drop);
+    // Supply the result of a nested SAT_DIALOG with a voiced attachment.
+    // The railway scripts exercise the actual SCR handoff with silent lines.
+    let mut scripts = w.script_state().clone();
+    let pending = scripts.speeches.len();
+    scripts
+        .replacements
+        .entry(magnus.clone())
+        .or_default()
+        .insert(Event::Dialogue, 1868);
+    scripts.speeches.push(crate::content::script::Speech {
+        owner: magnus,
+        script: Some(1868),
+        statement: 0,
+        line: 11001,
+        dialogue: true,
+    });
+    let session = w.dialogue.take().unwrap();
+    let balance = w.inventory_counters()[0];
+    reader.publish_dialogue(&mut w, session, scripts, balance, pending, false);
+    let next = w.conversation().unwrap();
+    assert_eq!((next.script_id(), next.turn.line), (1868, 11001));
+    assert!(
+        w.take_sounds()
+            .filter_map(|s| match s {
+                SoundEvent::Dialogue(clip) => Some(clip),
+                _ => None,
+            })
+            .eq([Some("sound/speech/01868/v15_m.mp3".to_owned())])
+    );
+    assert!(!reader.present_script_speech(&mut w));
+}
+
+#[test]
+#[ignore = "requires installed UAP and an isolated pre-recruitment magnus save"]
+fn installed_m158_magnus_voice_and_farewell() {
+    let (mut w, mut reader, magnus) = magnus_scene();
+    reader.talk_to_actor(&mut w, &magnus).unwrap();
+    let voices = |w: &mut InteractiveWorld| {
+        w.take_sounds()
+            .filter_map(|s| match s {
+                SoundEvent::Dialogue(clip) => Some(clip),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let turn = &w.conversation().unwrap().turn;
+    assert_eq!(
+        (turn.line, turn.speech_script, turn.speech_id),
+        (1, Some(1868), Some(15))
+    );
+    assert!(turn.text.starts_with("What?  You're bothering me"));
+    assert_eq!(
+        voices(&mut w),
+        [Some("sound/speech/01868/v15_m.mp3".to_owned())]
+    );
+    w.escape_dialogue(false);
+    assert!(w.conversation().is_some() && voices(&mut w).is_empty());
+    reply(&mut reader, &mut w, 7);
+    let turn = &w.conversation().unwrap().turn;
+    assert_eq!(
+        (turn.line, turn.speech_script, turn.speech_id),
+        (252, Some(1046), Some(51))
+    );
+    assert_eq!(
+        voices(&mut w),
+        [Some("sound/speech/01046/v51_m.mp3".to_owned())]
+    );
+    let anchor = w.dialogue_anchor().unwrap();
+    w.ability_feedback("Independent message".into());
+    reply(&mut reader, &mut w, 255);
+    assert!(w.conversation().is_none());
+    let (target, line, text) = w
+        .farewell()
+        .unwrap_or_else(|| panic!("pending speech: {:?}", w.script_state().speeches));
+    assert_eq!((target, line), (magnus.as_str(), 277));
+    assert!(text.ends_with("Goodbye and good riddance."));
+    assert_eq!(w.dialogue_anchor(), Some(anchor));
+    assert_eq!(w.ability_message(), "Independent message");
+    assert_eq!(
+        voices(&mut w),
+        [Some("sound/speech/01046/v54_m.mp3".to_owned())]
+    );
+    assert!(!reader.present_script_speech(&mut w));
+    w.advance_effects(Duration::from_millis(5999));
+    assert!(w.farewell().is_some());
+    assert!(w.advance_effects(Duration::from_secs(6)));
+    assert!(w.farewell().is_none() && voices(&mut w).is_empty());
+}
+
 pub(in crate::content::world) fn campaign_at(
     tile: Tile,
     save: Option<&InteractiveWorld>,

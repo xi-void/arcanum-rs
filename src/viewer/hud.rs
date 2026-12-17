@@ -796,7 +796,7 @@ struct Label {
     font: Font,
     native_height: u32,
     value: String,
-    raster_slice: Option<(u32, u32)>,
+    raster_slice: Option<Rect>,
     available_width: Option<u32>,
     centered_in: Option<LabelFrame>,
 }
@@ -854,6 +854,20 @@ impl Label {
         }
         Text::new(&self.glyphs, self.font.clone(), self.native_height, value)
     }
+
+    fn dialogue_text(&self, value: &str) -> Text {
+        // Dialogue is already bounded by the DLG reader. Unlike a static
+        // label the whole passage has to remain available for scrolling.
+        if let Some(face) = &self.outline {
+            return face.text(value, self.font.clone());
+        }
+        Text::bitmap(
+            &self.glyphs,
+            self.font.clone(),
+            self.native_height,
+            value.chars(),
+        )
+    }
 }
 
 impl Text {
@@ -863,10 +877,22 @@ impl Text {
         native_height: u32,
         value: &str,
     ) -> Self {
-        let glyphs = value
-            .chars()
+        Self::bitmap(
+            alphabet,
+            font,
+            native_height,
+            value.chars().filter(|ch| *ch != '\r').take(4096),
+        )
+    }
+
+    fn bitmap(
+        alphabet: &BTreeMap<char, Arc<SpriteFrame>>,
+        font: Font,
+        native_height: u32,
+        characters: impl Iterator<Item = char>,
+    ) -> Self {
+        let glyphs = characters
             .filter(|ch| *ch != '\r')
-            .take(4096)
             .map(|ch| {
                 if ch == '\n' {
                     None
@@ -2763,7 +2789,11 @@ impl Hud {
             label.available_width = width;
             label.centered_in = centered_in;
             label.raster_slice = None;
-            let mut text = if label.fits_line(&component.config) {
+            let mut text = if component.config.binding == Some(Binding::DialogueText)
+                || component.config.response.is_some()
+            {
+                label.dialogue_text(value)
+            } else if label.fits_line(&component.config) {
                 label.fitted_text(
                     &component.config,
                     &mut self.typography,
@@ -3383,6 +3413,7 @@ impl Hud {
             )
             .chain(self.inventory_draws())
             .chain(self.hotkey_draws())
+            .chain(self.dialogue_layout.indicator())
     }
 }
 
@@ -3632,6 +3663,12 @@ fn raster(
                 clip,
                 scale,
             );
+        } else if let Some(slice) = c.label.as_ref().and_then(|l| l.raster_slice)
+            && slice.w != c.config.size[0]
+        {
+            let mut config = c.config.clone();
+            config.size[0] = slice.w;
+            draw_text(&mut frame, text, &config, full, clip, scale);
         } else {
             draw_text(&mut frame, text, &c.config, full, clip, scale);
         }
@@ -4967,7 +5004,7 @@ size=13
                         (y - cy) * i32::from(zoom) + size.1 as i32 / 2,
                     )
                 });
-                hud.set_dialogue(world.conversation(), at, size);
+                hud.set_dialogue(world.conversation(), None, at, size);
                 let capture = |world: &InteractiveWorld, hud: &Hud, panel: &str| {
                     let (pixels, stride) = render_scene(
                         hud,
@@ -5015,9 +5052,9 @@ size=13
                     assert!(hud.components[index].text_height(388) > 16);
                 }
                 let cached = hud.components[index].art.clone();
-                hud.set_dialogue(world.conversation(), at, size);
+                hud.set_dialogue(world.conversation(), None, at, size);
                 assert!(Arc::ptr_eq(&cached, &hud.components[index].art));
-                hud.set_dialogue(None, None, size);
+                hud.set_dialogue(None, None, None, size);
                 hud.toggle_journal(&mut world);
                 hud.refresh_journal(&reader.quest_catalog, &world);
                 hud.layout(size);

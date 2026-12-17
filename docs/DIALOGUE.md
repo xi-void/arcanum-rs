@@ -1,11 +1,12 @@
 # NPC dialogue
 
 With Classic active, hover an NPC to read their description in the bottom HUD.
-Left-click to approach and talk. Click a response to continue. **Escape**
-closes an unpaid conversation. After payment, finish with an authored reply.
+Left-click to approach and talk. Click a response to continue or leave.
+**Escape** is reserved for [recovery and debug play](#dialogue-exits).
 **[** and **]** change the shared interface scale
-while dialogue is open. Scroll over the speech or responses to read
-overflowing text. **Page Up** and **Page Down** advance by a page.
+while dialogue is open. A small gold scroll thumb appears beside overflowing
+speech. Scroll over that text or an overflowing reply panel. **Page Up** and
+**Page Down** move within the current line. You can answer during playback.
 The Voice slider under **Escape → Options → Sound**
 controls dialogue volume.
 
@@ -15,6 +16,16 @@ and distance are checked at arrival. Both actors face each other when an
 authored conversation opens. Classic places the NPC’s speech above their
 sprite and the responses immediately above the bottom HUD, following CE
 `tb.c`, `tc.c` and `dialog_ui.c`.
+
+### Dialogue exits
+
+Ordinary play follows the authored reply or script. An unpaid conversation
+can also be left with **Escape** after a rejected reply or when no response
+is available. This recovery path covers incomplete SCR support. With
+`--debug`, Escape can also cancel a working unpaid conversation. Neither
+mode can interrupt a pending fade continuation or bypass the paid-response
+guard. Cancellation drops the uncommitted quote and keeps committed effects.
+See [payment confirmation](#payment-confirmation) for attachment cleanup.
 
 ## Original resources
 
@@ -115,9 +126,8 @@ their normal ordering. No dialogue data is cached across the switch.
 
 The HUD invalidates the old response hit targets until it lays out the new
 turn. Speaker, script and line together identify the scroll position since
-both dialogues may start at line 1. Escape can still cancel an unpaid
-conversation. The [normal and debug exit rules](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow)
-are a follow-up.
+both dialogues may start at line 1. The same voice dispatch handles the
+replacement's opening turn and an ordinary greeting.
 
 #### M157 timing and input checks
 
@@ -155,11 +165,12 @@ comes from removing the wait.
 
 The [Classic regression](../src/viewer/hud/dialogue.rs) checks repeated
 hits on the old response bounds and a point outside the rows before
-layout, cancellation before redraw, the paid Escape guard and single
+layout, debug cancellation before redraw, the paid Escape guard and single
 charges and refunds. With the [isolated store](SAVEGAMES.md#m157-native-checkpoints)
 and `ARCANUM_GAME_DIR` set, run
 `cargo test --locked --features windowed --bin arcanum-rs installed_m157_rapid_dialogue_input -- --ignored`.
-Physical input timing and the first visible frame require native verification.
+The player confirmed the railway input and responsiveness controls during
+[M158 native acceptance](SAVEGAMES.md#m158-native-checkpoints).
 
 ## Trading and scripted transfers
 
@@ -211,7 +222,63 @@ line. The mapping can voice a line even if its DLG recording field is empty.
 A missing mapped file is reported in dialogue diagnostics. The normal VFS
 precedence applies to the DLG, map and recording independently. Use the
 existing mod manifest and `[mods]` configuration to enable a dialogue or
-voice pack. Speaker playback is replaced on each turn and stopped on close.
+voice pack.
+
+### Speech lifetime
+
+CE's `dialog_copy_npc_override_msg` replaces both the text and the speech
+identity. The response tree stays on its original script. For example,
+Magnus's DLG 1046 greeting can speak DLG 1868 row 11001, recording 15.
+The override's own voice map applies. A generic MES message has no original
+recording. An explicit mapping can still voice it.
+
+On entry and each committed turn the world emits one voice command through
+the normal sound queue. An unvoiced turn or ordinary exit stops the previous
+clip. Synchronous replacements supersede that stop in the same event batch.
+Layout, camera movement, rejected replies and scroll input emit no commands.
+This follows CE's `dialog_ui_display` and `dialog_ui_speech_start`. Normal
+speech stays up while a response is pending, even after audio ends.
+
+CE's `dialog_ui_process_option` case 4 calls `dialog_ui_npc_say` before
+closing the dialogue. RS presents a terminating `fl` line from the committed
+transaction or a floating greeting with the speaker's stable identity.
+The response handler records the old speech queue length before committing
+effects, since a transfer or provocation can already publish staged speech.
+It consumes a single new closing line for this speaker and script once.
+The world projects the actor's current frame
+through the camera, and the theme draws just the speech. CE's default and
+the installed UAP `text duration` are six seconds. Expiry clears only the
+caption. The recording can finish independently. Unrelated information-box
+messages and ordered script speech sequences keep their existing paths.
+
+### Adaptive dialogue layout
+
+The Classic `dialogue-text` size of 200 × 200 reflects CE's `tb.c`.
+The package width remains the compact starting width. The HUD measures
+wrapped glyphs, line gaps and shadow in logical coordinates. A passage
+taller than half the package height starts at about 45% of the world band
+width. The response panel grows from the bottom. Speech can widen further
+and use the remaining height between that panel and the top HUD. The
+actor anchors the text, with the rectangle clamped inside the visible band.
+The original bitmap and scalable presets can therefore break at different
+words. The UAP comparison checks the full text and its position over the NPC.
+
+The visible raster cache includes the wrap width and vertical slice.
+Changing scale or window size remeasures the current text and clamps the
+offset. The wheel is consumed only over an overflowing region, including
+at either end of the range. Elsewhere it follows the usual input routing.
+No extra dialogue branches or response actions are involved.
+
+The [installed checks](SAVEGAMES.md#m158-native-checkpoints) use the
+production Classic HUD at 800×600, 1280×720, 1920×1080, 903×973 and
+1537×511, including both viewport corners. They compare the glyph string
+and final raster slice with the selected turn. The mixer test decodes
+installed clips without a sound device.
+
+**M158 passed full native acceptance on 17 December 2026.** The player
+confirmed opening voice playback, overhead closing speech, adaptive text
+dimensions and scrolling through overflow without moving the camera.
+Escape behavior and the railway regression controls also passed.
 
 ## Theme and diagnostics
 
@@ -231,11 +298,12 @@ labels with the same bindings used for world hover. Themes that only bind
 style a visible response with an unresolved action.
 
 `rpc pos` includes `player.navigation.hovered_npc`, `dialogue.active`,
-`dialogue.last_result`, physical choice bounds in `ui.hud.dialogue_responses`,
+`dialogue.last_result`, `dialogue.farewell`, physical choice bounds in `ui.hud.dialogue_responses`,
 scroll bounds and offsets in `ui.hud.dialogue_scroll`, and
 `audio.output.active_voice`. The active conversation includes the
 NPC identity, script attachment and entry statement, DLG source, current
-line, available response IDs and unresolved dependencies.
+line, `turn.speech_script`, `turn.speech_id`, resolved `turn.voice`,
+available response IDs and unresolved dependencies.
 `rpc resource dlg/01324virgil.dlg` and `rpc resource scr/01324virgil.scr`
 report resource framing and VFS provenance. `rpc pos` includes committed
 script state under `scripts`. Globals initialize to zero. Local state starts

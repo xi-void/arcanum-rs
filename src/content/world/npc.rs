@@ -24,6 +24,14 @@ pub struct HoveredVitals {
 type Tile = (u32, u32);
 pub(super) const SPOKEN_WITH_DEAD: u32 = 0x0200_0000;
 
+#[derive(serde::Serialize)]
+pub(super) struct Farewell {
+    target: String,
+    line: i32,
+    text: String,
+    pub(super) until: Duration,
+}
+
 impl SectorCache {
     pub(super) fn npc_can_receive_talk(&self, key: WorldOrder) -> bool {
         let Some((r, _)) = self.npc(key) else {
@@ -208,7 +216,8 @@ impl InteractiveWorld {
 
     pub fn dialogue_diagnostic(&self) -> serde_json::Value {
         json!({"active":self.conversation().map(Conversation::diagnostic),"trade":self.trade_diagnostic(),
-            "identification":self.identification.as_ref().map(|s| &s.npc), "last_result":self.dialogue_status})
+            "identification":self.identification.as_ref().map(|s| &s.npc), "last_result":self.dialogue_status,
+            "farewell":self.farewell})
     }
 
     pub fn script_state(&self) -> &State {
@@ -288,17 +297,56 @@ impl InteractiveWorld {
     }
 
     pub fn dialogue_anchor(&self) -> Option<(i32, i32)> {
-        let (key, asset) = self.cache.speaking_pose.as_ref()?;
+        let owner = self
+            .conversation()
+            .map(|s| &s.target)
+            .or_else(|| self.farewell.as_ref().map(|s| &s.target))?;
+        let key = self.active_npc(owner).ok()?;
         let index = self
             .cache
             .ordered
-            .binary_search_by_key(key, |raster| raster.key)
+            .binary_search_by_key(&key, |raster| raster.key)
             .ok()?;
-        let bounds = self.cache.ordered[index].frame_bounds(asset);
+        let raster = &self.cache.ordered[index];
+        let bounds = self
+            .cache
+            .interaction_frame(raster, self.cache.effect_time)
+            .map_or_else(
+                || raster.frame_bounds(&raster.frame),
+                |(_, draw)| RasterBounds::scaled(draw, raster.scale),
+            );
         Some((
             i32::try_from((bounds.min.0 + bounds.max.0) / 2).ok()?,
             i32::try_from(bounds.min.1).ok()?,
         ))
+    }
+
+    pub fn farewell(&self) -> Option<(&str, i32, &str)> {
+        self.farewell
+            .as_ref()
+            .map(|f| (f.target.as_str(), f.line, f.text.as_str()))
+    }
+
+    // One voice channel, including silent turns. A synchronous attachment
+    // switch replaces the intermediate stop before the audio batch is drained.
+    fn dialogue_voice(&mut self, voice: Option<String>) {
+        self.sounds
+            .retain(|sound| !matches!(sound, SoundEvent::Dialogue(_)));
+        self.sounds.push_back(SoundEvent::Dialogue(voice));
+    }
+
+    pub fn escape_dialogue(&mut self, debug: bool) {
+        let Some(session) = self.conversation() else {
+            return;
+        };
+        if self.script_fade_pending() || session.after_fade.is_some() {
+            return;
+        }
+        let blocked = session.response_feedback.is_some()
+            || !session.turn.responses.iter().any(|r| r.available);
+        if debug || blocked {
+            self.close_dialogue("cancelled");
+        }
     }
 
     pub fn dialogue_payment_pending(&self) -> bool {
@@ -314,6 +362,7 @@ impl InteractiveWorld {
         self.identification = None;
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
+            self.dialogue_voice(None);
             if reason == "cancelled" {
                 session.cancel(&mut self.cache.scripts);
             }
@@ -706,7 +755,7 @@ impl super::inventory::InventoryReader {
         world.cache.speaking_pose = Some((key, asset));
         world.dialogue = Some(conversation);
         world.dialogue_status = None;
-        world.finish_floating_greeting();
+        world.present_turn();
         Ok(())
     }
 
@@ -744,13 +793,14 @@ impl super::inventory::InventoryReader {
         let mut session = world.dialogue.take().unwrap();
         let npc = session.target.clone();
         let balance = world.inventory_counters()[0];
+        let pending_speech = world.cache.scripts.speeches.len();
         let mut scripts = State::default();
         let result = session.commit_reply(*reply, &mut scripts, |s| {
             world.commit_script_inventory(&mut self.vfs, &npc, s)
         });
         match result {
             Ok(open) => {
-                self.publish_dialogue(world, session, scripts, balance, open);
+                self.publish_dialogue(world, session, scripts, balance, pending_speech, open);
                 Ok(true)
             }
             Err(error) => {
@@ -790,6 +840,9 @@ impl super::inventory::InventoryReader {
         };
         let stats = world.character_statistics();
         let mut staged = world.cache.scripts.clone();
+        // A transfer (including provocation) can install the staged state
+        // during commit. Record the old queue before that can happen.
+        let pending_speech = staged.speeches.len();
         let npc = session.target.clone();
         let balance = world.inventory_counters()[0];
         let result = world
@@ -866,7 +919,7 @@ impl super::inventory::InventoryReader {
             });
         match result {
             Ok(open) => {
-                self.publish_dialogue(world, session, staged, balance, open);
+                self.publish_dialogue(world, session, staged, balance, pending_speech, open);
                 true
             }
             Err(error) => {
@@ -883,13 +936,18 @@ impl super::inventory::InventoryReader {
         mut session: Conversation,
         scripts: State,
         balance: u64,
+        pending_speech: usize,
         open: bool,
     ) {
         // CE starts a nested SAT_DIALOG during the response. When the speaker
         // hands off to its replacement attachment, keep the conversation modal
         // across the switch. Never drain older speech or a multi-actor sequence.
-        let resume = !open
-            && world.cache.scripts.speeches.is_empty()
+        let immediate = !open
+            && scripts.written.is_none()
+            && scripts.journey.is_none()
+            && world.transition.is_none();
+        let resume = immediate
+            && pending_speech == 0
             && matches!(scripts.speeches.as_slice(), [next]
                 if next.dialogue && next.owner == session.target
                     && next.script.is_some()
@@ -901,13 +959,28 @@ impl super::inventory::InventoryReader {
         if let Some(journey) = world.cache.scripts.journey {
             world.queue_transition(journey.destination, None);
         }
+        let farewell = if immediate
+            && let Some([speech]) = world.cache.scripts.speeches.get(pending_speech..)
+            && !speech.dialogue
+            && speech.owner == session.target
+            && speech.script == Some(session.script_id())
+            && let Some((text, voice)) =
+                session.farewell(&self.vfs, speech.line, &world.character_statistics())
+        {
+            let speech = world.cache.scripts.speeches.remove(pending_speech);
+            Some((speech.owner, speech.line, text, voice))
+        } else {
+            None
+        };
         world.dialogue = Some(session);
         world.dialogue_status = None;
         if open {
-            world.finish_floating_greeting();
+            world.present_turn();
         } else {
             world.close_dialogue("completed");
-            if resume && world.transition.is_none() && world.cache.scripts.written.is_none() {
+            if let Some((owner, line, text, voice)) = farewell {
+                world.present_farewell(owner, line, text, voice);
+            } else if resume {
                 self.present_script_speech(world);
             }
         }
@@ -915,13 +988,32 @@ impl super::inventory::InventoryReader {
 }
 
 impl InteractiveWorld {
-    fn finish_floating_greeting(&mut self) {
-        if let Some(turn) = self.dialogue.as_ref().map(|s| &s.turn)
-            && turn.floating
-        {
-            self.ability.message.clone_from(&turn.text);
+    fn present_turn(&mut self) {
+        self.farewell = None;
+        let Some(session) = self.conversation().filter(|s| s.after_fade.is_none()) else {
+            self.dialogue_voice(None);
+            return;
+        };
+        let turn = &session.turn;
+        let voice = turn.voice.clone();
+        if turn.floating {
+            let (owner, line, text) = (session.target.clone(), turn.line, turn.text.clone());
             self.close_dialogue("completed");
+            self.present_farewell(owner, line, text, voice);
+        } else {
+            self.dialogue_voice(voice);
         }
+    }
+
+    fn present_farewell(&mut self, target: String, line: i32, text: String, voice: Option<String>) {
+        // CE tb_expire_in(TB_EXPIRE_DEFAULT). Expiry only removes the caption.
+        self.farewell = Some(Farewell {
+            target,
+            line,
+            text,
+            until: self.cache.effect_time + Duration::from_secs(6),
+        });
+        self.dialogue_voice(voice);
     }
 }
 

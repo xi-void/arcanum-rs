@@ -496,7 +496,8 @@ impl InteractiveWorld {
         for sound in sounds {
             self.queue_sound(sound);
         }
-        self.cache.expire_effects(now) | self.advance_doors(now)
+        let expired = self.farewell.take_if(|f| now >= f.until).is_some();
+        self.cache.expire_effects(now) | self.advance_doors(now) | expired
     }
 
     pub(super) fn play_spell_effect(

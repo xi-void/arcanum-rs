@@ -253,6 +253,7 @@ pub enum DeveloperAction {
 
 /// Sound cues emitted by committed gameplay actions.
 pub enum SoundEvent {
+    Dialogue(Option<String>),
     LevelsGained(usize),
     Inventory(i32),
     Effect(i32),
@@ -301,6 +302,7 @@ pub struct InteractiveWorld {
     pub(super) trade: Option<super::inventory::trade::Merchant>,
     pub(super) identification: Option<super::inventory::trade::Identification>,
     pub(super) dialogue: Option<super::super::dialogue::Conversation>,
+    pub(super) farewell: Option<super::npc::Farewell>,
     pub(super) heartbeats: super::heartbeat::Scheduler,
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
@@ -400,6 +402,7 @@ impl InteractiveWorld {
             trade: None,
             identification: None,
             dialogue: None,
+            farewell: None,
             heartbeats: Default::default(),
             dialogue_status: None,
             follower_aim: None,
@@ -1585,6 +1588,11 @@ impl InteractiveWorld {
             .animation_delay(camera, size, elapsed)
             .into_iter()
             .chain(self.combat_text_delay())
+            .chain(
+                self.farewell
+                    .as_ref()
+                    .map(|line| line.until.saturating_sub(elapsed)),
+            )
             .min()
     }
 

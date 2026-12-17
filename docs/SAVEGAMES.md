@@ -237,11 +237,80 @@ sha256sum --check --quiet "$fixtures/m157-playtest/SHA256SUMS.originals"
 (cd "$fixtures/m157-playtest/arcanum-rs/saves" && sha256sum --check ../../SHA256SUMS.checkpoints)
 ```
 
-### Other campaign checkpoints
+### M158 native checkpoints
 
-For M158, reuse the pre-recruitment [`magnus` checkpoint](KNOWN_ISSUES.md#campaign-evidence)
-for opening and closing dialogue, alongside the [Raven and Hall of Records
-reproductions](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence) for long lines.
+**17 December 2026 · Full native acceptance passed.** The player confirmed
+opening voice, overhead closing speech, adaptive dimensions, overflow
+scrolling, camera input isolation, Escape behavior and the railway regression
+controls. [DLG-005, DLG-006 and DLG-011 are closed](BACKLOG_TRIAGE.md#m158-dialogue-presentation-and-text-overflow).
+
+The local `m158-playtest` store contains 18 saves, including byte copies of
+`magnus`, `meeting raven evil elf female`, `falcons ache`, `mingoradnoteraven`
+and the M157 store. The later Raven save records the clerk's line 96 as
+already completed. The three **M158** slots below come from the earlier
+`falcons ache` campaign. The [installed replay](../src/content/world/interaction/tests/falcons_ache.rs)
+uses prepared map arrivals and the original hand-in, visions and dialogue
+effects. The slots precede the relevant speaker interactions.
+
+From the repository, start on Magnus and switch slots in **Load Game**.
+Use fresh slots for manual saves. The axe challenge starts combat.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m158-playtest"
+XDG_DATA_HOME="$play" XDG_CONFIG_HOME="$play/readable" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1c70fe6e8dd55000aeba700000000
+```
+
+| Load Game | Slot ID | Route |
+|---|---|---|
+| magnus | `000000000000000018f1c70fe6e8dd55000aeba700000000` | Talk to Magnus outside P. Schuyler & Sons. Say you haven't even met (7), then challenge him to pull out his axe (255). |
+| M158 - Raven - Silver Lady | `000000000000000018f204b08cc02ca2000c29da00000003` | Report removing the humans, tell the story, ask about M'in Gorad and where to find her mother (52 → 110 → 281 → 284 → 287 → 290). |
+| M158 - Raven - Dark Elves | `000000000000000018f204ba2cfce9c7000c29da00000006` | Discuss her mother's vision of M'in Gorad. Choose the hiding children, ask about the dark name, the differences and Qintarra (52 → 111 → 298 → 319 → 400 → 403 → 406 → 410 → 419). |
+| M158 - Hall of Records | `000000000000000018f204bbe65dc9ab000c29da00000008` | From the downstairs entrance (96,93), speak to the clerk at (101,83). Ask about the census, then locating Terwilliger. Wait, insist he was in Tarant, search 50–100 years ago, wait, request the obituary and wait again (2 → 14 → 21 → 54 → 69 → 75 → 80 → 84 → 89 → 76 → 92 → 94). |
+
+**Repeatable native regression checks**
+
+- Hear Magnus's greeting once and his next reply. Check that the closing
+  threat stays over Magnus as the camera moves, the response box closes
+  and the voice finishes. The information box should remain independent.
+- Check Raven's endings “come and find me...” and “picked to play...” and
+  the unvoiced clerk's “what a dreadful incident.” Resize and try **[** and
+  **]** during playback. Short lines should stay compact. Long lines should
+  widen, stay clear of both HUDs and leave the replies accessible.
+- Compare `$play/original` at 800×600 with `$play/readable` at larger sizes.
+  For forced overflow, replace `$play/readable` with `$play/overflow` and
+  use 800×600 on Raven. This isolated profile uses a 40 px speech role.
+  Wheel to both ends over the text. Check the gold thumb, final words,
+  unchanged responses and continuous audio. Check that only an unconsumed
+  wheel event can zoom the world. Try answering before playback finishes.
+- In `trainticketsesquire` and `raethrysticket` try both destinations,
+  rapid repeat presses and a click outside the replies. Expect an immediate
+  switch with no stray movement or extra charge. Use the [counter checks](#m157-native-checkpoints)
+  for payment and refund amounts. Use an authored exit during normal play.
+  Repeat with `--debug` in place of `--no-debug` for unpaid Escape.
+
+To recheck the store before manual play, run the following from the repository.
+The `originals` manifest covers all 503 pre-existing save files, including
+other isolated stores. Set `ARCANUM_M158_EXPORT=1` only when intentionally
+generating new slots via `provocation_and_hand_in`.
+The separate `controls` store contains copies for the single and multiple
+speaker regression checks, including the Kerghan return and teller alarm.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m158-playtest"
+sha256sum --quiet --check "$play/SHA256SUMS.originals"
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet --check ../../SHA256SUMS.checkpoints)
+XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked --lib -- --ignored --test-threads=2 installed_m158 installed_m157 provocation_and_hand_in
+XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked --features windowed --bin arcanum-rs -- --ignored --test-threads=2 installed_m158 installed_m157
+XDG_DATA_HOME="$play/controls" ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked --lib -- --ignored --test-threads=2 installed_bank_robbery_absent installed_bank_robbery_doc installed_kerghan_assignment_returns
+```
+
+### Other campaign checkpoints
 
 Retain `nosarahtooneghost` as evidence of the confirmed [QUEST-031 side quest
 blocker](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost). Prepare the Percival
