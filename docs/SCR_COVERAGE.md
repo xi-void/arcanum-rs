@@ -6,6 +6,34 @@ Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handl
 
 To repeat the census on a different installation, set `ARCANUM_GAME_DIR` and run `cargo test --locked --lib installed_scr_opcode_census -- --ignored --nocapture`. The tables count static condition sites and both action arms, including unreachable arms. Files are distinct winning paths per opcode. To establish reachability, exercise the relevant attachment and branch.
 
+## M157 group visibility and ticket reservations
+
+**First divergence.** Esquire opened SCR 2232 at statement 0 and reached statement 12, DLG 1. Reply 2 selected continuation −14. Before the fix, the production response diagnostic named stage `script_continuation`, statement 15, `writes_committed: false` and the following error (local directory omitted).
+
+```text
+scr/02232ticket_agent_front.scr from Arcanum5.dat (mount 7, zlib): Arcanum2.dat (mount 4, zlib): unresolved script condition 15 at statement 4 at statement 15
+```
+
+Action 6 at 14 had already staged the new Dialog attachment. Action 7 at 15 invoked SCR 1751 at statement 3. Its condition at 4 failed on the first group member. The earlier action 6 reports did not reproduce. The same agent is the attachee throughout, with the player as triggerer.
+
+**Condition 15, `SCT_OBJ_IS_INVISIBLE`.** CE `script_execute_condition` resolves operand 0 using `script_resolve_focus_obj`. It counts targets with `OBJ_F_SPELL_FLAGS & OSF_INVISIBLE` (0x00000001). The true action requires at least one match and either every target matching or an “any” focus. An empty set takes the false action. Focus 10 means the single current loop object. There is no numeric threshold or second operand. A spell that reveals invisible targets does not remove this bit.
+
+RS already handled the player. Conditions 12–16 now use the shared single-actor resolver, including looped actors. The dialogue snapshot includes effective spell flags by stable NPC identity for active followers and nearby actors. Unresolved targets still fault. The change does not add direct set-valued tests for all focus kinds.
+
+**Winning installed UAP resources.** The front SCR and DLG 2232 and both destination DLGs come from `Arcanum5.dat` (mount 7). The destination SCRs come from `Arcanum2.dat` (mount 4). After the initial appearance and associate checks, action 84 at 8 reads the agent's area. Statements 9–11 set or clear local flags 5, 6 and 7 for areas 8, 3 and 21 respectively. Tarant sets flag 7, hiding the Tarant return route (1750). DLG 1 offers Ashbury, Blackroot, refunds and farewell. The refund menu starts at 12.
+
+| Destination | Buy / refund reply (ordinary IQ) | SCR 2232 buy / refund statements | Called SCR and matching DLG | Reservation flag / seats |
+|---|---|---|---|---|
+| Ashbury | 2 / 13 | 14–16 / 17–19 | `01751ticket_agent_tarant` | gf 2327 / gv 1037 |
+| Blackroot | 3 / 14 | 20–22 / 23–25 | `02233ticket_agent_blackroot` | gf 2487 / gv 1066 |
+
+CE action 6 changes the script number and continues. Action 7 (`sub_44B030`) loads a private header, inherits the attachment point and resolves triggerer and attachee from operands 2 and 3 (focus 0 and 1). The caller resumes at its return statement. RS queues the callee's requested dialogue with its own script number and statement. The authored −1 exits execute statement 1 of the replacement, restoring 2232, then return at 2.
+
+* **Buying** starts at callee statement 3. Action 18 snapshots focus 13, the triggerer's followers followed by the triggerer. At 4 the invisible arm does nothing and the else arm adds one to temporary 0. Action 19 at 5 repeats from 4 until exhausted. Statements 6–7 copy the result to gv 1035 and cap it at 13. Statement 8 opens DLG 1.
+* **Pricing** follows the answers. Lines 142 and 149 recommend the mage's caboose or first class. Both reach line 16. The counter has no aptitude gate. Persuasion 15 can skip a repeated questionnaire. Responses 17–29 match gv 1035 exactly and nominate 1–13 seats. The authored price is 75 per seat, or 50 via Haggle 12 and lines 59 and 35. With two seats the regular path is 18 → 177 → 178 → 310 → 311. The short-funds reply 180 and decline 182 clear the count and float line 313. An existing flag routes another request to 62.
+* **Refunding** starts at statement 10, DLG 339. The seat count selects the eligible responses. For two seats either 341 or 369 pays 100, clears both fields and reaches 325, then 326 exits. A zero count leads to denial at 320. The refund is 50 per seat even after a discounted purchase. CE `DIALOG_ACTION_GOLD` transfers a debit to the speaker and creates a positive award for the player.
+* **Ownership** is the saved reservation. No ticket prototype, creation action or item transfer appears in these branches. Conductor SCR 1748 and 2237 read the corresponding seat counts at 12 and 14. Their boarding replies clear the same fields. [Transaction safeguards](DIALOGUE.md#payment-confirmation) · [Installed campaign tests](../src/content/world/interaction/tests/tickets.rs) · [Native checkpoints](SAVEGAMES.md#m157-native-checkpoints)
+
 ## M155 wield scripts and combat entry
 
 CE `item_equipped` and `item_unequipped` call the item with its wearer as triggerer. The installed `Arcanum.exe` pushes 24 at 0x46783D and 25 at 0x467D3F before calling 0x441980. The winning instance or prototype supplies those attachments. CE `sub_44B170` (action 81) can call the item's WieldOn attachment at a specified statement, including its removal code. Statement numbers below are zero-based.

@@ -2423,6 +2423,7 @@ pub(super) mod tests {
     mod stun;
     mod targeting;
     mod temple;
+    mod tickets;
     mod tsen_ang;
     pub(in crate::content::world) mod tulla;
     mod tulla_runes;

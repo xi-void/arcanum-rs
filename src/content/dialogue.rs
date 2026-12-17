@@ -37,6 +37,40 @@ fn number(field: &str) -> Result<i32, String> {
 }
 
 impl Dialogue {
+    fn responses(&self, id: i32) -> impl Iterator<Item = &Line> {
+        self.lines
+            .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded))
+            .map(|(_, line)| line)
+            .take_while(|line| line.iq != 0)
+    }
+
+    // A choice can set a quantity before asking for payment. Recognize a
+    // confirmation only if every authored alternative pays or clears it.
+    // Include replies hidden by the current balance, gender or intelligence.
+    fn confirms_payment(&self, id: i32, slot: Slot) -> bool {
+        let mut debit = false;
+        let mut cancel = false;
+        for line in self.responses(id) {
+            let Some(actions) = effects(&line.effect) else {
+                return false;
+            };
+            if actions
+                .iter()
+                .any(|a| matches!(a, Effect::Gold(n) if *n < 0))
+            {
+                debit = true;
+            } else if actions
+                .iter()
+                .any(|a| matches!(a, Effect::Write(s, 0) if *s == slot))
+            {
+                cancel = true;
+            } else {
+                return false;
+            }
+        }
+        debit && cancel
+    }
+
     pub(super) fn load(vfs: &mut Vfs, path: &str) -> Result<Self, String> {
         let (source, bytes) =
             read_bounded(vfs, path, mes::MAX_INPUT_BYTES).map_err(|e| e.to_string())?;
@@ -344,6 +378,10 @@ impl Conversation {
         Ok(session)
     }
 
+    pub fn script_id(&self) -> i32 {
+        self.context.attachment.script
+    }
+
     pub(crate) fn reaction(&self) -> Option<i32> {
         self.state.reaction
     }
@@ -351,6 +389,23 @@ impl Conversation {
     pub(crate) fn set_reaction(&mut self, value: i32) {
         self.state.reaction = Some(value);
     }
+
+    /// Escape bypasses authored replies. A replacement whose ordinary
+    /// entry only changes the attachment back and returns can safely run
+    /// that cleanup now, without consuming the next conversation.
+    pub(super) fn cancel(&self, scripts: &mut State) {
+        let a = &self.context.attachment;
+        if scripts
+            .replacements
+            .get(&a.owner)
+            .and_then(|m| m.get(&a.event))
+            == Some(&a.script)
+            && let Some(next) = self.script.code().entry_redirect()
+        {
+            scripts.replace_attachment(a, next);
+        }
+    }
+
     pub(crate) fn select(
         &mut self,
         index: usize,
@@ -421,6 +476,15 @@ impl Conversation {
         }
         let mut staged = scripts.clone();
         let previous = self.state.clone();
+        if let Some((slot, value)) = previous.quote {
+            let a = &self.context.attachment;
+            if staged.read(a, slot) != Some(0) {
+                return Err(ResponseRejection::Condition);
+            }
+            staged
+                .write(a, slot, value)
+                .ok_or(ResponseRejection::Condition)?;
+        }
         let service = match selection {
             Selection::Response(index) => self
                 .turn
@@ -494,7 +558,22 @@ impl Conversation {
             };
             Ok((turn, continuation))
         })();
-        let (turn, continuation) = result.inspect_err(|_| self.state = previous.clone())?;
+        let (mut turn, continuation) = result.inspect_err(|_| self.state = previous.clone())?;
+        // The confirmation sees the write, but Escape, a save or a failed
+        // debit must never turn an unpaid quote into a refundable purchase.
+        if let Selection::Response(index) = selection
+            && let Some(turn) = &mut turn
+            && let Some((slot @ Slot::GlobalVariable(_), value)) =
+                state_slot(&self.turn.responses[index].effect)
+            && value > 0
+            && turn.line == destination
+            && scripts.read(&self.context.attachment, slot) == Some(0)
+            && staged.read(&self.context.attachment, slot) == Some(value)
+            && self.dialogue.confirms_payment(turn.line, slot)
+        {
+            staged.write(&self.context.attachment, slot, 0);
+            turn.conditions.quote = Some((slot, value));
+        }
         let defer = staged.fades.len() > scripts.fades.len();
         if defer {
             scripts.fades = std::mem::take(&mut staged.fades);
@@ -770,6 +849,7 @@ impl Conversation {
             .filter(|l| l.iq == 0)
             .ok_or_else(|| format!("missing NPC dialogue line {id}"))?;
         let mut condition_state = self.state.clone();
+        condition_state.quote = None;
         let attachment = &self.context.attachment;
         let mut block_progression = false;
         let speaker_effects = effects(&line.effect);
@@ -899,12 +979,7 @@ impl Conversation {
         if voiced {
             turn.voice = self.voice(vfs, line, stats.gender, &mut turn.dependencies);
         }
-        for (_, response) in self
-            .dialogue
-            .lines
-            .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded))
-            .take_while(|(_, response)| response.iq != 0)
-        {
+        for response in self.dialogue.responses(id) {
             let iq = i64::from(stats.speech_intelligence);
             let gender_matches = match response.alternate.as_str() {
                 "" => true,
@@ -1271,6 +1346,7 @@ fn threshold(value: i64, limit: i32) -> bool {
 
 #[derive(Clone, Default)]
 struct Conditions {
+    quote: Option<(Slot, i32)>,
     reaction: Option<i32>,
     met: bool,
     unresolved: Vec<Slot>,
