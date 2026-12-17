@@ -1,0 +1,591 @@
+# Campaign quest coverage · M159
+
+This is the pre-playtest inventory after M158. **Start with [regional testing](#regional-testing-order), including companions.** Keep dedicated training and divine tests for later. The [counts](#coverage-totals) measure records, not playthroughs. [Blockers and first milestone](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
+
+[Main routes](#1-main-campaign-and-alternative-progression) · [Regional jobs](#2-regional-side-quests-and-companions) · [Bessie's mine](#quest-031-mine-audit) · [Companions](#companion-jobs-recruitment-and-personal-events) · [Mastery](#3-skill-and-magickal-college-mastery) · [Ancient Gods](#4-ancient-gods-blessings-curses-and-altars)
+
+## What the evidence means
+
+Steven W. Carter's local walkthrough of 18 June 2004 supplies discovery leads, especially §§03, 04, 06–08 and 10.01–32. Section numbers below refer to that copy. It describes 1.0.7.4, mostly good play. An approach from the guide is a test case, not an RS result. Names below are short descriptions of objectives. Installed IDs take precedence over names and spelling.
+
+* **Resource survey.** The configured UAP tree under the release CLI's default CE mount order has 713 DLG paths, 2,426 SCR paths and 12,732 standalone MOBs. Surveyed dialogue conditions and effects separately, both arms of the 132-byte SCR statements, and common instance fields including location, name, flags and script array with prototype inheritance (844 referenced prototypes). Numeric prefixes alone can collide (1853, 2899). Match the SCR stem when resolving dialogue. These are counts of files, including test material. They do not measure encounters.
+* **Precedence.** `modules/Arcanum.PATCH1` wins normal `mes/gamequestlog.mes`, `gamebless`, `gamecurse` and `rules/gamerep.mes`. Normal journal text differs from the base at 1000, 1056, 1075, 1092, 1097, 1157, 1161 and 1162. Module DAT supplies `gamequestlogdumb`, `rules/gamequest.mes`, `rules/maplist.mes` and the reputation log. Arcanum3 supplies `rules/xp_quest.mes`. PATCH6's descriptions matter for the amulet. XRiddlers replaces D/S1034–36, XBetaIODPortal affects Teach, XRaces includes guard/foreman changes, XVirgilDebug alters Virgil entry scripts. Do not count debug 60000, test trainers or alternate modules. Recheck with `target/release/arcanum-rs mounts GAME`, `resolve GAME PATH`, `mes inspect GAME PATH` and `mes get GAME PATH ID` after any install change.
+* **CE basis.** See `game/quest.c` (quest_parse, quest_state_set and quest_state_set_internal), `dialog.c` (conditions, actions, dialog_ask_money_for_rumor), `script.c` (condition dispatch and script_execute_action), `rumor.c`, `reputation.c`, `bless.c` and `fate.c`. RS counterparts include [quests](QUESTS.md), [dialogue](DIALOGUE.md), [SCR](SCR_COVERAGE.md), [object layout](../src/sector/objects/instances.rs) and [transitions](ORIGINAL_TRANSITIONS.md). Search `dlg/0NNNN*.dlg` and `scr/0NNNN*.scr`, including Arcanum2 scripts with later dialogue overrides. DLG `qu` is exact in tests and a write in effects, `qa/qb` inclusive bounds. SCR conditions 6/7 read PC/global, actions 16/17 write them. Follow targets and temporary assignments, e.g. S1913 loads 1140 into temp 0. A condition, an ending slide check or a matching number in another namespace is insufficient.
+* **Reachability.** A real offer or event write plus a placed speaker, bound handler or demonstrated chain qualifies for the working inventory. Placement does not prove that a spawn, dialogue line or ending can be reached. This is a static candidate census with saved and historical execution evidence, not exhaustive control-flow or sector reachability proof. Unresolved entries stay visible outside the totals. Presence of an unhandled opcode does not by itself establish a player blocker.
+
+### Reading a record
+
+Each row's heading supplies the origin unless the row names a different one. Follow numbers to the other region **without adding another record**. A number is the original journal ID. Letter keys are local audit references, never game IDs. For those keys the default is **no journal transition**, even when rumors, story, party, items or reputations change.
+
+* **Resources and systems.** D = dialogue and corresponding entry SCR where present, S = additional script, dot = line or zero-based statement. Lists inherit the prefix. All formal rows require quest state, time stamps, rewards and persistence. The verbs specify additional dependencies, e.g. hand-in requires item identity, inventory space and removal, escort requires follower AI and sector travel, death requires combat and Dying callbacks. Test refusal, missing evidence, death before turn-in, repeat, area change and reload wherever relevant. If the requirement fails, expect no payout or progression unless a different path is specified.
+* **Journal.** Each compact set lists observed **authored writes**, not a required sequence. 1 Mentioned, 2 Accepted, 3 Achieved (shown as Accepted), 4 Completed, 5 Other Completed, 6 Botched, g global only, u explicit unbotch. PC starts 0, global starts 2. Earlier states may be skipped. Normal writes cannot reverse or repeat a terminal result. Global closure can force 5 or 6. Botching an unknown quest need not produce a visible entry. A trailing death script usually accounts for 6, subject to its own conditions. Absence of 6 means a dead giver or lost object can strand the entry. INT ≤4 selects the alternate journal, with normal fallback for 1164. Dialogue access depends separately on the signed intelligence field.
+* **Award.** `XP/adjustment` gives the level lookup and **raw** alignment adjustment on ordinary completion, before separate effects. It is not a promise that state 4 is reachable. Coins are marked g, R is a reputation ID, F one Fate Point, B/C a blessing/curse ID, f a global flag, v a global variable. Named extras apply only to the indicated branch. No extra listed means none established here. Includes explicit awards and selected handoffs, excludes incidental loot, combat XP and generic reactions. Keep quest, reputation, rumor, item name and serialized prototype IDs separate.
+* **State and gaps.** U **Untested**, P **Partially verified**, A **Automated verified**, N **Native verified**, B **Blocked**, FUL **All intended branches verified**. A/N require evidence for the stated encounter as a whole within its defined scope. A single successful route in a larger quest stays P. B takes precedence for a confirmed obstructed objective. FUL requires all intended routes including failure and persistence. Lowercase **n** marks player evidence, **a** an installed regression or headless replay, **rpc** a semantic replay, **s** a stored state only. The latter establishes a transition or checkpoint, never who played it or acceptance. A prepared state alone earns no credit. M numbers and issue IDs refer to [the tracker](KNOWN_ISSUES.md), [save notes](SAVEGAMES.md) and [triage](BACKLOG_TRIAGE.md). Qnn abbreviates QUEST-0nn. Slot keys below link the [checkpoint index](#checkpoint-key). For U, all branches are outstanding. For P/B, every branch beyond the named evidence remains open. Missing slot/issue/evidence means none matched in the reviewed material, not proof none exists.
+
+## 1. Main campaign and alternative progression
+
+Keep the ring, Bates access, route-specific leads and final allegiances distinct. Optional work with its own local purpose stays in §2 even when it opens a shortcut. [Pillar and passage](../src/content/world/interaction/tests/pillar.rs) · [Wheel](../src/content/world/interaction/tests/wheel.rs) · [Qintarra](../src/content/world/interaction/tests/qintarra.rs) · [Void](../src/content/world/interaction/tests/void)
+
+| ID and origin | Resources | Activation, alternatives and consequences | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1010 Crash Site · identify ring | D1324,1099,1054 S1120 | Virgil or Radcliffe lead, show ring to Pelonious or take the purchase order. Opens Bates. | 24 · 1000/0 | P s CS, BT. Test without Virgil and spoken solution. |
+| 1011 Shrouded Hills · ring maker | D1040,1054 S1241,1120 | Ristezze bargain 1037 or receipt, then Schuylers or records. Both investigations can close together. | 24 · 1000/0 | P s RI, BT. Check receipt-only route. |
+| 1012 Tarant · question Bates | D1054,1047 S1120,1038 | Commission identifies Bates. Interview him or obtain his journal. Split 1013/14. | 24 · 1200/0 | P s BT, BM. Compare living audience and dead owner. |
+| 1039 Tarant · Appleby's evidence | D1056,1060,1305 S1056,1255,1690 | Accept theft before siding with Bates, infiltrate, surrender journal 5202. Check sponsor hostility and death. | 1246 · 800/−100, 25/50/500/700g, R1011 F | U BT is adjacent only. Retain journal vs sell. |
+| 1040 Tarant · protect prototype | D1060,1056 S1169,1186,1253,1988–89,1692 | Captain's timed factory defense, kill saboteurs and report for admission. Taking sides can botch 1041 or this job. | 1246 · 800/+100 | P n BT acceptance only. DLG-008, Q07, COMBAT-010. Check guard, shift and first aggressor. |
+| 1041 Tarant · sabotage prototype | D1056,1060 S1194,2021,1255,1690 | Destroy controller/engine for Appleby access. Captain's offer can preclude job. | 1246 · 800/−50 | P s BT botch only. Need actual sabotage and entry. |
+| M01 Tarant · mansion bypass | D1060,1160 S1157,1261–62,1266–67,2302,2833 | Distinguish day, clothing and group checks from tunnel infiltration. Traverse tunnel toward mansion for F. | access, trespass or combat | P n doors and guard, a greeting, BT. DLG-008. Test tunnel F once. |
+| 1013 Tarant · report on Black Mountain | D1047,1065,1168 S1037–38 | Living Bates sends PC to mines. Read Pillar, return for Isle lead. Bates death can abort, F on death script. | 1246 · 2500/0 | P s IS botch, a M122 Pillar. Need living report and expenses. |
+| 1014 Tarant · independent mine search | S1037–38 D1065,1168 | Death/journal route without patron. Gudmund before/after Pillar, story 5 and 1015 mention. | 24 · 2500/0 | P n/a M122 Q08 BM. Check order and skipping Gudmund. |
+| 1015 Mines/Tarant · Isle exile | D1168,1047,1061,1066 S2646 | Lead from Pillar or Bates. Reach Thorvald by pit, Ogdin or bypass. Talk or use journal, reveal Wheel and arm road scene. | 124 · 2800/0 | P a M122–125, s IS/WH. Journal and patron variants open. |
+| M02 Ashbury · Teach's crossing | D1061,2651 S2358 | Story/Isle lead, patron introduction vs paid passage. Preserve party, land, leave with route evidence. | fare, map and travel | P n/a M123 [ship](../src/content/world/interaction/tests/ship.rs), DLG-010 IS. Compare referral, generator condition and return restrictions. |
+| 1017 Isle · Wheel investigation | D1066,1067,1071 S2646,1123 | Thorvald or his journal. Randver, Dredge or Persuasion shortcut to Loghaire. Letter 5203 or found note advances leads. | 124 · 3600/0 | P n Dredge, a M144 WH/LG INV-007. Shortcut and alternate note open. |
+| M03 Wheel approach · apparition | D1864 S2646 | Armed by f2701. Intercept Kerghan posing as Arronax, compare companions and solo, clear once. | fatigue, f2648 | P n/a M125 Q10 WH. Spell pose outstanding. |
+| M04 Wheel · secret entrance | S1202 D1066 | Carry vs wear spectacles 2806 on trigger, reveal and re-enter with f2095. | scenery and passage | N n/a M125 Q09 WH, including removal and reload in tests. |
+| 1018 Wheel · locate Qintarra | D1071,1076,1082,2816 S1123,1643 | Get directions via 1043, 1160 or arrival. Separate map reveal from journal closure. | 24 · 4900/0 | P n/a M126 Q12/13 MY. Check direct guard and teleport. |
+| 1016 Wheel · fate of lost clan | D1071,1087,1108 S1123,1146 | Ask Loghaire, get answer from M'in Gorad, read correspondence or learn from Nasrudin. | 24 · 7600/0 | P a/s M128 TS note. Check live confession and late answer. |
+| 1019 Qintarra · Falcon's Ache | D1074,1080 S2350–51,2506–07,2175 | Raven requests removal. Talk Bench out or provoke first surveyor hit. Wrong first hit, including follower, can kill party. Report to Raven. | 1246 · 6400/0 | P n/a M127 FA. Peaceful exit, animals and death open. Negative alignment alone did not block Raven. |
+| 1020 Qintarra · locate Dark Elves | D1074,1096 S1102 | Raven's directions to research. Real book acquisition supplies location. Gate entry separately. | 124 · 6000/0 | P s RV/TS. Check bypass vs book. |
+| 1021 Qintarra · Terwilliger | D1074,1078 S1155,2483 | Raven or love note, Tarant records clerk or newspaper to identify author. | 124 · 3100/0 | P s clerk, n M158 speech RV. Test newspaper. |
+| 1022 Tarant · Horror book | D1078,1086 S2426,2483,1102 | Clerk, publication or reading lead, library trail to Misk. Genuine book InsertItem closes both leads. | 24 · 5300/0 | P s TS. Check substitutes and buying vs grave. |
+| 1048 Misk lead · find Victor | S2426,1236 D1083,1098 | Follow book to Caladon. Ask Lillian or examine grave, hire Bingham or dig. Keep 1052 separate. | 24 · 4300/0 | P s grave TS. Check widow first. |
+| 1046 Qintarra · report to Raven | D1074,1082 S1088,3051,1146,2175 | Discover M'in Gorad. Insert note sets f2744, Use advances story. Report with story ≥15, f1098/2003 clear, or alienate guards. | 1246 · 8500/0 | P n/a/rpc M128 Q14 TS. Test nonlethal information and defection. |
+| M05 T'sen-Ang · Gideon Laier | D1903,1905 S1904,2965–66 | After chambers and note, approach First Blade. Persuade Hand to change sides vs fight, compare Vollinger. | f2600, possible R1024 | P n/a/rpc M128 Q15 TS peaceful departure. |
+| 1024 Qintarra · find Nasrudin | D1073,1108 S2509 | Silver Lady sends PC to Panarii trail. Reach living Nasrudin on Thanatos, play revelation. | 24 · 12600/0 | P n/a M129–130 Q19 NA. Check early arrival and hostile temple. |
+| 1049 Caladon · supposed remains | D1090,1089 S1183,1177,2152 | Hadrian, examine cases, open tomb and bring bone evidence. Challenge identity, distinguish invitation from forced office entry. | 1246 · 6000/+15 | P n/a M129 Q16–18 PA. Remaining denial and death branches. |
+| M06 Caladon · Mannox truth | D1089 S2882–83 | Follow temple contradictions to Roseborough coast secret, read journal, report to Alexander. | revelation, f2689 F | U PA adjacent. Check discovery without Hadrian and differing report orders. |
+| M07 Ports · acquire independent ship | D1749,2098,2869,1110 | Buy at Black Root (50000g vs Haggle 25000g), win Drake's master wager, take Pete's ship by combat or settle 1054–56. Sail to Thanatos. | ownership, destinations, fare | P n reached NA. Compare purchase, gamble and pirate access. |
+| 1053 Thanatos · Bogaroth | D1108 S1252 | Nasrudin demands proof from evil PC. Kill beast, report f2049 or test earlier kill and conversation bypass. | 1246 · 6400/+500 | P n/a M130 NA, s completion TU. Check refusal/death. |
+| 1051 Thanatos · Nasrudin's Device | D1108,1171,1077 S1252 | Bring Device to Brodgar, open Void and 1111. Compare 1027. Nasrudin's death can send party directly to 5007 without Device and botch this and 1053. | 1246 · 17100/0 | P s BR/VO, n travel. Check death shortcut. |
+| 1025 T'sen-Ang · Stillwater massacre | D1087,1074,1842 S1088,1199,2893,2185–86 | Accept f2003 or report prior slaughter f2010. Check remaining victims, return, Virgil and Raven. M'in Gorad death aborts. | 1246 · 8500/−500, R1025 F on massacre path | P a/rpc M128 only abort Q14 TS. Need full evil and INT≤4. |
+| 1026 T'sen-Ang · contact K'an Hua | D1087,1092,1176 S1095,2509 | Prove loyalty, f2029, enter high priest's office and report. His death closes route. | 246 · 6000/0 | U PA includes prepared invitation only. |
+| 1050 Caladon · free Tollo | D1092,2546,1647 S3098 | K'an Hua's alternative guide in Dernholm pits. Reach prisoner, obtain lead 5237, compare recruitment and escape. | 124 · 10900/−50 | U. Test prison access, bypass via Weldo. |
+| 1027 Caladon · K'an Hua's Device | D1092,1172 S1095 | Accept after briefing, fetch 5616, surrender at Brodgar. Compare keeping Device and sponsor death. | 1246 · 17100/0 | U. Preserve before 1051 conflict. |
+| 1047 Gateway · Weldo's part | D1077 S2090,2123 | Retrieve wreck part 5605 in wastes. Turn in for aid vs pay, coerce, befriend or explore alone. Check reuse of engine part. | 1246 · 10900/0 | U TU is downstream only. |
+| M08 Tulla · city admission | D2348 S2341,2346,2342 | Present qualification to guards, compare technological party, follower transfer, expulsion or force. | gate, potential R1045 | P n/a M131 Q20 TU. Check Esquire. |
+| 1139 Tulla · Pelojian | D1890,1921 S2210–25,3022 | Simeon Tor, solve school plates and cantos, wear amulet for midnight pool ritual, learn ruins at D1921.25. | 124 · 9900/0 | P n/a M132–133 Q21/22 TU/PO. Check M12 alternate discovery and interrupted ritual. Separate from mastery. |
+| M12 Caladon → Dark Elf Camp · dead agent | D1092.210/273/425 S1947,1946 | On K'an Hua route, 1050 mentioned, Gateway 20 and camp 15 revealed, f2088 set. Heartbeat switches on and kills agent 17278 at (22179,41510), then detaches. Loot and **use** the Vendigroth Journal (5200, description 30521). | S1946.1 reveals area 22, bypassing Pelojian as a source of directions | U. Test camp before orders, after briefing, after corpse decay and without 1139. Both records reference each other. S1147 also marks 15 but its binding is uncertain. |
+| M09 Vendigroth · recover Device | D1171,1172 S2379,2387 (travel), see 1051/1027 | Explore ruins and vaults, preserve unique Device for sponsor or shell. Do not require Velorien. | item, travel, party | P s BR/VO, a M138 end use only. Check acquisition and ownership. |
+| 1029 Brodgar · find Arronax | D1172,1116 | K'an Hua route to prisoner, meet target alive. Compare assassination first. | 124 · 17100/0 | U. VO is the other sponsor. |
+| 1111 Brodgar · stop Arronax | D1171,1116 S1637 | Nasrudin route, hear defense or kill prisoner. Can open 1057. | 24 · 10900/0 | P s VO/AR, a death controls. Check kill before talk. |
+| 1057 Void · release Arronax | D1116 S1179,1197,3081 | Disrupt jailers' binding, wait for heartbeat and vulnerability. Threaten vs rescue, then recruit or kill. | 124 · 6400/+20 | P n/a M140 Q24 AR. Check simultaneous final jailer and party changes. |
+| M10 Void · prison and fortress crossings | S2642–43,2472–73 [gate records](ORIGINAL_TRANSITIONS.md#kerghans-fortress) | Island portals, guards and entrance state. Compare peaceful/violent approach and already dead guards. | passages, f2718 | P n/a/rpc M134–135 Q23 WORLD-008/014 VO/KE. Legacy guard deaths remain separate. |
+| 1030 Void · defeat Kerghan | D1116,1105,1187 S2794,3086–87 | Arronax sets story 22. Debate (1105.134–136 CH20 Persuasion20 with 5616, 2008 or both, also 689) vs attack, survive dragon and shell, use Device or Falchion. | **2 only** · nominal 25500/0, R1073 on debate path | P n/a M136–138 Q25–27 KE. No direct 4 found. Verify persuasion and final journal separately from ending. |
+| M11 Void · Kryggird's Falchion | S2721 D1115 | Use altar and obtain weapon, retain through shell. Alternative to Device. | item, combat finisher | P a M138 KE. Check native pickup and ending specifically. |
+| 1031 Void · join Kerghan | D1105,1187,1116 S1637,2868 | Take assignment and Void Ring, kill Arronax, Bane, Gorgoth and Kraka-Tur. Return incomplete vs complete. Check earlier kills, companions, resurrection and betrayal. | 124 · 13800/−300, R1068 F on allegiance branch | P n/a M137–141 Q26/28/29 KR. Alternative ending accepted, not all permutations. |
+
+## 2. Regional side quests and companions
+
+Use this section as the active queue. A companion's qualifying job is filed at its origin, with a separate follower row only for distinct recruitment, retention or personal events. The slot table and test references apply to both. See [NPC tests](../src/content/world/npc/tests.rs), [inventory gifts](../src/content/world/interaction/tests/gifts.rs), [Arbalah](../src/content/world/interaction/tests/arbalah.rs) and [bank](../src/content/world/interaction/tests/bank.rs).
+
+### Crash Site, cave, Arbalah and Fahrkus · 10.01
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| U01 Wreck and dead pilot | S1118,1327,1341,1382,1696,2014 | Recover Zapruder's camera, Radcliffe papers, Wilhemina's note and ogre amulet separately or in bulk. Examine vs pickup, with/without Virgil. Preserve for 1037, 1132 and 1141. | evidence, rumors, companion comment | P a M145 CS INV-006, NPC-006, SAVE-001. Check bodies and re-entry n. |
+| U02 Shrine and exit agent | S1238,1328,1716–17,1724,1728 D1714–15,1777,1780 | Pass shrine and trigger approach, let Virgil answer, mislead or fight, loot second Hand amulet. | f2322, hostility or safe exit | P s CS/BS f2322, NPC-009. Need qualified and missed approaches. |
+| 1158 Brehgo's curse | S2884,2768 D2789 S2787 | Cave entry f2672 and unreleased spirit f2645. Hear accusation, kill Arbalah and report f2643, or expose lie, extract partner's location and refuse. | 1246 · 1700/0, possible −50 | P n apparition/talk, a M147, s AB botch at 185. NPC-010. Test murder and release. |
+| 1159 Arbalah's artifact | D2786,2789,2792 S2788 | Visit house by day. Obtain Simon's location from Brehgo. Bluff, rob or kill Fahrkus, deliver 5697 or lose priest. | 1246 · 1700/+100, B67 +5 reaction | P a M147 AB including reload. Reward presentation n pending. Check alternate acquisition and priest death. |
+
+**Crash placement checks.** Under `maps/arcanum1-024-fixed`, `g_c31d2cb8_0b08_11d4_8f1d_00e02920220c.mob` is Preston Radcliffe (description 30105, prototype 17198, S1382 Examine) at (92959,82592). The instance has 32000 HP damage, FLAT and NO_BLOCK set, with OFF, DONTDRAW and INVISIBLE clear. Look for this identity when reproducing NPC-006. The passport 5701 (description 31070, S1327 sets f2130) and Roseborough matchbook 5671 (30522, D1966.13) both reference this actor's GUID and the actor references both item GUIDs. This agrees with Carter. A separate gift card was not identified. The Roseborough pamphlet S2785 is placed in Caladon. The same two-way check links 5242 to Wilhemina (92939,82609) and 5607 to Isaac (92942,82586).
+
+The exit agent is placed too, name 6627, prototype 17144, (92965,82698), flags `0x4032` including OFF. S1716 sets f2320. S1717.0–8 checks f2323, local 1, f2320 and switched-off state, changes standpoints and dispatches dialogue near the party. D1714 can set f2322, S1714 sets f2323, S1728 sets f2324 and S1724 can remove the agent. Capture all four flags before crossing and returning. A missing approach alone does not distinguish failure to wake, missed dialogue and intended cleanup.
+
+### Shrouded Hills, temple and mine · 10.02
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| U03 William Radcliffe and bridge ambush | D1329,1704 S1707,1744,2955 | Meet impersonator, retain or sell ring 2804 (50–65g branches), cross with/without amulet and Virgil. Track f2311/2312 separately from gate. | automatic approach, ambush or missed contact | P n manual contact only. SH-002, DLG-003/004. LU near crossing. |
+| 1032 Owens · clear bridge | D1039,1041 S1043,2064,1799 | Take job before choosing Lukan. Kill crew vs Persuasion 4 bluff. Test toll alone (1,000g), key theft and half-ogre/Sogg confrontation separately from clearance. | 1246 · 1000/+50, 25/50g. F at D1041.228 and S1043.3 on different events | P n/a Q03 three deaths and report, s LU. Q01 red notice. Test bluff then combat, repeat awards. |
+| 1033 Lukan · sabotage new bridge | D1041,1437 S1043 | Negotiate thieves' job before Owens commitment, destroy building materials, return for key 4402 and Underground lead. Killing crew forecloses. | 1246 · 1000/−100 | U. Fresh pre-Owens split, test conflicting obligations. |
+| 1034 Jongle · destroy engine | D1128,2601 S2020,1107,2062 | Damage control box in temple 5017 directly or with explosives. Hervor witness vs death. Report f1017, including sabotage before offer. | 1246 · 800/−50, one/two potions | P n/a Q04 s SH. Check accusation and botch. |
+| 1058 Jongle · Dolan's packet | D1128,2111 S2062,2928 | After sabotage, get Dernholm marked, collect from Charles Dolan and return before repair or expose deal. | 1246 · 800/0, 70g | P s SH acceptance. Test repair-first refusal and slides. |
+| 1035 Owens · restore power | D1039 S1128,2064 | After destruction surrender sprocket 5605. Check suspect vs helpful PC and order with 1058. | 1246 · 800/+50, 50–130g | U. Save before giving part, check restored world state. |
+| 1036 Lloyd · pure ore | D1140 S2065 | Buy, craft or loot 5622, surrender, return after f2069 for Fine Dagger. Compare R1047 and low INT. | 1246 · 800/+10, delayed serialized 6071 | P a M144 Q06 INV-007 LL, s SH. Verify floor fallback and repeat n. |
+| 1037 Ristezze · price of appraisal | D1040 S1045,1118,1241,2066 | Show ring, trade boot vs camera, bargain vs receipt after death. Keep camera for other proof. | 1246 · 1200/0, Tarant and 1011 | P s RI/BT, a merchant death only. Test item ownership and alternate clue. |
+| 1060 Doc Roberts · defend bank | D1280,1278–79 S1296,1301,1310,1323,1689,1759 | Speak outside by day vs wait overnight, let Doc follow, defeat three Bowens and report. Prior entry/robbery can conflict. | 1246 g6 · 1000/+20, R1049, sword/gun/axe by request | P a M86-R Q02, s SH/BS hero. Later S1310 regression blocked in M143/144/149/155. Recheck timing, Doc death and gifts. |
+| 1059 Jacob Bens · payroll | D1278–80 S1346,1308–09,2072,2749 | Take slip, open safe f2106, remove 500g, pay 250 before callback. Late f2115 prevents payment **while still Accepted**. Compare individual/Take All, betrayal and early death. | 1246 · 1000/−25 | P n/a M148 SH-007 BS/JB. INT≤4 reply 15 lacks explicit debit. Exact vanilla cutoff open. |
+| U04 Teller holdup | D1279 S2772 | Threaten with firearm vs other weapon, leave or call guards. Compare Doc, no guards and an earlier Hero. | key, f2116/2126, alarm, −R1049 +R1050. Does not finish 1059. | N n/a M149 SH-006 BS/HO. Optional night comparison outstanding. |
+| 1152 Percival · free Bessie | D2636,2638,2635,2639 S2637,2631,2928 | See mine audit below. Follow Sarah to Dernholm and Stanton in Tarant. Buy or bluff for deed, choose sibling. | 124 · 1700/0, R1047, Sarah can add +25 | **B** n Q31 GH. Neither resolution established. |
+| 1163 Dernholm · Sarah's claim | D2635,2639 S2631 | Ask about sale, accept f2584, test deed pickup before/after request and sibling choice. D2635.220 separate from freeing spirit. | 1246 · 2000/+200 plus xp1 (800) at 220 | U GH related only. Do not inherit Q31 as confirmed Sarah failure. |
+| 1160 Gaylin · N'Tala | D2816,1076 S2185 | Ask herbalist for work. Recover amulet from Myrth by theft or death, return name 2864, ask about Qintarra at story 8. | 14 · 1700/0, 1000g, areas 6/17 | P n/a M126 Q12 MY/GA. Test live theft, early delivery. Generator and missing description 30967 can mislead. |
+
+#### QUEST-031 mine audit
+
+[Player report](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost) and GH agree on the **blocked interaction**. The filename says Sarah, the missing ghost is Bessie. In map 5001, module DAT `maps/bessietoonesmine-fixed/g_46602902_8719_4683_b3a5_d48026faaa63.mob` is at (120,87). Prototype 17087, name 6400, flags `0x00404030` include invulnerability, with OFF, DONTDRAW and INVISIBLE clear. Slot 9 is 2638, slot 19 is 2637. Sarah shares the prototype but has name 6699, D2635 at Dernholm. Percival uses 17102, name 6700. Searching by prototype or display label alone risks misidentification.
+
+Esquire is at (120,91), 1152 Accepted from D2636.51, f2577 clear. The saved switched-off set does not include `2:0229604619878346b3a5d48026faaa63`. **This is a placed actor.** S2638 floats line 1 and sets f2577. Percival's 7/43/55 require that flag, 1152 in 1–2 and local flag 3 clear. S2637 tests 1152 **Completed** before the toggle, three CreateObject calls (basic 15085, serialized 15105 pure ore) and detach. That later step merits a separate check of action 52 focus 1. It cannot explain failure before completion. Compare loaded identity, effective flags, artwork, picking and heartbeat before proposing a cause.
+
+Preserve a pre-mine copy. Test first and repeat contact, Percival, then Sarah. At Stanton compare Persuasion 4 with Haggle price branches 350/250/200g. Save before taking name 6698 and before giving it to Percival (f2585) or Sarah (f2586). Inspect both ledgers, R1047, ghost departure, ore and reload, including sale before learning the history. Keep 1037's boot separate.
+
+### Cumbria · Dernholm, Black Root and Liam's Workshop · 10.03, 08–09
+
+See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Black Root is area 3, not the test dialogue D1004.
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1000 Praetor · taxes | D1000,1009,1013 S1027,2115,2923 | Castle audience, Dante vs solo, persuade mayor with newspaper or solve 1005. Deliver 5601, negotiate extra and decide Dante's future. | 12346 · 800/+50, 200g and possible 75g | P n/s DE, a Praetor greeting and follower checks. Test transfer, hostility and final allegiance. |
+| 1001 Praetor · Princess Aria | D1000,1005,2600 S1029,2115 | Revisit king at story ≥12 (412). Follow Auguste to Elizabeth Dane wreck at Razors Pointe, recover amulet. Truth vs blame prince. | 12346 · 800/+100, report ±100 | U. Test shipwreck before audience and evidence-free accusation. |
+| 1002 Praetor · kill Prince Auguste | D1000,1005 S3101,2115 | Blame prince at 194, accept revenge, kill in Caladon and return or retract at 209/210. Distinct from King Farad. | 2346 · 800/−400, 500g | U. Keep Auguste alive for 1001 comparison. |
+| 1003 Gladys · heirloom ring | D1006–07,2600 S2116 | Ask Archibald at docks, pursue Bernard or use force/theft. Return ring with or without reconciliation. | 1246 · 800/+20, +50 on friendly returns | U. Compare son's survival and hostile outcome. |
+| 1005 Mayor · ceremonial dagger | D1009–10 S1026,1032,2118 | Demand taxes or ask about theft. Buy from D'ak Taan (300g), steal, fight, or do 1006/7. Return 2002, bargain for taxes or cash. | 12346 g6 · 800/+50 | U. Compare newspaper bypass and dagger destruction. |
+| 1006 D'ak Taan · statuette | D1010–11 S1020,1024,2174 | Rob Hedgewizard's chest by stealth vs force, deliver 5604 for dagger. | 12346 g6 · 800/−200 | U. Object destruction vs thief death. |
+| 1007 D'ak Taan · poison | D1010,1012 S1019,1025,2174 | Convince Grunwalde of infestation, pay for poison or steal 3611, exchange for dagger. | 12346 g6 · 800/−200 | U. Wrong explanation, poison destroyed, competing trade. |
+| 1009 Black Root · ancient game | D1034–36 S2176 | Three placed halflings, eastern shore, west of thieves, then north. Clock, spring, fire vs wrong answers, death or fighting. | 12346 · 800/0, name 5700, f2730, R1071 | P s RD mention only. Verify XRiddlers outcomes and gem use. |
+| 1083 Hallaway · strongbox | D1726–27 S1725,1729,2109,2391 | Object to inn rate. Pay or intimidate Garret for key 4420, retrieve box and negotiate lodging. Check breakage or refusal. | 12346 · 3100/+10, bed access | P a M144 GG key only INV-007. Return and free stay unverified. |
+| U05 Garret's loss | D1727 | Ask about half-orc ancestry and respond sympathetically vs insult. | gauntlets, reaction | U GG adjacent. Test independent of strongbox. |
+| U06 Kietzel's pupil | D1008,2852 | Meet bowyer in Black Root, pass relocation news to Dudley Crosston in Dernholm. Return to bowyer. Distinguish Caladon master offer. | rumor 2216, 1700 XP at 1008.148 | U. Test arrival order. |
+| 1119 Lydia Cameron · find Liam | D1730 S1731–33 | Reveal workshop area 42. Examine son or journal and bring 5240 to mother, before/after portal. | 12346 · 4600/+40 | U. Check report without physical journal. |
+| 1120 Liam's portal | S1733,1734,2259 D1730 | Read journal, discuss destruction with Lydia. Destroy portal at workshop, verify summoned creatures disappear vs leave active. | 124 · 4600/+40 | U. Compare journal-first and premature destruction. |
+
+### Tarant, sewers, Elven Ruins and return visit · 10.04–07, 20
+
+Bates jobs and wrong-side entry are in §1. The Boil, fences and party scenes have separate tables. Tarant area 21, sewers 5015/5075, Elven Ruins 30, Half Ogre Island 45. For city violence distinguish the offense from a quest consequence. Catching thieves S2839–43 grants town-specific R1057–61, citizen deaths S2844–49 can trigger R1062–67. Hostile guards do not establish quest failure.
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| U07 Wellington admission | D1292,2818 | Compare male access with female request to Wendell, invitation theft or bouncer key. Preserve access for 1061/63, 1130 and training. | entrance vs refusal/hostility | U |
+| 1061 Stranger · sealed note | D1281–82 S1347,2067,2156 | Deliver to 36 Low Dervish. Read to learn address vs keep sealed. Rorry Limes confrontation and passport can feed 1063. | 1246 · 1000/−10, 100g | U. Check whether opened delivery causes combat before credit. |
+| 1062 Cassandra Pettibone · funerary stone | D1287,2652,1305 S2654,1694 | Raid Elven Ruins, negotiate or fight guardians, conceal client vs name her and botch. Carry large stone back. | 1246 · 1000/−50, 200–450g | U. Check bag size, race and Lurker lead. |
+| U08 Elven Ruins · expedition | D2284,2652 | Speak With Dead on Professor James after ambush, compare guardians' account. | information on killings | U. Preserve body. |
+| 1063 Evelyn Garringsburg · stolen painting | D1291–92,1299,1078,1284 S2068 | Guest list, passport, opened note or psychic clue to 57 Mulligan Bone Alley. Return 5627 vs fence it with Mynor. | 1246 · 1200/+30, 300/600g | U. Save before psychic reward and sale. |
+| 1064 Beston · steal crystal | D1297,1299 S2946,2069 | Steal Toussaude's ball, deliver for cash vs accept counterjob. Killing psychic risks C50 (S1313). | 1246 · 1200/−30, 200g | U. Check simultaneous 1065 closure. |
+| 1065 Toussaude · deliver crystal | D1299,1297 S1299,1297,1313 | Side with psychic, complete transfer to Delores and return. Compare unresolved painting clue vs blessing. | 1246 · 1200/0, B52 | U. Save before delivery. |
+| 1068 Jameson · wedding ring | D1304 S2070 | Accept at 44/46. Recover name 2809 in sewer 5015, return vs keep. | 1246 · 1200/+40, 150g | U Q05 suspected match only. Check prototype 8074 at (195,150), wading, occlusion and pickup. |
+| U09 Wright · crash interview | D1894,1498 | Sell account of crash, bargain or refuse publication. Compare recognition and opening of 1134. | 500/800g, R1051 at 127 | U |
+| 1134 Wright · payment note | D1894,1770 | Deliver to Mrs Halster, return to editor. Keep separate from Lil's package. | 234 · 1200/0, 75g | U |
+| 1132 Jared · Wilhemina | D1793 S2014,2134 | Present wreck note vs discover fate after request. Compare tactful report and cruel reply. | 1246 · 1700/+20, possible −50 | U CS upstream only. |
+| 1133 Jared · headstone | D1793,1797 S2135 | After news, relay order to Joseph stonecutter, keep recipient alive. | 1246 · 1700/+20 | U |
+| 1131 Simon Plough · warehouse rats | D1773 S1774,2133 | Clear both warehouses, obtain second key from smaller building or bypass lock. Verify death count and report. | 1246 · 3100/+20, storage access | U. Compare kills before offer. |
+| 1125 Lil · Cassie's necklace | D1762,1768 S1806 | Opening job, negotiate with Laura at Mooreland's, pay, threaten or steal. Give 2826 vs keep. | 2346 · 2500/+10, service credit | U |
+| 1129 Lil · Franklin appointment | D1762,1771–72 S1809 | Female offer 91/103 with local 4 clear, compare refusal/appearance route to 1125. Get past butler and report. | 23456 · 2500/0, 300g | U. Check alternative state 5. |
+| 1126 Lil · Langley's debt | D1762,1769 S1807 | After necklace or Franklin. Wait five days per guide vs advance own 400g. Return debt once. | 2346 · 2500/0, −400g and credit | U. Check deadline, reload and refusal. |
+| 1127 Lil · Halster gift | D1762,1770 S1808 | Male route 194/219 after debt. Deliver 5667 as husband's gift. Compare loss or misrepresentation. | 2346 · 2200/+10, credit | U |
+| 1128 Lil · beauty medallion | D1762 S1810 | After gift or female debt path. Obtain 2827 in sewers or elsewhere. Check pre-owned medallion vs newly acquired. | 234 · 2500/0, credit | U. Random loot absence alone is inconclusive. |
+| 1069 Gershwin · twins' skulls | D1306,2669 S2071,2672 | University commission. Enter warehouse at 17 Quilton Bend, recover 5629. Hand to phrenologist vs conspiracy contacts. | 1246 · 1000/+20, 100g | U. Trace S2672 on transfer before assuming both jobs possible. |
+| 1130 Thom Grak · locate de Cesare | D1760–61 S2665–68,2132 | Claim acquaintance, carry message into Wellington, expose trailing assassin and follow contact outside. | 1246 · 1700/+10 | U. Compare early violence and club restrictions. |
+| 1154 de Cesare · secure skulls | D1761,2669,1306 S2670–72 | Meet outside after ambush, bring twins' remains before giving to Gershwin. | 124 · 3100/0, takes 5629 | U. Check actor switch S1761.11. |
+| 1155 de Cesare · find Tyron | D2669,1953 S2673 | Reclaim evidence for courier trip. Follow Black Root shack clue to Caladon or go directly. | 124 · 3100/0, 5629 returned on assignment | U. Check competing skull ownership. |
+| 1144 Wheeler · kill Throgg | D2028–29,2026,2060 S2040,2051,2138 | After strike, obtain entry, kill leader and report vs rival deals. | 1246 · 10900/−150, S2051 has two F sites | U. Check killer and award count. |
+| 1145 Wheeler · surrender | D2028,2026,2060 S2048,2051,2138 | Persuade Donn to emerge, distinguish betrayal, fighting and inciting attack. | 1246 · 10900/0, riot alternative R1043 F | U. Guard orders and actual survival. |
+| 1146 Babcock · escape | D2029,2026,2060 S2040,2048,2139,2927 | Use councillor's key, agree on night escape instead of turning over Donn. Refusal or sponsor death can botch. | 246 · 10900/+100, cooperation F | U. Verify departure, faction and slide. |
+| U10 Bates estate | D2890 S1037 | After owner's death check sale eligibility, pay vs decline, revisit ownership and guards. | key 4423, f2676, R1069 | U BM downstream candidate. |
+| U11 Vermillion reservations | D1751,1750,2233,1752–54,2237–39 | Buy for eligible group, cancel or refund, compare aptitude, invisibility, fares, conductors and destination transfer. | reservation ledger, gold, roster, travel | P n/a M157 TR purchase/refund only. Rail Use and travel open. |
+| 1104 Jenks · assassinate King Farad | D1602,1563,1515,1640 S1516,1642,2172,2952 | After Willoughsby, accept vs decline. D1602.164–166 leads 2143/44/42. Bullors' dock crate vs Vernon's key 4425. Kill king and return. Can wreck diplomacy 1098. | 1246 · 10900/−350, R1055, 5000/20000g F on report | U. Fork before agreement and death. |
+
+### Thieves Underground · 10.07, 19
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1067 Tarant · sewer plans | D1437,1305,1561 S1693 | Follow Lukan/Lurker or prior theft leads to Mynor. Steal Water clerk's key or open safe, return 5222. Compare admission without this job, sale of painting and paid work after membership. | 1246 · 1200/−10, R1001 or 300–500g variants | U. Confirm membership and fence availability separately. |
+| 1107 Tarant · Kree idol | D1305,1929 S3026,1693 | Member, ask after fence contact, compare D1305's le−17 and le18 alternatives. CE and RS negate level here, so do not assume normal level 18 access. Take idol 5661 unseen vs kill barbarians. | 24 g6 · 10900/−10, 1000–2000g, F checks S3026 and D1305.743–48 | U KK adjacent combat only. Check nonlethal F once. |
+| 1122 Caladon · Maxwell's book | D1739 S1745,2240,2247 | Member at Dragon's Turnabout. Steal Divinations book from Misk household, sell vs destroy. | 1246 · 3100/−20, 250/350g | U |
+| 1123 Caladon · queen's necklace | D1739 S1746,2241,2247 | Maxwell's museum theft. Deliver K'na S'ea's necklace vs retain/destroy. | 1246 · 6400/−40, 550/750g | U |
+
+**Rumor assignments.** Each row below is U with no matched checkpoint or dedicated regression. These are **rumor IDs**, separate from the identically numbered quests. Tarant street thieves D/S1928 → Mr Black D/S1929, Caladon D/S2262 → Razzia D/S1930. Compare nonmember and R1001, pre-owned vs stolen later, purchase or force vs quiet theft, and retaining valuable gear. CE selects unknown, unquelled leads from the offered range. Test the fourth job and refusal of a fifth in each city, including after reload. Inspect `ru`, item **name**, removal, `rq`, gold and XP once. Without clue or item, no qualifying return. No separate journal, alignment, R or F award identified on these turn-ins. Check theft consequences independently. The item and payout columns use the fence effects, including XP table differences from Carter.
+
+| Rumor | Origin and target | Name | Fence line | Gold / XP |
+|---|---|---:|---:|---:|
+| 1131r | Tarant · Pettibone looking glass | 5675 | 168 | 100 / 1000 |
+| 1132r | Tarant · Halster's Napha water | 3607 | 120 | 150 / 1000 |
+| 1133r | Tarant · Parnell wisp essence | 5643 | 102 | 200 / 1000 |
+| 1134r | Tarant · Zoological Society venom | 3606 | 114 | 200 / 1000 |
+| 1135r | Tarant · Bates Factory pistol plans | 5245 | 108 | 400 / 1500 |
+| 1136r | Tarant · ship's dwarven rubies | 5672 | 126 | 500 / 1200 |
+| 1137r | Tarant · Poone's vagrant, lucky medallion | 2828 | 132 | 150 / 1000 |
+| 1138r | Tarant · Appleby's Derian Ka sword | 2025 | 156 | 500 / 1500 |
+| 1139r | Tarant · Lil's music box | 5630 | 138 | 150 / 1700 |
+| 1140r | Tarant · Panarii Jewel of Hebe, compare B54 | 2830 | 174 | 500 / 1500 |
+| 1141r | Tarant · Franklin's Ring of Virility | 2829 | 162 | 200 / 1700 |
+| 1142r | Tarant · Fitzgerald's potion | 3604 | 96 | 500 / 1700 |
+| 1143r | Tarant · Cassie's jewels behind Winno | 5673 | 144 | 400 / 1500 |
+| 1144r | Tarant · guarded Heron Device at Bates warehouse | 5670 | 90 | 500 / 1700 |
+| 1145r | Caladon · Mushroom Inn room 3 necklace | 2851 | 59 | 250 / 1500 |
+| 1146r | Caladon · Ryan Sanders's watch, before 1136 | 5689 | 65 | 300 / 1500 |
+| 1147r | Caladon · southern wreck gold chest | 5674 | 71 | 700 / 1000 |
+| 1148r | Caladon · guardhouse armory chain | 2850 | 77 | 400 / 2200 |
+| 1149r | Caladon · Ryan Marshall's police records | 5690 | 83 | 300 / 3100 |
+| 1150r | Caladon · docks postal bag | 5676 | 89 | 350 / 2000 |
+| 1151r | Caladon · Sanders basement restoration staff | 2028 | 95 | 500 / 2800 |
+
+### The Boil · 10.11
+
+Save **before introductions at Malloy's pub**. The halfling points to Tears, the half-orc to Muggs. Test neutral access vs R1002, R1003 and enemy R1004. The journal alternates Darian and Damian for Maug. Compare boss-death credit against Sebastian's 1161/62 and S2926, without assuming that one kill closes both ledgers.
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1084 Maug · Larrs | D1412–13,1457 S1469 | Join Muggs. Pay 200g on behalf of debtor (f2171) or kill (f2170), report for introduction. | 1246 · 3100/−50, R1002, possible R1004 if hostile | U |
+| 1087 Maug · Treat | D1457,1456 S2129 | Milo at Bentley demands Treat's death. Identify shapeshifter, return for door access. | 1246 · 4600/−40 | U |
+| 1090 Maug · kill Pollock | D1461 S1467–68 | Gain audience. Persuasion 12 for rifle, rumor 2135 secret entrance at 55, defeat rival and report before patron dies. | 1246 · 4600/−30, 1000/1500g completion lines | U |
+| 1085 Pollock · ale | D1414,1433 S2166 | Join Miranda Tears, bypass or kill warehouse guards, return crate for access. | 1246 · 3100/−20, R1003 | U |
+| 1089 Pollock · kill Maug | D1464,1455,2282 S1467–68 | Enter gang house. Ask for magic scrolls vs technological kit, negotiate, fight through guards, return. | 1246 · 4600/−30, 1500–1800g branches | U. Test stated preference vs aptitude. |
+| 1086 Malloy · whiskey | D1439,1441–42 S1444,2167 | Collect 5647 from Biggs on Garrillon Bridge. Pollock ambush vs Malek Nebbs demand. Fight, surrender, name culprit or conceal. | 1246 · 3100/+10, 500g success, guide reports 100g consolation | U. Verify repeated claim and destroyed cargo independently. |
+
+### Ashbury and the Isle of Despair · 10.12–13
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1117 Theo Brightstart · pigs | D1718 S1719,2094 | Kill three crop raiders. Compare good party present vs waiting. Verify last death count. | 12346 · 1700/+10, 50/75g | U |
+| 1118 Theo · boulders | D1718 S1720–21,1723,2093 | Move five heavy rocks into cart. Compare encumbrance, follower pickup and removing one before report. | 1246 · 1700/+10, 50/100g | U |
+| 1076 Mayor Miller · Bettington monument | D1377 S1364–69 | Evening meeting, podium and crowd questions. Compare INT 9/10, persuasion, score and leaving hall. | 12346 · 1500/+30, R1056, top answer +800 XP, bad answer 6 | U. Save before podium. |
+| 1008 Theodore · improved plate | D1033 S2705,2119 | Enter 12 Trellis Way, survive machines. Keep 2803 or deliver and bargain. | 1246 · 800/+10, 200–400g branches | U. M155 armor control is not this delivery. |
+| 1075 Geoffrey · cemetery | D1358 S2161,2963 | Investigate recurring undead and remove catacomb gem 5637. Return for cash vs retain. Compare evil recruitment and party conflict. | 1246 · 1500/0, 500g, f2142 branch | U. UI-023/024 label evidence only. |
+| U12 Spectacle maker | D2518,1066 | Ask Raymond Pierce for glasses with kathorn supply vs schematic or Thorvald's pair. | crystal 5693 and 1000g on maker route, see M04 | U WH only tests subsequent use. |
+| 1071 Enclave guard · Sorcerous Beast | D1363 S2125 | Ask about tracks outside camp, kill crusher at lair, report vs enter without hunt. | 1246 · 1200/+20, necklace 2810 | P s IS accepted. Check pre-kill and guard death. |
+| 1073 Jones · Shades Beach | D1350 S1351,2160 | Collect wreck salvage, offer watch, glass, gears or filament vs schematics. Keep unused pieces. | 1246 · 1500/0, weapon 5692 | P s IS/WH accepted. Check each eligible trade. |
+| 1070 Norian · moonshine | D1348–49 S2158 | Accept jug 3602, reach Maximillian, deliver and report for own jug. Separate lost cargo from full bag. | 1246 · 1200/+20, area 31 and moonshine | P a M144 IS INV-007 handoff, s WH. No full delivery proof. |
+| 1072 Maximillian · contact Pel Dar | D1349,1907 S2159,2950,2923,2925 | Learn identity, f2750 clear, return news to Lianna at D1907.127. Compare father named in log vs actual recipient. | 1246 · 1500/+50, succession slide inputs | U. Split before meeting Lianna. |
+| 1164 Maximillian · Lianna known | D1349,1907 | Meet Lianna first, set f2750. Alternate offer 200–202, report at 160. | 124 · 1500/+50, no dumb entry | U. Check both jobs cannot pay together and inspect slides separately. |
+| 1074 Cynthia Boggs · escape | D1352–53,1356 S1360,1496,2126,2953 | Male scarf vs female camp access. Lorria offers pistol. Send Cynthia alone, escort by gate/window, camp or mainland. Protect from guards/party. | 1246 · 1500/+60, locket, −25 or F +75 at 275 depending on branch | P n Q11 failed handoff, s WH line 262 already completed before escort end. Check S1353.12 and no second credit. |
+| 1044 Ogdin · The Hand | D1069 | Seek access to Thorvald. Bring book 5251 vs pit qualification, theft or force. | 124 · 800/+10, entrance | U IS. Test possession before request. |
+| U13 Gorrin · pit champion | D1243,1069 [pit tests](../src/content/world/interaction/tests/pit.rs) | Have followers wait. Kill Borag f1038 or accept surrender f1059 for admission, continue five bouts or stop. | key 29 via Ogdin, f1036, R1042 | N n/a/rpc M124 IS/PT. Both first-bout outcomes covered by tests. |
+| 1042 Thorvald · notify Wheel | D1066–67 S2378,2408 | Promise to tell Randver, report captivity vs extract Thorvald. Death botches, resurrection may unbotch. | 246 u · 800/+50 | P s WH botch. Check living report vs R1053 escort. |
+
+### Wheel, Stonecutter, Iron Clan and Stillwater · 10.14–16, 26
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1091 Thrayne · find Erland | D1472,1478 S2130,2470–71 | Obtain Stonecutter marker, find surviving technologist on map 5041, relay message. Compare direct discovery and sleeping giver. | 1246 · 6400/+75, lab key lead | U WH |
+| U14 Erland · lost laboratory | D1478 S2472–73 | Unlock store or bypass, fight undead, read Kerghan's journal and recover necromizer plans. | lore, schematic, cursed gear | U |
+| 1092 Vegard · heirloom | D1471 S2168 | Enter Dredge even if Randver bypass available, return heirloom vs keep. | 1246 · 6400/+20 | U LG after traversal only. |
+| 1156 Arvid · miners | D2957 S2687,2694 | Kill Dread Crystal Spider threat before or after accepting, report at 96. | 1246 · 8500/+300, R1048 | P s MY completed, n Wheel traversal. Check death counter and early clear. |
+| 1093 Erick · Durin Stone | D1473 S2169,2204,2205,3102,2599,2535 | Craft key with heartstone and mithril, Tarant chest, three drums at Lost Voices, Misk's book and Hadrian's glass key. Open vault, defeat machines, return stone or retain. | 1246 · 6400/+50, Magnus scene separate | U PA upstream only. Compare clue skipping, drum order and companion. |
+| 1096 Richard Leeks · rescue Cyrus | D1481,1486 S1488,2170 | Track blood to cage. Kill Drog before unlocking vs release into danger, report survival or death. | 1246 · 6400/+10, weapon 2018 | U. Check malformed mention token separately. |
+| 1095 Brigitte · stolen idol | D1483,1482 S1483,2186 | Hear rumor about Marley. Bargain for blessing, steal or kill for key, restore 5657. | 1246 · 6400/+20, B53 | U. Distinguish ordinary reward from altar chain. |
+| 1109 Gildor · Great Ruby | D1633 S2537,3039–40,2192 | Listen to history, find Ruby Glade, get jewel past beasts, surrender vs keep. | 1246 · 4600/0, 1500g | U |
+| 1043 Myrth · giant pelt | D1076,1068,1072,1079 S1191,2185 | Ask directions. Hippington trail or museum directly. Haggle 1250–2000g for key 4406 vs theft. Admit theft to keep pelt or claim kill with Persuasion 8 and give 5612. | 246 · 4300/0, f1092/1093, 2000 XP acquisition, 1018 | P n/a M126 MY Q13. Check genuine pelt and prior possession. |
+| U15 Hippington · capture | D1068,1072 S1198,2082,2373–74 | Take cage and scent, target blue rabbit in cave, carry to Hippington then Fenwick in Tarant. Compare no scent, dead quarry and direct museum. | caged animal, museum lead | U |
+| U16 Genuine giant · road encounter | S2907–09 D1079 | Travel nearby after pelt story. Compare entering combat and killing rabbit first, transformation f2682, death f2295 and real pelt 5613. Sell to Parnell vs refuse. | F, guide reports 2000g | U. Test repeated sale without treating old exploit as confirmed. |
+
+### Qintarra, Bedokaan and T'sen-Ang · 10.17, 24
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1077 Ellumyn · mithril | D1374 S2162 | Bring ore from Wheel or Stonecutter, compare reserving for Iron key. | 1246 · 1700/0, bow 2014 | U FA nearby. |
+| 1078 Swyft · escort | D1375 S1424,2127 | Accept only when ready for Tarant. Compare direct trip, detour, warnings and death. | 1246 · 1700/0, disband | U. Time/sector sensitivity, save before accepting. |
+| 1079 Winde · lost hunter | D1394,1384,1380,1390 S1385–87,2685,2163 | Visit occupied pit, convince Kan Kerai, dispatch hunter home or betray village to poachers. | 1246 · 2000/+80, item 2813 | U. Check tile closure vs Winde report. |
+| 1080 Kan Kerai · poachers | D1380,1390 S2164 | Accept to populate camp, kill Milton's party and report f2146. Compare reconciliation by persuasion vs double-cross. | 1246 · 2000/+80 | U. Test empty camp before commitment. |
+| U17 Milton · betray village | D1390,1392 S1393,1636 | Reveal Bedokaan, inspect settlement on return. Opposes both jobs above, can lose Waromon. | 1079/80 →6, 1000g F at D1392.1 | U |
+| 1081 Jormund · Wrath's death | D1381,1398–99,1405,2690 S1403–06,1415,2128 | Discover body, investigate Sharpe and Ivory, establish suicide vs accusation. Report to captain, return to freed dwarf. | 1246 · 2000/+70, +100 F at 340, Staff of Xoranth | U. Compare spirit testimony and evidence order. |
+| 1082 Whysper · Vol'ars Wisp | D1397 S2165 | Tell story for gem, acquire essence in wilderness or later, hand in vs keep. | 1246 · 2200/0, scroll 4002 | U. Do not equate name with 1133r. |
+| 1140 Maug Maulman · free half-ogres | D1917,1911 S1913,1920 | Talk to Maug then kill controlling mage (T'val in log). S1913 temp 0, f2381, release Maug, Lug and Thrall. Compare prior kill. Risk Z'an and 1046. | 124 · 7200/+20, R1070 F | U TS. Test area combat and hostile guards. |
+
+### Caladon, Pit of Fires, Roseborough and coast · 10.18–23, 25
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| 1052 Lillian · identify leak | D1098,2290–92,2294,1078 S2864–65,2298,2153 | Question Wesley and Brinda, trace passport and Elmer note to Tarant records. Find Wales in Ashbury, living/dying vs dead evidence. Return to widow. | 1246 · 800/+50 | U. Check late contact after assassination. |
+| 1136 Ryan Sanders · patricide | D1895–96 S1897–98,2245 | Kill Jonathan for son or warn him. Collect normal payment vs extort and face violence. | 12346 · 9900/−100, 1000/2000g | U. Keep both alive for fence alternatives. |
+| 1137 David Wit · rabbit deaths | D1940–41 S1938,1942,1948–49,1951,2339 | Watch at night, witness change, hold companions back, report vs kill wolf. | 12346 · 3600/+10 | U. Save before night and before first hit. |
+| 1138 Wit · cure Cynthia | D1940–41,1979 S1950,2339–40 | Protect daughter, obtain cure 3605 from Morph master in Tulla, return vs death. | 1246 · 5600/+50, F | U. Check price, locked room, transformation and post-cure nights. |
+| 1143 Tyron · Half Ogre Island | D1953,1749 S2084 | Present skulls 1155, sail or teleport. Take lab journal from safe. Pickup itself completes, before return. | 124 · 8500/+20, F | U. Preserve safe and pre-return saves. |
+| U18 Foster and false journalist | D2085,1963,1894 | Revisit Tyron's home after island. Challenge substitute, keep 5247 or sell to Sam Longwell, ask Tarantian later. | evidence lost, possible 100g | U. Check impostor disappearance and skull resale. |
+| 1100 Henderson · Whytechurch murders | D1518,2748 S1534,1523,1528,1524,2131 | Inspect trapdoors and blood vs question spirits. Obtain sewer entry. Kill Vincent with Xerxes vs release demon and kill separately. | 1246 · 8500/+100, R1052, 2000g report | U. Check party last hit and investigator refusal. |
+| 1103 Eakins · Blade of Xerxes | D1519,1908,2715,2748 S1891,2722,2734,1556 | Learn demon name. Visit university, telegram or book, travel to Pit of Fires. Obtain blade, equip before 1100. | 124 · 8500/0, weapon and permission lead | U. Check early recovery and alternative item. |
+| U19 Auguste · return Aria's amulet | D1005 S1028–29 | Search **Razors Pointe**, not the Ancient Shipwreck. Give 2802, report location only or retain for 1001. | 500g at 153 and 500g at 156 via float, separate 100–300g branches | U. Check order relative to revenge. |
+| U20 Renford and Tarry · beans | D1922,1924 | Hear park story, buy three 5677 for 1000g vs steal/decline. | unidentified restorative items | U. Test identification and use. |
+| 1135 Trevor Lynwood · Lethe Wyvern | D2267 S2269,2519 | Roseborough inn, accept camera, target roaming beast alive, return 5669. Compare destroyed camera or premature kill. | 12346 · 6400/+10, sighting area 49 | U |
+| 1157 Renzo · frame Frederik | D2754–55,2762 S2756–61 | Rumor 1185 to Thieves Cave, use small race or Shrink twice. Plant 5696, notify captain and report f2638. Betray thieves or lose witness. | 1246 · 4600/+50, alternate cash 150g, D2754.120 gives 300g with 6 | U. Compare reverse pickpocket vs ordinary transfer. |
+| U21 Jason Guy · technological cycles | D1916 | Ask about wards at inn. Return after Vendigroth (21 tests story 19 and rumor 2159 not quelled). | line 142 quells 2159 and awards XP level 5 (1700) | U BR late control. |
+| U22 Stennar · passport trail | D1966,1930 S1327 | Show matchbook to innkeepers, ask Razzia about forged passport. Compare missing crash items. | identity clue, no separate quest | U CS upstream NPC-006. |
+
+### Stringy Pete, Vooriden, Tulla and outlying encounters · 10.27–31
+
+| ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
+|---|---|---|---|---|
+| U23 Black Root · pirate map | D1097,1163 S2455,2178 | Buy Salty Seadrick drinks and steal map vs Teach's advice. Take rowboat to cove and find Pete. | location, dialogue vs crew combat | U. Branch before first attack. |
+| 1054 Pete · restitution | D1110,1268,2940 S1969,2155 | Find treasure area 29 and return 5624/5625 including buckles to Williamsons, report or retain. Killing Molly risks C51. | 1246 · 6000/+50 | U. Compare earlier restitution. |
+| 1055 Pete · restore altar | D1110,1269 S2154–55 | Pete's contract vs independent 1151, collect stone and account to Pete. Check which ledger Edwin closes. | 1246 · 6400/+50 | U. Do not presume both awards. |
+| 1056 Pete · Scourge | D1110,1115 S1275,2155,2960 | Place weapon in furnace at Bangellian Deeps vs keep cursed weapon. Confirm crew release after final task. | 1246 · 6800/+100, ship for full set | U. Test different last job. |
+| 1151 Vooriden · Edwin Wallows | D1269,1270 S2154,2944 | Meet Edwin independently, take Murgo or carry Torin Quarry stone alone, hand in 5621. | 1246 · 4600/+50, f2749/2435 F at 185 | U. Ordinary regional task, then test altar separately. |
+| 1150 Tulla · Herzod Munk | D1909 S2607–16,2173 | Take coin 5695, solve Fa'al Kin's maze for student's chalice. Keep chalice vs claim promised scroll. | 1246 · 8500/0 | U TU. Student's final, not PC mastery. |
+| 1142 Tulla · water purity | D1975,2343 S2137 | Eckes wants Albert's gem outside gates. Persuade, rob or kill, check hostility and return 5680. | 1246 · 3100/+10, possible R1045 | U TU. Keep separate from Water trial. |
+| U24 Tarant · street toll | D2194,2209 | Encounter half-orc gang, compare race dialogue, pay 25g f2483 vs refuse and fight. | passage and hostility | U. Compare XRaces lines and second approach. |
+| U25 Ancient Shipwreck · night dead | S2750 D2518 (consumer) | Area 60. Eight initially OFF skeletons 28460 with heartbeat 2750. Compare day/night and leaving before dawn. Three have two-way inventory links to 5693 at (31893,56991), (31883,56988) and (31886,56987). | kathorn crystals for U12 | U. Test switch, combat, loot and persistence across dawn. |
+
+### Cross-region jobs, special encounters and follow-ups
+
+| Key and origin | Resources | Activation and forks | Result | State and open checks |
+|---|---|---|---|---|
+| U26 Caladon · Maxim's rifle | D1923.300–301 S1923.2–11 | Compare before/after proof 1141 and rumor 2175. Offer loading mechanism 5678 and Clarington 2026 together vs one missing. | consumes parts for basic 6104 | **B** code only. Line 301 → −2 requires named destruction 126 at 3 and 7 for a correct exchange. Test atomic creation, repeat and reload. |
+| U27 Tavern · Game of Wits | D1952,2017 S99 D1957,3100 | Accept 500g wager vs decline. Branch at each question, lose or finish, try again. | ±500g, local 17 | U. Distinguish from gambling 1108. |
+| U28 Overland · orc bandits | D3007 S3006 | Start flag 2627, world encounter tables 50604–07/50803–06, level bands. Compare race, pay 200g vs resist. | avoidance, cost or combat | P a MAP-004 M104-R WM payment and reload. Check fight, group size, native resume. |
+| U29 Overland · Bates bounty | D3009 S3008 | D1056 sets f2094 on 1039 payout. Tables 50008–09/50203–04. Persuasion 9 vs bluff failure including low INT. | evade vs fight hunters | U. Compare patron route and repeat spawns. |
+| U30 Tarant · Schuyler family | D1059,1049,1054–55,1046 S1120 | Bluff James Kingsford for key vs rob or kill him. Confront Winston and Pelonious, silence or expose the necromancers, compare Magnus present and dead speakers. | rumors 2036–37, undead, 1011 lead, C11 | P a NPC-003 population only, MG. Test actual bargain and betrayal. |
+| U31 Overland · Molochean Hand | D3011 S3010 | D1324 f2626, tables 50002–07/50608–13 by level. Check Persuasion 9, f2030 recognition, f1085, amulets and Gideon truce. | escape vs assassin combat | P a MAP-004 M104-R WM persuasion and reload. Check hostility, post-TS eligibility and native travel resume. |
+
+For U28, U29 and U31 use `rules/wmap_rnd.mes` and prototype attachment, e.g. basic 17307 → serialized 17327. [Travel regression](../src/content/world/inventory/casting/encounters.rs) also passed the dialogue/restart case in M125 and M137 logs. The [screenshots](MAP_UI.md#native-encounter-acceptance) described in MAP-004 concern vanilla. Treat the 2% Vorpal Bunny (50400) and generic fights as spawn checks. Keep Stillwater's particular transformation U16 separate.
+
+### Companion jobs, recruitment and personal events
+
+Every entry tests the original join or scripted party change, sufficient room vs full party, approval, dismissal and rejoin where allowed, waiting across travel, retained equipment, death and resurrection. No generic XP or journal reward assumed. Check party membership by identity, including summoned and compulsory followers, before and after reload. The DLG `jo` alternate line matters as much as the successful join. Check area predicates (`ia`) separately from plot flags. Escort records 1060, 1074 and 1078 remain with their givers. Dedicated resurrection dialogues are continuations. Compare good and evil Virgil as changes to an existing story.
+
+Carter §03 supplies the roster and route leads. The DLG join survey also captures compulsory and replacement actors. See [party and written-item tests](../src/content/world/npc/tests.rs) for the Virgil and inn controls and [M146 movement](KNOWN_ISSUES.md#move-004--friendly-companions-obstruct-ordinary-movement) for VT, PA and VO. M146 has automated evidence. Native passage with waiting and moving followers remains open.
+
+| Key and origin | Resources | Activation, forks and consequences | State and open checks |
+|---|---|---|---|
+| C01 Crash Site · Virgil | D1324,1715,1777,1780,1849 S1696 | First conversation, accept vs refuse. Ask directions, cave, shrine and exit. Check party identity, map knowledge and church reaction. | P n/a PARTY-001 M86-R CS/SH, travel, staff, resurrection. NPC-005, U02. Refusal and return open. |
+| C02 Shrouded Hills · Joachim's note | D1687 S1688,1691,1567 | Search inn, pick up f2302. Read before f2301, stage f1100 and rumor 2146, find Virgil and schedule after 20s. Compare tile dialogue first, f2303 and solo. | **B** n Q30 JO/BS DLG-012. Action 18.4 aborts first Use. Later interruption works independently. Test exactly once. |
+| C03 Tarant and Stillwater · Joachim | D1574,1697,2357,1699 S1698,1702 | Ask at telegraph office and follow message 5238, compare approach with Virgil absent and inn visit first. | U. Check f2307, possession and delayed speech. |
+| C04 Caladon · Lawrence | D1708,1883,1078 | Visit brother's grave with Virgil. Allow private moment vs interrupt or leave. Check separation and return before T'sen-Ang. | U PA vicinity. Test event ordering against C05. |
+| C05 T'sen-Ang → Caladon · Virgil leaves | D2019,1712,1842,1912,1863,1880–82 S2498,2034 | Leave after revelation. Follow to Sobbing Onion, witness fight, restore Virgil, meet Joachim. Compare good, surly, permanent loss, already dead and no PC resurrection. | U TS/PA are route controls. Later plot interjections alone cannot establish this sequence. |
+| C06 Shrouded Hills · Sogg Mead Mug | D1644,2271 | Inn. Compare CH9 with lower CH and race 8, persuade to join, lose approval vs retain. | P n greeting branches, a departure PARTY-001 SH. Check long-distance rejoin. |
+| C07 Dernholm · Jayna Stiles | D2886–87 | Compare technological aptitude 10 vs ≤9 and hostile reaction. Test recruitment, learned manufacturing and transfer of crafted goods. | U DE. Compare Esquire with Raethrys. |
+| C08 Dernholm · Vollinger | D1650–51,1905,2956,2273 S2106 | Inn, accept vs leave. Carry through area 47, meet Gideon with party vs alone. Test exposure, defection and truce. | P n join, a ammunition PARTY-001 DE/TS. Betrayal open. |
+| C09 Black Root · Dante | D1013,1000,2461 S1016–17 | 1000 accepted vs settled. Compare Persuasion 13 and half-orc response, take priest to king vs retain or abandon. | U RD. Verify race restriction independently of guide. |
+| C10 Tarant · Franklin Payne | D1677,1857,1855 S1167,2202 | Compare club before and after T'sen-Ang, accompany explorer vs decline, check story-specific newspaper and return. | U TS upstream. |
+| C11 Tarant · Magnus | D1046,1828,1866–67,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat only. DLG-009, U30 and 1156 open. |
+| C12 Tarant · Gar | D1605,1079,1837 | Discuss tea, confront Parnell (Persuasion 8, race 7 branches). Free or abandon, compare actual join after f2270. F and +100 on release path. | P a meeting only MY. Verify reward and departure. |
+| C13 Tarant · Chukka | D1058,1166,2395 | Compare CH17 and lower, living Bates' sponsorship after assignment vs betrayal. Recruit before loss of patron. | U BT. |
+| C14 Tarant · Perriman Smythe | D1646,1506,1558,2265 | Return after Qintarra, compare Geoffrey present (party checks 6577/6591), choose whom to retain. | U FA upstream. |
+| 1161 Tarant · Sebastian against Pollock | D2834.197–207,2835 | Willoughsby's measures in Boil. Accept vs defend gang R1003. Kill Pollock f2187 or arrive after death and seek recruitment. **124 · 6400/0**. | U. Fork before either boss dies, compare both dead. |
+| 1162 Tarant · Sebastian against Maug | D2834.187–209,2835 | Rival route, including Pollock already dead. Compare R1002 hostility, Maug f2188 and joining after reward. **124 · 6400/0**. | U. Check exclusivity vs 1089–90. |
+| C15 Ashbury · Dog | D1825,2911–12 | Intervene before dog is kicked to death. Compare delayed approach, full party, rail eligibility and boarding. | U TR only for travel. Save outside trigger. |
+| C16 Ashbury · Geoffrey Tarellond-Ashe | D1358,1858,1860 | Work through undead investigation 1075. Compare evil PC, refusal, Torian and Perriman incompatibility. | U. Verify prior undead clearance. |
+| C17 Isle · Thorvald | D1066,1158,2377 S2709 | Gain entry via 1044/U13. Persuasion and race branches from 1066.184. Compare spectacles, actual escort, waiting outside Wheel vs dismissal and R1053. | U IS/WH. Reaching clan does not prove escort. |
+| C18 Wheel Clan · Loghaire | D1067,1071.270,1758,1839 | Learn Stone and Shape from son, compare INT and f1050. End exile (R1054 F and 1700 XP branch) vs R1072. Return after 1016 to recruit. | P n audience, a letter LG M125/M144. Check recruitment and C11. |
+| C19 Qintarra · Jormund | D1381,3095 | Clear murder 1081 vs leave accused. Check local 11, freedom, invitation and refusal. | U FA. |
+| C20 Bedokaan · Waromon | D1380,1645,2105,2277 | Negotiate with village after poachers vs treachery U17. Compare persuasion, chief alive, guide and follower. | U. |
+| C21 Qintarra · Raven | D1074,1875–78,1874 | Return from T'sen-Ang. Compare Z'an in party (6426/6613 checks), sex and romance, Brodgar departure and reunion. | P n/a RV M158 dialogue presentation only. Join and romance open. |
+| C22 T'sen-Ang · Z'an Al'urin | D1649,1886–89 | Seek dark elf on evil path. Avoid killing her during 1140. Compare allegiance, Raven and rejection. | U TS. |
+| C23 Ancient Temple · Torian Kel | D1653,1661,1850,1879,2701,1844 S2539,2545,2548 | Talk to skeleton at 5065, bring Dragon Blood from pool 5066, restore body vs attack. Compare alignment and Bane. | P n M107 NPC-007 blocked then, current U/P1 reproduction. At (325,368) placed 28460 overrides KOS/mute. Separate faction from initial flag. |
+| C24 Dernholm pits · Tollo Underhill | D1647,2275 S1648,3098 | Pursue pit route 1050. Compare evil acceptance and release vs leaving behind, check shame dialogue after escape. | U. |
+| C25 Vooriden · Murgo | D1270 S2179,3068 | Accept hauling job 1151, test forced carrier with full roster vs moving stone without him. Check release on delivery. | U. |
+| C26 Gateway · Weldo Rubin | D1077,3083 | After 1047 or friendly bypass compare reaction 60, persuasion, local 30 and joining vs directions alone. | U TU upstream route needed. |
+| C27 Void · Arronax | D1116,2393 S1851 | Free or kill prisoner. Test restored identity, rejoin, 1030 and alternate allegiances at Kerghan. | U AR/KR. Assassination checkpoints alone do not prove recruitment. |
+| C28 Void · Gorgoth | D1113,1129,2872 S1130,30283 | Offer carcass 5620 vs attack or leave. Check removal and survival through portal. | U VO/KR. |
+| C29 Void · Kraka-Tur | D1114,2871 S2120,3096 | Invoke Bellerogrim's testament vs evil or charismatic approach, choose alliance or kill. | U KR. Test earlier lair visit. |
+| C30 Void · Bane of Kree | D1115,1850,2394 | Check CH17, ancestral sword 2008, 5616 and Torian. Recruit vs kill, verify inventory against 1030. | U KR/KE. |
+
+## 3. Skill and magickal college mastery
+
+### Skill training · §04
+
+Defer the actual mastery runs. Preserve camera 5607, access to the Boil and Caladon, both knights, and the pre-negotiation council. Treat 1098 and 1141 as regional playtest dependencies even if not seeking the title. They count once here. No matching journal entries found in the checkpoint sample for these 17 IDs. A nearby save only gives geography or an input. T is the training index. Typical DLG guards pair `tr N 2` and `tr N -2` for exactly Expert and `sk N 18` for base qualification. Verify specific thresholds, temporary bonuses, fees, insufficient skill, already trained, and persistence of rank 3 independently of journal completion. The earlier teacher in parentheses is one expert lead from Carter.
+
+| ID, skill and origin | Resources | Activation and branching | Writes and award | State and open checks |
+|---|---|---|---|---|
+| 1004 T0 Bow · Caladon | D1008 S2117 | Kietzel after relocation U06 (Dernholm elite captain). Ruins of Szabo torch shots, last right, bring Ecclesiastes 2001 vs keep it. | 246 · 800/0, R1012 | U. Test ranged scenery, prior possession and death. |
+| 1105 T1 Dodge · Stillwater | D1626,1672,1680 S1675–76 | Adkin Chambers (Herkemer). Vengeance against Stout. Ask before melee training, compare f2291, skill 18 vs 20, kill before promise and different proof paths. | 12346 · 8500/−100, R1013 | U. Compare 1116, 1114 and cure first. |
+| 1116 T1 Dodge · Stillwater | D1626,1672,1680 S1676 | Alternate explicit demand for eyes 5660. Return with vs without them. Compare resolving the dispute at skill <20, then returning at 20. | 1234 · 8500/−100, R1013 on training | U. Check death credit, corpse loot and double-award prevention. |
+| 1114 T2 Melee · Dernholm | D1672,1680,1626 S1674,1710 | Stout (Herkemer) asks for Lady Druella. Survive Gyr Dolours, secure consent by bargain vs coercion, bring her back or lose either NPC. | 12346 · 8500/−50, R1014, check R1074 and −300 branch | U DE. Preserve both knights before accepting. |
+| 1115 Druella · restore sight | D1680,1672,1626 S1675 | Obtain potion 3603, tell Chambers and restore sight vs betray or lose him. Check couple in Roseborough. | 12456 · 6400/+100, f2292, extra +100 F | U. Separate training result from compassionate outcome. |
+| 1097 T3 Throw · Black Root | D1497 S1501 | Clarissa Shalmo (Lianna). K'na Tha, thrown switches, return Azram's Star 2019 vs keep it and attack (179/181). | 12456 · 4600/0, R1015 on training | U RD. Test low INT and Clarissa's death. |
+| 1153 T3 practice · Black Root | D1497 | Clarissa's remedial branch. Improve to 18, return with 1000g or remain short. | 24 · 1700/0, −1000g R1015 | U. Check practice after obtaining Star. |
+| H01 T4 Backstab · Roseborough | D2853 | Dr Edmund Craig after Mr Black or Razzia. Skill 18, accept training vs refuse, survive subsequent attack. | rank, rumor 2166 | U. Check actual hostility and training retained. |
+| 1094 T5 Pick Pocket · Tarant | D1512 S1474,1477,1743 | Find Sammie White in park after Poone or Mr Black. Run naked in town, compare clothed, witnesses, return to trainer. | 1246 · 6400/0, Pervert reputation risk | U. Check equipment trigger and reaction penalty. |
+| 1110 T6 Prowling · Tarant | D1929,1618 S2243 | Mr Black's note, Mushroom Inn room 4 portrait, Mysterious Location, then Albert Leek at Caladon's Sobbing Onion. Compare direct approach, drink penalties, death. | 146 · 4600/0, ring of silence | U. No direct 2 required by inventory. |
+| 1101 T7 Spot Traps · Tarant | D1625 | Fitzgerald after Herkemer or Vegard. Castle of S'nel N'fa, trapped route, K'an T'au and staff 2020. Bring staff before vs after offer. | 124 · 8500/0, surrender or retain staff | U. Check detection and escape hatch. |
+| 1108 T8 Gambling · Tarant | D1620 S1742 | Rockharrow at Wellington (bartenders). Wagers v1019, win progression to local 7 then line 124. Compare losses and de Cesare before game. | 1246 · 4600/0, R1016, separate R1009/10 bets | U. Check counters and stakes, do not treat guide's approximate total as a guard. |
+| 1106 T9 Haggle · Tarant | D1624 S1741 | Morat at Grant's (bartenders). Carry 10000g for 3, pay vs leave. Compare prior ring theft. | 12346 · 8500/0, −10000g, 2817 R1017 | U. Check single debit. |
+| H02 T10 Heal · Qintarra | D1489 | Fawn after Gaylin. Skill 18 and alignment 400 vs Persuasion 16, refusal below threshold. | 2816, R1005, rumor 2170 | U FA. Check already stolen amulet. |
+| 1098 T11 Persuasion · Tarant → Caladon | D1558,1565,1535–44,1639,1602 S2056,2171,2949,2952 | Willoughsby after Qintarra (Madam Lil). Persuasion 20, compare 1076. Dossier, Renard, podium, ten terms, lobbyists vs fair or Tarant-favorable pact. Death of king or patron. | 1246 · 8500/0, v1030, 0/7000/11000g, R1044 best, R1018 training | U PA. Check collapse, terms, ending and 1104. |
+| 1141 T12 Repair · Caladon | D1923 S2136,2924 | Maxim (Mellin, Garret or junk dealer). Prove flight with crash camera 5607, compare direct evidence vs delayed return, proof without training vs master. | 1246 · 9900/+30, 5679 medical arachnid, 5253 plan, R1019 training | U CS upstream. Check missing camera, later U26 and ending. |
+| 1113 T13 Firearms · Ashbury | D1655–56 S1658,1663,3090 | William Thorndop (Doc Roberts). Follow messenger. Save Mrs Rolland from gang before execution, compare seven kills v1031, hostage death and resurrection. Demand title vs compassion. | 1234 g6 u · 8500/+75, training −100 R1020 vs 2022 F and +100 branches | U. Check combat order, forced failure and restoration. |
+| 1112 T14 Pick Locks · Roseborough | D1665–66 S1670 | Mrs Morgan after Garret or Adam Maxwell. Smuggle tools through Caladon police prison, sneak vs kill guards. Train with J.T. before he dies. | 1246 · 8500/−40, f2277 R1021 | U. Compare 1102 and 1121 exclusions. |
+| 1099 T15 Disarm Traps · Caladon | D1510 S1517,2242,2249,2536 | McPherson after Thrayne Iron Heart. Enter house maze, survive traps, final door vs teleport, report back before trainer dies. | 12346 g3 · 4600/0, 2815 R1022 | U. Check PC/global progress separately. |
+
+### Tulla trials · 10.30
+
+All 16 share one choice per PC. Each row gives the index for `sc N 5`, master, entry pair, issued item name, trial map, success flag and reputation. **B** applies to the shared admission and award paths. No individual dungeon completion was observed. Start from TU before committing. Speak while f2411 is clear, learn all five spells, test MA 29/30, local introduction and alternative lines. D1975.3/7 test Water separately from later MA checks (262, 416, 418), D1977 and D1979 have offers without local 1. Decline vs accept, verify f2411 and item, equip for S2699, finish the corresponding battle vs die or withdraw. S2698 sets f2615, tests the item, writes the matching flag and reputation, grants mastery at statement 33 + N and routes back to 5031. Check fatigue, return gear, refusal of a second college and reload. No normal quest ID. The Pelojian plates (1139) and Eckes' water job (1142) are independent.
+
+| N | Tulla master and college | D/S | Item → map | Flag / reputation | State |
+|---|---|---|---|---|---|
+| 0 | Ve'Tura · Conveyance | 1970 | 2832 → 5042 | 2412 / 1026 | B |
+| 1 | Cassandra Johanson · Divination | 1971 | 2833 → 5043 | 2413 / 1027 | B |
+| 2 | Wel' K'ene · Air | 1972 | 2834 → 5044 | 2414 / 1028 | B |
+| 3 | Addo Terrin · Earth | 1973 | 2835 → 5045 | 2415 / 1029 | B |
+| 4 | Naph'Tha · Fire | 1974 | 2836 → 5046 | 2416 / 1030 | B |
+| 5 | V'ed Eckes · Water | 1975 | 2837 → 5047 | 2417 / 1031 | B |
+| 6 | Rys'Ard · Force | 1976 | 2838 → 5048 | 2418 / 1032 | B |
+| 7 | Edgar Jerryl · Mental | 1977 | 2839 → 5049 | 2419 / 1033 | B |
+| 8 | Liam Raymond · Meta | 1978 | 2840 → 5050 | 2420 / 1034 | B |
+| 9 | S'Btin'ka · Morph | 1979 | 2841 → 5051 | 2421 / 1035 | B |
+| 10 | Ferko Lydell · Nature | 1980 | 2842 → 5052 | 2422 / 1036 | B |
+| 11 | D'Ary · Necromantic Black | 1981 | 2843 → 5053 | 2423 / 1037 | B |
+| 12 | Bilko Gavin · Necromantic White | 1982 | 2844 → 5054 | 2424 / 1038 | B |
+| 13 | Daemon Gardi · Phantasm | 1983 | 2845 → 5055 | 2425 / 1039 | B |
+| 14 | Harold Sumner · Summoning | 1984 | 2846 → 5056 | 2426 / 1040 | B |
+| 15 | S'yala · Temporal | 1985 | 2847 → 5057 | 2427 / 1041 | B |
+
+**MAG-005.** The player reported missing offers at multiple masters. TU's `mastery quest` has 5 in Conveyance and Force, no mastery and neither commitment nor success flag. CE `DIALOG_COND_SC` reads `spell_college_level_get`. RS [condition parsing](../src/content/dialogue.rs) lacks this comparison. Its `sc` **effect** is an order. CE `SAT_GIVE_SPELL_MASTERY_IN_COLLEGE` calls `spell_mastery_set`. RS [script dispatch](../src/content/script.rs) lacks action 112. Reading an existing mastery for fatigue costs cannot grant it. These are code findings covering every award path, independent of which colleges the player attempted.
+
+## 4. Ancient Gods, blessings, curses and altars
+
+**G01 · Ancient Gods · U.** Aldous T. Buxington, Tarant University D2260, is an information source. Compare direct offerings before meeting him. No journal. Follow Carter §07, the installed `mes/gamebless.mes` and `gamecurse.mes` keys 10 × ID + 0/1/2 for description, effect and feedback, then `rules/effect.mes` 191–210. The columns give the offering name ID or type and the two SCRs for the offering and Use where applicable. These are steps of one chain. KK and FA are nearby, BR is a late approach. No complete offering or curse cycle was established. The existing `installed_written_altar_use_opens_authored_plaque` case targets Ter'el S2802 and only checks that the plaque opens. M119/M147 effect and Arbalah controls do not certify these altars.
+
+| Step | Location and deity | SCR | Test input | Installed result |
+|---|---|---|---|---|
+| 1 | Falcon's Ache · Ter'el | 2140,2802 | Li'tani 5682 | B55 PE +1, Bow +4 |
+| 2, 12 | Bedokaan · Makaal | 2141,2803 | Heartstone 5683, compare f2157 | B56 DX +1 |
+| 3, 11 | Wheel Clan · Alberich | 2142,2804 | Lava rock 5685 | B57 ST +1 |
+| 4 | Stillwater · Geshtianna | 2143,2805 | Passion root 3609 | B58 BE +1 |
+| 5 | Vooriden · Halcyon | 2144,2806 | Olive branch 5686, compare before and after repair 1151 | B59 WP/PE +2, Heal/Spot Traps +4 |
+| 6 | Torg's Altar 69 | 2145,2807 | Ruby 5684 | B60 CN +1 |
+| 7, 14 | Bolo's Altar 71 | 2146,2808 | Ring, type check at 1–2. Compare mundane and magical | B61 Pick Pocket/Pick Locks +4 |
+| 8, 13 | Kerlin's Altar 70 | 2147,2809 | Mnura coin 5691 | B62 Haggle/Persuasion +4 |
+| 9 | Kree · Shakar | 2148,2810 | Bone weapon 2027, compare both guide examples by name | B63 Melee/Dodge +4 |
+| 10 | Ancient Temple · Moorindal | 2149,2812 | Black diamond 5687 | B64 Backstab +8, Melee/Prowling +4, critical chance +10 |
+| 15 | Gorgoth Pass · Kai'tan | 2150,2811 | Geode 5688 | B65 Persuasion +8, Haggle/Bow +4, CH/BE +1 |
+| 16 | Vendigroth Ruins · Velorien | 2151,2191 | PC on platform after v1065 reaches 15. Lethal risk on early attempt | B66 HP/fatigue maxima +100, magic/damage resistance +30, DX +4, Melee/Pick Pocket/Persuasion/Firearms/Dodge +12 |
+
+* **Success.** Save before each circle and the final tile. Test single offerings, wrong item, duplicate gift, reordered and repeated lesser gods, leaving with partial bonuses, then uninterrupted sequence. Inspect v1065, consumed/hidden offering, follow-up 2885, effect identity and persistence. S2190 entry points 13, 18 and 23 remove the corresponding lesser sets (55–58, 60–63, then 57/56/62/61). Final branch kills the PC, schedules S2191 (spell 64 then B66) and calls S2190.28 to strip 59/64/65. Test death handling before assuming resurrection completed.
+* **Failure.** Test opposed pairs 55↔61, 56↔60, 57↔63, 58↔62 without and with the greater protection. Check for loss/reset and the opposite curse, e.g. giving to Bolo can yield C55 (PE −1 and Bow −4). Lesser curses reverse the corresponding lesser bonuses. Do not infer extra paths from C59/64–66 text alone. C52–54 are placeholders.
+* **Regional effects.** Keep B67 on 1159, B52 CH +1 on 1065 vs C50 CH −2 (S1313), B53 BE +1 on 1095, B54 BE +2 CH +1 from Jewel of Hebe (S30010–11 equip/remove, 1140r) and C51 CN/ST/DX/BE −1 on Molly's death (S1969, 1054) in the active queue. Imineemee B50 and Sacred Chalice B51 have text but no independent award route established.
+
+## Excluded and uncertain records
+
+The normal log has **163 keys**. There are 162 in 1000–1164, with no 1147–49. These gaps are unrelated to the fence rumors of those numbers. One out-of-range entry plus nine in-range IDs are outside the working count. All are unverified as playable objectives. Values below are nominal only.
+
+| ID | Evidence and disposition |
+|---|---|
+| 1 | Mrs Randolph's ancient tome, 800/0. Outside campaign range. S1517.3 uses temp **1** assigned **1099** at 0. No Randolph activation established. |
+| 1023 | Learn about Arronax, 800/0. Story subject is active, no separate DLG/SCR journal path found. |
+| 1028 | Travel to Ring of Brodgar, 800/0. Real travel under 1051/1027, no independent write found. |
+| 1038 | Milly Fender's grandfather in Shrouded Hills, 800/+50. Text only in this survey. |
+| 1045 | Explicitly marked duplicate, 800/0. Use 1043 for the pelt. |
+| 1066 | Mynor's sewer plans, 1200/−10. D1305 has a bound check but 1067 receives the writes. Check effect of stale gate on dialogue. |
+| 1088 | Explicitly removed in journal text, 4600/0. No missing third Boil route inferred. |
+| 1102 | Morgan prison job, 8500/−20. No separate write, see 1112 with different adjustment. |
+| 1121 | Possibly inaccessible Underground courier → Roseborough. D1737.16/22 gives 5664, S1738,1747,2246 and Mrs Morgan D1665 support delivery vs destruction, 12346 · 2200/0 and 250g. No reachable sender established. |
+| 1124 | Possibly inaccessible Underground hot jewels → Adam Maxwell, Caladon. D1735.18/24 gives 5666, S1736,1740 and D1739 support 1246 · 2200/−10. Same sender problem. |
+
+For the last two, the R1001 checks in the courier heartbeats warrant a membership test. No direct placed or inherited attachment or incoming literal script call establishing those offers was found in the surveyed resources. Check sector-bound or indirect activation before calling them cut. Likewise keep **rumor 1130** outside the 21 leads. Mr Black D1929.150 can accept 5674 (Low Dervish treasure, 350g and 800 XP), but the placed Tarant offer range starts at 1131. D1906 lacks a demonstrated speaker and the placed item found was near Caladon (1147r). A missing speaker, a stale comparison or a terminal story without a 4 (1030) is insufficient to label the original campaign broken.
+
+**Location cross-check.** Use `mes/gamearea.mes` for atlas indices and `rules/maplist.mes` for map IDs. The main table also covers Carter 10.10 (Black Mountain Mines) and 10.32 (Void). Cross-check the Iron Clan entrance 57 and Place of Lost Voices 72 against 1093, Hardin's Pass 17 and Gorgoth Pass 18 as alternate approaches, Vollinger's meeting 47 against C08, Bellerogrim 48 against C29, and mysterious ruins 73 against 1047. On Thanatos read the camp book from landing 50 for Ashlag village 51 and land bridge 54, compare direct canopy travel to the shack 23 and Bogaroth 52. Record area discovery and loot separately.
+
+S1616 marks area 38, S2122 marks 48, S2204 marks 57 and S2820 marks 72. S2514 is the Thanatos journal. For Dark Elf Camp 15 see M12 and for Ancient Shipwreck 60 see U25. Carter §06 also lists Ancient Ruins 14, Uncharted Cave 61, Strange Ceremony 63, Secret Village 64, Forbidden Pit 65, Wolf Cave 68, Strange Pond 74, Bog 75, Broken Cathedral 76, Old Lagoon 77, Ancient Maze 78, Cold Place 79, Small Camp 80, Small Pond 81, Old Blind Master's House and Fan Graveyard (D3053). These remain scouting leads for items, lore, unique combat and local triggers. For instance the scripted objects found at 63, 75, 76 and 79 include weapon effects. No additional independent assignment established. Exclude generic services, free-standing loot, ordinary combat spawns, individual training grades, greetings and ending slides from encounter counts.
+
+## Coverage totals
+
+These are **M159 audit units**, counted once by the first column of the tables. A formal unit is one journal ID. Distinct outcomes sharing that ID are branches. Alternate IDs remain separate even if mutually exclusive. Count one other unit for each distinct non-journal objective or consequential scene, each fence assignment and each college, and one for the entire divine sequence. The first table partitions the inventory. The second cuts across it. A checkpoint, an actor, a reward, and a walkthrough heading are never counting units in themselves.
+
+| Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
+| Regional side quests including Underground | 101 | 52 | 153 | 2 | 0 | 0 | 27 | 2 | 122 |
+| Companion jobs and encounters | 2 | 30 | 32 | 0 | 0 | 0 | 8 | 1 | 23 |
+| Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
+| Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
+| Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
+| **Total** | **153** | **113** | **266** | **3** | **0** | **0** | **71** | **19** | **173** |
+
+| Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
+|---|---:|---:|---:|---:|---:|
+| Formal journal candidates | 153 | 0 | 47 | 1 | 105 |
+| All non-journal records | 113 | 3 | 24 | 18 | 68 |
+| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 3 | 24 | 2 | 65 |
+| Same, excluding the 21 rumor assignments | 73 | 3 | 24 | 2 | 44 |
+| **Active regional and companion queue** | **185** | **2** | **35** | **3** | **145** |
+
+* Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
+* Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
+* Only M04, U04 and U13 have N at the stated encounter scope. No complete formal quest was promoted solely on intermediate evidence. The many a results below whole-record scope live in P. B comprises two player-reported current obstructions and 17 records with required missing code paths, including 16 manifestations of the same college problem. The latter are **not** 17 reproduced player failures. No new gameplay or automated acceptance was conducted for this inventory.
+
+## Checkpoint key
+
+Read-only review of 74 ordinary slot files and 451 fixture copies yielded 226 additional distinct archived slot IDs after deduplication. Use the embedded display names and IDs below, **prefixing each suffix with `0000000000000000`** for the complete 48-character slot. For example GH's mine save is `000000000000000018f1d25d8ea70edf000b5fe300000001`. Names can repeat or describe a later state. Prefer the preserved fixture for historical reproductions. Check character, quest, flags, time, inventory, followers and position first. No copies were imported or written. [Save locations, migration and fixture details](SAVEGAMES.md) · [M144 variants](KNOWN_ISSUES.md#m144-playtest-checkpoints)
+
+L denotes the normal save store. Other numbers denote `regression-fixtures/m<number>-playtest` unless the folder name is given verbatim. WM adds three locally present generated scenarios outside those stores. The index lists 95 selected checkpoints. Multiple names and IDs align in order. The initial probes may already be after a one-shot decision.
+
+| Key | Store | Exact name | Slot suffix |
+|---|---|---|---|
+| CS | L | crash site gnome corpse<br>crashshiteogre<br>b4enteringcrashsitecave | `18f13caf2d61e7cf0007c92400000000`<br>`18f13cb39a7904270007c92400000001`<br>`18f15f9b7ad38cd70008519000000000` |
+| AB | L | getblessingfromarbalah | `18f15fc1ffda321a0008519000000001` |
+| SH | L | weird<br>hero of shrouded hills again tech run | `18ec3beabaa49a37000224eb00000000`<br>`18ee6d42d10e6c13000a3ed000000000` |
+| RI | 156 | riztezze test<br>riztezze test 02 | `18f1d2d179c7796c000b5fe300000006`<br>`18f1d301b9ff7f00000b5fe300000007` |
+| JO | L | shrouded hills can't read virgils note<br>JoachimsNoteToVirgil | `18f1cdf8e1458cbf000b220d00000000`<br>`18f1ce0b24ba7175000b220d00000001` |
+| BS | L | raethrysbank<br>esquireb4bank | `18f1661f429d74130008896500000000`<br>`18f1673f588eafd10008896500000004` |
+| JB | 148 | M148 Pay Jacob | `18f16929df6894b20008ab1a00000009` |
+| HO | 149 | M149 Hero and Doc<br>M149 Outlaw | `18f16e5ea1e7f44b0009044a00000007`<br>`18f16e63da0100ba0009044a00000009` |
+| GH | 156<br>post-m156-evidence | ptone<br>nosarahtooneghost | `18f1d24ac7f66d0d000b5fe300000000`<br>`18f1d25d8ea70edf000b5fe300000001` |
+| LU | 156 | payluka | `18f1d367528f57c2000b5fe30000000a` |
+| LL | 144 | M144 Lloyd - full | `18f130ab7ce3d023000788b900000008` |
+| GA | L | shrouded hills herbalist | `18f1ce36a79dafe3000b220d00000002` |
+| WM | target/m104-acceptance | M104-R – Roadside robbers<br>M104-R – Molochean Hand<br>M104-R – Vendigroth spiders | `18ed8af4991079350004d5de00000001`<br>`18ed8aeb9bc4fdcf0004d5de00000000`<br>`18ed8afd18897c210004d5de00000002` |
+| DE | L | Raethrys Telvanni in Dernholm<br>Praetor my man<br>praetor quest got | `18ed6485476d9d92000335eb00000000`<br>`18edac0bde69435a00053b5f00000000`<br>`18edac12445ed12b00053b5f00000001` |
+| RD | L | ask away | `18eba67a566b9b0d0004ec7d00000000` |
+| GG | L | blackroot, full inventory<br>strongbox quest, full inventory | `18f12f459037e61800077bb700000000`<br>`18f12f6202b2b97900077bb700000001` |
+| MG | L<br>155 | magnus<br>M155 - Magnus before recruitment | `18f1c70fe6e8dd55000aeba700000000`<br>`18f1c9543525bf24000aff7900000005` |
+| VT | L | virgil block door | `18f15b74b8cf1b310008217e00000001` |
+| BT | L | bates?<br>killing bates<br>bates mage | `18ee6e6b9b963564000a473c00000001`<br>`18ee6ee5fb79e810000a473c00000002`<br>`18ee6f74ca0571bd000a473c00000004` |
+| BM | L | bates killed bmm<br>bmm crazy dwarf | `18ef822ca0efca3100000cbd00000000`<br>`18ef8266ae788c0000000cbd00000001` |
+| TR | L<br>post-m156-evidence | raethrysticket<br>trainticketsesquire | `18f1d428ae6e3249000b666300000000`<br>`18f1d386a205a148000b5fe30000000b` |
+| KK | 155 | kree statue<br>kree altar | `18f1cbaff239b952000b1a9800000000`<br>`18f1cbc4ad7a8b37000b1a9800000001` |
+| IS | L | norian full inventory | `18f13102d6767240000786f400000000` |
+| IS | m123 | M123 - Tarant docks<br>pit fight<br>M123 - Ashbury docks | `18ef89bece97f12d00004fc300000001`<br>`18ef8bf0379c0c980000663100000000`<br>`18ef8cc1104f1d1e00006d7600000003` |
+| PT | m124 | M124 - Gorrin at the pit entrance<br>M124 - Champion after five bouts | `18ef8f4b71d794f70000866500000001`<br>`18ef901d13ea0c2e0000910e00000004` |
+| WH | m124 | generic shades beach<br>wheel clan entrance<br>pre wheel clan journey | `18ef935090c6d5f30000a86e00000000`<br>`18ef93da3de69b1e0000a86e00000001`<br>`18ef93e26f794c6b0000a86e00000002` |
+| LG | 144 | loghaire | `18ef9b846dc83a0b0000e79b00000001` |
+| MY | m126 | stillwater elf<br>cant loot pelt<br>no note<br>gaylin in srhouded hills missing | `18ef9bbd07af707a0000e79b00000002`<br>`18ef9bed30b123170000e79b00000004`<br>`18ef9c05e20e05030000e79b00000005`<br>`18ef9c47bfac8b4a0000eb9200000000` |
+| MY | 126 | M126 - Gaylin hand-in<br>M126 - Museum purchase<br>M126 - Museum theft | `18efa3963f382b2400010f1e00000001`<br>`18efa3a5a270196400010f1e00000005`<br>`18efa3bec9f92f6700010f1e0000000c` |
+| FA | 126 | meeting raven evil elf female<br>falcons ache | `18efa7ce7dd5407c000127cc00000000`<br>`18efa7fe93d23c35000127cc00000001` |
+| RV | 158 | M158 - Raven - Silver Lady<br>M158 - Raven - Dark Elves<br>M158 - Hall of Records | `18f204b08cc02ca2000c29da00000003`<br>`18f204ba2cfce9c7000c29da00000006`<br>`18f204bbe65dc9ab000c29da00000008` |
+| TS | 127 | tsenang<br>tsenangblacksquare<br>zanalurin npc<br>mingoradnoteraven | `18efadaff34a4faa000161c200000000`<br>`18efadd148d533d9000161c200000001`<br>`18efade014ee8178000161c200000002`<br>`18efae0cdfd77389000161c200000003` |
+| PA | 128 | panariitemplecaladon<br>cantopentomb | `18efcbe36e01261b0001b56a00000001`<br>`18efcc106bf21b190001b56a00000002` |
+| PA | 129 | M129 Hadrian asked for evidence<br>M129 Tomb entrance open<br>M129 Control - invited office | `18efd19d97fdb0690001d23800000001`<br>`18efd27f1d75dc070001dd3900000004`<br>`18efd2f4680158cc0001e25e0000000b` |
+| NA | 129 | thanatos landbridge<br>nasrudin | `18efdf27a203899a00021bce00000000`<br>`18efdf5caf73b43b00021bce00000001` |
+| TU | 130 | tulla | `18efe7ab1d867ce9000263de00000000` |
+| TU | 131 | mastery quest<br>firedoesnotactivate | `18efedada1224bf000029b9c00000000`<br>`18efee65d061b48b00029b9c00000002` |
+| PO | 133 | M133 - Before Pelojian ritual<br>M133 - Vendigroth Ruins revealed | `18eff7ae2a9f58f40002fb4300000001`<br>`18eff7b5482164190002fb430000000c` |
+| BR | 133 | prevendigrothdevice<br>ringofbrodgar | `18effd0f4ce1170d0003131c00000000`<br>`18effd19d32082280003131c00000001` |
+| VO | 133 | thevoid<br>voidportalsnotworking | `18effd1ec2362c5c0003131c00000002`<br>`18effd26f04568a30003131c00000003` |
+| AR | 134 | releasingarronax | `18f01a06982ac5d60003889200000000` |
+| AR | 140 | M140 - Arronax imprisoned<br>M140 - Arronax released | `18f07ac68b1325830005b0f200000004`<br>`18f07ac7a66cf6530005b0f200000006` |
+| KE | 135 | M135 - Before Kerghan encounter | `18f01edd30db11a80003d5af00000000` |
+| KE | 138 | M138 - Kerghan's Void Ring task<br>M138 - Shell with Vendigroth Device<br>M138 - Shell with Kryggird's Falchion | `18f03a26e8bd5988000497e300000003`<br>`18f03a642af38fae00049c0d00000005`<br>`18f03ac12fb842000004a14e00000003` |
+| KR | 140 | talking with khergan after killing arronax<br>gorgoth<br>krakatur<br>baneofkree<br>kherganafterkillingthebanished | `18f0e0afdc0ddaaa0006828500000006`<br>`18f0e0d33edccc880006828500000007`<br>`18f0e0e2b9bf61660006828500000008`<br>`18f0e0edfaf2b09e0006828500000009`<br>`18f0e101f2edd9b8000682850000000a` |
+
+## Regional testing order
+
+**Controls.** Use Raethrys for magick, spell-dependent shortcuts, evil alignment and the later campaign. Use Esquire for technology, firearms, crafting and the second route. Confirm the actual sheet in each slot. SH's tech run, LL and the first two BT saves are J.G. Landje controls. They cannot establish an Esquire replay. Record effective INT, CH, reaction, race, sex, aptitude, training, party, current hour and story state before a split. Keep unrelated variables fixed. No need to replay a whole campaign for each branch.
+
+* Add a good, persuasive character where neither control qualifies, especially Magnus, Chukka and later idealistic followers. Use a focused INT ≤4 start for alternate log and responses, then an ordinary INT and a high INT comparison for deductions. A negative DLG intelligence field is a ceiling. Compare Persuasion just below and at the named gates.
+* Use opposite-sex entries for Wellington, Lil, the women's camp and Raven, a small body or Shrink for 1157, and a half-orc or half-ogre only for actual race gates (Dante, Sogg, gangs, road). Use neutral aptitude for suspected threshold bugs. Branch a control for stealth/locks and the Underground. Reserve specialized Expert and five-spell sheets for §3.
+* Start with a new slot **before** the event in the indicated column. Record a second slot after commitment but before report or timeout. Use the actual trigger, inspect both ledgers and the stated deltas, reload and repeat the final interaction. Compare absent, waiting and present companions where relevant. Check f, v, local flags and rumor state separately. Time notes identify windows or event ordering to test. No elapsed deadline is assumed where none is documented.
+
+| Order and region | Start and build | Save before these forks and clocks | What to verify first |
+|---|---|---|---|
+| 1 · Crash Site, cave, Arbalah's House, Fahrkus | New games for both, CS/AB, then WM | Before Virgil, first corpse loot, entering cave, crossing shrine and taking sides. Visit house by day vs night. | U01/02, 1158/59, C01. NPC-006/009, WORLD-002, INV-005/006, SAVE-001. Check trigger order, amulet identity, map access and return. |
+| 2a · Shrouded Hills town and mine | SH, GH, JO, RI, LL, GA. Esquire with Virgil, solo and low INT | Before entering inn room or taking note, first Use vs tile and 20s wait. Pre-Percival, pre-mine and pre-deed. Return to Lloyd before and after his timer. | **QUEST-031 first**, Q30 and DLG-012. Compare visibility, callbacks, deed ownership, reward capacity, Sogg CH9, Ristezze camera trade and temple witness. |
+| 2b · Bank, power plant and bridge | BS/JB/HO, LU. Both, firearm drawn vs carried, persuasive and thieves' branch | Before entering bank or taking Doc/Jacob job. Fork overnight, pending 1308, Hero vs Outlaw. Before sabotage, before repair, before Owens or Lukan. | S1310 baseline, Doc vs teller vs Jacob, reputation replacement, theft alarm, key vs bluff vs killing. Keep 1058 available. Recheck Radcliffe at both ends and after leaving. |
+| 3a · Cumbria, Dernholm | DE and incoming SH. Esquire for Jayna, Raethrys for Vollinger | Before Praetor, Gladys, Sarah and first Lianna conversation. Split 1072/1164 here. Keep later story ≥12 return. | Taxes, Dolan, deed, family ring, party cap, alignment, prior visits. Preserve living Auguste and the pre-pit route. |
+| 3b · Black Root, Wolf Cave, Liam's Workshop | RD/GG, DE. Technologist, persuasive and half-orc comparison | Before Mayor, Dante, paying at inn, each riddle, portal destruction and journal reading. Compare newspaper before accepting. | All three dagger trades, pressure for taxes, hand-in space INV-007, XRiddlers, summoning cleanup, teacher moves. |
+| 4a · Tarant, sewers, Elven Ruins | MG, VT, RV clerk, TR. Both, female/male, persuasive good PC and stealth | Before Schuylers, reading sealed mail, painting or crystal handoff, Lil's first offer, skull delivery and Wright interview. Keep corpses available. | DLG-009, NPC-003, Q05, MOVE-004. Check party obstruction, ghost speech, Gar's release, inventory space, telegram and note predicates. Revisit after Qintarra and T'sen-Ang. |
+| 4b · Bates, factory, Black Mountain Mines and second Tarant | BT/BM, both, solo vs party, lawful technological entry | Before audience, offer and factory clock. Compare before, during and after assigned hours. Split captain/Appleby, journal, death, prototype and tunnel. Later split Wheeler/Babcock and night departure. | Q07/DLG-008 and COMBAT-010 separately. Verify property permission before aggression, Pillar paths, bounty, estate, Throgg outcomes and F. Leave diplomacy and assassination forks. |
+| 4c · Underground, Kree and return to Caladon | LU before bridge lead, KK before violence, PA vicinity. Stealth/locks, nonmember control | Before R1001, finding plans, each clue, first Kree kill and fourth fence job in each city. Keep quest items before selling. | Check 1067/1107, perception and guards, rumor ranges/caps, item name collisions, stolen property and exactly one payment. Seek 1121/24 offers separately. |
+| 4d · Boil | New pre-Malloy split from Tarant, both aptitudes | Save before joining either faction, liquor pickup, ambush and first boss death. Return after Willoughsby with neither, one or both bosses dead. | Muggs → Maug vs Tears → Pollock, rival access, clothing/weapon rewards, faction R1002–04, Sebastian 1161/62 independently. |
+| 5 · Ashbury and docks | IS dock approach, TR if eligible. Both, evil and INT10 orator | Save **outside Dog's approach**, before cemetery gem, Theo's pigs, evening monument meeting and ship departure. Preserve hostage for later training. | Dog rescue on time vs delayed, Geoffrey, undead recurrence, crowd scripts, salvage and passage with party. Check generated stock and display names separately. |
+| 6 · Isle of Despair, Shades Beach, Women's Camp | IS/PT/WH, both sexes, alternate Lianna history, followers waiting | Before first pit fight, surrender, book trade, moonshine, Cynthia release, Maximillian and boarding return ship. | Q11 historical escort failure, escort survival vs journal, INV-007, salvage choices, five bouts, Thorvald departure, report to Lianna. |
+| 7 · Wheel, Stonecutter, Iron Clan | WH/LG, later PA. High INT, Magnus and Thorvald separately | Before entrance, son and father talks, Dredge bypass, spider death, spending mithril and final vault. Return with Loghaire after clan news. | Check 1042 resurrection, full-pack letter, lost lab, crafting, clue/drum order, companions and F. Hold ore for 1077. |
+| 8 · Stillwater, Ruby Glade, passes | MY/GA. Both, lockpicker, Persuasion 8 | Before Myrth, stealing versus killing, cage release, giant scent and museum choice. Preserve town before evil order. | Test Cyrus survival, Brigitte's regional blessing, 1043 vs true giant, 1160 and both routes to Qintarra. Leave Chambers alive. |
+| 9 · Qintarra, Falcon's Ache, Bedokaan, poachers | FA/RV. Persuasive good vs evil, solo vs party | Before trespassing, accusation, Swyft departure, chief's offer or selling village location. Compare direct travel with detours. | Nonlethal removal, follower actions, Jormund and Waromon eligibility, combat credit, hostility on return. |
+| 10 · Caladon, sewers, Half Ogre Island, Pit of Fires | PA, RV, preserved camera/skulls, Virgil, spirit speaker and Esquire | Before night surveillance, attacking wolf, king, Sanders choice, killing Vincent, taking journal and returning to Tyron. | U26, living witnesses, transformations, equipped blade vs released demon, impostor and item consumption. Check C04 before elven return. |
+| 11 · Roseborough, Thieves Cave, Razors Pointe, First Panarii Temple | PA/NA upstream, U01 items. Small or Shrink, persuasion, both royal branches | Before framing, photographing wyvern, handing over amulet and revealing tomb evidence. Retain the matchbook. | Check planted object owner, photograph targeting, Stennar clue, Auguste vs Praetor, Mannox and invited vs trespass access. |
+| 12 · T'sen-Ang, Caladon and Dernholm return | TS, RV, PA. Vollinger/Virgil present vs absent, Raven vs Z'an | Before M'in Gorad, releasing half-ogres, Gideon, town exit and Sobbing Onion fight. Keep pre-massacre and pre-Tollo saves. | Good and evil sponsor branches, betrayal, departure timing, resurrection, conflicts and disappearance across maps. |
+| 13 · Ports, Stringy Pete, Vooriden, quarry, Deeps, Thanatos | New pre-ship split, NA downstream. Rich, stealth and evil variants | Before ship acquisition, first pirate attack, Molly's fate, placing sword or stone and killing Nasrudin. | Check 1054–56 vs 1151, Murgo release, inventory weight, faction and voyage ownership. On land check book, canopy, Virgil interjection and Bogaroth. |
+| 14 · Wilderness, Ancient Temple and Dragon Pool | New unvisited temple and WM. Evil recruitment vs neutral, travel solo | Before first sight of Torian, applying blood, entering passes, night wreck visit and overland interruptions. | NPC-007, faction hostility, transformation and travel persistence. Use excluded locations as discovery checks. Defer offerings. |
+| 15 · Gateway, Dark Elf Camp, Tulla and Vendigroth | TU/PO/BR, WM. Both aptitudes, Weldo and solo | Before entering camp with f2088, spending part, admitting party, gem, student maze, committing to any college, midnight ritual and Device. | Compare M12 journal vs 1139. Check expulsion, cure for Wit, student vs PC trial, hostile guardian scripts, wards and unique items. |
+| 16 · Brodgar and Void | BR/VO/AR/KR/KE, both sponsors, CH20 Persuasion20 vs combat | Before crossing, releasing or killing each exile, accepting Void Ring, choosing argument and entering shell. | Retention, competing allegiance, both finishers, endings and final ledger separately. Use accepted regressions as controls. |
+
+## Blockers and first milestone
+
+### Priorities for the active queue
+
+| Priority and evidence | Scope of confirmed obstruction | Next discriminating check |
+|---|---|---|
+| 1 · P1 native [QUEST-031](#quest-031-mine-audit) | Bessie unavailable at GH. 1152 cannot advance through her encounter. Placement exists. No common cause established with the Crash Site body or sewer ring. | Compare GH to pre-entry by placed identity, OFF state, sprite, hit target and S2638. Check f2577 before investigating Percival. Keep 1163 separate. |
+| 2 · P2 native [QUEST-030](KNOWN_ISSUES.md#quest-030-joachims-note-to-virgil) and DLG-012 | Written Use loses the note reader and scheduled work on one ordering. Missing initial reaction is a separate symptom. Both JO slots already have f2303. | Replay JO before the tile and contrast a new pre-room state with [the earlier inn test](../src/content/world/npc/tests.rs) `installed_virgil_arrival_room_and_reading_joachims_note`. Compare vicinity after attachee change, callback owner and reload. |
+| 3 · P2 repeated automated failure | `installed_doctor_reaches_bank_joins_and_collects_reward` reached the follower checks, then S1310 reported three unavailable robbers in M143/144/149/155. Earlier quest evidence and M148/149 holdup behavior still stand. | Recheck actor availability before and after switching, clock and activation in a pre-bank campaign. This blocks the regression. A current native failure is unestablished. |
+| 4 · P2 branch reports | Magnus DLG-009 failed at action 99 statement 42. Cynthia Q11 failed at S1353.12 action 81. Later generic handlers and successful greetings do not settle either path. | Reproduce exact etiquette reply and Lorria handoff with NPC identity and current attachment. Check Cynthia's destination even when 1074 already reads 4. |
+| 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
+
+**Reproduce before scheduling a correction.** P1 NPC-007 (M107), QUEST-007, DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. P2 NPC-006/009, SH-002, DLG-003 and QUEST-005 need identified actors or items and qualified events. If a fresh SAVE-001 replay duplicates possessions or effects, reassess as P0. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+
+**Resource risks.** D1140.125 and D1481.181 contain compact `qu10361` and `qu10961` effect strings. Compare the selected line and CE token consumption with the well-formed alternatives before reporting an original data fault. Check thief detection separately from guard response, and forced death or resurrection separately from ordinary kill credit. No new original-game implementation failure was established by this survey alone.
+
+### Recommended first implementation milestone after review
+
+Limit the first pass to **Crash Site and nearby encounters**. Preserve both fresh starts, CS and AB. Follow U01, C01, U02, 1158 and 1159, retaining the documents, camera, ring and amulets for later comparisons. Use [M145 individual, bulk and capacity tests](../src/content/world/interaction/tests/crash_site_loot.rs), [M147 Brehgo and Arbalah tests](../src/content/world/interaction/tests/arbalah.rs) and [passenger and blessing controls](../src/content/world/npc/tests.rs). Add the smallest regression only for a demonstrated failure. Compare first activation, quest and reward deltas, refused transfers, follower presence, repeated contact and return after a fresh load.
+
+For later player acceptance, useful paired vanilla/RS views are the wreck at Preston's position with the inventory open, the shrine just before and after the approach with Virgil, and the post-farewell blessing page. For the next region capture GH at the same mine tile before contact, display hover identification and the 1152 entry, then check Percival's available responses. No GUI input, screenshots, new saves, gameplay changes or acceptance are part of M159. Review the inventory before beginning a correction.

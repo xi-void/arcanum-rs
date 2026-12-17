@@ -1,4 +1,16 @@
-# M142 backlog triage and development roadmap
+# Campaign coverage and backlog triage
+
+## M159 systematic campaign coverage
+
+The [quest inventory](QUEST_COVERAGE.md) is the research baseline for review. The [regional playtesting order](QUEST_COVERAGE.md#regional-testing-order) is the active queue. Start with the Crash Site and nearby encounters, then Shrouded Hills, Cumbria and Tarant. Carry companion checks along each route. Keep skill training, college trials and the Ancient Gods sequence for dedicated passes. Ordinary local jobs with blessings or altar repairs stay in the regional pass.
+
+The [initial census](QUEST_COVERAGE.md#coverage-totals) identifies 153 formal journal candidates across the campaign. The regional and companion queue contains 185 records including unlogged encounters and rumor assignments. Two have native verification at the defined encounter scope, 35 have partial evidence, three are blocked and 145 are untested. The scopes overlap. No whole formal quest has all intended branches verified.
+
+* **First proposed implementation after review** covers [Crash Site loot, companions, the exit agent, Brehgo and Arbalah](QUEST_COVERAGE.md#recommended-first-implementation-milestone-after-review). Use Raethrys and Esquire and preserve the early evidence needed for later jobs.
+* **Shrouded Hills** starts with [QUEST-031 and the mine records](QUEST_COVERAGE.md#quest-031-mine-audit). Keep QUEST-030, DLG-012 and the Doc Roberts S1310 regression distinct from the accepted bank holdup work.
+* [Blockers and evidence](QUEST_COVERAGE.md#blockers-and-first-milestone) distinguish current player reports, repeatable test failures and missing engine paths. Use the [checkpoint key](QUEST_COVERAGE.md#checkpoint-key) before arranging a new playthrough. M159 adds no gameplay fixes or new acceptance.
+
+## M142 snapshot and intervening milestones
 
 **[M158 dialogue presentation and text overflow](#m158-dialogue-presentation-and-text-overflow) passed full native acceptance.** DLG-005, DLG-006 and DLG-011 are closed. M157 [Vermillion Station tickets](#m157-vermillion-station-tickets) and M156 merchant save integrity remain native-accepted. QUEST-031 remains a confirmed P1 blocker for the dedicated side quest correction phase. The M142 counts and M143 scope below are historical.
 
