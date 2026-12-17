@@ -263,7 +263,7 @@ impl InventoryReader {
                 }
                 continue;
             }
-            if distance(at, pc) > 16 {
+            if distance(at, pc) > crate::content::world::heartbeat::AI_RANGE {
                 continue;
             }
             if let Some(s) = w.npc_schedule(resident, at) {

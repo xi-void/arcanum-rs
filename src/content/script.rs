@@ -1182,6 +1182,33 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    /// An initial global choice either hides and detaches the placed
+    /// actor or kills it. Neither arm consults the PC or nearby actors.
+    pub(super) fn placement_choice(&self) -> bool {
+        let [test, hide, detach, stop, kill, end] = self.statements.as_slice() else {
+            return false;
+        };
+        test.condition.opcode == 4
+            && matches!(
+                test.condition.operand(0),
+                Some(Operand::State(Slot::GlobalFlag(_)))
+            )
+            && test.condition.literal(1) == Some(1)
+            && test.action.opcode == 0
+            && test.otherwise.opcode == 3
+            && test.otherwise.literal(0) == Some(4)
+            && [hide, detach, stop, kill, end]
+                .iter()
+                .all(|r| r.condition.opcode == 0)
+            && hide.action.opcode == 56
+            && hide.action.focus(0) == 1
+            && detach.action.opcode == 5
+            && stop.action.opcode == 1
+            && kill.action.opcode == 58
+            && kill.action.focus(0) == 1
+            && end.action.opcode == 2
+    }
+
     /// Some temporary Dialog attachments have a silent re-entry path
     /// consisting solely of a literal script change followed by return.
     pub(super) fn entry_redirect(&self) -> Option<i32> {
@@ -2353,7 +2380,7 @@ impl Code {
                     *state.item_written_start.as_mut().ok_or_else(unresolved)? = start;
                     None
                 }
-                71 => {
+                71 | 95 => {
                     let location = |focus| match focus {
                         0 | 1 => input.location(focus),
                         21 if input.triggerer == Actor::Player => input.locations[0],
@@ -2378,15 +2405,23 @@ impl Code {
                         _ => None,
                     };
                     let a = location(action.focus(0)).ok_or_else(unresolved)?;
-                    let b = location(action.focus(1)).ok_or_else(unresolved)?;
-                    let distance = a.0.abs_diff(b.0).max(a.1.abs_diff(b.1));
-                    view.assign(
-                        locals,
-                        action.operand(2).ok_or_else(unresolved)?,
-                        i32::try_from(distance).map_err(|_| unresolved())?,
-                        &mut temporaries,
-                    )
-                    .ok_or_else(unresolved)?;
+                    // SAT_GET_LOCATION writes X and Y in order. Resolve the
+                    // object once, before either destination changes.
+                    let (x, last) = if action.opcode == 95 {
+                        (Some(a.0), a.1)
+                    } else {
+                        let b = location(action.focus(1)).ok_or_else(unresolved)?;
+                        (None, a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)))
+                    };
+                    for (index, n) in x.map(|n| (1, n)).into_iter().chain([(2, last)]) {
+                        view.assign(
+                            locals,
+                            action.operand(index).ok_or_else(unresolved)?,
+                            i32::try_from(n).map_err(|_| unresolved())?,
+                            &mut temporaries,
+                        )
+                        .ok_or_else(unresolved)?;
+                    }
                     None
                 }
                 18 if loop_state.is_none() && action.focus(0) == 10 => {
@@ -2982,12 +3017,15 @@ impl Code {
                     }
                     None
                 }
-                81 if action.focus(0) == 10
+                81 if (action.focus(0) == 10
+                    || action.focus(0) == 0 && attachment.event == Event::Tile)
                     && value(action, 1) == Some(9)
                     && (action.focus(3) == 21
                         || action.focus(3) == 0 && input.triggerer == Actor::Player) =>
                 {
-                    let Some(Actor::Npc(target, _)) = current_actor else {
+                    // A stepping NPC can be the dialogue owner even though
+                    // the caller is a tile with no attached mobile of its own.
+                    let Some(Some(target)) = actor_target(action.focus(0)) else {
                         return Err(unresolved());
                     };
                     let statement = value(action, 2)
@@ -3153,12 +3191,19 @@ impl Code {
                     *hidden = !*hidden;
                     None
                 }
-                49 if actor(action.focus(1)) == Some(0) => {
+                49 => {
                     let area = value(action, 0).ok_or_else(unresolved)?;
-                    let View::Writable(state) = &mut view else {
-                        return Err(unresolved());
-                    };
-                    state.marked_areas.insert(area);
+                    // CE ignores the return from area_set_known. Non-PC
+                    // entrants leave the map alone and continue the script.
+                    if actor_target(action.focus(1))
+                        .ok_or_else(unresolved)?
+                        .is_none()
+                    {
+                        let View::Writable(state) = &mut view else {
+                            return Err(unresolved());
+                        };
+                        state.marked_areas.insert(area);
+                    }
                     None
                 }
                 50 | 51 => {

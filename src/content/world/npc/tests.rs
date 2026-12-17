@@ -155,6 +155,15 @@ pub(in crate::content::world) fn prepared_scene(
     tile: Option<Tile>,
     saved: Option<(&Objects, &SavedDoors, &State)>,
 ) -> (InteractiveWorld, Camera, InventoryReader) {
+    prepare_player(map, tile, saved, None)
+}
+
+pub(in crate::content::world) fn prepare_player(
+    map: &str,
+    tile: Option<Tile>,
+    saved: Option<(&Objects, &SavedDoors, &State)>,
+    build: Option<&CreationBuild>,
+) -> (InteractiveWorld, Camera, InventoryReader) {
     let game = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
     let open = || Vfs::from_game(&game, crate::vfs::Policy::Ce).unwrap();
     let mut vfs = open();
@@ -167,6 +176,8 @@ pub(in crate::content::world) fn prepared_scene(
     let stream = WorldStream::new(vfs, map.directory.clone(), region, tile).unwrap();
     let stream = if let Some((objects, doors, _)) = saved {
         stream.with_saved_player(DoorStates::from_save(doors).unwrap(), objects, &catalog)
+    } else if let Some(build) = build {
+        stream.with_creation(build)
     } else {
         stream.with_player()
     };
@@ -1275,7 +1286,9 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     reader.tick_script_calls(&mut inn, due);
     reader.present_script_speech(&mut inn);
     assert!(
-        inn.ability_message().contains("inn next to the bank"),
+        inn.farewell().is_some_and(
+            |(owner, _, line)| owner == virgil.key() && line.contains("inn next to the bank")
+        ),
         "{}",
         inn.heartbeat_report()
     );
@@ -1287,11 +1300,13 @@ fn installed_virgil_arrival_room_and_reading_joachims_note() {
     inn.cache.enter_script_tile(tile, entrant);
     reader.tick_tile_scripts(&mut inn);
     reader.present_script_speech(&mut inn);
-    assert!(inn.ability_message().contains("happened here"));
+    assert!(inn.farewell().is_some_and(|(owner,_,line)| owner==virgil.key() && line.contains("happened here")));
     inn.cache.enter_script_tile(tile, entrant);
     reader.tick_tile_scripts(&mut inn);
     reader.present_script_speech(&mut inn);
-    assert!(inn.ability_message().contains("note on the floor"));
+    assert!(inn.farewell().is_some_and(
+        |(owner, _, line)| owner == virgil.key() && line.contains("note on the floor")
+    ));
 
     let note = "2:2d3ea5c66c5c964eb49a39e86585da11";
     reader.pickup(&mut inn, note).unwrap();

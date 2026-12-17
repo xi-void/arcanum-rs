@@ -172,6 +172,18 @@ and `ARCANUM_GAME_DIR` set, run
 The player confirmed the railway input and responsiveness controls during
 [M158 native acceptance](SAVEGAMES.md#m158-native-checkpoints).
 
+### Scripted speech and map replies
+
+CE `script_float_line` resolves the DLG against each speaker. RS now sends queued SAT_FLOAT_LINE (23) on an active NPC through the speaker's timed overhead caption and recording path. The speaker can be a spirit, as in S2768 → S2789 statement 9, line 1. This path remains independent of the M158 closing response, ordinary dialogue and SAT_PRINT_LINE (24) in the information box.
+
+Dialogue entry checks a queued provocation and the current opposing side before opening a new conversation, in addition to the social hostility check. CE `ai_can_speak` rejects combat focus. Keep surrender, control and authored death speech available. A heartbeat must leave an active conversation or pending speaker handoff alone. Starting modal speech interrupts a walk order.
+
+CE parses `L:` as response type 30 and uses PC-to-NPC generic text starting at 2300. Selection completes the response and clears dialogue before requesting the world page once. Classic consumes this with other completed interactions. The regular map, encounter and travel checks still apply. In D1324.250 response 251 is the map action, 252 or 253 is the Intelligence-dependent decline. S1328 sets f2380 when Virgil crosses, regardless of the choice.
+
+### Absent floating replies
+
+The winning D2792 omits line 179. Revealing the lie to Fahrkus at response 81 requests `fl 179 ,co`. RS previously rejected the entire response, so combat never started. CE `DIALOG_ACTION_FL` calls `sub_413A30` and `sub_416840`. A failed line lookup yields a blank reply with speech ID −1 and control returns to the action loop. M160 skips the absent caption and voice while still executing subsequent effects. Invalid response targets, cycles and unsupported effects on existing lines still reject the transaction.
+
 ## Trading and scripted transfers
 
 An available `B:` response opens the active NPC's inventory or nearby original substitute chest. Its response effects execute on selection. Closing barter follows the response destination with the current inventory and reaction. Classic reads its two panes, scroll controls, offer, portrait and purse from the shared HUD theme.

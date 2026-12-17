@@ -310,6 +310,143 @@ XDG_DATA_HOME="$play/controls" ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
   cargo test --locked --lib -- --ignored --test-threads=2 installed_bank_robbery_absent installed_bank_robbery_doc installed_kerghan_assignment_returns
 ```
 
+## M160 Crash Site decisions
+
+The initial store at `~/.local/share/arcanum-rs/regression-fixtures/m160-playtest/arcanum-rs/saves` began with four byte copies and 14 named decision saves without thumbnails. The examples below use the isolated [follow-up copy](#m160-follow-up). Run from the repository root with the windowed release build. This starts just before hand-in with both jobs accepted.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m160-followup"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f20f41edb07cb6000c791600000009
+```
+
+Replace the final ID to start elsewhere, or use Escape → Load Game in the same process. Use **New** for any saves. The tables omit the common display prefix `M160 - ` on generated slots. The four historical names are exact. Fresh controls use Raethrys and Esquire's race, gender, portrait and background with starting attributes and unspent points. They begin after the movie. The cave and house decisions retain level-25 Raethrys. Long journeys between decisions were shortened with area arrivals. These saves do not represent manual playthroughs.
+
+### Arbalah and Brehgo
+
+| Decision | Complete slot | Short check |
+|---|---|---|
+| Before blessing - both accepted | `000000000000000018f20f41edb07cb6000c791600000009` | Give artifact 5697 for 1,700 XP, then dismiss the farewell for one blessing, Reaction Modifier −3 → +2. Reload this slot and attack instead for a botched 1159 with no curse. |
+| After blessing - before attack | `000000000000000018f20f41fed448c6000c79160000000a` | Kill Arbalah. Expect Completed 1159, one unchanged dated blessing, +2 reaction and no curse. Save separately and reload. |
+| Report for reward | `000000000000000018f20f442568a008000c79160000000c` | At Brehgo after the blessed kill. Report the death for 1,700 XP (259173 → 260873), release the spirit and check the blessing again. |
+| Release after betrayal | `000000000000000018f20f2b257543d1000c791600000000` | At Brehgo after the unblessed kill. Admit Arbalah is dead to release him. The earlier betrayal keeps 1158 Botched. No quest XP. |
+| Hear Brehgo | `000000000000000018f20f2bc53d7d88000c791600000001` | The apparition has called out. Talk, decline or accept, and try again. |
+| Hear Arbalah | `000000000000000018f20f37e84d5879000c791600000007` | Inside with 1158 accepted. Hear his account or kill him immediately before talking. Expect no curse. |
+| Fahrkus | `000000000000000018f20f3e4fad8f6b000c791600000008` | Beside the living owner. Try intimidation, Pick Pocket with Fate or corpse loot. |
+| getblessingfromarbalah | `000000000000000018f15fc1ffda321a0008519000000001` | Original M147 hand-in with 1158 already botched. Expect 259173 XP after delivery. |
+| b4enteringcrashsitecave | `000000000000000018f15f9b7ad38cd70008519000000000` | Original cave approach if checking apparition onset. |
+
+### Wreck and valley
+
+| Decision | Complete slot | Short check |
+|---|---|---|
+| Raethrys - Virgil | `000000000000000018f20f32c7c482b4000c791600000003` | Listen for Virgil's opening. Decline, speak again and recruit. Check the ring and 1010. |
+| Esquire - Virgil | `000000000000000018f20f4c1c67548a000c791600000010` | Male control for the same opening, including immediate recruitment. |
+| Raethrys - Preston | `000000000000000018f20f32f2accef4000c791600000004` | Open the small body beside the starting tile. Check passport and matchbook, Take All, then reopen. |
+| crash site gnome corpse | `000000000000000018f13caf2d61e7cf0007c92400000000` | Older campaign at the same body. Try individual pickup. |
+| Raethrys - passenger evidence | `000000000000000018f20f330ca8e9b8000c791600000005` | Ring, papers, camera and used note retained for later comparisons. |
+| Esquire - aircraft | `000000000000000018f20f42fa35e89c000c79160000000b` | Approach the small plane and ogre. Allow Virgil to catch up for his comment. |
+| crashshiteogre | `000000000000000018f13cb39a7904270007c92400000001` | Original M145 pilot. Take the amulet individually or in bulk. Check the eye description and empty corpse. |
+| Esquire - shrine | `000000000000000018f20f46d7a1035a000c79160000000e` | Hover over the shrine for the inscription, then continue down the pass with Virgil for his separate comment. |
+| Esquire - exit choice | `000000000000000018f20f471748b70b000c79160000000f` | Step down the pass, pause for the approaching agent. Let Virgil speak throughout for peaceful departure. Reload and take over for combat and the second amulet. Continue out of the valley to enable travel. |
+
+**M160 native acceptance passed**, including Preston, the Arbalah/Brehgo outcomes and the four follow-up corrections below. The player also confirmed no curse and retention of an existing blessing in vanilla. These checkpoints remain available for regression testing.
+
+For headless replay use the same `play` and `game` variables. The installed tests leave this store alone by default. Setting `ARCANUM_M160_EXPORT=1` creates named slots with new IDs. Use only a separate isolated XDG root for regeneration. Follow-up tests use the recorded pre-dialogue, exit and native spirit IDs.
+
+```sh
+XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$game" cargo test --locked --lib --features windowed -- \
+  --ignored --test-threads=2 installed_m160 installed_crash_site_playtest installed_m145 installed_brehgo installed_arbalah
+```
+
+### M160 follow-up
+
+The original playtest store now has the 18 slots above plus six native saves. A second store holds byte copies of all 24 and three new decision points. Use **New** if saving during acceptance. The SHA-256 manifests cover all 74 ordinary originals plus the 24 original playtest files, and the 27 follow-up slots respectively.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m160-followup"
+game="$HOME/Work/arcanum-ce-test"
+sha256sum --quiet --check "$play/SHA256SUMS.originals"
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet --check ../../SHA256SUMS.checkpoints)
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f20f471748b70b000c79160000000f
+```
+
+Use Escape → Load Game between checks or substitute the complete ID in the command. Pausing in the pass helps trigger the agent's greeting. The player confirmed in vanilla that a newly created elf with Dexterity 14 can walk past without dialogue. This is an accepted outcome.
+
+| Follow-up | Slot | Short check |
+|---|---|---|
+| Esquire - exit choice | `000000000000000018f20f471748b70b000c79160000000f` | Step from (92964,82669) to y82670 and pause. Let the agent approach. Choose “Who are you to ask?”, ask Virgil's advice, insist “I do the talking”, then disturbance → camping → hunting → whatever happens along → insist on hunting. Expect combat without a second greeting. Save and reload. After a kill, Virgil can comment once. |
+| World map hint | `000000000000000018f219490d52b511000cbfeb00000002` | Agent already departed. Continue down the pass through (92964,82694) to y82696 or slightly farther. Let Virgil cross. Choose `[begin WorldMap]` for the world page, close and recross. Reload and decline to stay in play. |
+| Merik return (superseded) | `000000000000000018f21954501bf30a000cbfeb00000003` | Retained for reproducing the old 86,400 deadline and first-frame problem. Use the [new adjacent slot](#m160-merik-lifecycle) for acceptance. The pre-heartbeat Raethrys - Virgil slot remains `000000000000000018f20f32c7c482b4000c791600000003`. |
+| Spirit approach | `000000000000000018f2193faec3d467000cbfeb00000000` | Inside the cave before S2768. Walk from (2087,2018) toward (2068,2001). Look for a plea above Brehgo for about six seconds, then talk. The bottom panel should stay independent. |
+
+#### Native Raethrys Telvanni evidence
+
+All six have Harm (spell 55, college 11 rank 1). The four original M145/M147 copies and the seven derived Arbalah/Brehgo decisions listed above also carry it, at college rank 2. The three fresh Raethrys opening decisions have rank 0. Use the learned slots for the spell tooltip comparison.
+
+The first two native saves already record peaceful departure (f2323) and a consumed hint (f2380). The player called the spirit slot `brehgofloat`. Its saved label is `bregofloat` and it is past the initial plea. Use the earlier decisions above to test first activation.
+
+| Saved label | Complete slot | SHA-256 |
+|---|---|---|
+| altarpasswordinventory | `000000000000000018f216ee54b9f5cd000ca77200000000` | `5cadd22c96029a3833c8f79c1fced6c7132c9378a0e945fb8ebc5bed22a93e7a` |
+| hostile | `000000000000000018f216f82dafb43f000ca77200000001` | `f35fd5430ef44dfa4a6e8b77a3935b8de69dcbd3b1b362f7bd6c8c74bbdd32a1` |
+| bregofloat | `000000000000000018f2170b701fd81c000ca77200000002` | `aeb867f67beed8607fc2548d6f665104b832f527bc3b1bd9a304456702909cb8` |
+| fahrkus01 | `000000000000000018f21765c4f9d4b8000ca77200000003` | `b7611c30f8c7209a57c7a6f171a0ec3d91a2d051bcb1d0ac2cbdd98315ea6770` |
+| fahrkuspaperdoll | `000000000000000018f2176b0eb1ff56000ca77200000004` | `9d9882c74c1c3f6e89a89f9ebd04787aea483cdf0870e450038bcf1a70832f49` |
+| arbalah | `000000000000000018f2178127a2509a000ca77200000005` | `60cab82c71bd9f1fdb2be49b7f2e11c8a7cdbcf6053e4e2f22b66f177c349e42` |
+
+Use the follow-up `play` path for the installed M160 suite above. It needs the new native slots. The headless Classic map control also uses the exported World map hint slot.
+
+### M160 Merik lifecycle
+
+**Native acceptance passed.** Use this separate store for SAVE-001. Load **M160 - Merik - near**. Raethrys is at (92958,82632), one tile beside Merik after two returns. Expect the body already lying down on the first frame, hover and empty loot available, no new fall or sound. Save as **New** and reload. For a short return, step into the Crash Site cave and come back before the next afternoon. No long journey or earlier quest replay is necessary.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m160-merik"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f21cd5d3685b2b000cf88200000000
+```
+
+The store has four byte copies (Raethrys - Virgil, the superseded Merik return and the two player saves below) plus one new slot. `SHA256SUMS.followup` covers all 29 source files. `SHA256SUMS.checkpoints` covers these five slots. Preserve both older timers as evidence.
+
+| Label | Slot | SHA-256 |
+|---|---|---|
+| merik return | `000000000000000018f21bb147ed8bf5000ce90d00000000` | `6fab0570be19d9d913e47c8df1c827fbd5727d3ef29ef34364903b5128a934e0` |
+| merikreturn2 | `000000000000000018f21bd472f75ceb000ce9a700000000` | `0f4c51b0fea73ee07fee89e8c1dd7f12298af2130d2f18e87b96056129bedf61` |
+| M160 - Merik - near | `000000000000000018f21cd5d3685b2b000cf88200000000` | `83b6eead139b0e51b9d6aca605ac8ab67b7dc170d315b3fcb0ac67a3ee3b56bd` |
+
+#### Installed lifecycle trace
+
+The [regression](../src/content/world/interaction/tests/crash_site/passenger.rs) follows `2:8e0bbc5e56b7a9459a0f482eda09f693`, prototype 17232, (92957,82632), sector 86637544876. Each arrival prepares a new WorldStream, transfers campaign state and resolves poses before the first combat tick. The two short trips use selected destinations to isolate reconstruction. The player slots separately use atlas area 2, the installed route and the journey clock, without random encounters. The table shows game seconds and the serialized last AI sector timestamp. Actor changes live under the GUID in `objects.magick.actors` independently of the sector cache.
+
+| Boundary | Second | Sector active / last AI | Actor, pose and deadline |
+|---|---:|---|---|
+| Fresh Raethrys | 54000 | yes / absent | 26 HP, standing `hmmcdxaa.art`, outside viewport, no death record |
+| Initial heartbeat | 54000 | yes / 54000 | S1787 once, HP −31972, animation 7 frame 0, saved fall age 0, one sound 141, due 140400 |
+| Walk to body | 54244 | yes / 54244 | Final `hmmcdxah.art` frame 10 of 0–10, drawn, empty loot, no pending fall |
+| Leave for 5078 and return | 54244 | no → yes / 54244 | No resident or pose while away. Same dead record, immediately pickable final frame on return |
+| Leave for (92960,83232) and return on 5000 | 54304 | no → yes / 54304 | Same result even with the same map name |
+| Save and fresh-process load | 54364 | yes / 54364 | Final frame before simulation, no sound, no new heartbeat |
+| Last second before expiry | 140399 | yes / 140399 | Same body, deadline unchanged |
+| Expiry and another fresh load | 140400 | yes / 140400 | Decayed, deadline cleared, no resident, pose, replay or pending removal |
+
+Until decay the death record holds damage 32000, `dead=true`, animation 7 and deadline 140400. Original flags remain 0x4030 with no hidden or OFF override. S1787 starts with zero local flags and counters. No local override or detach is serialized, f2356 stays clear and there is no Dying attachment. XP stays at zero. The [CE interval](SCR_COVERAGE.md#m160-actor-location-and-vicinity) is the automated reference. Vanilla disappearance is confirmed, exact timing unknown.
+
+The old fixture started the timer at zero. Its descendant `merik return` advances 75741 → 100941 in seven route steps. The first due check after arrival removes the overdue body (deadline 86400). `merikreturn2` advances 83086 → 119086 in ten steps and retains the corpse (deadline 140400). Neither return executes S1787 again.
+
+```sh
+sha256sum --quiet --check "$play/SHA256SUMS.followup"
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet --check ../../SHA256SUMS.checkpoints)
+XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib --features windowed -- \
+  --ignored --test-threads=2 --nocapture installed_m160_passenger_activation installed_m160_merik_
+```
+
 ### Other campaign checkpoints
 
 Retain `nosarahtooneghost` as evidence of the confirmed [QUEST-031 side quest

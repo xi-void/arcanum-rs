@@ -414,6 +414,9 @@ impl Combat {
     pub(in crate::content::world) fn contains_actor(&self, id: OriginalId) -> bool {
         self.party.iter().any(|p| p.actor == Some(id))
     }
+    pub(in crate::content::world) fn opposing_player(&self, id: OriginalId) -> bool {
+        self.provoked.contains(&id) || self.party.iter().any(|p| p.actor == Some(id) && !p.ally)
+    }
     fn next_turn(&mut self) {
         if !self.timed() {
             return;
@@ -1246,6 +1249,34 @@ impl InventoryReader {
                 .is_some_and(Player::has_planned_steps)
     }
 
+    /// Resolve poses queued by sector activation before drawing or picking. The
+    /// stream can become ready between combat ticks, including on a paused turn.
+    /// Leave new lethal hits to combat and never restart a saved fall.
+    pub fn restore_corpse_poses(&mut self, w: &mut InteractiveWorld, now: Duration) -> bool {
+        let mut restored = false;
+        for (id, progress) in std::mem::take(&mut w.cache.inventory.combat.fall_progress) {
+            if Self::subject_aim(w, &Subject::Mobile(id)).is_some() {
+                self.start_fall(
+                    w,
+                    Some(id),
+                    now,
+                    true,
+                    presentation::FallStart::Resume(Duration::from_millis(progress)),
+                );
+                restored = true;
+            } else {
+                w.cache.inventory.combat.fall_progress.push((id, progress))
+            }
+        }
+        for id in std::mem::take(&mut w.cache.inventory.combat.settled_bodies) {
+            if w.cache.inventory.flat_corpse(id, now) {
+                self.downed_pose(w, Some(id), now, true);
+                restored = true;
+            }
+        }
+        restored
+    }
+
     fn tick_combat_once(&mut self, w: &mut InteractiveWorld, now: Duration) -> bool {
         let mut ready = Vec::new();
         w.cache.inventory.combat.sounds.retain(|(due, s, f)| {
@@ -1315,27 +1346,10 @@ impl InventoryReader {
         if settled {
             w.cache.activate(&w.cache.active.clone());
         }
-        for (id, progress) in std::mem::take(&mut w.cache.inventory.combat.fall_progress) {
-            if Self::subject_aim(w, &Subject::Mobile(id)).is_some() {
-                self.start_fall(
-                    w,
-                    Some(id),
-                    now,
-                    true,
-                    presentation::FallStart::Resume(Duration::from_millis(progress)),
-                );
-            } else {
-                w.cache.inventory.combat.fall_progress.push((id, progress))
-            }
-        }
+        let restored = self.restore_corpse_poses(w, now);
         let falls = std::mem::take(&mut w.cache.inventory.combat.falls);
         for id in falls {
             self.start_fall(w, Some(id), now, true, presentation::FallStart::New);
-        }
-        let settled_bodies = std::mem::take(&mut w.cache.inventory.combat.settled_bodies);
-        let restored = !settled_bodies.is_empty();
-        for id in settled_bodies {
-            self.downed_pose(w, Some(id), now, true);
         }
         let cleanup = self.finish_bodies(w, now) || settled || restored;
         if w.dialogue.is_some() || w.trade.is_some() {

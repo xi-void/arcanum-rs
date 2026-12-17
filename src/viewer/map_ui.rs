@@ -434,7 +434,7 @@ impl MapUi {
             .check_teleport(&mut self.vfs, id, self.world_tile, tile)
             .map_err(|e| e.to_string())
     }
-    pub(super) fn open(&mut self, scale: Option<u16>) {
+    pub(super) fn open(&mut self, scale: Option<u16>, world_page: bool) {
         if let Some(scale) = scale {
             self.hud.set_scale(scale);
         }
@@ -443,7 +443,7 @@ impl MapUi {
         self.active_waypoint = None;
         self.atlas.destination = None;
         self.travel_message = None;
-        let mode = if self.town.is_some() || !self.world_available {
+        let mode = if (self.town.is_some() && !world_page) || !self.world_available {
             Mode::Local
         } else {
             Mode::World
@@ -1566,6 +1566,67 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed UAP and M160 World map hint"]
+    fn installed_m160_classic_map_response() {
+        use super::super::{
+            InventoryReader,
+            interaction_tests::{reply, resources, scene},
+            save,
+        };
+        let store = save::Store::user().unwrap();
+        let slot = store
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|s| {
+                s.metadata
+                    .as_ref()
+                    .is_ok_and(|m| m.name == "M160 - World map hint")
+            })
+            .unwrap();
+        let s = store.load(&slot.id).unwrap();
+        let mut world = scene(s.tile, Some(&s));
+        let mut reader = InventoryReader::new(resources());
+        let mut hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        let mut ui =
+            MapUi::load(&ThemeSource::map(), resources(), Some(100), false, false).unwrap();
+        world.walk_to_tile((92964, 82696), false).unwrap();
+        for i in 0..180 {
+            let now = Duration::from_millis(i * 250);
+            world.advance_effects(now);
+            reader.tick_tile_scripts(&mut world);
+            reader.present_script_speech(&mut world);
+            reader.tick_heartbeats(&mut world, now, (1280, 720));
+            reader.tick_combat(&mut world, now);
+            if world.conversation().is_some() {
+                break;
+            }
+            world.advance_player(now, None);
+        }
+        assert_eq!(world.conversation().unwrap().turn.line, 250);
+        let update = reply(&mut world, &mut reader, &mut hud, 251);
+        assert!(update.world_map && world.conversation().is_none());
+        let (at, town) = world.player_map_position().unwrap();
+        ui.observe(
+            &s.map,
+            at,
+            town,
+            world.script_state(),
+            world.combat_blocks_travel(),
+        );
+        ui.open(Some(100), update.world_map);
+        assert!(
+            ui.is_open() && ui.mode == Mode::World && ui.can_travel(),
+            "{}",
+            ui.diagnostic()
+        );
+        ui.observe(&s.map, at, town, world.script_state(), true);
+        assert!(!ui.can_travel());
+        ui.observe(&s.map, (92964, 82669), 2, world.script_state(), false);
+        assert!(!ui.can_travel());
+    }
+
+    #[test]
     #[ignore = "requires installed Classic atlas and hardware Vulkan"]
     fn installed_widescreen_world_map_feedback() {
         use super::super::hud::tests::{capture_panel, render_overlays};
@@ -1597,7 +1658,7 @@ mod tests {
         let mut world = stream.into_interactive(|| {}, false).unwrap();
         world.start_player().unwrap();
         ui.observe(&map.directory.clone(), tile, 0, &Default::default(), false);
-        ui.open(None);
+        ui.open(None, false);
         ui.select_teleport().unwrap();
         hud.refresh_player_hud(&world);
         // The last gameplay redraw before opening the picker.
@@ -1656,7 +1717,7 @@ mod tests {
         let origin = (62182, 65662);
         let directory = ui.atlas.catalog.new_game().unwrap().directory.clone();
         ui.observe(&directory, origin, 0, &Default::default(), false);
-        ui.open(None);
+        ui.open(None, false);
         ui.prepare((800, 600), None, None, None);
         let transform = ui.transform().unwrap();
         let initial = ui.center;
@@ -1742,7 +1803,7 @@ mod tests {
         let (id, tile, pixel) = (site.id, site.tile, site.pixel(ui.world.size().0).unwrap());
         let description = site.description.clone();
         ui.observe(&overworld, (90219, 84158), 0, &Default::default(), false);
-        ui.open(None);
+        ui.open(None, false);
         assert!(!ui.spell_selection);
         ui.select_teleport().unwrap();
         ui.center = (f64::from(pixel.0), f64::from(pixel.1));
@@ -1774,7 +1835,7 @@ mod tests {
         );
         assert!(ui.waypoints.is_empty());
         ui.close();
-        ui.open(None);
+        ui.open(None, false);
         assert!(!ui.spell_selection && ui.atlas.destination.is_none());
         ui.center = (f64::from(pixel.0), f64::from(pixel.1));
         // A normal click now plots a route or reports its actual rejection.
@@ -1834,7 +1895,7 @@ mod tests {
         let scripts = arcanum_rs::content::script::State::default();
         ui.atlas.discovered.insert(id);
         ui.observe(&overworld, origin, 0, &scripts, false);
-        ui.open(None);
+        ui.open(None, false);
         ui.append_waypoint(first, None).unwrap();
         ui.append_waypoint(tarant, Some(id)).unwrap();
         ui.start_journey(Duration::ZERO);
@@ -1864,7 +1925,7 @@ mod tests {
                 .is_none()
         );
         ui.observe(&overworld, first, 0, &scripts, false);
-        ui.open(None);
+        ui.open(None, false);
         assert_eq!(ui.waypoints[0].tile, tarant);
         assert_eq!(
             ui.waypoints[0].steps,

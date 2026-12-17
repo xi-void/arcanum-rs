@@ -199,6 +199,7 @@ pub struct Response {
     pub effect: String,
     pub available: bool,
     pub barter: bool,
+    pub(crate) world_map: bool,
 }
 
 impl Response {
@@ -406,17 +407,8 @@ impl Conversation {
         id: i32,
         stats: &CharacterStatistics,
     ) -> Option<(String, Option<String>)> {
-        let mut line = self
-            .dialogue
-            .spoken(vfs, self.script_id(), id, stats.gender)?;
-        let text = substitute(
-            &line.text,
-            &stats.name,
-            &self.speaker,
-            id,
-            &mut line.dependencies,
-        );
-        Some((text, line.voice))
+        self.dialogue
+            .floating_line(vfs, self.script_id(), id, stats, &self.speaker)
     }
 
     pub(crate) fn reaction(&self) -> Option<i32> {
@@ -724,12 +716,14 @@ impl Conversation {
                 }
                 Effect::Float(id) => {
                     // DIALOG_ACTION_FL visits the speaker line synchronously in CE.
-                    let target = self
-                        .dialogue
-                        .lines
-                        .get(&id)
-                        .filter(|l| l.iq == 0)
-                        .ok_or_else(|| format!("Missing floating dialogue line {id}"))?;
+                    // CE sub_416840 leaves a blank, unvoiced reply when
+                    // dialog_search misses. The outer action list continues.
+                    let Some(target) = self.dialogue.lines.get(&id) else {
+                        continue;
+                    };
+                    if target.iq != 0 {
+                        return Err(format!("Floating dialogue line {id} is a response"));
+                    }
                     let actions = effects(&target.effect).ok_or_else(|| {
                         format!("Unsupported effect on floating dialogue line {id}")
                     })?;
@@ -1079,6 +1073,7 @@ impl Conversation {
                         'f' => 800,
                         'k' => 1500,
                         'w' => 1800,
+                        'l' => 2300,
                         _ => 0,
                     };
                     let Some(text) = (start > 0).then(|| self.generic(start)).flatten() else {
@@ -1121,6 +1116,7 @@ impl Conversation {
             turn.responses.push(Response {
                 service: expert.or_else(|| training::Service::offer(&response.text)),
                 barter: response.text.eq_ignore_ascii_case("b:"),
+                world_map: directive(&response.text) == Some('l'),
                 id: Some(response.id),
                 text: substitute(
                     text,
@@ -1142,6 +1138,7 @@ impl Conversation {
             turn.responses.push(Response {
                 service: None,
                 barter: false,
+                world_map: false,
                 id: None,
                 text: text.to_owned(),
                 next: 0,
@@ -1278,6 +1275,19 @@ impl Conversation {
 }
 
 impl Dialogue {
+    pub(super) fn floating_line(
+        &self,
+        vfs: &Vfs,
+        script: i32,
+        id: i32,
+        stats: &CharacterStatistics,
+        speaker: &str,
+    ) -> Option<(String, Option<String>)> {
+        let mut line = self.spoken(vfs, script, id, stats.gender)?;
+        let text = substitute(&line.text, &stats.name, speaker, id, &mut line.dependencies);
+        Some((text, line.voice))
+    }
+
     fn spoken(&self, vfs: &Vfs, script: i32, id: i32, gender: i32) -> Option<SpokenLine> {
         let line = self.lines.get(&id)?;
         let mut dependencies = Vec::new();
@@ -1802,7 +1812,7 @@ mod tests {
 ",
                 "{20}{Continue again}{Continue again}{}{}{}{gv3 10}
 ",
-                "{21}{Done}{}{1}{gv3 10, gf7 1, qu1010 2, qa1010 2, qb1010 2}{}{lf2 0, fl 30}
+                "{21}{Done}{}{1}{gv3 10, gf7 1, qu1010 2, qa1010 2, qb1010 2}{}{lf2 0, fl 29, fl 30}
 ",
                 "{30}{Farewell}{Farewell}{}{}{}{lc1 1, gf9 1}
 "
@@ -1936,6 +1946,7 @@ mod tests {
         assert_eq!(scripts.read(local, Slot::LocalFlag(2)), Some(0));
         assert_eq!(scripts.read(local, Slot::Counter(1)), Some(1));
         assert!(scripts.global_flag(9));
+        assert_eq!(scripts.speeches.len(), 1); // No speech for the absent line 29.
         assert_eq!(scripts.speeches.last().unwrap().line, 30);
         drop(vfs);
         fs::remove_dir_all(root).unwrap();

@@ -372,6 +372,7 @@ impl InventoryReader {
         }
         let program = Script::load(&mut self.vfs, script)?;
         let mut staged = w.cache.scripts.clone();
+        w.prepare_actor_vicinity(&program, || attachment.owner.clone(), tile, &mut staged);
         let reaction = if matches!(event, Event::Examine | Event::WillKos) {
             staged.print_lines = Some(Vec::new());
             w.npc_reaction(&attachment.owner)
@@ -430,6 +431,7 @@ impl InventoryReader {
             .execute_in(&mut self.vfs, &input, &mut staged)
             .map_err(|e| format!("{}: {e}", program.source))?;
         staged.player_context = None;
+        staged.actor_vicinity = None;
         let feedback = self.script_feedback(&mut staged, &program, w)?;
         let kill_owner = staged.interaction.as_ref().is_some_and(|i| i.kill_owner);
         let current = self.commit_actor_script(w, id, staged)?;

@@ -119,6 +119,18 @@ Within each list the book keeps acquisition order. CE's merge takes the next ble
 
 SCR actions 25–28 add and remove blessings and curses on the PC. A new acquisition produces the module's message 1000 and the matching interface sound. Explicit removal clears that grant. Reading the book, repeating an award and restoring an existing save are silent. Character statistics resolve the same active records alongside background, equipment and other character effects. [M147 checkpoint](KNOWN_ISSUES.md#m147-arbalah-checkpoint-and-native-checks)
 
+### Arbalah's blessing and death in the installed campaign
+
+D2786.9 gives the priest the original artifact (name 5697) and completes 1159. The 1,700 XP and +100 raw alignment apply here. Dismissing line 260 with response 261 invokes S2786.4, action 25 on the player, granting **blessing 67**. The winning module PATCH1 `mes/gamebless.mes` entries 670–672 supply the name, effect 327 and feedback. Loose `data/rules/effect.mes` 327 adds **5 to Beauty reaction**, leaving Beauty itself alone. The Classic sheet reads the computed Reaction Modifier. The acquisition uses the message panel, dated blue journal entry and sound 3002 (`sound/bless1.wav`). Loading the grant stays silent.
+
+Arcanum2 S2788 (Dying) sets f2643, requests removal of **blessing 670** from the local PC and requests a botch of 1159. CE `script_execute_action` passes the ID through to `bless_remove`, which matches the actual grant ID. The script appears to use the message key instead. It never grants a curse. The winning `mes/gamecurse.mes` supplies no corresponding Arbalah curse. There is no authored curse modifier, curse notice, jingle or visual effect on this death. This probable data mismatch is preserved. No conversion of 670 to 67 is appropriate in the engine.
+
+**Vanilla reference, confirmed by the player during M160.** Killing Arbalah immediately gives no curse. Killing him after receiving the blessing retains it. The player also accepted the RS quest outcomes. The [missing information-box icon](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips) remains a separate presentation issue.
+
+The [installed regressions](../src/content/world/interaction/tests/arbalah.rs) kill Arbalah before the first conversation, before hand-in (Accepted → Botched, no award) and after farewell (Completed stays terminal, original timed +5 retained through a map change and fresh process). Level-25 kills yielded −12 raw alignment and separate combat XP. Per-hit rounding varied the total (186 and 192 observed). Death leaves Fate and reputation unchanged.
+
+Brehgo's curse describes **his** bound spirit. The immediate kill lets the player report via D2789.7 for 1,700 XP. Boasting at 125 separately costs 100 raw alignment. The post-blessing report through 7/113/123 also completes 1158 and leaves alignment unchanged. D2789.185 instead botches 1158 permanently. A later release through 253 still costs 50 raw alignment without paying completion XP. Both release paths set f2645 and end spell 216.
+
 ## Installed-data fixture
 
 Use `rpc coc 5000 70111 92211` near the waterfront **Halfling Wizard** at

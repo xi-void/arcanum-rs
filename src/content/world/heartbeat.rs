@@ -8,6 +8,10 @@ use crate::content::script::{
 use crate::sector::objects::OriginalId;
 use serde_json::{Value, json};
 
+// CE ai_timeevent_process gates the heartbeat and the ensuing AI decision
+// together (sub_4AD420). An awakened NPC must be able to walk its standpoint.
+pub(super) const AI_RANGE: u32 = 30;
+
 #[cfg(test)]
 mod replay;
 
@@ -598,12 +602,10 @@ impl InventoryReader {
                 }
                 Ok(None)
             } else {
-                let path = super::super::script::path(
-                    &self.vfs,
-                    speech.script.ok_or("Missing floating dialogue source")?,
-                )?
-                .replace("scr/", "dlg/")
-                .replace(".scr", ".dlg");
+                let script = speech.script.ok_or("Missing floating dialogue source")?;
+                let path = super::super::script::path(&self.vfs, script)?
+                    .replace("scr/", "dlg/")
+                    .replace(".scr", ".dlg");
                 if self
                     .vfs
                     .resolve(&path)
@@ -615,11 +617,24 @@ impl InventoryReader {
                     return Ok(None);
                 }
                 let dlg = super::super::dialogue::Dialogue::load(&mut self.vfs, &path)?;
-                let line = dlg
-                    .printed_line(speech.line, w.character_statistics().gender == 0)
-                    .ok_or("Missing floating dialogue line")?;
-                w.ability.message = line.to_string();
-                Ok::<_, String>(Some(line.to_owned()))
+                let stats = w.character_statistics();
+                if let Ok(key) = w.active_npc(&speech.owner)
+                    && let Some((actor, _)) = w.cache.npc(key)
+                {
+                    let name =
+                        self.npc_name(actor, w.cache.scripts.met_npcs.contains(&speech.owner));
+                    let (text, voice) = dlg
+                        .floating_line(&self.vfs, script, speech.line, &stats, &name)
+                        .ok_or("Missing floating dialogue line")?;
+                    w.present_farewell(speech.owner.clone(), speech.line, text.clone(), voice);
+                    Ok(Some(text))
+                } else {
+                    let line = dlg
+                        .printed_line(speech.line, stats.gender == 0)
+                        .ok_or("Missing floating dialogue line")?;
+                    w.ability.message = line.to_owned();
+                    Ok::<_, String>(Some(line.to_owned()))
+                }
             }
         })();
         w.heartbeats
@@ -692,7 +707,7 @@ impl InventoryReader {
                 continue;
             }
             w.heartbeats.pending.get_mut(&id).unwrap().due = now + delay;
-            let mut run_generator = dist <= 30;
+            let mut run_generator = dist <= AI_RANGE;
             for (index, event) in [Event::FirstHeartbeat, Event::Heartbeat]
                 .into_iter()
                 .enumerate()
@@ -708,7 +723,7 @@ impl InventoryReader {
                     .unwrap_or(authored);
                 if script <= 0
                     || (index == 0 && !first)
-                    || (index == 1 && dist > 30)
+                    || (index == 1 && dist > AI_RANGE && !first)
                     || w.cache
                         .scripts
                         .detached
@@ -729,6 +744,14 @@ impl InventoryReader {
                     .entry(script)
                     .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
                     .clone();
+                // Resolve one-shot placement choices on registration even
+                // outside the AI radius. Never advance ordinary distant AI.
+                if index == 1
+                    && dist > AI_RANGE
+                    && !program.as_ref().is_ok_and(|p| p.code().placement_choice())
+                {
+                    continue;
+                }
                 let result = program
                     .as_ref()
                     .map_err(Clone::clone)
@@ -921,9 +944,15 @@ impl InventoryReader {
                 if heartbeat.attack_player {
                     self.engage(w, current, false, Some(current))?;
                 }
-                if let Some(ActorAction::CallDialogue(line)) = action {
+                if let Some(ActorAction::CallDialogue(line)) = action
+                    && w.conversation().is_none()
+                    && !w.cache.scripts.speeches.iter().any(|s| s.dialogue)
+                {
                     let key = w.actor_order(current).ok_or("Dialogue actor unavailable")?;
                     self.open_npc_dialogue(w, key, Some(line))?;
+                    if w.conversation().is_some() {
+                        w.cancel_player_route();
+                    }
                 }
                 Ok(())
             })?;
