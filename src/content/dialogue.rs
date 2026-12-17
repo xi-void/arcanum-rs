@@ -25,6 +25,18 @@ struct Line {
 pub(super) struct Dialogue {
     source: Source,
     lines: BTreeMap<i32, Line>,
+    voice_map: Option<Result<mes::Mes, String>>,
+}
+
+// Keep the recording with the DLG row which supplied the words. A G:
+// greeting can use a different file without changing the response script.
+#[derive(Default)]
+struct SpokenLine {
+    text: String,
+    script: Option<i32>,
+    speech: Option<u16>,
+    voice: Option<String>,
+    dependencies: Vec<Dependency>,
 }
 
 fn number(field: &str) -> Result<i32, String> {
@@ -74,7 +86,18 @@ impl Dialogue {
     pub(super) fn load(vfs: &mut Vfs, path: &str) -> Result<Self, String> {
         let (source, bytes) =
             read_bounded(vfs, path, mes::MAX_INPUT_BYTES).map_err(|e| e.to_string())?;
-        Self::decode(source, &bytes).map_err(|error| format!("{path}: {error}"))
+        let mut table = Self::decode(source, &bytes).map_err(|error| format!("{path}: {error}"))?;
+        if let Some(stem) = path.strip_suffix(".dlg") {
+            let map = format!("{stem}.voice.mes");
+            if exists(vfs, &map) {
+                table.voice_map = Some(
+                    load_mes(vfs, &map)
+                        .map(|m| m.mes)
+                        .map_err(|e| e.to_string()),
+                );
+            }
+        }
+        Ok(table)
     }
 
     pub(super) fn printed_line(&self, id: i32, female: bool) -> Option<&str> {
@@ -132,7 +155,11 @@ impl Dialogue {
         if lines.is_empty() {
             return Err("empty dialogue resource".into());
         }
-        Ok(Self { source, lines })
+        Ok(Self {
+            source,
+            lines,
+            voice_map: None,
+        })
     }
 }
 
@@ -198,6 +225,7 @@ pub struct Turn {
     pub responses: Vec<Response>,
     pub dependencies: Vec<Dependency>,
     pub voice: Option<String>,
+    pub speech_script: Option<i32>,
     pub speech_id: Option<u16>,
     #[serde(skip)]
     conditions: Conditions,
@@ -228,8 +256,6 @@ pub struct Conversation {
 
     override_script: i32,
     generic: Option<mes::Mes>,
-    voice_map: Option<mes::Mes>,
-    voice_map_error: Option<String>,
 }
 
 /// One validated response transaction. During a blocking movie the original
@@ -313,15 +339,6 @@ impl Conversation {
             .unwrap();
         let path = format!("dlg/{stem}.dlg");
         let dialogue = Dialogue::load(vfs, &path)?;
-        let map_path = format!("dlg/{stem}.voice.mes");
-        let (voice_map, voice_map_error) = if exists(vfs, &map_path) {
-            match load_mes(vfs, &map_path) {
-                Ok(map) => (Some(map.mes), None),
-                Err(error) => (None, Some(error.to_string())),
-            }
-        } else {
-            (None, None)
-        };
         let generic = context.npc_gender.and_then(|gender| {
             let gender = if gender == 1 { 'm' } else { 'f' };
             let dumb = if context.stats.speech_intelligence <= 4 {
@@ -346,6 +363,7 @@ impl Conversation {
                 responses: Vec::new(),
                 dependencies: Vec::new(),
                 voice: None,
+                speech_script: None,
                 speech_id: None,
                 conditions: Conditions::default(),
             },
@@ -369,8 +387,6 @@ impl Conversation {
             },
             override_script: context.override_script,
             generic,
-            voice_map,
-            voice_map_error,
         };
         session.turn =
             session.build_turn(vfs, entry_line, &context.stats, context.gold, scripts)?;
@@ -380,6 +396,27 @@ impl Conversation {
 
     pub fn script_id(&self) -> i32 {
         self.context.attachment.script
+    }
+
+    // FL already executed its effects in the staged transaction. Resolve
+    // only the speaker's words and recording when publishing the result.
+    pub(super) fn farewell(
+        &self,
+        vfs: &Vfs,
+        id: i32,
+        stats: &CharacterStatistics,
+    ) -> Option<(String, Option<String>)> {
+        let mut line = self
+            .dialogue
+            .spoken(vfs, self.script_id(), id, stats.gender)?;
+        let text = substitute(
+            &line.text,
+            &stats.name,
+            &self.speaker,
+            id,
+            &mut line.dependencies,
+        );
+        Some((text, line.voice))
     }
 
     pub(crate) fn reaction(&self) -> Option<i32> {
@@ -899,7 +936,7 @@ impl Conversation {
         // CE sub_416840 dispatches directives from entry.str even when the
         // eventual spoken text uses the alternate gender column.
         let generated = directive(&line.text) == Some('g');
-        let (raw, voiced) = if generated {
+        let spoken = if generated {
             let branches = greeting_branches(&line.text[2..])?;
             let case = {
                 let facts = scripts.interaction.as_ref();
@@ -928,31 +965,50 @@ impl Conversation {
                 turn.floating |= floating;
                 return Ok(turn);
             }
-            self.greeting(vfs, stats, scripts, condition_state.reaction, case)
+            let mut greeting = self
+                .greeting(vfs, stats, scripts, condition_state.reaction, case)
                 .ok_or_else(|| {
                     format!(
                         "NPC dialogue line {id} needs an unresolved greeting resource or condition"
                     )
-                })?
+                })?;
+            // Generic MES greetings have no original recording. Preserve an
+            // explicit mod mapping for the base row if no override supplied it.
+            if greeting.script.is_none()
+                && let Some(Ok(map)) = &self.dialogue.voice_map
+                && map.get(id).is_some()
+            {
+                greeting.voice = self.dialogue.voice(
+                    vfs,
+                    attachment.script,
+                    line,
+                    stats.gender,
+                    &mut greeting.dependencies,
+                );
+            }
+            greeting
         } else if raw.is_empty() || matches!(directive(raw), Some('g' | 'i' | 'm' | 'r')) {
             return Err(format!(
                 "NPC dialogue line {id} requires an unsupported text directive or has no speaker text"
             ));
         } else {
-            (raw.clone(), true)
+            self.dialogue
+                .spoken(vfs, attachment.script, id, stats.gender)
+                .unwrap()
         };
         let mut turn = Turn {
             floating: false,
             line: id,
             text: String::new(),
             responses: vec![],
-            dependencies: vec![],
-            voice: None,
-            speech_id: voiced.then(|| line.test.parse().ok()).flatten(),
+            dependencies: spoken.dependencies,
+            voice: spoken.voice,
+            speech_script: spoken.script,
+            speech_id: spoken.speech,
             conditions: condition_state,
         };
         turn.text = substitute(
-            &raw,
+            &spoken.text,
             &stats.name,
             &self.speaker,
             line.id,
@@ -968,16 +1024,6 @@ impl Conversation {
                 },
                 value: line.effect.clone(),
             });
-        }
-        if let Some(error) = &self.voice_map_error {
-            turn.dependencies.push(Dependency {
-                line: id,
-                kind: "voice_map",
-                value: error.clone(),
-            });
-        }
-        if voiced {
-            turn.voice = self.voice(vfs, line, stats.gender, &mut turn.dependencies);
         }
         for response in self.dialogue.responses(id) {
             let iq = i64::from(stats.speech_intelligence);
@@ -1114,7 +1160,7 @@ impl Conversation {
         scripts: &mut State,
         reaction: Option<i32>,
         case: usize,
-    ) -> Option<(String, bool)> {
+    ) -> Option<SpokenLine> {
         // CE sub_419260 generic greetings.
         let reaction = reaction?;
         let genders = |gender| if gender == 1 { 'm' } else { 'f' };
@@ -1154,9 +1200,10 @@ impl Conversation {
                 .strip_prefix("scr/")
                 .and_then(|p| p.strip_suffix(".scr"))
             && let Ok(table) = Dialogue::load(vfs, &format!("dlg/{stem}.dlg"))
-            && let Some(message) = table.printed_line(override_line, stats.gender == 0)
+            && let Some(message) =
+                table.spoken(vfs, self.override_script, override_line, stats.gender)
         {
-            return Some((message.to_owned(), true));
+            return Some(message);
         }
         if case == 0 {
             let table = load_mes(
@@ -1172,7 +1219,10 @@ impl Conversation {
                 .mes
                 .entries()
                 .find(|(id, text)| (1500..1600).contains(id) && !text.trim().is_empty())
-                .map(|(_, text)| (text.to_owned(), false));
+                .map(|(_, text)| SpokenLine {
+                    text: text.to_owned(),
+                    ..Default::default()
+                });
         }
         if case == 9
             && let Some(id) = scripts.greeting_reputation(reaction)
@@ -1186,7 +1236,10 @@ impl Conversation {
             )
             && let Some(text) = table.mes.get(id).filter(|s| !s.trim().is_empty())
         {
-            return Some((text.to_owned(), false));
+            return Some(SpokenLine {
+                text: text.to_owned(),
+                ..Default::default()
+            });
         }
         let family = if start >= 8000 {
             if !dumb {
@@ -1209,7 +1262,10 @@ impl Conversation {
         table
             .entries()
             .find(|(id, text)| (start..start + 50).contains(id) && !text.trim().is_empty())
-            .map(|(_, text)| (text.to_owned(), true))
+            .map(|(_, text)| SpokenLine {
+                text: text.to_owned(),
+                ..Default::default()
+            })
     }
 
     fn generic(&self, start: i32) -> Option<&str> {
@@ -1219,15 +1275,39 @@ impl Conversation {
             .find(|(id, text)| (start..start + 100).contains(id) && !text.trim().is_empty())
             .map(|(_, text)| text)
     }
+}
+
+impl Dialogue {
+    fn spoken(&self, vfs: &Vfs, script: i32, id: i32, gender: i32) -> Option<SpokenLine> {
+        let line = self.lines.get(&id)?;
+        let mut dependencies = Vec::new();
+        if let Some(Err(error)) = &self.voice_map {
+            dependencies.push(Dependency {
+                line: id,
+                kind: "voice_map",
+                value: error.clone(),
+            });
+        }
+        Some(SpokenLine {
+            text: self.printed_line(id, gender == 0)?.to_owned(),
+            script: Some(script),
+            speech: line.test.parse().ok(),
+            voice: self.voice(vfs, script, line, gender, &mut dependencies),
+            dependencies,
+        })
+    }
 
     fn voice(
         &self,
         vfs: &Vfs,
+        script: i32,
         line: &Line,
         gender: i32,
         dependencies: &mut Vec<Dependency>,
     ) -> Option<String> {
-        if let Some(path) = self.voice_map.as_ref().and_then(|map| map.get(line.id)) {
+        if let Some(Ok(map)) = &self.voice_map
+            && let Some(path) = map.get(line.id)
+        {
             let path = path.trim();
             if path.is_empty() {
                 return None;
@@ -1246,12 +1326,8 @@ impl Conversation {
             return None;
         }
         let speech = line.test.parse::<u16>().ok()?;
-        let original = |gender| {
-            format!(
-                "sound/speech/{:05}/v{speech}_{gender}.mp3",
-                self.context.attachment.script & 0x7fff
-            )
-        };
+        let original =
+            |gender| format!("sound/speech/{:05}/v{speech}_{gender}.mp3", script & 0x7fff);
         [if gender == 1 { 'm' } else { 'f' }, 'm']
             .into_iter()
             .map(original)
@@ -1718,7 +1794,7 @@ mod tests {
         fs::write(
             root.join("dlg/00001fixture.dlg"),
             concat!(
-                "{10}{Hello}{Hello}{}{}{}{lf2 1, qu1010 1}
+                "{10}{Hello}{Hello}{}{999}{}{lf2 1, qu1010 1}
 ",
                 "{11}{Invalid continuation}{}{1}{lf2 1}{-2}{gv3 90, qu1010 2, fp}
 ",
@@ -1781,6 +1857,8 @@ mod tests {
         )
         .unwrap();
         let local = &context.entry.attachment;
+        assert_eq!(conversation.turn.speech_id, Some(999));
+        assert!(conversation.turn.voice.is_none());
         assert_eq!(scripts.read(local, Slot::LocalFlag(2)), Some(1));
         assert_eq!(scripts.read(local, Slot::Quest(1010)), Some(1));
         assert_eq!(conversation.turn.responses[0].id, Some(11));
@@ -1828,6 +1906,7 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(conversation.turn.line, 20);
+        assert!(conversation.turn.speech_id.is_none() && conversation.turn.voice.is_none());
         assert_eq!(
             scripts
                 .interaction

@@ -1191,6 +1191,46 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires installed UAP dialogue recordings"]
+    fn installed_m158_dialogue_mixer() {
+        let status = Mutex::new(Status::default());
+        let (output, mut samples) = rodio::mixer::mixer(2, 44100);
+        let mut mixer = Mixer::new(
+            &output,
+            crate::viewer::interaction_tests::resources(),
+            Volumes::default(),
+            &status,
+        )
+        .unwrap();
+        for path in [
+            "01868/v15_m",
+            "01046/v51_m",
+            "01074/v45_m",
+            "01074/v72_m",
+            "01046/v54_m",
+        ] {
+            let path = format!("sound/speech/{path}.mp3");
+            mixer.command(Command::Voice(Some(path.clone())));
+            let mut voices = mixer.clips.iter().filter(|c| c.key.1 == Channel::Voice);
+            let clip = voices.next().unwrap();
+            assert_eq!(clip.key.0, path);
+            assert!(voices.next().is_none() && !clip.looping);
+            let peak = samples
+                .by_ref()
+                .take(2 * 44100)
+                .map(f32::abs)
+                .fold(0., f32::max);
+            assert!(peak > 0.001, "{path}");
+        }
+        // A farewell has no following response. Let the original decoder
+        // reach EOF without a stop or a new turn.
+        samples.by_ref().take(2 * 44100 * 10).for_each(drop);
+        assert!(mixer.clips.last().unwrap().sink.empty());
+        mixer.command(Command::Voice(None));
+        assert!(mixer.clips.iter().all(|c| c.key.1 != Channel::Voice));
+    }
+
+    #[test]
     #[ignore = "requires installed critter sounds"]
     fn installed_m154_critter_death_audio() {
         let vfs = Vfs::from_game(

@@ -319,6 +319,7 @@ impl Conversation {
             text,
             responses: choices,
             voice: None,
+            speech_script: None,
             speech_id: None,
             dependencies: Vec::new(),
             conditions: self.state.clone(),

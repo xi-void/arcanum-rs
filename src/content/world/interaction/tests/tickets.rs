@@ -220,6 +220,10 @@ fn campaign(slot: &str, aptitude: i32, gold: u64) {
         );
         reserved(&w, ASHBURY, 2);
         assert_eq!(w.inventory_counters()[0], gold - 150);
+        w.escape_dialogue(false);
+        assert!(w.conversation().is_none());
+        reserved(&w, ASHBURY, 2);
+        assert_eq!(w.inventory_counters()[0], gold - 150);
     }
     // Start the return from the saved copy, without any conductor interaction.
     (w, _) = restore(&s);
@@ -279,7 +283,9 @@ fn installed_m157_quote_cancellation_and_affordability() {
     reply(&mut r, &mut w, 6);
     assert!(w.conversation().is_none());
     quote(&mut w, &mut r, ASHBURY, false);
-    w.close_dialogue("cancelled");
+    w.escape_dialogue(false);
+    assert_eq!(choices(&w), [178, 182]);
+    w.escape_dialogue(true);
     closed(&w);
     assert_eq!(w.inventory_counters()[0], gold);
     no_refund(&mut w, &mut r, ASHBURY);
@@ -300,13 +306,14 @@ fn installed_m157_quote_cancellation_and_affordability() {
     assert_eq!(w.conversation().unwrap().diagnostic(), turn);
     reply(&mut r, &mut w, 182);
     closed(&w);
-    assert!(r.present_script_speech(&mut w));
+    assert_eq!(w.farewell().unwrap().0, AGENT);
+    assert!(!r.present_script_speech(&mut w));
     quote(&mut w, &mut r, ASHBURY, false);
     assert_eq!(choices(&w), [180, 182]);
     reply(&mut r, &mut w, 180);
     closed(&w);
-    assert_eq!(w.script_state().speeches[0].line, 313);
-    assert!(r.present_script_speech(&mut w));
+    assert_eq!(w.farewell().unwrap().1, 313);
+    assert!(!r.present_script_speech(&mut w));
     assert_eq!(w.inventory_counters()[0], 149);
     no_refund(&mut w, &mut r, ASHBURY);
 

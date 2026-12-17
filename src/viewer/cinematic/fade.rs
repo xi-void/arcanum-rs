@@ -196,16 +196,14 @@ impl Viewer<'_> {
         let paused = now.saturating_duration_since(fade.paused_at);
         self.paused_for += paused;
         self.clock_paused_for += paused;
-        let mut resumed = false;
         if let ViewContent::Stream {
             world,
             inventory_reader: Some(reader),
             ..
         } = &mut self.content
         {
-            match reader.finish_script_fade(world) {
-                Ok(changed) => resumed = changed,
-                Err(error) => eprintln!("{error}"),
+            if let Err(error) = reader.finish_script_fade(world) {
+                eprintln!("{error}");
             }
             world.set_fade_restore(restore_at);
         }
@@ -213,12 +211,6 @@ impl Viewer<'_> {
         view.window.set_cursor_visible(true);
         view.window.request_redraw();
         self.update_world_audio();
-        if resumed
-            && let Some(audio) = &self.audio
-            && let ViewContent::Stream { world, .. } = &self.content
-        {
-            audio.voice(world.conversation().and_then(|s| s.turn.voice.as_deref()));
-        }
         self.update_control_flow(events);
     }
 }

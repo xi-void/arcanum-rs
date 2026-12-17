@@ -77,10 +77,11 @@ fn installed_kerghan_assignment_returns() {
             reply(&mut r, &mut w, 415);
         } else {
             reply(&mut r, &mut w, 399);
-            assert_eq!(w.script_state().speeches.len(), 1);
-            assert_eq!(w.script_state().speeches[0].line, 410);
-            assert!(r.present_script_speech(&mut w));
-            assert_eq!(w.ability_message(), "Then do so and return.");
+            assert!(w.script_state().speeches.is_empty());
+            assert_eq!(
+                w.farewell(),
+                Some((KERGHAN_ID, 410, "Then do so and return."))
+            );
         }
         assert!(w.conversation().is_none());
         assert!(!r.choose_dialogue_response(&mut w, 0));

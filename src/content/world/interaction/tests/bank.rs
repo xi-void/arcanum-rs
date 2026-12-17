@@ -88,11 +88,15 @@ fn check_teller(w: &InteractiveWorld, r: &mut InventoryReader, teller: &str, arm
 }
 
 fn alarm(w: &mut InteractiveWorld, r: &mut InventoryReader, teller: &str, doc: Option<OriginalId>) {
-    let mut expected = vec![(teller.to_owned(), 18, 22)];
-    if let Some(id) = doc {
-        expected.push((id.key(), 21, 20));
-    }
-    for (owner, statement, line) in expected {
+    let Some(id) = doc else {
+        let (actor, line, text) = w.farewell().unwrap();
+        assert_eq!((actor, line), (teller, 22));
+        assert!(text.contains("Thief!"));
+        assert!(!r.present_script_speech(w));
+        return;
+    };
+    // The ordered two-speaker sequence stays on the script queue.
+    for (owner, statement, line) in [(teller.to_owned(), 18, 22), (id.key(), 21, 20)] {
         let speech = &w.script_state().speeches[0];
         assert_eq!(
             (&speech.owner, speech.script, speech.statement, speech.line),
