@@ -109,6 +109,18 @@ Plain `G:` greetings use the original class or race tables and available
 character state. Several simple CE generic response directives use the installed `gd_*.mes`
 tables. More complex directives depend on their corresponding gameplay systems.
 
+For a PC response such as `Q:1000`, evaluate the original row's eligibility and
+select the response ID from `rules/gamequest.mes` by player quest state. Effective
+Intelligence ≤4 takes precedence, then reaction below 20, then normal. A −1
+slot hides the choice. A selected row supplies text, effects and destination,
+and can itself redirect to another quest. Missing targets and cycles appear in
+the dialogue dependencies. See CE `quest_dialog_line` and `sub_416C10`.
+
+CE parses the signed operand of `re` and `al` with `atoi` before using the
+sign to select relative adjustment. A space between sign and digits makes
+`re - 5` a zero adjustment, while `re -5` subtracts five. Both leave the
+choice usable.
+
 ### Switching dialogue attachments
 
 CE's `dialog_ui_process_option` runs the continuation before returning to
@@ -188,7 +200,15 @@ The winning D2792 omits line 179. Revealing the lie to Fahrkus at response 81 re
 
 An available `B:` response opens the active NPC's inventory or nearby original substitute chest. Its response effects execute on selection. Closing barter follows the response destination with the current inventory and reaction. Classic reads its two panes, scroll controls, offer, portrait and purse from the shared HUD theme.
 
-The interpreter resolves named items against runtime ownership. DLG `in` transfers an existing named item. A negative number gives it to the player from the speaker or substitute stock. DLG `$$` awards gold for positive values and transfers payment to the speaker for negative values. SCR conditions 2 and 17 query gold and named items. Actions 35 and 41 change one actor's gold or move a named item between actors. All writes for an interaction commit together after the destination and inventory operations validate.
+DLG `in` and `ni` inspect live ownership. Positive names search the PC and
+then active followers. Negative names search the speaker and substitute stock.
+An `in` action transfers that existing object from its current owner to the
+speaker or, for a negative name, to the PC. CE skips a missing item. DLG `$$`
+awards gold for positive values and transfers payment to the speaker for
+negative values. SCR conditions 2 and 17 query gold and named items. Actions
+35 and 41 change one actor's gold or move a named item between actors.
+All writes for an interaction commit together after the destination and
+inventory operations validate.
 
 ### Payment confirmation
 

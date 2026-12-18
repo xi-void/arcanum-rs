@@ -13,6 +13,20 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M163 Praetor's taxes
+
+**P1 · Resolved, native acceptance passed.** The player extensively tested the taxation chain and alternative resolutions without further discrepancies. M162 displayed the first task but dropped Praetor's `Q:1000` on return, including the handover. The shared response evaluator now follows the installed quest reply table including nested redirects. Headless checks also verified positive DLG item checks and handovers with the original item on an active follower. See [route evidence](QUEST_COVERAGE.md#m163-praetors-taxes) and [playtest slots](SAVEGAMES.md#m163-praetor-playtest).
+
+**P2 · Corrected in headless tests.** Lockpicking and lock spells logged a guard notice without dispatching the witness response. They now use the same observer checks and CatchingThiefPc handler as structural damage. The Hedgewizard did not detect the quiet pick from his starting position. Moving him beside the PC provoked him. Breaking the chest or using Unlocking Cantrip provoked him from his original position.
+
+**P2 · Corrected in headless tests.** The mayor's CH 13 reply 122 was disabled by `re - 5`. CE reads zero when whitespace separates the sign from the digits. The reply now reaches 351 with unchanged reaction, including after a prior stolen-case handover.
+
+**Authored restrictions.** Learn about Tarant from Dante before first asking the mayor for taxes. Rereading the paper cannot undo the consumed inquiry. Giving the dagger unconditionally at 102 closes the tax bargain even if the player asks for taxes at 431. The thief's early statuette trade tests malformed `l9 1` at 172. Use the ordinary job. Early poison exchange can leave 1007 Mentioned. Lost or destroyed side items can leave the journal open. S1019/1020/1026 global failure and S1025/1024/1032 insertion leads did not fire on the tested originals.
+
+**Reward exceptions.** At reaction below 20, reply 317 runs S1000.75. Its legacy 500g payment leads to the usual 200g reward with the case still in the pack. With low Intelligence, line 241 promises 100g without awarding it. Missing the case at 430 leaves a gap at reaction 42–49. UAP sends both active-Dante handovers through his departure. Sold Your Soul can prevent recruitment even after raising base alignment.
+
+**Guard count.** All five placed S1018 guards dying once only raises v1003 to 5. The mayor requires exactly 6. Resurrecting one and triggering a second death on him activated the ordinary handover. The low-Intelligence alternative says to take the taxes but lacks the item transfer. Neither condition was changed.
+
 ## M162 Gladys's family ring
 
 **Quest 1003 · Authored restrictions, native acceptance passed.** Archibald's attraction reply fails through effective Persuasion 3 and succeeds from 4, with identical wording. The [full sequence](SAVEGAMES.md#m162-gladys-playtest) works on the M161 engine. Bernard's reaction gate can also hide the introduction until the next conversation.

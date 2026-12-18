@@ -888,7 +888,7 @@ impl InteractiveWorld {
         npc: &str,
         reaction: Option<i32>,
     ) -> Result<crate::content::script::Interaction, String> {
-        let mut facts = self.script_inventory(vfs, npc, reaction)?;
+        let mut facts = self.inventory_facts(vfs, npc, reaction, true)?;
         let id = parse_id(npc)?;
         let (_, tile) = self
             .actor_order(id)
@@ -948,6 +948,16 @@ impl InteractiveWorld {
         vfs: &mut Vfs,
         npc: &str,
         reaction: Option<i32>,
+    ) -> Result<crate::content::script::Interaction, String> {
+        self.inventory_facts(vfs, npc, reaction, false)
+    }
+
+    fn inventory_facts(
+        &self,
+        vfs: &mut Vfs,
+        npc: &str,
+        reaction: Option<i32>,
+        dialogue: bool,
     ) -> Result<crate::content::script::Interaction, String> {
         use crate::content::script::Interaction;
         let id = parse_id(npc)?;
@@ -1061,7 +1071,7 @@ impl InteractiveWorld {
                 self.cache.inventory.rules.social(1),
                 self.cache.inventory.rules.social(2),
             ],
-            quest_levels: Some(self.progression_rules().quest_levels.clone()),
+            quest_rules: Some(self.progression_rules().quests.clone()),
             vitals: [
                 [stats.current_health, stats.max_health],
                 [stats.current_fatigue, stats.max_fatigue],
@@ -1085,17 +1095,33 @@ impl InteractiveWorld {
             spell_flags: Some(self.player_flags().0),
             ..Interaction::default()
         };
-        let owners = [
+        let mut owners = vec![
             Some(Owner::Player),
             Some(self.actor_owner(id)),
             terms
                 .substitute
                 .map(|id| Owner::Container(self.map.clone(), id)),
         ];
+        if dialogue {
+            for key in self.cache.scripts.followers.keys() {
+                if key != npc && self.cache.scripts.following(key) {
+                    let follower = parse_id(key)?;
+                    facts.item_followers.push(follower);
+                    owners.push(Some(self.actor_owner(follower)));
+                }
+            }
+        }
         for (side, owner) in owners.into_iter().enumerate() {
             let Some(owner) = owner else {
                 continue;
             };
+            let mut records = self.actor_records(
+                vfs,
+                match owner {
+                    Owner::OriginalObject(_, actor) => actor,
+                    _ => id,
+                },
+            );
             let mut entries = Vec::new();
             let members = match &owner {
                 Owner::OriginalObject(_, id) if id.kind == u16::MAX => BTreeSet::new(),
@@ -1161,10 +1187,11 @@ impl InteractiveWorld {
                 }
             }
             entries.sort_unstable();
+            let side = u8::try_from(side).map_err(|_| "Too many dialogue inventory owners")?;
             facts.items.extend(
                 entries
                     .into_iter()
-                    .map(|(_, id, name)| (side as u8, name, id.key())),
+                    .map(|(_, id, name)| (side, name, id.key())),
             );
         }
         Ok(facts)
@@ -1205,11 +1232,19 @@ impl InteractiveWorld {
             .map(parse_id)
             .transpose()?
             .map(|id| Owner::Container(self.map.clone(), id));
+        let followers: Vec<_> = facts
+            .item_followers
+            .into_iter()
+            .map(|id| self.actor_owner(id))
+            .collect();
         let owner = |side| match side {
             0 => Ok(Owner::Player),
             1 => Ok(actor.clone()),
             2 => substitute.clone().ok_or("Missing substitute inventory"),
-            _ => Err("Invalid script actor"),
+            _ => followers
+                .get(usize::from(side - 3))
+                .cloned()
+                .ok_or("Invalid script actor"),
         };
         // A named transfer can invoke InsertItem/RemoveItem. Nested writes must
         // see and return the same staged globals as the enclosing dialogue.

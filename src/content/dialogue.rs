@@ -49,6 +49,38 @@ fn number(field: &str) -> Result<i32, String> {
 }
 
 impl Dialogue {
+    // CE sub_416C10 substitutes the entire PC row, including its link and
+    // actions. Only the original row participates in the eligibility pass.
+    fn quest_reply<'a>(
+        &'a self,
+        mut line: &'a Line,
+        scripts: &State,
+        intelligence: i32,
+        reaction: Option<i32>,
+    ) -> Result<Option<&'a Line>, &'a Line> {
+        let mut visited = Vec::new();
+        while directive(&line.text) == Some('q') {
+            if visited.contains(&line.id) {
+                return Err(line);
+            }
+            visited.push(line.id);
+            let id = line.text[2..].trim().parse().map_err(|_| line)?;
+            let status = scripts.quests.status(id, false).ok_or(line)?;
+            let target = scripts
+                .interaction
+                .as_ref()
+                .and_then(|facts| facts.quest_rules.as_ref())
+                .and_then(|rules| rules.get(&id))
+                .and_then(|rule| rule.reply(status, intelligence, reaction))
+                .ok_or(line)?;
+            if target == -1 {
+                return Ok(None);
+            }
+            line = self.lines.get(&target).filter(|l| l.iq != 0).ok_or(line)?;
+        }
+        Ok(Some(line))
+    }
+
     fn responses(&self, id: i32) -> impl Iterator<Item = &Line> {
         self.lines
             .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded))
@@ -823,8 +855,8 @@ impl Conversation {
                         .ok_or("Item transfer context unavailable")?;
                     if n < 0 {
                         facts.dialogue_gift(n.unsigned_abs());
-                    } else {
-                        facts.give(n as u32, 0, 1)?;
+                    } else if let Some(side) = facts.dialogue_item_side(n) {
+                        facts.give(n as u32, side, 1)?;
                     }
                     continue;
                 }
@@ -1052,6 +1084,24 @@ impl Conversation {
             if !gender_matches || !threshold(iq, response.iq) || !passes {
                 continue;
             }
+            let condition = &response.test;
+            let response = match self.dialogue.quest_reply(
+                response,
+                scripts,
+                stats.attributes[4],
+                turn.conditions.reaction,
+            ) {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(row) => {
+                    turn.dependencies.push(Dependency {
+                        line: row.id,
+                        kind: "response_directive",
+                        value: row.text.clone(),
+                    });
+                    continue;
+                }
+            };
             let class_text;
             let text = match directive(&response.text) {
                 Some('r') if training::Service::offer(&response.text).is_some() => {
@@ -1126,7 +1176,7 @@ impl Conversation {
                     &mut turn.dependencies,
                 ),
                 next: response.next,
-                condition: response.test.clone(),
+                condition: condition.clone(),
                 effect: response.effect.clone(),
                 available,
             });
@@ -1706,15 +1756,11 @@ fn conditions(
                         ));
                     }
                     "in" | "ni" => {
-                        let has =
-                            scripts
-                                .interaction
-                                .as_ref()?
-                                .items
-                                .iter()
-                                .any(|(side, name, _)| {
-                                    (*side == 0) == (n >= 0) && *name == n.unsigned_abs()
-                                });
+                        let has = scripts
+                            .interaction
+                            .as_ref()?
+                            .dialogue_item_side(n)
+                            .is_some();
                         return Some(if code == "in" { has } else { !has });
                     }
                     _ => return None,
@@ -1748,6 +1794,89 @@ mod tests {
             storage: Storage::Loose,
             mod_id: None,
         }
+    }
+
+    #[test]
+    fn spaced_reaction_sign_retains_the_choice_and_applies_zero() {
+        use super::super::character::progression::Alignment::Add;
+        assert!(matches!(
+            effects("re - 5, al + 10, re -5").as_deref(),
+            Some([
+                Effect::Reaction(Add(0)),
+                Effect::Alignment(Add(0)),
+                Effect::Reaction(Add(-5))
+            ])
+        ));
+        assert!(effects("re - bad").is_none());
+    }
+
+    #[test]
+    fn quest_replies_resolve_nested_rows_and_reject_cycles() {
+        use crate::content::{quest::Rule, script::Interaction};
+        let dlg = Dialogue::decode(
+            source(),
+            b"\
+{1}{Q:1001}{}{5}{}{}{}
+{2}{Q:1002}{}{5}{}{}{}
+{3}{Work?}{}{5}{}{45}{re+5}
+{4}{Please}{}{5}{}{-12}{}
+{5}{Q:1003}{}{1}{}{}{}",
+        )
+        .unwrap();
+        let rules = [
+            (1001, "1 0 2 -1 -1 -1 -1 -1 -1 4 -1 -1 -1 -1 -1 -1 3"),
+            (1002, "1 0 3"),
+            (1003, "1 0 5"),
+        ]
+        .map(|(id, row)| (id, Rule::parse(row).unwrap()));
+        let mut scripts = State::default();
+        scripts.interaction = Some(Interaction {
+            quest_rules: Some(BTreeMap::from(rules).into()),
+            ..Default::default()
+        });
+        let line = &dlg.lines[&1];
+        let normal = dlg
+            .quest_reply(line, &scripts, 5, Some(20))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (normal.id, normal.next, normal.effect.as_str()),
+            (3, 45, "re+5")
+        );
+        assert_eq!(
+            dlg.quest_reply(line, &scripts, 5, Some(19))
+                .unwrap()
+                .unwrap()
+                .next,
+            -12
+        );
+        assert_eq!(
+            dlg.quest_reply(line, &scripts, 4, Some(19))
+                .unwrap()
+                .unwrap()
+                .id,
+            3
+        );
+        assert!(
+            dlg.quest_reply(&dlg.lines[&5], &scripts, 5, Some(50))
+                .is_err()
+        );
+        scripts
+            .quests
+            .set_player(1001, super::super::quest::Status::Mentioned, 0, || {
+                super::super::quest::Origin {
+                    resource: String::new(),
+                    mount: String::new(),
+                    line: 1,
+                    object: String::new(),
+                }
+            })
+            .unwrap();
+        assert!(
+            dlg.quest_reply(line, &scripts, 5, Some(50))
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

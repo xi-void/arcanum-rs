@@ -11,6 +11,13 @@ pub(super) enum ObjectId {
     Container(OriginalId),
 }
 impl ObjectId {
+    pub(super) fn script_owner(self, map: &str) -> String {
+        match self {
+            Self::Container(id) => id.key(),
+            Self::Record(_) => format!("{map}/{}", self.label()),
+        }
+    }
+
     pub(super) fn label(self) -> String {
         match self {
             Self::Record((sector, record)) => format!("{sector}:{record}"),

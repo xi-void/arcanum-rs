@@ -2423,6 +2423,7 @@ pub(super) mod tests {
     mod nasrudin;
     mod pillar;
     pub(in crate::content::world) mod pit;
+    mod praetor;
     mod qintarra;
     mod ship;
     mod shrouded_hills;

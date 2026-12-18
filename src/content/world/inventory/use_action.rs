@@ -424,7 +424,18 @@ impl InventoryReader {
             .inventory
             .combat
             .check(None, 4, stats.current_fatigue)?;
-        let message = pick_lock(world, &target, &stats, tool, &mut result)?;
+        let (message, success) = pick_lock(world, &target, &stats, tool, &mut result)?;
+        if notify != 0
+            && interaction::locked(flags, world.cache.hour)
+            && let Some(s) = world.cache.structure(key).cloned()
+        {
+            self.notify_structure_guards(
+                world,
+                &s,
+                crate::content::script::Actor::Player,
+                combat::GuardNotice::PickLocks { success },
+            );
+        }
         result["ap_spent"] = json!(world.cache.inventory.pay_combat_ap(None, 4));
         result["flags_after"] = json!(world.cache.door_states.flags(id, original));
         world.cache.inventory.revision += u64::from(result["outcome"] != "casting");
@@ -447,7 +458,7 @@ fn pick_lock(
     stats: &CharacterStatistics,
     tool: OriginalId,
     result: &mut Value,
-) -> Result<&'static str, String> {
+) -> Result<(&'static str, bool), String> {
     let LockTarget {
         id,
         key,
@@ -559,7 +570,7 @@ fn pick_lock(
         result["outcome"] = json!("failed");
         "Lockpicking failed"
     };
-    Ok(message)
+    Ok((message, success))
 }
 
 impl Session {
