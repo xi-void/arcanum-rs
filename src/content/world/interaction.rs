@@ -2419,6 +2419,7 @@ pub(super) mod tests {
     mod falcons_ache;
     mod fatigue;
     mod gifts;
+    mod gladys;
     mod nasrudin;
     mod pillar;
     pub(in crate::content::world) mod pit;
