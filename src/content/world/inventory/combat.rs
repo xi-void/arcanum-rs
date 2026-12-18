@@ -249,6 +249,17 @@ impl SectorCache {
 }
 
 impl Session {
+    // CE starts the local player's subturn on drawing a weapon in TB
+    // mode, even before anyone else has joined the fight. This also
+    // normalizes older armed saves with an empty initiative list.
+    pub(super) fn start_manual_turn(&mut self) {
+        if self.combat.armed && self.combat.mode.turn_based && self.combat.party.is_empty() {
+            let speed = self.statistics().speed.unwrap_or(5);
+            self.combat.add_player(speed);
+            self.combat.begin_subturn();
+        }
+    }
+
     pub(in crate::content::world) fn flat_corpse(&self, id: OriginalId, elapsed: Duration) -> bool {
         self.magick.down(id) && !self.combat.falling(id, elapsed)
     }
@@ -436,6 +447,23 @@ impl Combat {
         self.ap = starting_ap(self.party[self.turn].speed);
         self.log(json!({"event":"turn_started","actor":subject(self.party[self.turn].actor),"round":self.round,"ap":self.ap}));
     }
+    fn player_only(&self) -> bool {
+        matches!(self.party.as_slice(), [Participant { actor: None, .. }])
+    }
+    fn add_player(&mut self, speed: i32) {
+        self.armed = true;
+        self.party.push(Participant {
+            entered: true,
+            withdrawing: false,
+            actor: None,
+            ally: true,
+            faction: 0,
+            speed,
+            wait_ms: 0,
+        });
+        self.turn = 0;
+        self.round = 1;
+    }
     fn join(
         &mut self,
         id: OriginalId,
@@ -447,17 +475,7 @@ impl Combat {
     ) {
         let fresh = self.party.is_empty();
         if fresh {
-            self.armed = true;
-            self.party.push(Participant {
-                entered: true,
-                withdrawing: false,
-                actor: None,
-                ally: true,
-                faction: 0,
-                speed: pc_speed,
-                wait_ms: 0,
-            });
-            self.round = 1;
+            self.add_player(pc_speed);
         }
         if !self.party.iter().any(|p| p.actor == Some(id)) {
             // Stock sort_combat_list places all NPCs before the player. Insertion
@@ -593,6 +611,11 @@ impl InteractiveWorld {
             c.round = 1;
             c.turn = 0;
             c.begin_subturn();
+        } else if !mode.turn_based && c.player_only() {
+            c.party.clear();
+            c.round = 0;
+            c.ap = 0;
+            c.movement_due = false;
         }
         c.message = [
             "Real-time combat",
@@ -600,6 +623,9 @@ impl InteractiveWorld {
             "Fast turn-based combat",
         ][mode.choice()]
         .into();
+        if self.cache.player.is_some() {
+            self.cache.inventory.start_manual_turn();
+        }
         true
     }
     pub fn set_turn_based(&mut self, enabled: bool) {
@@ -668,7 +694,7 @@ impl InteractiveWorld {
         }
         self.cancel_route_keep_spell();
         let c = &mut self.cache.inventory.combat;
-        if c.party.is_empty() {
+        if c.party.is_empty() || c.player_only() {
             if c.armed {
                 c.leave();
             } else {
@@ -681,6 +707,9 @@ impl InteractiveWorld {
                 "Combat ended"
             }
             .into();
+            if self.cache.player.is_some() {
+                self.cache.inventory.start_manual_turn();
+            }
         } else {
             c.message = "You cannot exit combat-mode when under attack".into();
         }
@@ -1177,7 +1206,8 @@ impl InventoryReader {
             {
                 continue;
             }
-            if hostile(w) || ally && !w.cache.inventory.combat.party.is_empty() {
+            let combat = &w.cache.inventory.combat;
+            if hostile(w) || ally && combat.active() && !combat.player_only() {
                 candidates.push((id, ally, false))
             }
         }
@@ -1190,7 +1220,7 @@ impl InventoryReader {
                 w.cache.inventory.combat.message = e
             }
         }
-        if !w.cache.inventory.combat.party.is_empty() {
+        if w.cache.inventory.combat.active() && !w.cache.inventory.combat.player_only() {
             for id in w
                 .cache
                 .inventory
@@ -1467,6 +1497,7 @@ impl InventoryReader {
             && self.ordinary_movement(w, now, at);
         let c = &w.cache.inventory.combat;
         let was_turn = (c.round, c.turn, c.party.len());
+        let manual_turn = c.player_only();
         let old_revision = w.cache.inventory.revision;
         let mut acted = false;
         let order = c.party.iter().map(|p| p.actor).collect::<Vec<_>>();
@@ -1653,11 +1684,13 @@ impl InventoryReader {
             }
         }
         let c = &mut w.cache.inventory.combat;
-        if !c.party.iter().any(|p| {
-            p.actor.is_some()
-                && !p.ally
-                && w.cache.inventory.magick.flags(&subject(p.actor)).0 & 0x08000000 == 0
-        }) {
+        if !manual_turn
+            && !c.party.iter().any(|p| {
+                p.actor.is_some()
+                    && !p.ally
+                    && w.cache.inventory.magick.flags(&subject(p.actor)).0 & 0x08000000 == 0
+            })
+        {
             c.leave();
             c.message = "Combat ended".into();
         }

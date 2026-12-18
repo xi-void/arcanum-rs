@@ -233,7 +233,11 @@ pub(in crate::content::world) fn reply(
     );
 }
 
-fn nearest_script_tile(world: &InteractiveWorld, script: i32, near: Tile) -> Tile {
+pub(in crate::content::world) fn nearest_script_tile(
+    world: &InteractiveWorld,
+    script: i32,
+    near: Tile,
+) -> Tile {
     world
         .cache
         .entries

@@ -1617,7 +1617,14 @@ fn conditions(
                         })
                 })
         } else {
-            args.parse::<i32>().ok().and_then(|n| {
+            // CE reads one integer here and advances to the next opcode.
+            // A stray numeric argument after a comma is not another test.
+            let mut numbers = args.split(',').map(|s| s.trim().parse::<i32>().ok());
+            let operand = numbers
+                .next()
+                .flatten()
+                .filter(|_| numbers.all(|n| n.is_some()));
+            operand.and_then(|n| {
                 let stat = match code.as_str() {
                     "ru" | "rq" => {
                         let id = n.checked_abs()?;
@@ -1650,6 +1657,9 @@ fn conditions(
                         );
                     }
                     "ss" => scripts.story_state,
+                    "ar" => {
+                        return Some(scripts.marked_areas.contains(&n.checked_abs()?) == (n > 0));
+                    }
                     "rp" => {
                         return Some(scripts.has_reputation(n.checked_abs()?) == (n > 0));
                     }
@@ -1970,6 +1980,11 @@ mod tests {
             |text, scripts: &State| conditions(text, &stats, 5, &state, scripts, &attachment);
         assert_eq!(check("ch8, pe -9 ra1 $$5 re-61", &scripts), (true, vec![]));
         assert_eq!(check("ch9, pe -9, $$5", &scripts), (false, vec![]));
+        assert_eq!(check("ar-5", &scripts), (true, vec![]));
+        scripts.marked_areas.insert(5);
+        assert_eq!(check("ar5, ar-6", &scripts), (true, vec![]));
+        assert_eq!(check("ar-5", &scripts), (false, vec![]));
+        assert_eq!(check("ch8, -4, $$5", &scripts), (true, vec![]));
         assert_eq!(check("rp-1049", &scripts), (true, vec![]));
         scripts.set_reputation(1049, true);
         assert_eq!(check("rp1049, rp-1050", &scripts), (true, vec![]));

@@ -221,15 +221,21 @@ impl InventoryReader {
         {
             return allowed;
         }
-        let allowed =
-            match self.actor_script(w, id, Some(Subject::Player), Event::Examine, "examine") {
-                Ok(Some((_, allowed))) => allowed,
-                Ok(None) => true,
-                Err(reason) => {
-                    w.ability.message = reason;
-                    false
-                }
-            };
+        let allowed = match self.actor_script(
+            w,
+            id,
+            Some(Subject::Player),
+            Event::Examine,
+            "examine",
+            None,
+        ) {
+            Ok(Some((_, allowed))) => allowed,
+            Ok(None) => true,
+            Err(reason) => {
+                w.ability.message = reason;
+                false
+            }
+        };
         w.examined = Some((key, allowed));
         allowed
     }
@@ -305,7 +311,7 @@ impl InventoryReader {
             Event::EnterCombat => "enter_combat_script",
             _ => return false,
         };
-        match self.actor_script(w, id, source, event, label) {
+        match self.actor_script(w, id, source, event, label, None) {
             Ok(Some((entry, allowed))) => {
                 w.cache.inventory.combat.log(entry);
                 allowed
@@ -322,13 +328,14 @@ impl InventoryReader {
             }
         }
     }
-    fn actor_script(
+    pub(super) fn actor_script(
         &mut self,
         w: &mut InteractiveWorld,
         id: OriginalId,
         killer: Option<Subject>,
         event: Event,
         label: &str,
+        extra: Option<(String, Option<u32>)>,
     ) -> Result<Option<(Value, bool)>, String> {
         let Some(Aim::Object(key)) = Self::subject_aim(w, &Subject::Mobile(id)) else {
             return Err("Scripted actor is outside the loaded map".into());
@@ -344,6 +351,7 @@ impl InventoryReader {
             Event::Dying => props.appearance.dying,
             Event::EnterCombat => props.appearance.enter_combat,
             Event::TakingDamage => props.appearance.structure.scripts.map(|a| a[0]),
+            Event::CatchingThiefPc => props.appearance.theft_events.map(|a| a[0]),
             Event::Resurrect => props.appearance.party_events.map(|a| a[0]),
             Event::LeaderKilling => props.appearance.party_events.map(|a| a[1]),
             Event::WillKos => object.will_kos(resident.prototype.as_ref().map(|p| &p.defaults)),
@@ -384,6 +392,12 @@ impl InventoryReader {
         } else {
             w.script_inventory(&mut self.vfs, &id.key(), reaction)?
         });
+        if extra.is_some() {
+            staged.interaction.as_mut().unwrap().item_use = Some(crate::content::script::ItemUse {
+                extra,
+                ..Default::default()
+            });
+        }
         if let Some(Subject::Mobile(triggerer)) = killer.as_ref() {
             staged.interaction.as_mut().unwrap().triggerer_follows_pc =
                 Some(w.follower_orders(*triggerer).is_some());

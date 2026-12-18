@@ -448,13 +448,56 @@ impl InventoryReader {
         w: &InteractiveWorld,
         requests: &[(u32, Tile)],
     ) -> Result<impl FnOnce(&mut InteractiveWorld) + use<>, String> {
+        enum Spawn {
+            Npc(Box<Member>),
+            Ground(Box<Item>, GroundArt),
+        }
         let mut rng = w.cache.inventory.loot_random;
-        let mut members = Vec::new();
+        let mut spawns = Vec::new();
         let mut count = 0u64;
-        for &(prototype, tile) in requests {
-            let member = self.prepare_script_npc(w, prototype, tile, &mut rng)?;
-            count += 1 + member.gear.count() as u64;
-            members.push(member);
+        for &(prototype, at) in requests {
+            // CE SAT_CREATE_OBJECT uses the same displacement search for
+            // ground items and actors. Validate the entire batch before
+            // committing the script, including its OFF and detach writes.
+            let tile = Self::script_spawn_tile(w, at, &mut rng);
+            let proto = crate::prototype::SerializedPrototypeId(prototype);
+            let (source, bytes) =
+                crate::content::sector::read_static_prototype(&mut self.vfs, proto)
+                    .map_err(|e| e.to_string())?;
+            let category = crate::prototype::decode_header(&bytes)
+                .map_err(|e| format!("{source}: {e}"))?
+                .object_type;
+            let id = w.cache.inventory.state.generated_id();
+            let spawn = match category {
+                16 => {
+                    let member = self.prepare_npc(
+                        id,
+                        prototype,
+                        tile,
+                        npc::facing(tile, at).unwrap_or(0),
+                        &mut Prototypes::default(),
+                        &mut rng,
+                    )?;
+                    count += member.gear.count() as u64;
+                    Spawn::Npc(Box::new(member))
+                }
+                5..=14 => {
+                    let mut item =
+                        Session::load_item_prototype(&mut self.vfs, &mut self.frames, id, proto)?;
+                    item.original = Place::Ground(w.map.clone(), tile);
+                    let art = w
+                        .records(&mut self.vfs)
+                        .ground_art(&item, tile, w.reference)?;
+                    Spawn::Ground(Box::new(item), art)
+                }
+                _ => {
+                    return Err(format!(
+                        "{source}: unsupported CreateObject category {category}"
+                    ));
+                }
+            };
+            count += 1;
+            spawns.push(spawn);
         }
         w.cache
             .inventory
@@ -464,30 +507,37 @@ impl InventoryReader {
             .filter(|n| *n <= (usize::MAX / 2 - 2) as u64)
             .ok_or("Runtime identity overflow")?;
         Ok(move |w: &mut InteractiveWorld| {
-            if members.is_empty() {
+            if spawns.is_empty() {
                 return;
             }
-            for member in members {
-                let id = member.place(w);
-                w.cache.inventory.permanent_flags(
-                    &Subject::Mobile(id),
-                    Field::Critter,
-                    0x20000,
-                    true,
-                );
+            for spawn in spawns {
+                match spawn {
+                    Spawn::Npc(member) => {
+                        let id = member.place(w);
+                        w.cache.inventory.permanent_flags(
+                            &Subject::Mobile(id),
+                            Field::Critter,
+                            0x20000,
+                            true,
+                        );
+                    }
+                    Spawn::Ground(mut item, art) => {
+                        let inv = &mut w.cache.inventory;
+                        item.id = inv.state.generated_id();
+                        inv.state.next_generated += 1;
+                        inv.ground.insert(item.id, art);
+                        let place = item.original.clone();
+                        inv.state.put(*item, place, None);
+                        inv.revision += 1;
+                    }
+                }
             }
             w.cache.inventory.loot_random = rng;
             w.refresh_spell_state();
         })
     }
 
-    fn prepare_script_npc(
-        &mut self,
-        w: &InteractiveWorld,
-        prototype: u32,
-        at: Tile,
-        rng: &mut Random,
-    ) -> Result<Member, String> {
+    fn script_spawn_tile(w: &InteractiveWorld, at: Tile, rng: &mut Random) -> Tile {
         let cell = |tile| SectorCache::player_cell(&w.cache.entries, &w.cache.door_states, tile);
         let occupied = |tile| {
             w.cache
@@ -495,7 +545,7 @@ impl InventoryReader {
                 .keys()
                 .any(|key| (key.1.2, key.1.1) == tile)
         };
-        let tile = (0..10)
+        (0..10)
             .find_map(|_| {
                 let distance = 1 + rng.below(3) as i32;
                 displacement(
@@ -506,15 +556,7 @@ impl InventoryReader {
                     rng,
                 )
             })
-            .unwrap_or(at);
-        self.prepare_npc(
-            w.cache.inventory.state.generated_id(),
-            prototype,
-            tile,
-            npc::facing(tile, at).unwrap_or(0),
-            &mut Prototypes::default(),
-            rng,
-        )
+            .unwrap_or(at)
     }
 
     pub(in crate::content::world::inventory) fn prepare_transformation(

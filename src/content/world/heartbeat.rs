@@ -31,6 +31,7 @@ fn walking_retains_the_scheduled_callback_until_the_actor_leaves() {
         Pending {
             key: order((63, 4)),
             scripts: [(8, Local::default()); 2],
+            wander: None,
             first: false,
             due,
         },
@@ -172,6 +173,7 @@ impl InteractiveWorld {
 struct Pending {
     key: WorldOrder,
     scripts: [(i32, Local); 2],
+    wander: Option<Tile>,
     first: bool,
     due: Duration,
 }
@@ -187,6 +189,10 @@ pub(super) struct Scheduler {
     history: std::collections::VecDeque<Value>,
 }
 impl Scheduler {
+    pub(super) fn wander_goal(&self, id: OriginalId) -> Option<Tile> {
+        self.pending.get(&id)?.wander
+    }
+
     pub(super) fn actor_moved(&mut self, id: OriginalId, key: Option<WorldOrder>) {
         if let Some(key) = key {
             if let Some(pending) = self.pending.get_mut(&id) {
@@ -290,6 +296,7 @@ impl InteractiveWorld {
             let first = self.heartbeats.activated.insert(id);
             if !(first && settle.contains(&tile_sector_id(target.tile)))
                 && resident.single_generator().is_none()
+                && self.wander_center(resident, target.tile).is_none()
                 && ![Event::FirstHeartbeat, Event::Heartbeat]
                     .into_iter()
                     .zip(scripts)
@@ -308,6 +315,7 @@ impl InteractiveWorld {
                 .or_insert(Pending {
                     key,
                     scripts,
+                    wander: None,
                     first,
                     due: now,
                 });
@@ -707,7 +715,7 @@ impl InventoryReader {
                 continue;
             }
             w.heartbeats.pending.get_mut(&id).unwrap().due = now + delay;
-            let mut run_generator = dist <= AI_RANGE;
+            let mut run_ai = dist <= AI_RANGE;
             for (index, event) in [Event::FirstHeartbeat, Event::Heartbeat]
                 .into_iter()
                 .enumerate()
@@ -769,17 +777,17 @@ impl InventoryReader {
                     Ok((run_default, acted)) => {
                         changed |= acted;
                         if !run_default {
-                            run_generator = false;
+                            run_ai = false;
                             break;
                         }
                     }
                     Err(_) => {
-                        run_generator = false;
+                        run_ai = false;
                         break;
                     }
                 }
             }
-            if let Some((data, interval)) = generator.filter(|_| run_generator) {
+            if let Some((data, interval)) = generator.filter(|_| run_ai) {
                 match self.tick_generator(
                     w,
                     key,
@@ -793,7 +801,43 @@ impl InventoryReader {
                         .record(json!({"event":"generator","actor":id.key(),"error":reason})),
                 }
             }
-            if generator.is_none()
+            // CE ai_standpoints_process calls AG_WANDER after an eligible
+            // heartbeat. sub_425930 samples around the shift's tether,
+            // accepting only a path of at most four steps. The regular NPC
+            // movement pass owns each stride, animation and placement.
+            let center = w
+                .cache
+                .npc(key)
+                .and_then(|(resident, at)| w.wander_center(resident, at));
+            if let Some((x, y)) = center
+                && !first
+                && run_ai
+                && generator.is_none()
+                && !w.cache.scripts.followers.contains_key(&id.key())
+                && !w.cache.scripts.walk_targets.contains_key(&id.key())
+                && !w.cache.inventory.combat.active()
+                && !w.cache.inventory.magick.down(id)
+                && w.cache.interactable(key)
+                && w.cache.inventory.combat.pose(Some(id), now).is_none()
+                && (!matches!(w.cache.hour, 6 | 21) || w.heartbeats.random.below(1000) == 0)
+            {
+                let rng = &mut w.heartbeats.random;
+                let goal = (
+                    x.saturating_add_signed(rng.below(9) as i32 - 4),
+                    y.saturating_add_signed(rng.below(9) as i32 - 4),
+                );
+                let cells = w.cache.movement_cells(Some(id), false);
+                let route =
+                    crate::content::player::path::find(tile, goal, |t| cells.cell(t, Some(goal)));
+                if let Some(p) = w.heartbeats.pending.get_mut(&id) {
+                    p.wander = route
+                        .filter(|path| (1..=4).contains(&path.len()))
+                        .map(|_| goal);
+                    changed |= p.wander.is_some();
+                }
+            }
+            if center.is_none()
+                && generator.is_none()
                 && (scripts[1].0 <= 0
                     || w.cache.inventory.magick.down(id)
                     || w.cache
@@ -892,6 +936,7 @@ impl InventoryReader {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
         }
         staged.heartbeat = Some(HeartbeatContext {
+            player_in_dialogue: w.dialogue.is_some(),
             player_tile: w.cache.player.as_ref().map(Player::tile),
             attachee_in_combat: Some(w.cache.inventory.combat.contains_actor(id)),
             player_in_combat: Some(w.combat_ready()),
@@ -935,6 +980,11 @@ impl InventoryReader {
         if action.is_some() || heartbeat.kill_target.is_some() || heartbeat.attack_player {
             w.actor_exchange(|w| {
                 let current = self.commit_actor_script(w, id, staged)?;
+                // CE applies the OFF toggle before subsequent actions in the
+                // same invocation. Gear, combat and dialogue look up active actors.
+                if off {
+                    w.cache.activate(&w.cache.active.clone());
+                }
                 if matches!(action, Some(ActorAction::Kill)) {
                     self.script_kill(w, current, now)?;
                 }
@@ -958,9 +1008,9 @@ impl InventoryReader {
             })?;
         } else {
             self.commit_actor_script(w, id, staged)?;
-        }
-        if off {
-            w.cache.activate(&w.cache.active.clone());
+            if off {
+                w.cache.activate(&w.cache.active.clone());
+            }
         }
         let redraw = effects.redraw;
         spawn(w);

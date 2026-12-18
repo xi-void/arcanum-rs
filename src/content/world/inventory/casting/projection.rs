@@ -57,6 +57,9 @@ impl State {
         );
         r.facing = self.facing(id);
         r.actor_art = resident.current_art.value();
+        if appearance.blit_flags == Some(0x100) {
+            r.constant_alpha = appearance.alpha.map(|a| a as u8);
+        }
         if resident.concealment.is_some() {
             appearance.critter_flags = appearance.critter_flags.map(|f| f & !mobile::CONCEALED);
         }

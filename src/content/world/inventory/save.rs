@@ -713,6 +713,7 @@ impl Objects {
             .map(|id| &session.state.changes[id].item);
         let art = session.body_art(armor)?;
         let appearance = Appearance::load(vfs, &mut frames, art)?;
+        session.start_manual_turn();
         Ok((session, Arc::new(appearance)))
     }
 }

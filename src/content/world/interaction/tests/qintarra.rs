@@ -108,7 +108,12 @@ fn corpse_amulet() {
     }
     let contents = reader.contents(&w, Some(MYRTH)).unwrap();
     let item = contents.entries.iter().find(|i| i.id == AMULET).unwrap();
-    assert_eq!((item.name.as_str(), item.prototype), ("armor", 8181));
+    // Both description IDs point to 30967. PATCH6 omits that row, so
+    // the M133 inventory fallback resolves the name from PATCH1.
+    assert_eq!(
+        (item.name.as_str(), item.prototype),
+        ("Amulet of N'Tala", 8181)
+    );
     reader
         .transfer(&mut w, AMULET, MYRTH, "player", None)
         .unwrap();

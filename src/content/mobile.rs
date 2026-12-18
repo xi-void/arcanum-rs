@@ -264,6 +264,7 @@ impl ShadowStyle {
 pub(super) struct MobileFrame {
     pub object_index: usize,
     pub additive: bool,
+    pub alpha: Option<u8>,
     pub flat: bool,
     pub caster: Caster,
     pub offset: (i32, i32),
@@ -617,9 +618,19 @@ fn load_critter(
         .ok_or("invalid critter blit scale")?;
     // OF_OFF is handled by world projection. Its heartbeat still needs a resident.
     const UNSUPPORTED: u32 = 0x301f_93c1; // OF_FLAT controls draw order.
-    if flags & UNSUPPORTED != 0 || critter & 1 != 0 || !matches!(f.blit_flags, Some(0 | 0x10)) {
+    if flags & UNSUPPORTED != 0
+        || critter & 1 != 0
+        || !matches!(f.blit_flags, Some(0 | 0x10 | 0x100))
+    {
         return Err(format!("unsupported mobile appearance (flags {flags:#x}, critter {critter:#x}, scale {:?}, blit {:?})", f.scale, f.blit_flags).into());
     }
+    // TIG_ART_BLT_BLEND_ALPHA_CONST uses the object's BLIT_ALPHA byte,
+    // independent of the opacity of other instances using this frame.
+    let alpha = if f.blit_flags == Some(0x100) {
+        Some(f.alpha.ok_or("unresolved constant mobile alpha")? as u8)
+    } else {
+        None
+    };
     let shadow_id = f.shadow_art.unwrap_or(u32::MAX);
     let shadow = ShadowStyle::from_appearance(f);
     let shadow_note = if shadow.is_some() {
@@ -742,6 +753,7 @@ fn load_critter(
     Ok(MobileFrame {
         object_index: 0,
         additive: f.blit_flags == Some(0x10),
+        alpha,
         flat,
         caster,
         offset,
@@ -937,6 +949,7 @@ pub(super) fn load_prop(
     Ok(MobileFrame {
         object_index: 0,
         additive: false,
+        alpha: None,
         flat: flags & 4 != 0,
         caster: Caster { tile, anchor },
         offset,

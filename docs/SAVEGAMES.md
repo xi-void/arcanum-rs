@@ -447,8 +447,152 @@ XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib --
   --ignored --test-threads=2 --nocapture installed_m160_passenger_activation installed_m160_merik_
 ```
 
-### Other campaign checkpoints
+## M161 Shrouded Hills
 
-Retain `nosarahtooneghost` as evidence of the confirmed [QUEST-031 side quest
-blocker](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost). Prepare the Percival
-and Sarah resolution checkpoints during the dedicated side quest correction phase.
+The initial store had six unmodified copies and 19 prepared decisions. Keep it as evidence, including the five subsequent native saves. Use the [two retest slots](#m161-final-native-retest) for the remaining checks. No console or RPC is needed.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-playtest"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1d25d8ea70edf000b5fe300000001
+```
+
+Replace the final argument with a full slot ID below. Prepared names have the prefix `M161 - `. Arrivals shorten travel, retaining the control's inventory, quest decisions and party. The two post-deed mine decisions begin **before** the completion heartbeat. Loading one is sufficient to check the ore without traveling from either town.
+
+| Mine decision | Slot ID | Native check |
+|---|---|---|
+| nosarahtooneghost | `000000000000000018f1d25d8ea70edf000b5fe300000001` | At (120,91) look four tiles north. Hover and click the translucent Bessie at (120,87). Expect the “Sarah, my dear Sarah” overhead line again on repeat. |
+| Tell Percival | `000000000000000018f221367d3db2d1000d2cfc00000000` | Report speaking to his mother and ask about Sarah. The boot is in the pack. |
+| Hear Sarah | `000000000000000018f221399db081ae000d2cfc00000001` | Ask her account and agree to recover the deed. |
+| Stanton | `000000000000000018f2213d42696120000d2cfc00000002` | Allow his heartbeat, then ask for the deed. This control can pay 350g. |
+| Give Percival deed | `000000000000000018f221fa19a87324000d38fd00000003` | Give it to Percival and press for payment. Expect +500g, 1152 complete, 1163 botched. |
+| Mine after 2636 | `000000000000000018f221fb9a8f4773000d38fd00000004` | Percival route. Bessie leaves three pure ore objects. Save and reload, check no new batch. |
+| Give Sarah deed | `000000000000000018f22204ca30cf4d000d38fd00000005` | Return it to Sarah for the sword and completion of both claims. |
+| Mine after 2635 | `000000000000000018f222064e7a30bc000d38fd00000006` | Sarah route. Same departure and ore. |
+| ptone | `000000000000000018f1d24ac7f66d0d000b5fe300000000` | Optional original pre-offer control. Ask Percival about the problem. |
+
+The historical mine pack has insufficient contiguous space. In the prepared report and later branches three bulky items were dropped on the mine floor before taking original boot `2:b1014c5fcefad3118f1d00e02920220c` from the can at (115,85). Nothing was removed from the historical copy. The two sibling branches share the same 350g purchase.
+
+| Inn and bridge decision | Slot ID | Native check |
+|---|---|---|
+| Inn room | `000000000000000018f2211a239663ac000d2b2900000001` | Flags 2301–03 clear. Walk from (90236,84209) into the room toward (90228,84211) with Virgil following. Watch him cross the doorway. Expect voiced “Good god! What's happened here?” once, then a note hint on reentry before pickup. |
+| JoachimsNoteToVirgil | `000000000000000018f1ce0b24ba7175000b220d00000001` | Use the carried note without moving. Read Joachim's letter, close it and wait about 20 unpaused seconds for one “Sorry to interrupt” conversation. |
+| Virgil pending | `000000000000000018f22157d3c26386000d2f5300000001` | Already read. Let the saved delay finish, talk, then reread. No second conversation. |
+| shrouded hills can't read virgils note | `000000000000000018f1cdf8e1458cbf000b220d00000000` | Alternate original reader reproduction. Both old slots have 2303 set. |
+| William | `000000000000000018f22272d80866dc000d413c00000000` | Stand near the impersonator through a heartbeat. Ask about the ring and keep it or accept his offer. Walking past can miss the encounter. |
+| Bridge ambush | `000000000000000018f2227557b70659000d413c00000002` | Beyond the trigger with the ring retained. Wait for the second agent, refuse him, then look for the Zephyr orders and amulet after combat. |
+| payluka | `000000000000000018f1d367528f57c2000b5fe30000000a` | Original toll control. Paying 1000g gives a key and leaves the crew in place. |
+| Bluff Lukan | `000000000000000018f222172eec0e20000d3b6b00000000` | Persuasion variant. Apologize, flatter him and pose as Underground authority. Expect 200g, a key, one Fate Point and his departure. |
+| Last materials | `000000000000000018f2227373b32956000d413c00000001` | Break the last intact pile beside the other two. Check the completion message. |
+| Report sabotage | `000000000000000018f22275f575b7c7000d413c00000003` | Report to Lukan for the key and ask about the Thieves Underground. |
+
+| Other decisions | Slot ID | Native check |
+|---|---|---|
+| Control box | `000000000000000018f222297bc73f27000d3b6b00000003` | Jongle's job accepted. Destroy the controller, leave with Hervor alive and allow three unpaused minutes for word to reach Owens. |
+| Dolan | `000000000000000018f2222f7f779444000d3b6b00000005` | Ask Charles for Jongle's packet. No other Dernholm job required. |
+| Repair first | `000000000000000018f22239ba29bfa4000d3b6b00000006` | Before any accusation, apologize to Owens and offer the sprocket for 100g. Jongle refuses further work when revisited. |
+| Protect Doc | `000000000000000018f222564be782e9000d3ee000000003` | Raethrys has exposed Jacob and joined Doc outside. Enter the bank and check all three robbers and Doc participate. |
+| riztezze test 02 | `000000000000000018f1d301b9ff7f00000b5fe300000007` | Choose the boot or camera. Only the chosen object should leave the pack. |
+| Sogg | `000000000000000018f2225c3f4257b8000d3ee000000004` | Effective CH9 after the CH8 refusal. Ask him to join. Virgil remains. |
+
+**Integrity.** The paths below are relative to `$HOME/.local/share/arcanum-rs`. The two inn sources are in `saves/`. The mine pair, payluka and riztezze test 02 are in `regression-fixtures/m156-playtest/arcanum-rs/saves/`. The evidence copy of the ghost save matches. The replay store contains the automated inputs. All 136 protected files matched their pre-run SHA-256 hashes. The playtest manifest covers all 25 slots and has SHA-256 `53fabc6801c4ee7f9a402263b5728c81c1e8b84064713af8b544b2641d869a41`.
+
+The game installation was accessed read-only. The resource manifest covers 6,238 files and was recorded and verified **after** testing. Its SHA-256 is `4c1d8403e1b127aeb49325d7a866e57c1d3b7f41143876e1da5d05d7cee908e7`. It serves as a baseline for subsequent checks.
+
+```sh
+replay="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-replay"
+sha256sum --quiet --check "$replay/originals.sha256"
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet --check ../../SHA256SUMS)
+(cd "$game" && sha256sum --quiet --check "$replay/resources.sha256")
+XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
+  --ignored --test-threads=2 installed_m161_
+```
+
+## M161 final native retest
+
+The player accepted the earlier follow-up except for Bessie's hover color and Hervor's response to attacking the control box. Use these two unchanged slots from the same isolated store. Save to **New** if checking persistence.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-followup"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1d25d8ea70edf000b5fe300000001
+```
+
+1. **nosarahtooneghost** · `000000000000000018f1d25d8ea70edf000b5fe300000001`. Move the pointer on and off Bessie near (120,87). Her body should stay near-black and equally translucent as she moves. The cursor should still identify her. Click for the Sarah line.
+2. **M161 - Control box** · `000000000000000018f222297bc73f27000d3b6b00000003`. Use Escape → Load Game, or substitute this ID above. Enter fast turn-based combat. Ctrl + left-click the box once per shot and let each impact resolve. Expect 2 AP per shot, overhead warnings and a hostile Hervor on the fifth witnessed hit in this save. The box should still be intact. A hit that destroys it provokes him immediately. No need to finish the fight or report back.
+
+SHA-256 for the mine and control box respectively is `a75e3d0b450e2f0cbde669421a17a56c69375915b3ad03a28f473e3adbc3299e` and `6214121af546826cbf412df641ccd253916d1a3906c75d6b094dce9c31f3fb10`. The automated copies in `m161-replay` match these slots. The [original follow-up manifests](#m161-native-follow-up) still apply.
+
+After the optimized windowed build, SHA-256 verification passed for all 6,238 installed resource entries, the 136 original save entries, two M160 controls, 30 initial playtest entries, 11 follow-up slots and the two replay copies. These are manifest counts and may overlap.
+
+## M161 native follow-up
+
+These are the earlier decisions for reference. Run from the repository root. Start in the mine, then use Escape → Load Game or replace the last argument with a full slot ID. Save to **New**. These are isolated copies.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-followup"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f1d25d8ea70edf000b5fe300000001
+```
+
+| Embedded name | Slot ID | Short check |
+|---|---|---|
+| nosarahtooneghost | `000000000000000018f1d25d8ea70edf000b5fe300000001` | Near (120,87) look for a nearly black translucent figure. Wait through several AI ticks for walking, then hover and talk for the Sarah line. |
+| bessiemolotov | `000000000000000018f22797301420e8000d61e600000002` | Bessie starts at (118,85) in this save. Throw a Molotov at nearby ground, avoiding the PC. No shove, retaliation or interruption of wandering. Talk again. |
+| fastturnbasedcanrunaroundnormallz | `000000000000000018f226fde1f9c5fa000d61e600000000` | Already armed with no enemy. In fast TB click a few tiles away. Expect AP movement without running frames. End turn to refresh. Exit combat to walk freely. |
+| M161 - Control box | `000000000000000018f222297bc73f27000d3b6b00000003` | Enter fast TB, then Ctrl + left-click the temple control box. Each firearm order costs 2 AP. No automatic repeat. Compare ordinary TB if desired. |
+| shrouded hills herbalist | `000000000000000018f1ce36a79dafe3000b220d00000002` | First contact with Gaylin, 1160 Unknown. Use the work route below. |
+| gaylinnoquestnotfound | `000000000000000018f22811f343bb32000d65b400000000` | Request already recorded. Ask for Expert Heal. Expect a skill refusal, then normal conversation. |
+| M161 - Expert Heal | `000000000000000018f228f9f4aab13c000d7c9600000000` | Qualified copy. Pay 500g, finish the dialogue and reload a new save. Expert should remain. |
+| M161 - Bluff Lukan | `000000000000000018f222172eec0e20000d3b6b00000000` | Talk to Lukan using the sequence below. He walks away and gives the key. Use the gate. |
+| ristezzeloop | `000000000000000018f227696c7cc37b000d61e600000001` | Optional authored cycle. Ask about initials and metal, then select the goodbye. |
+| ristezzeringagain | `000000000000000018f227bf7ca9a9f3000d61e600000003` | Optional retained ring after boot hand-in. Information remains, the exchange is closed. |
+| M161 - Myrth | `000000000000000018f2291ba025db28000d7e9900000000` | Optional later control. Raethrys after Loghaire at story 8, two tiles from the elf in his house. No need to pursue any Stillwater quests. |
+
+**Gaylin.** Choose “I am looking for work. Do you require assistance with anything?” → “Yes.” → “Where do you think it may be?” → goodbye (28, 116, 120, 128). Her request is recorded as **Mentioned** when she describes N’Tala. The work question disappears. For training choose “Can you train me to be an Expert healer?” In the qualified copy choose “It is. Here. Can we begin immediately?” → “Thank you.” → goodbye (26, 103, 109, 90). The copy increases Heal investment by two points and retains the original Apprentice rank.
+
+**Lukan.** This copy of `payluka` has two Persuasion points invested, meets the effective Persuasion 4 and speech Intelligence 5 checks, and starts before either bridge assignment. No prior Underground introduction is needed. The opening repairs his low reaction. Pick these visible replies in order. Numbers are D1041 line IDs, not hotkeys.
+
+| Step | Reply |
+|---|---|
+| 1 · 5 | What have I done to offend? Allow me to make amends... |
+| 2 · 384 | Great Lukan! Prince of Thieves! Accept my humblest apologies! |
+| 3 · 389 | Thank you SO much. May I ask you something? |
+| 4 · 28 | I need to cross this bridge, Lukan. |
+| 5 · 90 | Hmmm. I may be able to persuade you otherwise... |
+| 6 · 152 | Uhhh...I'm a thief as well. We share a common bond. |
+| 7 · 157 | This is my disguise. I'm posing as an outlander... |
+| 8 · 164 | The word gets around...you know how it is... |
+| 9 · 171 | Yeessss...Thieves Underground. Right. They sent me here. |
+| 10 · 176 | Tarant's, of course. We're the best informed of them all. |
+| 11 · 181 | Believe me, your TERRORIZING here hasn't gone unnoticed... |
+| 12 · 189 | Yes. Actually, that's the reason I'm here... |
+| 13 · 193 | Hmmm. I'm not so sure... |
+| 14 · 200 | Okay, Lukan. I believe you. But we do have a situation here. |
+| 15 · 206 | Yes, there might be a possibility. There are reparations... |
+| 16 · 212 | That sounds fair. Let's call it 200 gold pieces. |
+| 17 · 217 | This money will go a long way towards clearing your name... |
+| 18 · 223 | Take your time...but I don't want to see you here if I return. |
+| 19 · 229 | Thank you...I think. Good day, Lukan. |
+
+Lukan pays **you** 200g. Check +800 XP, +1 Fate Point and the gate key. The leaf at (90099,84189) stays closed until used. His party changes standpoints. This does not complete an unaccepted Owens assignment.
+
+**Provenance.** The five new native saves and the two prepared bridge and temple slots came from `m161-playtest/arcanum-rs/saves`. The name fragment `canrunaroundnormallz` matches the longer embedded name above. No second embedded `no sarahtooneghost` was found in the regular or fixture stores. The unspaced name has the same ID and bytes in the original M156 playtest, evidence and M161 copies. The pre-offer herbalist is a regular save. The Myrth copy uses `stillwater elf` (`000000000000000018ef9bbd07af707a0000e79b00000002`) with a shortened arrival, preserving story and actor state.
+
+The local `protected.sha256` records all 30 source slots from the initial native store (manifest SHA-256 `33165239add7105413d743c7c3aef585f9a5212a6406c1b97b914ff73c3e2bae`). The 11 follow-up slots are listed in `SHA256SUMS` (manifest SHA-256 `2009f40927ee614e328d9e9f21e113b5aaba2fdc38d8911529946553c884c711`). The automated replay store remains separate.
+
+After both release builds, the 30 native sources, 136 previously protected slots, two additional M160 controls, 11 follow-up copies and 6,238 installed files all matched their SHA-256 manifests.
+
+```sh
+replay="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-replay"
+sha256sum --quiet --check "$play/protected.sha256" "$replay/originals.sha256" "$replay/m160-controls.sha256"
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet --check ../../SHA256SUMS)
+(cd "$game" && sha256sum --quiet --check "$replay/resources.sha256")
+XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
+  --ignored --test-threads=2 installed_m161r_
+```

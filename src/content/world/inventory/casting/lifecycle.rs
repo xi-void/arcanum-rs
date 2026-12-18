@@ -168,7 +168,8 @@ impl InventoryReader {
             {
                 let mut area = p.clone();
                 area.targets = p.maintain_targets.clone();
-                if let Ok(t) = self.program_targets(w, &area, Aim::Tile(*center), &source) {
+                if let Ok(t) = self.program_targets(w, r.spell, &area, Aim::Tile(*center), &source)
+                {
                     targets = t
                 }
             }

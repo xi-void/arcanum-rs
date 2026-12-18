@@ -77,11 +77,11 @@ impl Conversation {
         );
         first_line(vfs, &path, key + 50 * self.social_class.unwrap_or(0), 50)
     }
-    fn npc_override(&self, vfs: &mut Vfs, gender: i32, key: i32) -> Option<String> {
-        if self.override_script <= 0 {
+    fn npc_override(vfs: &mut Vfs, script: i32, gender: i32, key: i32) -> Option<String> {
+        if script <= 0 {
             return None;
         }
-        let path = super::super::script::path(vfs, self.override_script).ok()?;
+        let path = super::super::script::path(vfs, script).ok()?;
         let stem = path.strip_prefix("scr/")?.strip_suffix(".scr")?;
         let dlg = Dialogue::load(vfs, &format!("dlg/{stem}.dlg")).ok()?;
         let line = dlg.lines.get(&key)?;
@@ -99,7 +99,9 @@ impl Conversation {
         stats: &CharacterStatistics,
         start: i32,
     ) -> Result<String, String> {
-        if let Some(text) = self.npc_override(vfs, stats.gender, 9999 + start / 1000) {
+        if let Some(text) =
+            Self::npc_override(vfs, self.override_script, stats.gender, 9999 + start / 1000)
+        {
             return Ok(text);
         }
         let gender = |g| if g == 1 { 'm' } else { 'f' };
@@ -123,24 +125,50 @@ impl Conversation {
         )
     }
 
+    fn npc_generic(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+        start: i32,
+    ) -> Result<String, String> {
+        Self::npc_generic_message(
+            vfs,
+            self.override_script,
+            self.npc_gender,
+            stats.gender,
+            start,
+        )
+    }
+
+    // CE dialog_copy_npc_generic_msg also supplies warnings outside a
+    // conversation. Try the override, then GD_NPC by speaker and listener.
+    pub(crate) fn npc_generic_message(
+        vfs: &mut Vfs,
+        script: i32,
+        speaker: Option<i32>,
+        listener: i32,
+        start: i32,
+    ) -> Result<String, String> {
+        if let Some(text) = Self::npc_override(vfs, script, listener, 11999 + start / 100) {
+            return Ok(text);
+        }
+        let gender = |g| if g == 1 { 'm' } else { 'f' };
+        let path = format!(
+            "mes/gd_npc_{}2{}.mes",
+            gender(speaker.ok_or("Unknown speaker gender")?),
+            gender(listener)
+        );
+        first_line(vfs, &path, start, 100)
+    }
+
     pub(crate) fn identification_messages(
         &self,
         vfs: &mut Vfs,
         stats: &CharacterStatistics,
     ) -> Result<[String; 3], String> {
-        let gender = |g| if g == 1 { 'm' } else { 'f' };
-        let path = format!(
-            "mes/gd_npc_{}2{}.mes",
-            gender(self.npc_gender.ok_or("Unknown speaker gender")?),
-            gender(stats.gender)
-        );
-        let generic = |vfs: &mut Vfs, start| {
-            self.npc_override(vfs, stats.gender, 11999 + start / 100)
-                .map_or_else(|| first_line(vfs, &path, start, 100), Ok)
-        };
         Ok([
-            generic(vfs, 5800)?,
-            generic(vfs, 5700)?,
+            self.npc_generic(vfs, stats, 5800)?,
+            self.npc_generic(vfs, stats, 5700)?,
             self.npc_class(vfs, stats, 2000)?,
         ]
         .map(|s| {
@@ -300,18 +328,8 @@ impl Conversation {
                 } else {
                     6300
                 };
-                let path = format!(
-                    "mes/gd_{}{}2{}.mes",
-                    if self.npc_intelligence.is_some_and(|n| n <= 4) {
-                        "dumb_"
-                    } else {
-                        ""
-                    },
-                    if self.npc_gender == Some(1) { 'm' } else { 'f' },
-                    if stats.gender == 1 { 'm' } else { 'f' }
-                );
                 choice(pc(600)?, None);
-                first_line(vfs, &path, key, 100)?
+                self.npc_generic(vfs, stats, key)?
             }
         };
         let mut turn = Turn {

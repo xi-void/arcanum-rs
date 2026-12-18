@@ -35,6 +35,7 @@ pub(super) struct Structure {
     pub proto: u32,
     pub flags: u32,
     pub subtype: u32,
+    pub notify: i32,
     pub material: Option<u32>,
     pub fields: StructureFields,
     pub tile: (u32, u32),
@@ -177,6 +178,9 @@ pub(super) fn prepare(
                 proto: s.record.prototype.0,
                 flags: s.appearance.flags,
                 subtype: s.appearance.scenery_flags,
+                // ai_notify_portal_container_guards checks the guard class
+                // for scenery, with no designated NPC name.
+                notify: -1,
                 fields,
                 material: s.material,
                 tile: s.tile,
@@ -211,6 +215,7 @@ pub(super) fn prepare(
                 proto: p.record.prototype.0,
                 flags: p.appearance.flags,
                 subtype: p.appearance.portal_flags,
+                notify: p.notify,
                 fields: p.structure,
                 material: p.material,
                 tile: p.placement.tile,
