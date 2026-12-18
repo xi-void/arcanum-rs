@@ -20,7 +20,7 @@ mod bridge;
 mod followup;
 mod town;
 
-fn checkpoint(slot: &str) -> save::State {
+pub(super) fn checkpoint(slot: &str) -> save::State {
     save::Store::user().unwrap().load(slot).unwrap()
 }
 
@@ -32,7 +32,7 @@ fn export(w: &InteractiveWorld, s: &mut save::State, label: &str) {
     }
 }
 
-fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
+pub(super) fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
     let (mut w, mut r) = tulla::restore(s);
     w.learn_areas(&s.discovered);
     let clock = Clock::from_save(s.clock);
@@ -43,7 +43,7 @@ fn restore(s: &save::State) -> (InteractiveWorld, InventoryReader) {
     (w, r)
 }
 
-fn arrive(
+pub(super) fn arrive(
     w: &mut InteractiveWorld,
     s: &mut save::State,
     map: i32,
@@ -61,7 +61,12 @@ fn arrive(
     )
 }
 
-fn talk(w: &mut InteractiveWorld, r: &mut InventoryReader, script: i32, lines: &[i32]) -> String {
+pub(super) fn talk(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    script: i32,
+    lines: &[i32],
+) -> String {
     let id = actors(w, Event::Dialogue, script)[0].key();
     r.talk_to_actor(w, &id).unwrap();
     for &line in lines {

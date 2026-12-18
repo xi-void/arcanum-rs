@@ -449,7 +449,7 @@ XDG_DATA_HOME="$play" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib --
 
 ## M161 Shrouded Hills
 
-The initial store had six unmodified copies and 19 prepared decisions. Keep it as evidence, including the five subsequent native saves. Use the [two retest slots](#m161-final-native-retest) for the remaining checks. No console or RPC is needed.
+The initial store had six unmodified copies and 19 prepared decisions. Keep it as evidence, including the five subsequent native saves. The [two retest slots](#m161-final-native-retest) passed native acceptance. No console or RPC is needed.
 
 ```sh
 play="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-playtest"
@@ -512,7 +512,7 @@ XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib 
 
 ## M161 final native retest
 
-The player accepted the earlier follow-up except for Bessie's hover color and Hervor's response to attacking the control box. Use these two unchanged slots from the same isolated store. Save to **New** if checking persistence.
+[Merged PR 168](https://github.com/xi-void/arcanum-rs/pull/168) records all native checks passed, including Bessie's hover color and Hervor's response to attacking the control box. These two unchanged slots remain available in the same isolated store. Save to **New** if checking persistence.
 
 ```sh
 play="$HOME/.local/share/arcanum-rs/regression-fixtures/m161-followup"
@@ -595,4 +595,79 @@ sha256sum --quiet --check "$play/protected.sha256" "$replay/originals.sha256" "$
 (cd "$game" && sha256sum --quiet --check "$replay/resources.sha256")
 XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
   --ignored --test-threads=2 installed_m161r_
+```
+
+## M162 Gladys playtest
+
+**Native acceptance passed.** The player confirmed peaceful reconciliation, negotiating a fee, pickpocketing, insulting Archibald, hostile acquisition and Gladys's rejection after being told of Archibald's death. Raethrys's **Sold Your Soul** background continued to restrict her effective alignment as expected. The raw rewards below can therefore differ from the change shown on her character sheet.
+
+**Start with M162 - Nominal fee** for the shortest peaceful check. Raethrys is beside Archibald after hearing Bernard's full story. Choose the [second Archibald conversation](#m162-peaceful-responses) below. For ordinary reconciliation, take the free option even though this character also qualifies for payment.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m162-playtest"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f2532c1f8079c3000e53dc00000000
+```
+
+Use Escape → Load Game or replace the slot ID. Save to **New**. The store is isolated from ordinary saves. All three speakers are on map 5000. The prepared dock scenes move the PC directly beside Archibald. Virgil remains a follower and may still be near Gladys. No quest state, reaction, flags or item ownership were assigned during preparation.
+
+| Checkpoint | Slot ID | Decision |
+|---|---|---|
+| gladysesquire | `000000000000000018f2508710c1d6e9000e366f00000002` | Unchanged copy by Gladys. Start here for the entire quest, including the low-reaction greeting. |
+| M162 - First confrontation | `000000000000000018f2537f977f59ba000e53dc00000005` | Esquire beside Archibald before the first conversation. Follow the lead, steal the ring or provoke combat. |
+| M162 - Persuasion check | `000000000000000018f25346b25b360f000e53dc00000001` | Esquire after Bernard. Try the attraction line with Persuasion 0, spend his one existing character point on Persuasion, then talk again. The same words now succeed at 4. |
+| M162 - Nominal fee | `000000000000000018f2532c1f8079c3000e53dc00000000` | Raethrys after Bernard. Only this prepared build has stat edits. Charisma 8 → 9 and Persuasion investment 0 → 2 give effective 8. Choose free delivery, payment or a waiver. |
+| M162 - Tell the truth | `000000000000000018f2536bef5f8316000e53dc00000004` | Raethrys beside Gladys with the ring after killing Archibald. Confess, conceal his death or hold out for payment. |
+
+### M162 peaceful responses
+
+Use **speech Intelligence ≥5** and **effective Persuasion ≥4**. In these controls one invested rank gives 4 with Charisma ≥6. Only the paid offer requires 8 and therefore Charisma ≥9. Neither original starts qualified. There is no alignment or story requirement. Numbers below are DLG line IDs for reference, not menu positions.
+
+| Speaker | Select in order |
+|---|---|
+| Gladys near (79110,105563) | **161** Is there anything I can help you with? → **11** Please, tell me. Perhaps I could help. → **22** When did you last see the ring? → **81** When did he die? → **92** Who else could I talk to about your son? → **181** How can I find this Archibald? → **191** I will talk to him. Perhaps he knows something. → **49** I will return shortly. |
+| Archibald near (79102,105640) | **2** May I ask your name, good sir? → **11** Gladys sent me. She thinks you might know something of a ring? → **61** I can not believe you would be so cruel to an old lady, sir! → **89** All right, I am leaving. |
+| Bernard near (79106,105661) | Esquire starts at reaction 38. Choose **4** Please, excuse my presence, sir. I mean no offense. → **54** Goodbye. **Talk to him again.** His reaction is now 41. Raethrys starts at 52 and skips this exchange. |
+| Bernard's story | **2** Who are you? → **19** Bernard? Are you the son of Archibald? → **61** Gladys thinks your father might know something about a ring. → **71** What do you mean? → **81** Then why does she say it was stolen? → **91** Have you tried to talk sense into them? → **109** I see. Thank you for your time. If already introduced, start with **8** Can I ask some more questions? → **48** Are you the son of Archibald? |
+| **Second Archibald conversation** | **101** No. I had a conversation with your son... → **111** I know what is going on between you and Gladys. → **121** I think Gladys is attracted to you. → **21** She confided in me that she was interested in you. → **33** I'm sure she'd want to show you her..."gratitude". → **42** It would be my pleasure. |
+| Gladys | **165** I have found your ring. → **102** Archibald gave it to me, along with his regards. → **131** You should pay him your respects. → **209** Good luck. |
+
+Expect one heirloom, then Completed, **1,600 XP and +70 raw alignment** on return. The second 800 XP comes from 131. Archibald and Gladys thank you on repeat. There is no scripted reunion scene. If Archibald growls and ends the conversation after the attraction reply, you got **122**, the identical failure text at 0–3. Raise Persuasion and retry. If he still opens with his original greeting, check that Bernard reached his answer to 91.
+
+**Fee variation.** Instead of 42 choose “I could be persuaded to, for a nominal fee.” At 8, **51** accepts 50g, **52** declines the offered money for +50 more alignment (total +120), and **53** starts combat. At 4–7, **171** apologizes and takes the ring for free. Alternatively, leave at **179** and return for **102**. The [branch matrix](QUEST_COVERAGE.md#m162-gladys-and-the-family-ring) covers the other outcomes.
+
+### M162 theft, combat and returns
+
+* **Pick Pocket.** From First confrontation, press **F**, reserve critical Pick Pocket and close with Space. Use Pick Pocket on Archibald. Take his worn ring from the equipment view. The guaranteed transfer consumes the Fate Point. Return without speaking to Bernard for the ordinary reward.
+* **Combat.** Reload First confrontation. Ask Archibald's name and mention Gladys as above, then **62** “You'll give me the ring, or I will thrash you!” → **81** “You'll be dead before he gets here!” The threat alone gives no ring. Defeat him and open his corpse to take it.
+* **Ordinary return.** In Tell the truth or after theft, choose **165 → 101** “Uh, Archibald...gave it to me.” → **261** “Of course, here it is.” → **111**. Expect Completed, 800 XP, +70 raw alignment and no payment. Asking for 50 and relenting (**260 → 141 → 111** instead of **261 → 111**) gives the same result.
+* **Botched.** Reload Tell the truth. Confess at **165 → 103** or demand payment at **165 → 101 → 260 → 142**. Both keep the ring and award no quest XP or money. Holding out also costs 50 alignment.
+
+After returning the ring, speak to Gladys again and check for a single reward after saving and reloading. If a response is missing, please capture the full dialogue and the character sheet showing Intelligence, Charisma and Persuasion. Include the slot name and current journal entry. A matching original-game screenshot at the same choice would help isolate any difference.
+
+### M162 source controls
+
+Both controls are fresh for 1003 and 1001, with Virgil following, one Fate Point each, Pick Pocket 0, no heirloom, no rumor 2212 and flags 1001, 1002, 2618–2622 clear. Both have an ordinary 8074 ring. The target has the same prototype but carries name 2801. Attributes are effective ST/DX/CN/BE/IN/PE/WP/CH, alignment is raw. Equipment numbers are serialized prototypes.
+
+| Control | Character and inventory | Journal and location |
+|---|---|---|
+| gladysraethrys · `000000000000000018f2503bc5c28c7d000e366f00000000` | Raethrys Telvanni, female elf, level 21, 171,264 XP, +100 magick, −65 alignment. 14/21/12/9/8/8/18/8. No unspent points. 91,589g, 48 backpack records, weapon 6115, armor 8114, boots 8073. | (79109,105564), hour 447, story 1. Accepted 1010/1011/1036/1058. Completed 1032/1034/1037/1060. |
+| gladysesquire · ID above | Esquire, male human, level 9, 35,345 XP, 66 tech, −70 alignment. 8/18/5/7/11/18/8/7. One unspent point. 93,344g, 57 backpack records, weapon 6065, armor 8064, gauntlets 8198. | (79109,105565), hour 487, story 0. Accepted 1010/1058/1059/1158. Completed 1034. Mentioned 1160. |
+
+SHA-256 of the complete original files, in table order, is `af67f678d87391c02ceb23686922350ce507cd5ea5fbd2c6745d81248b2e7385` and `cb55ad5fd3328b334d05dd3eff068067bb3fd68dc427f493b003d6f0f1a74ca4`. The test store holds byte copies. Other test-only variations use one rank on Raethrys, speech IN 4/5, two ranks capped at 3/7 with CH 5/8, or Esquire with Melee 12 and then CH 10. Esquire's Persuasion purchase spends his own point. Theft uses the existing Fate Point. Combat tests resolve ordinary weapon impacts and Dying callbacks without playing turns manually.
+
+**M162 automated validation.** All 10 installed tests, four earlier controls, 353 default tests and 402 windowed tests passed. Formatting, strict all-target and all-feature Clippy, the optimized Linux windowed build and diff checks passed. After the build, SHA-256 matched for 77 ordinary saves, the walkthrough, four isolated inputs, all five player checkpoints, the earlier protected manifests and 6,238 installed files. The playtest manifest's SHA-256 is `45c45952fb0d6fc26b13855cc7be7589323efb5b6d8133297bdbfedbcffc5319`.
+
+Run the installed checks from the repository root with `play` and `game` as above. The replay store contains both original controls and the earlier regression inputs. The player slots have their own checksum list.
+
+```sh
+replay="$HOME/.local/share/arcanum-rs/regression-fixtures/m162-replay"
+XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
+  --ignored --test-threads=2 installed_m162_
+sha256sum --quiet -c "$replay/originals.sha256"
+(cd "$replay/arcanum-rs/saves" && sha256sum --quiet -c ../../inputs.sha256)
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
+(cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
 ```

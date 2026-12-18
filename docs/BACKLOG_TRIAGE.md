@@ -1,12 +1,18 @@
 # Campaign coverage and backlog triage
 
+## M162 Gladys's family ring
+
+**Quest 1003 · [Native acceptance passed](SAVEGAMES.md#m162-gladys-playtest).** The installed interaction succeeds on M161. Both controls start at Persuasion 0. Esquire must first get past Bernard's reaction 38 and can spend his remaining character point to reach effective Persuasion 4. Archibald's success and failure replies look identical. See the [branch evidence](QUEST_COVERAGE.md#m162-gladys-and-the-family-ring).
+
+Keep the [authored dead ends](KNOWN_ISSUES.md#m162-gladyss-family-ring) separate from engine defects. No campaign override or wider regional change.
+
 ## M161 Shrouded Hills
 
-**Two native checks remain.** Use the [mine and temple saves](SAVEGAMES.md#m161-final-native-retest). The [regional results](QUEST_COVERAGE.md#m161-native-findings) separate accepted branches, installed controls and authored restrictions.
+**Native acceptance passed.** [Merged PR 168](https://github.com/xi-void/arcanum-rs/pull/168) closes the [mine and temple retests](SAVEGAMES.md#m161-final-native-retest). The [regional results](QUEST_COVERAGE.md#m161-native-findings) separate accepted branches, installed controls and authored restrictions.
 
 * **Accepted.** Bessie's interaction, both deed outcomes and ore, Virgil's room reaction and note, William's tested encounters, physical bridge crossing, construction materials, engine sabotage, delivery and repair, Doc's defense and reward, Lloyd's reward and Sogg recruitment. Keep M149 teller acceptance.
 * **Follow-up accepted.** Bessie's ordinary tint, wandering and Molotov behavior, manual fast TB movement, control-box AP, Gaylin's first offer and Expert Heal checks, and Lukan's qualified bluff. Preserve the authored Ristezze replies and Myrth's story gate. The player confirmed early absence in vanilla.
-* **Corrected pending native check.** Hover must retain the constant-alpha palette. Witnessed hits on the control box must warn and eventually provoke Hervor. M160 rejected the blit entirely and already lacked the structural guard notification.
+* **Final corrections accepted.** Hover retains the constant-alpha palette. Witnessed hits on the control box warn and eventually provoke Hervor. M160 rejected the blit entirely and already lacked the structural guard notification.
 * **Boundaries.** No new region. Keep restocking, general follower gear, HUD, corpse paperdoll, combat input, sleep fade and necromancy separate.
 
 ## M160 Crash Site and nearby quests
@@ -31,10 +37,10 @@
 
 The [quest inventory](QUEST_COVERAGE.md) is the research baseline for review. The [regional playtesting order](QUEST_COVERAGE.md#regional-testing-order) is the active queue. Start with the Crash Site and nearby encounters, then Shrouded Hills, Cumbria and Tarant. Carry companion checks along each route. Keep skill training, college trials and the Ancient Gods sequence for dedicated passes. Ordinary local jobs with blessings or altar repairs stay in the regional pass.
 
-The [initial census](QUEST_COVERAGE.md#coverage-totals) identifies 153 formal journal candidates across the campaign. The regional and companion queue contains 185 records including unlogged encounters and rumor assignments. Two have native verification at the defined encounter scope, 35 have partial evidence, three are blocked and 145 are untested. The scopes overlap. No whole formal quest has all intended branches verified.
+The [coverage totals](QUEST_COVERAGE.md#coverage-totals) identify 153 formal journal candidates across the campaign. The regional and companion queue contains 185 records including unlogged encounters and rumor assignments. The scopes overlap.
 
 * **First regional pass** covers [Crash Site loot, companions, the exit agent, Brehgo and Arbalah](QUEST_COVERAGE.md#m160-crash-site-branch-matrix). Use Raethrys and Esquire and preserve the early evidence needed for later jobs.
-* **M161 Shrouded Hills** has [two native checks](SAVEGAMES.md#m161-final-native-retest) left. Both Virgil events and Doc's defense passed native acceptance.
+* **M161 Shrouded Hills** passed native acceptance, including both Virgil events and Doc's defense.
 * [Blockers and evidence](QUEST_COVERAGE.md#blockers-and-first-milestone) distinguish current player reports, repeatable test failures and missing engine paths. Use the [checkpoint key](QUEST_COVERAGE.md#checkpoint-key) before arranging a new playthrough. M159 adds no gameplay fixes or new acceptance.
 
 ## M142 snapshot and intervening milestones
@@ -114,7 +120,7 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | Issue and triage | Gameplay impact, evidence and likely boundary | Native evidence still needed |
 |---|---|---|
 | [SAVE-003 · Gaylin restock identity](KNOWN_ISSUES.md#save-003-merchant-restock-identity) · R/P1 | M156 resolves map-owned generated merchants for accounts and restocks and checks the stock owner. | Native acceptance passed for original save recovery, transactions, training, restocking and subsequent saves and reloads. [Checkpoint sequence](#merchant-save-integrity) |
-| [QUEST-031 · Bessie Toone’s ghost](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost) · R/P1 | M161 restored the placed actor. Both deed returns, ore, wandering and Molotov accepted. | Verify color under the pointer. |
+| [QUEST-031 · Bessie Toone’s ghost](KNOWN_ISSUES.md#quest-031-bessie-toones-ghost) · R/P1 | M161 restored the placed actor. Both deed returns, ore, wandering and Molotov accepted. | Hover accepted. |
 | [TRADE-004 · Camera-dependent restocking](KNOWN_ISSUES.md#trade-004-merchant-restocking-and-camera-visibility) · C/P2 | In `testrestock`, Gaylin replenishes only off screen. RS requires restocking by elapsed game time and each merchant’s authored interval regardless of visibility. Preserve inventory generation rules. | In a future merchant lifecycle milestone compare visible and off-screen deadlines, including active barter and reload. Protect the transaction and avoid duplicate rolls. SAVE-003 remains accepted. |
 | [TRADE-003 · Stack quantity selector](KNOWN_ISSUES.md#trade-003--ammunition-quantity-selection) · C/P2 | In `testarrows` the selector opens, but moving to a screen edge aborts the transaction. Check modal input capture and edge scrolling in a future UI milestone. | Buy and sell stacks. Camera movement and unrelated world input must stay blocked until confirmation or cancellation. Check both balances and inventories. |
 | [INV-013 · Renewable trash](KNOWN_ISSUES.md#inv-013-renewable-trash-containers) · C/P2 | `trashrestock` covers the blacksmith’s and Ristezze’s shops in Shrouded Hills. Inspect placements, prototypes, inventory sources and scheduling. Renewable trash should refresh once per game day. | Check both locations across a day boundary and reload. Preserve ordinary persistent containers, quest containers and player storage. |
