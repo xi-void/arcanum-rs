@@ -38,10 +38,10 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-struct Fixture(PathBuf);
+pub(super) struct Fixture(pub(super) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         loop {
             let path = std::env::temp_dir().join(format!(
@@ -57,7 +57,7 @@ impl Fixture {
         }
     }
 
-    fn write(&self, path: &str, data: &[u8]) -> PathBuf {
+    pub(super) fn write(&self, path: &str, data: &[u8]) -> PathBuf {
         let path = self.0.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, data).unwrap();

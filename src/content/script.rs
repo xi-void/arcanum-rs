@@ -4913,7 +4913,7 @@ pub(super) mod tests {
         }
     }
 
-    fn original_rows(count: usize, fields: &[(usize, u32)]) -> Vec<u8> {
+    pub(in crate::content) fn original_rows(count: usize, fields: &[(usize, u32)]) -> Vec<u8> {
         let mut bytes = vec![0; 64 + count * 132];
         bytes[52..56].copy_from_slice(&(count as u32).to_le_bytes());
         for &(offset, word) in fields {

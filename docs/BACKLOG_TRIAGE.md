@@ -18,6 +18,7 @@ Keep the [authored dead ends](KNOWN_ISSUES.md#m162-gladyss-family-ring) separate
 
 **Native acceptance passed.** [Merged PR 168](https://github.com/xi-void/arcanum-rs/pull/168) closes the [mine and temple retests](SAVEGAMES.md#m161-final-native-retest). The [regional results](QUEST_COVERAGE.md#m161-native-findings) separate accepted branches, installed controls and authored restrictions.
 
+* **[PR 168 equipment follow-up](KNOWN_ISSUES.md#equipment-destroyed-during-insertion).** Scripted destruction now applies independently to incoming and displaced equipment, including follower replacements. Synthetic regressions cover the defect. The installed UAP deed uses ordinary transfer.
 * **Accepted.** Bessie's interaction, both deed outcomes and ore, Virgil's room reaction and note, William's tested encounters, physical bridge crossing, construction materials, engine sabotage, delivery and repair, Doc's defense and reward, Lloyd's reward and Sogg recruitment. Keep M149 teller acceptance.
 * **Follow-up accepted.** Bessie's ordinary tint, wandering and Molotov behavior, manual fast TB movement, control-box AP, Gaylin's first offer and Expert Heal checks, and Lukan's qualified bluff. Preserve the authored Ristezze replies and Myrth's story gate. The player confirmed early absence in vanilla.
 * **Final corrections accepted.** Hover retains the constant-alpha palette. Witnessed hits on the control box warn and eventually provoke Hervor. M160 rejected the blit entirely and already lacked the structural guard notification.

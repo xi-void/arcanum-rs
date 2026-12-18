@@ -989,10 +989,19 @@ impl Command {
                 "instance_source",
                 "prototype_source",
             ],
-            "pickup" | "drop" | "transfer" | "transferqty" => {
-                &["id", "from", "to", "slot", "quantity", "merged_into"]
-            }
-            "equip" | "unequip" => &["slot", "equipped", "unequipped", "statistics"],
+            "pickup" | "drop" => &["id", "from", "to", "slot", "quantity", "merged_into"],
+            "transfer" | "transferqty" => &[
+                "id",
+                "from",
+                "to",
+                "slot",
+                "quantity",
+                "merged_into",
+                "auto_equipped",
+                "unequipped",
+                "consumed",
+            ],
+            "equip" | "unequip" => &["slot", "equipped", "unequipped", "consumed", "statistics"],
             "maps" => &["maps", "areas"],
             "resource" => &["path", "winner", "candidates", "decode"],
             "capture" | "operation" => &["token", "path", "viewport"],

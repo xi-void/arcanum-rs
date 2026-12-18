@@ -13,6 +13,30 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## Equipment destroyed during insertion
+
+**P2 · Resolved in headless tests.** The [PR 168 review](https://github.com/xi-void/arcanum-rs/pull/168#discussion_r4975053753) reproduced on the M163 baseline. `ItemCallbacks` recorded the IDs targeted by `SAT_DESTROY`. Player equipment committed the other script writes but placed both items unconditionally. Follower auto-equipment always returned the old item when the new one survived. Consuming the new item skipped the staged return entirely.
+
+**Correction.** Both paths now resolve the two placements independently. A consumed item keeps its ID in `Place::Consumed` with no cell or active wield effect. Armor ART and wield preparation use the surviving equipment. [Transaction results](MACHINE_DIAGNOSTICS.md) identify consumed items separately. The existing save representation handles these placements.
+
+**Original behavior.** CE `item_wield_set` and the installed executable agree. A swap removes incoming then worn, checks room for the old item (0x464BB8), then inserts old and new (0x464C0E, 0x464C27). Unequipping checks room first (0x464CE0). A later destruction request cannot supply the required cell. RS keeps validation ahead of publication so a rejection commits no callback effects. `item_force_remove` dispatches RemoveItem (28) after unlinking and unwielding. `item_insert` dispatches InsertItem (21) after linking. CE's destroy action calls `object_destroy` and continues. It has no event guard, but the swap does not test destruction on removal before reinsertion. There is no evidence for treating RemoveItem as a cancellation of that insertion. The interpreter remains unchanged.
+
+**Installed UAP.** The [attachment census](../src/content/script/coverage.rs) checked winning prototypes and MOB overrides, both action arms and the equipment replacement S1239.8 → S2910. No equippable item among 1,105 prototypes and 3,172 placed instances requested self-destruction. No equipment RemoveItem attachment was found. Unattached SCRs do not establish an encounter. The three self-destroying InsertItem matches are all non-equippable. Statements are zero-based and prototype IDs are serialized.
+
+| SCR | Item and binding | Required branch |
+|---|---|---|
+| S1494.2 | Idol 5657, prototype 15085, `arcanum1-024-fixed/g_4eb1a76d_9bc3_4bc4_aab3_50d753fa6636.mob` | Flag 2478 set and recipient name 6669. Static match. |
+| S2631.4 | Bessie Toone's deed 6698, prototype 15200 | Recipient 6700 (Percival) or 6699 (Sarah). [Both ordinary handovers](QUEST_COVERAGE.md#quest-031-mine-audit) consume it. |
+| S30283.0 | Void animal carcass flank 5620, prototype 15218 | Recipient name 6550. Static match. |
+
+**Verification.** All six [synthetic equipment regressions](../src/content/world/inventory/equipment/destruction.rs) failed before the fix and passed afterward. They mount a test SCR on real equipment and use normal equipment and transfer operations. Checks cover empty slots, swaps, unequipping, independent follower outcomes, full-pack rejection, weapon and shield restrictions, armor ART, bonuses, flags, XP and save restoration. Failing the second insertion also rolled back the first item's staged destruction and reward.
+
+The 22 focused installed checks and eight historical controls passed, including both deed returns, Joachim's note, Gaylin's amulet, Gladys's ring, Praetor's handovers and Virgil holding the tax case. Portable suites passed with 356 default and 405 windowed tests. No campaign checkpoint exercises the equipment defect. Native visuals and input were not tested.
+
+### Other inventory callback paths
+
+**P2 · Needs reproduction, separate from equipment.** Code inspection found two other possible ways to miss staged destruction. A keyring's deferred InsertItem in `Layout::insert_with` runs after the transfer's destruction check. When a dropped dialogue gift gathers other loose items, `Spill::dialogue_gift` stages their insertions but `Spill::commit` uses their planned destinations. The transfer checks only the gift ID. Neither has a matching installed self-destruction case. Ordinary transfers also check destruction before the final grid fit, whereas CE `sub_461CA0` checks insertion first. These paths are unchanged.
+
 ## M163 Praetor's taxes
 
 **P1 · Resolved, native acceptance passed.** The player extensively tested the taxation chain and alternative resolutions without further discrepancies. M162 displayed the first task but dropped Praetor's `Q:1000` on return, including the handover. The shared response evaluator now follows the installed quest reply table including nested redirects. Headless checks also verified positive DLG item checks and handovers with the original item on an active follower. See [route evidence](QUEST_COVERAGE.md#m163-praetors-taxes) and [playtest slots](SAVEGAMES.md#m163-praetor-playtest).
