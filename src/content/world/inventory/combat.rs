@@ -19,6 +19,12 @@ mod scripts;
 
 type Actor = Option<OriginalId>;
 
+pub(super) enum GuardNotice {
+    Damage { busted: bool },
+    PickLocks { success: bool },
+    LockSpell,
+}
+
 impl SectorCache {
     fn combat_light(&self, tile: Tile) -> Option<[u8; 3]> {
         let (ambient, reference) = self.ambient?;
@@ -1019,6 +1025,18 @@ impl InventoryReader {
         }
         Ok(t)
     }
+    #[cfg(test)]
+    pub(in crate::content::world) fn ground_item_impact(
+        &mut self,
+        w: &mut InteractiveWorld,
+        key: WorldOrder,
+        amount: i32,
+    ) {
+        let mut target = self.target(w, Aim::Object(key)).unwrap();
+        self.damage_ground_item(w, &mut target, amount, script::Actor::Player)
+            .unwrap();
+    }
+
     #[cfg(test)]
     pub(in crate::content::world) fn equipped_weapon_impact(
         &mut self,

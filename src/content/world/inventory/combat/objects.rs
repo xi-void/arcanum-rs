@@ -653,10 +653,7 @@ impl InventoryReader {
                 .damage
                 .saturating_add(amount.saturating_sub(s.reduction()).max(0));
             let busted = damage >= s.maximum();
-            let owner = match s.id {
-                ObjectId::Container(id) => id.key(),
-                ObjectId::Record(_) => format!("{}/{}", w.map, s.id.label()),
-            };
+            let owner = s.id.script_owner(&w.map);
             let mut callbacks =
                 Callbacks::new(owner, s.tile, s.fields.scripts, source, script::Actor::None);
             let mut callback = |slot, event| callbacks.invoke(self, w, slot, event);
@@ -712,8 +709,6 @@ impl InventoryReader {
                 );
                 w.cache.inventory.combat.log(json!({"event":"object_damage","object":s.id.label(),"before":old.damage,"damage":damage,"busted":destroy,"maximum":s.maximum()}));
             }
-            let notify =
-                (allowed && s.notify != 0).then(|| (callbacks.owner.clone(), s.fields.name));
             callbacks.commit(self, w, Some(key), &mut pending);
             if let Some(trap) = trap {
                 self.invoke_trap(w, &trap, trap_victim)?;
@@ -722,24 +717,27 @@ impl InventoryReader {
                 w.cache.inventory.revision += 1;
                 w.cache.activate(&w.cache.active.clone());
             }
-            if let Some(extra) = notify {
-                self.notify_structure_guards(w, &s, source, extra, busted);
+            if allowed && s.notify != 0 {
+                self.notify_structure_guards(w, &s, source, GuardNotice::Damage { busted });
             }
         }
         Ok(())
     }
 
-    // CE combat_dmg -> ai_notify_portal_container_guards. Only a hit credited
-    // to the PC's party is an offence. The subsequent Bust script can damage
-    // additional scenery with no attacker of its own.
-    fn notify_structure_guards(
+    // CE combat_dmg, skill_pick_locks and magictech share
+    // ai_notify_portal_container_guards. Only the PC's party can offend.
+    pub(in crate::content::world::inventory) fn notify_structure_guards(
         &mut self,
         w: &mut InteractiveWorld,
         s: &Structure,
         source: script::Actor,
-        extra: (String, Option<u32>),
-        destroyed: bool,
+        notice: GuardNotice,
     ) {
+        let silent = matches!(notice, GuardNotice::PickLocks { .. });
+        let warn = matches!(
+            notice,
+            GuardNotice::Damage { busted: false } | GuardNotice::PickLocks { success: false }
+        );
         let (attacker, tile, invisible, gender) = match source {
             script::Actor::Player => {
                 let Some(pc) = &w.cache.player else { return };
@@ -768,15 +766,14 @@ impl InventoryReader {
             .active_actors
             .keys()
             .filter_map(|&key| {
-                Guard::witness(w, key, s, tile, invisible)
+                Guard::witness(w, key, s, tile, invisible, silent)
                     .filter(|guard| attacker != Subject::Mobile(guard.id))
             })
             .collect::<Vec<_>>();
         for guard in witnesses {
-            // A fault in an observer's script cannot undo the paid strike.
-            if let Err(reason) =
-                guard.respond(self, w, attacker.clone(), gender, extra.clone(), destroyed)
-            {
+            let extra = (s.id.script_owner(&w.map), s.fields.name);
+            // A fault in an observer's script cannot undo the original action.
+            if let Err(reason) = guard.respond(self, w, attacker.clone(), gender, extra, warn) {
                 w.cache.inventory.combat.log(
                     json!({"event":"guard_notification_rejected","actor":guard.id,"reason":reason}),
                 );
@@ -800,6 +797,7 @@ impl Guard {
         s: &Structure,
         tile: Tile,
         invisible: bool,
+        silent: bool,
     ) -> Option<Self> {
         let (r, at) = w.cache.npc(key)?;
         if distance(s.tile, at) > 10 {
@@ -827,12 +825,14 @@ impl Guard {
         {
             return None;
         }
-        // CE ai_can_hear at LOUDNESS_LOUD on an unobstructed ray.
+        // CE ai_can_hear uses LOUDNESS_SILENT for lockpicks and
+        // LOUDNESS_LOUD for damage and lock spells.
         // Sleeping halves perception. Only sight depends on facing.
         let sleeping = actor.critter_flags & 0x1000 != 0;
         let pe = stats.attributes[5];
         let hearing = if sleeping { pe / 2 } else { pe };
-        let loud = (15 - 2 + (hearing - 4).clamp(1, 10)) as u32 / 2;
+        let bonus = if silent { 0 } else { 15 - 2 };
+        let audible = (bonus + (hearing - 4).clamp(1, 10)) as u32 / 2;
         let rotation = w
             .cache
             .inventory
@@ -846,9 +846,9 @@ impl Guard {
                 .zip(rotation)
                 .is_none_or(|(toward, rot)| matches!((toward+8-rot)%8,0..=2|6..=7));
         let range = if sees {
-            loud.max(pe.clamp(1, 10) as u32)
+            audible.max(pe.clamp(1, 10) as u32)
         } else {
-            loud
+            audible
         };
         if !reachable(w, at, tile, range) {
             return None;
@@ -879,7 +879,7 @@ impl Guard {
         attacker: Subject,
         listener: i32,
         extra: (String, Option<u32>),
-        destroyed: bool,
+        warn: bool,
     ) -> Result<(), String> {
         let id = self.id;
         if let Some((entry, allowed)) = reader.actor_script(
@@ -895,7 +895,7 @@ impl Guard {
                 return Ok(());
             }
         }
-        if destroyed || self.sleeping {
+        if !warn || self.sleeping {
             return w.provoke_actor(id);
         }
         let delta = w.cache.inventory.rules.social(1).apply(-20);

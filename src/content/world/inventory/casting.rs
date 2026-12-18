@@ -1692,7 +1692,17 @@ impl InventoryReader {
                             if *mask == 1 {
                                 if t.notify != 0 {
                                     result["guard_notice"] =
-                                        json!({"loudness":"loud","failed":false})
+                                        json!({"loudness":"loud","failed":false});
+                                    if let Some(s) =
+                                        t.key.and_then(|key| w.cache.structure(key)).cloned()
+                                    {
+                                        self.notify_structure_guards(
+                                            w,
+                                            &s,
+                                            trigger,
+                                            combat::GuardNotice::LockSpell,
+                                        );
+                                    }
                                 }
                                 if maximized || t.difficulty < 0 || stats.aptitude >= t.difficulty {
                                     w.cache.door_states.locks.entry(lock).or_default().locked =

@@ -8,6 +8,40 @@ pub(super) fn valid_id(id: i32) -> bool {
     (1000..2000).contains(&id)
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Rule {
+    pub level: i32,
+    pub alignment: i32,
+    replies: [[i32; 7]; 3],
+}
+
+impl Rule {
+    pub fn parse(row: &str) -> Option<Self> {
+        let mut fields = row.split_ascii_whitespace();
+        let level = fields.next()?.parse().ok()?;
+        let alignment = fields.next()?.parse().ok()?;
+        // CE quest_parse leaves absent reply slots disabled.
+        let mut replies = [[-1; 7]; 3];
+        for (slot, field) in replies.iter_mut().flatten().zip(fields) {
+            *slot = field.parse().unwrap_or(-1);
+        }
+        Some(Self {
+            level,
+            alignment,
+            replies,
+        })
+    }
+
+    pub fn reply(&self, status: Status, intelligence: i32, reaction: Option<i32>) -> Option<i32> {
+        let bank = if intelligence <= 4 {
+            2
+        } else {
+            usize::from(reaction? < 20)
+        };
+        Some(self.replies[bank][status as usize])
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[repr(i32)]
 #[serde(rename_all = "snake_case")]

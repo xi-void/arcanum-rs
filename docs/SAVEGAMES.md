@@ -671,3 +671,83 @@ sha256sum --quiet -c "$replay/originals.sha256"
 (cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
 (cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
 ```
+
+## M163 Praetor playtest
+
+**Native acceptance passed.** The player extensively tested the [taxation chain and alternative resolutions](QUEST_COVERAGE.md#m163-praetors-taxes) and reported no further discrepancies. The checkpoints and expected results below document the automated scenarios. The player did not specify individual slots.
+
+Load by name or substitute a slot below. Save to **New** to keep the checkpoints reusable.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m163-playtest"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc \
+  --load-slot 000000000000000018f256897697d2d0000e739f00000000
+```
+
+### M163 source controls
+
+The five isolated inputs load with Virgil alone. The table gives level, XP, raw alignment, story state, effective ST/DX/CN/BE/IN/PE/WP/CH, aptitude, gold and player inventory entry count. Only the last control starts with 1000 Accepted. All others have it Unknown. None have 1005–07, the tax case, the dagger, the required paper, statuette or poison. Flags 1000, 1003, 1004 and 2686 are clear and variables 1000, 1001, 1003 and 1004 are zero. Variable 1005 is 3 throughout. Flag 1005 is set on Raethrys and is independent of quest 1005.
+
+| Save and slot | Level · XP · alignment · story | Attributes · aptitude · gold · entries | Equipped prototypes |
+|---|---|---|---|
+| praetorraethrys `000000000000000018f256897697d2d0000e739f00000000` | 21 · 171264 · −65 · 1 | 14/21/12/9/8/8/18/8 · +100 · 91589 · 46 | 6115, 8114, 8073 |
+| praetoresquire `000000000000000018f2569a7c7cf4b8000e739f00000001` | 9 · 35345 · −70 · 0 | 8/18/5/7/11/18/8/7 · −66 · 93344 · 55 | 8064, 8198, 6065 |
+| Raethrys Telvanni in Dernholm `000000000000000018ed6485476d9d92000335eb00000000` | 4 · 11271 · −65 · 1 | 14/19/7/9/8/8/9/8 · +70 · 91589 · 46 | 6115, 8114, 8073 |
+| Praetor my man `000000000000000018edac0bde69435a00053b5f00000000` | 18 · 121865 · −212 · 2 | 14/19/7/9/8/8/21/8 · +90 · 50527 · 64 | 8181, 8194, 8258, 8291, 8295 ×2, 6183 |
+| praetor quest got `000000000000000018edac12445ed12b00053b5f00000001` | 18 · 121865 · −212 · 2 | Same as Praetor my man | Same |
+
+Both earlier-story Raethrys inputs have 1010/1011/1036/1058 Accepted and 1032/1034/1037/1060 Completed. At story 2, 1010/1011 are also Completed and 1012 Accepted. Esquire has 1010/1058/1059/1158 Accepted, 1034 Completed and 1160 Mentioned. The two late controls have limited backpack space. A gift that does not fit can land at the PC's feet.
+
+SHA-256 for the two new controls is `d19f65e064f9e4c0581cac5f8dc96b7a3ca93bede5911baf3c6d7b0f4d612615` (Raethrys) and `a470baa64bc591b74a47384db922a1925c8c23e6099b14c578d320b9874ee25d` (Esquire). The replay manifest includes all five controls and eight historical inputs.
+
+### M163 native routes
+
+The two unchanged first-audience saves and the following **M163 -** slots are in the playtest store. The three historical controls remain in the replay store. Numbers below are original **response IDs**, independent of visible option order. Use the accompanying cues in Classic. Both new controls start in the castle. Approach the king if necessary. Each derived slot places the PC near the named interaction. Unless specified it uses unedited praetorraethrys after accepting at 4 → 39 → 52. Tests move between scenes directly. A follower can still be standing at the last stop. All quest item acquisitions, flags and journal transitions came from gameplay.
+
+For a short replay, use **Mayor reward**, **Editorial**, **Stolen taxes**, **Bargain** and **With Dante**. The other slots isolate entry, alternatives and failures.
+
+| Start | Response sequence and expected result |
+|---|---|
+| praetorraethrys · first ID above | Ask for work and decline (4 → 40). Reopen, ask the value and accept (302 → 44 → 52). Reopen before delivery (303 → 178). Mentioned → Accepted, Black Root marked. Direct acceptance is 4 → 38 → 43 → 48. |
+| praetoresquire · second ID above | Apologize, request a task, accept (245 → 249 → 254). Same assignment through the lower reaction greeting. |
+| Pick Pocket · `000000000000000018f257ca1871b7b0000e834900000005` | First mayor contact. To start the dagger route, ask on Praetor's behalf, discuss Tarant's guards, probe theft and offer help (2 → 31 → 41 → 52 → 61 → 211 → 222 → 81 → 91). For theft instead, spend the existing Fate point on Pick Pocket, target the mayor and take the tax case. Without Fate, detection can provoke him. |
+| Two jobs · `000000000000000018f257be4082acf8000e834900000002` | D'ak Taan after the dagger offer. Name the mayor and ask for his dagger (3 → 9 → 25). **Buy** with 46 → 72 → 75 → 95 → 102 → 112, costing 300g at zero Haggle. **Statuette** takes 48 → 79 → 62 → 66. **Poison** takes 48 → 80 → 83 → 89. These accept one job. 47 instead starts combat. |
+| Hedgewizard · `000000000000000018f257c80498de96000e834900000004` | 1006 Accepted. Break the locked chest and take the original statuette from the ground, or pick and open the trapped chest. Breaking it alerts the nearby wizard. No tools were added to this checkpoint. Return to D'ak Taan (130 → 148) for 800 XP, −200 alignment and the dagger. |
+| Infestation · `000000000000000018f257be84c1a80e000e834900000003` | 1007 Accepted. Grunwalde, 2 → 7 → 12 → 35 → 38 → 44 → 50 → 55 → 64 → 75 (infestation, rats, orc-sized, pay 100g). Roaches at 39 → 113 fails, retry with 3 → 12 and continue at 35. Return poison to D'ak Taan (129 → 148), same job reward. |
+| Mayor reward · `000000000000000018f258e9285ebb20000e956b00000000` | Original dagger purchased. Stress the guards' failure, request alignment with Cumbria, then give him the dagger (4 → 101 → 111 → 121 → 131). 1005 Completed, +800 XP/+50 alignment, case received, 1000 Achieved. Alternatively hand it over first (4 → 102 → 431 → 443) for 100g and no case. |
+| Cash · `000000000000000018f2585165dff3df000e8be900000001` | Base CH 15, WP 18, four Haggle ranks. Paid 150g. Return dagger and ask 200g (4 → 102 → 432 → 461). 1005 Completed, taxes still Accepted, no allegiance change. Theft remains possible. |
+| Editorial · `000000000000000018f257b80a5c964d000e834900000001` | Unread paper, Dante's explanation, no recruitment. Show the editorial, argue it reflects Tarant's intentions, cite the visit and request the taxes (2 → 33 → 151 → 161 → 173 → 281 → 181 → 191). 1000 Achieved, Cumbria, 1005 Unknown. Choosing 171 instead ends the pitch. |
+| Virgil has the paper · `000000000000000018f2581a383749a0000e86d300000006` | Level 4 town control, CH 9 and two Persuasion ranks. Paper read before taking the job and now carried by Virgil. Mayor 2 → 33 → 151 → 161 → 172 → 181 → 191. Same outcome, Virgil keeps the paper. |
+| Asked too soon · `000000000000000018f25812ca7e9cea000e86d300000003` | Asked before learning the news, reread and returned. Reopen, observe no 2 or 33, exit 14. Still Accepted. Use theft to recover. |
+| Stolen taxes · `000000000000000018f25829d27ede0e000e86d300000009` | Fate spent on the case. Admit theft, propose annual theft and question the guards (12 → 141 → 231 → 241 → 251 → 261 → 271). Cumbria, −15 reaction, dagger quest untouched. Alternatively go directly to Praetor to leave allegiance unchanged. |
+| No guards · `000000000000000018f259c11d951f8d000ea0b000000000` | Five scripted guard deaths, then one guard resurrected and killed again. Resurrect learned and fatigue damage cleared before casting. Tell the mayor he lacks protection and confirm all guards are dead (10 → 201 → 191). He supplies the case and allies with Cumbria. Hand it in as below. |
+| Return to Praetor · `000000000000000018f258eaf358951b000e956b00000001` | Allied via dagger. Offer and give the case, ask for work and exit (304 → 432 → 112 → 411 → 421, use 431 if reaction ≤49). Case removed, 1000 Completed, +800 XP/+50 alignment/+200g. Reopen at 306 → 411 → 421 for no repeat reward. |
+| Bargain · `000000000000000018f257fea35fc8e4000e86d300000001` | Direct theft, CH 9, two Persuasion ranks. 304 → 432 → 110 → 116 asks for more, +275g total. No allegiance change. For missing-case recovery drop it, use 304 → 437 → 286, pick it back up and retry. |
+| Low Intelligence · `000000000000000018f258708df1a182000e8be900000004` | IN 4, accepted via 218 → 221 → 224 → 227 and stole the case. 234 → 239 takes it for XP and alignment. The promised 100g is absent. |
+| Bad reaction · `000000000000000018f258ef97508c57000e956b00000002` | Direct theft. Repeated spell refusals lowered reaction below 20, spell flag cleared. 317 → 112 → 411 → 421 completes at a net loss of 300g. Case stays with PC. |
+| Dante · `000000000000000018f257adfbd0b9a3000e834900000000` | Background 61 removed, raw alignment 0, CH 12 and two Persuasion ranks. Ask his home (3 → 102, or 2 → 11 at ≤40), then 21 → 35 → 161 → 141. He joins. To keep him, use 222 → 313 in Black Root, complete the solo handover, return and resume with 222 → 314 → 271. To learn about the alliance without recruiting him, take 24 → 39 after asking his home. |
+| With Dante · `000000000000000018f258a907898b81000e90b400000001` | Same edits, direct theft. Defend Dante at 351, wait for the king to resume, then 304 → 432. Credit Dante at 111 → 381, or bargain at 113 → 391 → 381. Say goodbye to Dante at 331, then 402 to the king. 200g or 275g, no Fate award. Dante leaves. |
+
+For the optional conflict check, start at **Cash**, keep the dagger and steal the case with Fate. Complete the ordinary solo handover at court. Return to the mayor and insist he reconsider before giving up the dagger (4 → 103 → 341 → 111 → 122 → 351 → 131). Cumbria gains Black Root and 1005 pays once. There is no second case. The automated version bought at full price and raised CH to 15 after visiting the king.
+
+### M163 automated replay
+
+**Validation on the M162 merge `ae5bc10` with M163 changes.** All 35 installed scenarios and the separate nine-checkpoint reload test passed across focused runs. Eleven earlier controls passed, covering Praetor, Gladys, bridge theft, barter, equipment, locks, traps and structural damage. The default suite passed 356 tests and the windowed suite passed 405. Formatting, strict all-target all-feature Clippy, the optimized Linux windowed build and diff checks passed. These were headless checks. No GUI or RPC session was used.
+
+SHA-256 matched 79 ordinary saves, the walkthrough, four M162 manifests, 13 replay inputs, 6,238 installed files and 19 playtest saves. The SHA-256 of the playtest manifest is `5944c89c0206f1a890afd3bd4c50b2d4a3cea136766ea41fddd432a94d54fa49`.
+
+From the repository root with `play` and `game` as above, use the isolated replay store. The first run can refresh the named replay checkpoints with `ARCANUM_M163_EXPORT=1`. Omit that setting to leave them untouched. The second run reads the earlier exports in a new process. It covers the editorial choices, tax theft, handover, insufficient funds, repeat payment and Dante's party state.
+
+```sh
+replay="$HOME/.local/share/arcanum-rs/regression-fixtures/m163-replay"
+XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
+  --ignored --test-threads=2 installed_m163_
+XDG_DATA_HOME="$replay" ARCANUM_GAME_DIR="$game" cargo test --locked -j 2 --lib -- \
+  --ignored installed_reload_m163
+sha256sum --quiet -c "$replay/originals.sha256"
+(cd "$replay/arcanum-rs/saves" && sha256sum --quiet -c ../../inputs.sha256)
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
+(cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
+```

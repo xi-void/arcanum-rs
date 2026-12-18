@@ -1,6 +1,6 @@
-# Campaign quest coverage · M159 census through M162 Gladys
+# Campaign quest coverage · M159 census through M163 Praetor
 
-M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings) and [M162 Gladys](#m162-gladys-and-the-family-ring) passed native acceptance. See the [regional order](#regional-testing-order) for scope. Keep dedicated training and divine tests for later. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
+M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) for scope. Keep dedicated training and divine tests for later. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
 
 [Main routes](#1-main-campaign-and-alternative-progression) · [Regional jobs](#2-regional-side-quests-and-companions) · [Bessie's mine](#quest-031-mine-audit) · [Companions](#companion-jobs-recruitment-and-personal-events) · [Mastery](#3-skill-and-magickal-college-mastery) · [Ancient Gods](#4-ancient-gods-blessings-curses-and-altars)
 
@@ -133,13 +133,13 @@ See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Bla
 
 | ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
 |---|---|---|---|---|
-| 1000 Praetor · taxes | D1000,1009,1013 S1027,2115,2923 | Castle audience, Dante vs solo, persuade mayor with newspaper or solve 1005. Deliver 5601, negotiate extra and decide Dante's future. | 12346 · 800/+50, 200g and possible 75g | P n/s DE, a Praetor greeting and follower checks. Test transfer, hostility and final allegiance. |
+| 1000 Praetor · taxes | D1000,1009,1013 S1027,2115,2923 | Deliver 5601 with or without a change of allegiance. | 12346 · 800/+50, normally 200g and possible 75g | N n/a [M163](#m163-praetors-taxes) chain and alternative resolutions. See automated route details below. |
 | 1001 Praetor · Princess Aria | D1000,1005,2600 S1029,2115 | Revisit king at story ≥12 (412). Follow Auguste to Elizabeth Dane wreck at Razors Pointe, recover amulet. Truth vs blame prince. | 12346 · 800/+100, report ±100 | U. Test shipwreck before audience and evidence-free accusation. |
 | 1002 Praetor · kill Prince Auguste | D1000,1005 S3101,2115 | Blame prince at 194, accept revenge, kill in Caladon and return or retract at 209/210. Distinct from King Farad. | 2346 · 800/−400, 500g | U. Keep Auguste alive for 1001 comparison. |
 | 1003 Gladys · heirloom ring | D1006–07,2600 S2708. S2116 unbound | Follow the docks lead, hear Bernard out and use Persuasion 4. Theft and corpse loot also work. | 1246 · 800/+20 plus +50 on return, another 800 XP for reconciliation. Optional 50g or +50. | N n/a [M162 branches](#m162-gladys-and-the-family-ring). |
-| 1005 Mayor · ceremonial dagger | D1009–10 S1026,1032,2118 | Demand taxes or ask about theft. Buy from D'ak Taan (300g), steal, fight, or do 1006/7. Return 2002, bargain for taxes or cash. | 12346 g6 · 800/+50 | U. Compare newspaper bypass and dagger destruction. |
-| 1006 D'ak Taan · statuette | D1010–11 S1020,1024,2174 | Rob Hedgewizard's chest by stealth vs force, deliver 5604 for dagger. | 12346 g6 · 800/−200 | U. Object destruction vs thief death. |
-| 1007 D'ak Taan · poison | D1010,1012 S1019,1025,2174 | Convince Grunwalde of infestation, pay for poison or steal 3611, exchange for dagger. | 12346 g6 · 800/−200 | U. Wrong explanation, poison destroyed, competing trade. |
+| 1005 Mayor · ceremonial dagger | D1009–10 S2118 | Buy 2002 for 300/200/150g, steal, fight, or do 1006/7. | 12346 g6 · 800/+50 | A M163 taxes vs 100/200g, prior possession and loss. |
+| 1006 D'ak Taan · statuette | D1010–11 S2174 | Pick or break the Hedgewizard's chest, deliver 5604. | 12346 g6 · 800/−200 | A M163 trap, force, handover, destruction and thief death. |
+| 1007 D'ak Taan · poison | D1010,1012 S2174 | Buy from Grunwalde or steal 3611. | 12346 g6 · 800/−200 | A M163 failed explanation, retry, theft, exchange, loss and switch to buying. |
 | 1009 Black Root · ancient game | D1034–36 S2176 | Three placed halflings, eastern shore, west of thieves, then north. Clock, spring, fire vs wrong answers, death or fighting. | 12346 · 800/0, name 5700, f2730, R1071 | P s RD mention only. Verify XRiddlers outcomes and gem use. |
 | 1083 Hallaway · strongbox | D1726–27 S1725,1729,2109,2391 | Object to inn rate. Pay or intimidate Garret for key 4420, retrieve box and negotiate lodging. Check breakage or refusal. | 12346 · 3100/+10, bed access | P a M144 GG key only INV-007. Return and free stay unverified. |
 | U05 Garret's loss | D1727 | Ask about half-orc ancestry and respond sympathetically vs insult. | gauntlets, reaction | U GG adjacent. Test independent of strongbox. |
@@ -341,7 +341,7 @@ Carter §03 supplies the roster and route leads. The DLG join survey also captur
 | C06 Shrouded Hills · Sogg Mead Mug | D1644,2271 | Ask about his past. Recruitment needs CH9 and party space. Race 8 changes the insulting reply. | P n/a M161 recruitment accepted, refusal at 8 and join at 9 with Virgil, a departure PARTY-001 SH. |
 | C07 Dernholm · Jayna Stiles | D2886–87 | Compare technological aptitude 10 vs ≤9 and hostile reaction. Test recruitment, learned manufacturing and transfer of crafted goods. | U DE. Compare Esquire with Raethrys. |
 | C08 Dernholm · Vollinger | D1650–51,1905,2956,2273 S2106 | Inn, accept vs leave. Carry through area 47, meet Gideon with party vs alone. Test exposure, defection and truce. | P n join, a ammunition PARTY-001 DE/TS. Betrayal open. |
-| C09 Black Root · Dante | D1013,1000,2461 S1016–17 | 1000 accepted vs settled. Compare Persuasion 13 and half-orc response, take priest to king vs retain or abandon. | U RD. Verify race restriction independently of guide. |
+| C09 Black Root · Dante | D1013,1000 S1013,1015,1000 | Recruitment, eligibility and return to Praetor. | A M163 taxation encounter only. D2461 is resurrection dialogue. |
 | C10 Tarant · Franklin Payne | D1677,1857,1855 S1167,2202 | Compare club before and after T'sen-Ang, accompany explorer vs decline, check story-specific newspaper and return. | U TS upstream. |
 | C11 Tarant · Magnus | D1046,1828,1866–67,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat only. DLG-009, U30 and 1156 open. |
 | C12 Tarant · Gar | D1605,1079,1837 | Discuss tea, confront Parnell (Persuasion 8, race 7 branches). Free or abandon, compare actual join after f2270. F and +100 on release path. | P a meeting only MY. Verify reward and departure. |
@@ -469,29 +469,29 @@ S1616 marks area 38, S2122 marks 48, S2204 marks 57 and S2820 marks 72. S2514 is
 
 These are **M159 audit units**, counted once by the first column of the tables. A formal unit is one journal ID. Distinct outcomes sharing that ID are branches. Alternate IDs remain separate even if mutually exclusive. Count one other unit for each distinct non-journal objective or consequential scene, each fence assignment and each college, and one for the entire divine sequence. The first table partitions the inventory. The second cuts across it. A checkpoint, an actor, a reward, and a walkthrough heading are never counting units in themselves.
 
-**M162 recount.** [1003](#m162-gladys-and-the-family-ring) moved from U to A on installed gameplay evidence and then to N on player acceptance. M161's final native checks closed individual branches within partial records.
+**M163 recount.** [1000](#m163-praetors-taxes) moved from P to A on installed tests and then to N on player acceptance of the taxation chain and its alternative resolutions. The player reported results for the chain as a whole. Separate records for 1005–07 and C09 retain A based on their individual automated checks.
 
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 3 | 0 | 0 | 31 | 1 | 118 |
-| Companion jobs and encounters | 2 | 30 | 32 | 0 | 0 | 0 | 9 | 0 | 23 |
+| Regional side quests including Underground | 101 | 52 | 153 | 4 | 3 | 0 | 30 | 1 | 115 |
+| Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **4** | **0** | **0** | **76** | **17** | **169** |
+| **Total** | **153** | **113** | **266** | **5** | **4** | **0** | **75** | **17** | **165** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 1 | 51 | 0 | 101 |
-| All non-journal records | 113 | 3 | 25 | 17 | 68 |
-| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 3 | 25 | 1 | 65 |
-| Same, excluding the 21 rumor assignments | 73 | 3 | 25 | 1 | 44 |
-| **Active regional and companion queue** | **185** | **3** | **40** | **1** | **141** |
+| Formal journal candidates | 153 | 5 | 50 | 0 | 98 |
+| All non-journal records | 113 | 4 | 25 | 17 | 67 |
+| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 4 | 25 | 1 | 64 |
+| Same, excluding the 21 rumor assignments | 73 | 4 | 25 | 1 | 43 |
+| **Active regional and companion queue** | **185** | **8** | **39** | **1** | **137** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moves 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The four N records are M04, U04, U13 and 1003. B now comprises 17 missing code paths, including 16 manifestations of the same college problem.
+* M161 moves 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B now comprises 17 missing code paths, including 16 manifestations of the same college problem.
 
 ## Checkpoint key
 
@@ -552,7 +552,7 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 **Controls.** Use Raethrys for magick, spell-dependent shortcuts, evil alignment and the later campaign. Use Esquire for technology, firearms, crafting and the second route. Confirm the actual sheet in each slot. SH's tech run, LL and the first two BT saves are J.G. Landje controls. They cannot establish an Esquire replay. Record effective INT, CH, reaction, race, sex, aptitude, training, party, current hour and story state before a split. Keep unrelated variables fixed. No need to replay a whole campaign for each branch.
 
 * Add a good, persuasive character where neither control qualifies, especially Magnus, Chukka and later idealistic followers. Use a focused INT ≤4 start for alternate log and responses, then an ordinary INT and a high INT comparison for deductions. A negative DLG intelligence field is a ceiling. Compare Persuasion just below and at the named gates.
-* Use opposite-sex entries for Wellington, Lil, the women's camp and Raven, a small body or Shrink for 1157, and a half-orc or half-ogre only for actual race gates (Dante, Sogg, gangs, road). Use neutral aptitude for suspected threshold bugs. Branch a control for stealth/locks and the Underground. Reserve specialized Expert and five-spell sheets for §3.
+* Use opposite-sex entries for Wellington, Lil, the women's camp and Raven, a small body or Shrink for 1157, and a half-orc or half-ogre for suspected race gates (Sogg, gangs, road). Use neutral aptitude for suspected threshold bugs. Branch a control for stealth/locks and the Underground. Reserve specialized Expert and five-spell sheets for §3.
 * Start with a new slot **before** the event in the indicated column. Record a second slot after commitment but before report or timeout. Use the actual trigger, inspect both ledgers and the stated deltas, reload and repeat the final interaction. Compare absent, waiting and present companions where relevant. Check f, v, local flags and rumor state separately. Time notes identify windows or event ordering to test. No elapsed deadline is assumed where none is documented.
 
 | Order and region | Start and build | Save before these forks and clocks | What to verify first |
@@ -592,6 +592,79 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 | 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
 
 **Reproduce before scheduling a correction.** P1 NPC-007 (M107), QUEST-007, DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+
+### M163 Praetor's taxes
+
+**Native acceptance passed.** The player extensively tested Praetor's taxation quest chain and its alternative resolutions and reported no further discrepancies.
+
+**Installed UAP 2.0.2, headless.** The route details below come from CE, installed resources and [automated tests](../src/content/world/interaction/tests/praetor.rs). These include the newspaper timing comparisons and the six-death guard counter. The tests run real DLG turns, original actors and object transfers, travel and saves. They shorten walking by placing the PC near the next speaker. The two new [controls](SAVEGAMES.md#m163-praetor-playtest) are already inside map 5070. [M105](KNOWN_ISSUES.md#dlg-007--king-praetors-dialogue-entry-in-dernholm-castle) established native castle access.
+
+Arcanum5.dat overrides D1000, 1009–13 from Arcanum3.dat and S1000/1027 from Arcanum2.dat. The latter supplies the other local handlers. Use the module's patched journal and the winning gamequest rows. On merged M162, refusing at D1000.40 and returning reached 93 with an unresolved `Q:1000`. That also removed the ordinary handover. CE `quest_parse`, `quest_dialog_line` and `sub_416C10` select the complete reply by player state. The same row can redirect again. CE DLG `in` and `ni` tests and the `in` action also search the follower list for positive names. Both fixes are shared.
+
+**Audience and allegiance**
+
+* S1000 checks Dante first, then spell and dress restrictions, Intelligence, later royal quests and reaction. Normal first/return pairs are 244/260 at ≤40, 1/93 at 41–60 and 279/283 above 60. The ordinary first offer (37 or 252) mentions 1000 and marks area 3. Refusal leaves Mentioned, 302 reopens it, 303 covers Accepted, 304 leads to 430 for Achieved, and after completion the nested 305 selects the next task. Story 12 changes the follow-up at 410. No race or Persuasion gate on acceptance. CH 15 adds banter. Speech IN ≤4 has its own 217/230 sequence.
+* D1009.9 → 401 → 411 before the assignment produces no offer. Even with the original dagger, 4 requires 1005 Accepted or Achieved. Once 1000 is Accepted, the first tax inquiry (2, 403, 471 or 491) consumes local 1. D1009.40 explains the switch to Tarant and sets **v1001 = 1**. Probe guard effectiveness to reach 80, mentioning 1005. Accept at 81, defer and accept later at 3, or present the dagger already held at 84.
+* The switch back to Cumbria is **f1000**. D1009.121/351 (dagger), 190 (diplomacy or unprotected mayor) and 260 (theft argument) also mark 1000 Achieved and set local 5. S2923 reads the result for later ending selection. No separate allegiance reputation award was observed. Returning the case to Praetor alone does not set this flag.
+
+**Dagger and the two jobs**
+
+| Route | Installed behavior |
+|---|---|
+| Buy | D1010.3 → 9 → 25 → 46 → 72 → 75. At 94 anyone with 300g can buy. Haggle ≥10 unlocks 200g, ≥15 unlocks 150g. Debits are 102/106/108. At 111 or 147 the speaker attempts three gifts named 5602 and one 2002. Only existing items can move. Both rows explicitly write 1005 Achieved. |
+| Theft or violence | D'ak Taan's original dagger is name 2002, prototype 6071, ID `2:52e2ac871a3b68428c2e5247c9571d11`. Pick Pocket or kill and open his corpse. The object has no S1032 insert handler. If 1005 was Accepted it stays there until handover. S2174 on his death botches known unfinished jobs. |
+| Statuette | D1010.79 → 62 → 66 mentions and accepts 1006, setting local 5. The Hedgewizard's chest `2:3131f92da277d4118f1d00a0cc6511c6` at 70287,92090 is the owner, with lock difficulty 60, key ID 0, and a separate magical Use trap S30000. Pick the lock and trigger Use, or break the chest and pick up 5604 (15118, `2:8f43015ad8b85540aee19cdaae9edadb`). No need to kill the wizard. D1011.15 offers a scroll for turning against the thieves, with D1010.134 leading to combat. |
+| Poison | D1010.80 → 83 → 89 mentions and accepts 1007, setting local 6. Grunwalde offers 12 with Accepted and no sale or price lock. Infestation → rats → as big as orcs unlocks 100g, 75g at Haggle 10–14 or 50g at ≥15. Roaches fails and allows retry. Theft also works. Name 3611, prototype 10085, ID `2:9606bbfe4925f2408debb3ea9c72f741`. |
+| Exchange | Neither object has its proposed S1024/1025 insert binding. The job stays Accepted. S1010 returns to 128. Local 5 plus 5604 permits 130, local 6 plus 3611 permits 129. Each takes the named object, completes only that job (+800 XP, −200 alignment), and enters 147. The other job is unavailable. Global completion leads to float 161 on repeat. Lines 135/136 allow switching to purchase without completing the job. |
+| Mayor | 4 → 101 → 111 → 121 returns 2002 and requests taxes. CH ≥13 adds the equivalent 103 → 341 and 122 → 351 variants. 102 hands over the dagger **before** bargaining. Asking for taxes at 431 now pays 100g and refuses them. Haggle ≥13 at 432 pays 200g. Both cash options leave 1000 Accepted. No second dagger payment. Independent theft remains possible. All completed dagger returns pay +800 XP and +50 alignment. |
+
+**Witnesses.** The chest notifies name 6619, the Hedgewizard. CE `skill.c` and `magictech.c` call `ai_notify_portal_container_guards` in `ai.c`. RS previously recorded these notices only. With the PC at 70288,92090 and wizard at 70286,92094 the silent pick succeeded unnoticed. With the wizard beside the PC it provoked him. Breaking the chest and Unlocking Cantrip were loud enough at his original position. Unlocking left the Use trap armed. In the forced entry test the player picked up the spilled item and moved on without simulating the ensuing fight.
+
+**Conflicting obligations and loss.** The purchase gave all three original 5602 objects. A 299g offer failed without a debit. Returning with 300g after accepting the poison job bought the dagger and left 1007 Accepted. Early possession has a different result. D1010.90 → 171 → 147 exchanges poison before acceptance, marks the dagger Achieved and leaves 1007 **Mentioned**, without its reward. The parallel 67 sets local 9 but 172 tests malformed `l9 1`. CE returns false for an unknown condition. Choose the ordinary job instead. No attempt to reinterpret the typo.
+
+Destroying each dropped item by busting and then destroying it left both ledgers Accepted and the named response unavailable. S1026/1020/1019 contain global botch writes for the dagger/statuette/poison but did not run on these objects. The case is independent of the dagger. A lost dagger still permits the theft ending.
+
+**Late dagger.** Buy it during 1005, steal the case and complete 1000 without confronting the mayor. The mayor can still switch sides afterward at 4 → 103 → 341 → 111 → 122 → 351 → 131. His `re - 5` on 122 is a zero adjustment under CE's `atoi` rules. With the spaced sign supported, reaction remained unchanged. Only the dagger quest paid XP. The original case stayed with Praetor. No extra case or repeat payment appeared. If the mayor paid cash instead, his reconsideration path 23 → 420 offers refusal or combat.
+
+**Newspaper and theft**
+
+The exact check at D1009.33 is speech IN ≥5, **v1001 = 1 and possession of name 5201** at turn 30. The Dernholm paper at 79132,105620 is prototype 14084, written start 1090, ID `2:72456153a5542e4b9fb0e4cf1675f35f`. Other editions with a different name do not count. D1013.30 can establish knowledge before the inquiry, even before accepting the job. D1009.40 establishes it one turn too late. Meeting the mayor without opening 30 is safe. His low-reaction apology entries can lead to the same turn. There is no additional reaction or skill check on 33.
+
+Both unread after acceptance and read before acceptance worked, including the paper in Virgil's inventory. Reading through ordinary Use opened the document and left v1001 unchanged. Rereading, reopening and returning across maps did not restore local 1. At 170 Persuasion ≥8 gets 172. Through 7, take **173 → 281** without a further check. Through 6 the similar 171 instead loses 10 reaction and ends the pitch. Success does not consume the paper or start 1005. These installed checks explain the apparent dependence on timing. There is no evidence for a mandatory reread or an area-reset workaround. No independent vanilla executable playthrough was performed.
+
+The original tax case is 5601, prototype 15119, ID `2:c67c009364a85046b141d88c8a65336f`. S1027 marks known 1000 Achieved on insertion. Pick Pocket with Fate took the case from the living mayor (raw alignment −2 on Raethrys). A detected attempt closed theft, left the case with him, provoked him and did not immediately provoke every guard. D1009.12 costs 15 reaction, requires the case, at most Achieved and local 5 clear. Use 141 → 231 → 241 → 251 → 261 → 271 to change allegiance. Direct delivery skips this. Killing the mayor and looting his corpse also works, with S2118 botching unfinished 1005. No ordinary currency substitutes for the case.
+
+Before the assignment, taking 5601 leaves 1000 Unknown under the UAP S1027 guard. The original Arcanum2.dat version checks for a PC recipient instead. The mayor's 12 argument can still move Unknown to Achieved. The first royal offer cannot downgrade that state. Reopening with Praetor then allows normal completion.
+
+**The unprotected mayor.** D1009.10 (through Achieved) and 32 (at the first inquiry) require **v1003 exactly 6**. Only five distinct placed NPCs on map 5000 have S1018 on Dying, counting inherited attachments. Killing all five left 10 unavailable. S1018 counts deaths. Resurrecting one of the five and killing him again advanced 5 → 6. The test dispatched the deaths via the engine's Kill action, used the original Resurrect spell and never edited the counter. Line 10 → 201 → 191 yielded the case and Cumbria, then Praetor took it and paid normally. This establishes the script route independently of surviving combat or keeping the mayor friendly. At low Intelligence the separate 7 → 363 → 381 refers to 390 (f1000) but contains no transfer of 5601 and no Achieved action. The case still has to be obtained.
+
+**Dante**
+
+* S1013 checks local 30, follower status, local 4, reaction and f1003. First contact with speech IN ≥5 takes 2 → 11 at reaction ≤40 (sets 41) or 3 → 102 above 40. At 20, ask 24 even before the offer or 21 from Mentioned when v1001 and f1000 are clear. Either reaches 30. Once allied, 22 → 192 tells Dante the news. His unrelated resurrection dialogue D2461 is separate. S1016 reads later v1004 values. No S1017 was found in the installed script set. D1017 alone is not evidence of such a handler.
+* Accepted allows 64 or 71. From Mentioned, 72 requires Persuasion ≥13 and accepts 1000. Through 12, 73 → 91 joins while 1000 stays Mentioned. From 30, 35 → 161 is also available from Mentioned, with no Persuasion gate. Declining at 163 enables a later request at 5 while Accepted. Leaving at 315 can allow 256 (Accepted, f1003 clear).
+* CE `ai_check_follow` and the live packet give level 12, alignment 350, minimum reaction 16, PC level ≥11, effective alignment ≥−60 and a free follower slot for ordinary recruitment. Master Persuasion bypasses those checks. No explicit half-orc ban. The successful half-orc comparison changed race on a qualifying character. Sold Your Soul (background 61, effect 341) caps Raethrys at −200 alignment even when base alignment rises. Esquire starts below minimum level.
+* S1000 checks for nearby follower 6408 with v1004 unset. S1015 can start the encounter on approach. At 350, 351 defends him, 352 starts combat. After 351, float 360 and a scheduled return to 370 lead back to the quest reply. With Dante active, 111 → 381 or 113 → 391 → 381 hands control to S1013.14. Line 330 sets local 30 and removes him. 331 calls back to Praetor at 400. No second bonus. UAP removes the base 75g from 111 and links 113 to 390, so the walkthrough's silent exit after bargaining is absent. Solo 110/112 require Dante absent from the active party.
+
+* To keep him, ask him to wait in Black Root via 222 → 313. This excludes him from the court encounter. The full-party refusal, later successful recruitment, dismissal, re-recruitment and return to resume via 222 → 314 → 271 after solo completion all passed. In RS a rejected recruitment leaves the choice open and reports the cause. CE displays a refusal and a generic reply. Native refusal wording and presentation remain unverified.
+
+**Handover**
+
+For an ordinary delivery without bargaining, the totals below add the tested quest rewards and cash transactions from acceptance through the king's payment. Alignment is in raw save units (50 = 5 displayed points before caps). Separate combat XP and alignment, purchases of tools and other incidental expenses are excluded. The same reputation 1049 was present at the start, after theft and on the allied return. No dialogue on these success paths grants a new reputation.
+
+| How the case arrived | Cumbria | Other quest results | XP | Raw alignment | Net gold |
+|---|---|---|---:|---:|---:|
+| Dagger bought at 300 / 200 / 150g | Yes | 1005 Completed | 1600 | +100 | −100 / 0 / +50 |
+| Dagger stolen or looted | Yes | 1005 Completed | 1600 | +100 before theft or combat | +200 |
+| Statuette or poison job completed | Yes | 1005 and one job Completed | 2400 | −100 before theft or combat | +200 less any price of poison |
+| Editorial or six guard deaths | Yes | 1005 can stay Unknown | 800 | +50 | +200 |
+| Stolen case, with or without confrontation | Only after convincing the mayor | No dagger quest required | 800 | +48 including −2 for theft | +200 |
+| Mayor's corpse | No | Accepted 1005 botched | 800 | +50 before combat | +200 |
+
+D1000.304 → 430 tests possession again. With the case, ≤49 reaction gives 431 (set 50), ≥50 gives 432 (+10). The actual item moves to Praetor, including from Virgil. D1000.109 completes 1000 once for **800 XP, +50 alignment and 200g**. Persuasion ≥8 adds 75g at 110 or 113. No extra fate point or reputation. Without the case, 435/436 at ≤41 provoke combat, 437/438 at ≥50 cost 10 reaction and allow recovery. The resource leaves a gap at 42–49. Repeated completed audiences pay nothing. A full pack can put a gift on the ground, so check possession before returning.
+
+Low IN 234 → 239 takes the case and pays XP and alignment. Float 241 promises 100g but there is no gold action and the purse did not change. S2115 on Praetor's death botches known unfinished 1000, grants R1067 and sets f2686.
+
+**Reaction below 20 is a genuinely different handover.** With 1000 Achieved, the bad-reaction bank resolves to 317 instead of 304. S1000.75 tests 500g and sends insufficient funds to 72 (hostility). Otherwise it deducts 500g, adjusts reaction and opens 109. The tested case remained in the pack while 1000 completed at a net loss of 300g before bargaining. The case had been obtained through Pick Pocket to reach Achieved. The script's legacy payment is not a way to buy quest progress with ordinary gold.
 
 ### M162 Gladys and the family ring
 

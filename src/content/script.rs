@@ -449,7 +449,7 @@ pub(super) struct Interaction {
     pub alignment_base: i32,
     pub alignment_modifier: crate::content::character::ModifierSum,
     pub reaction_modifiers: [crate::content::character::ModifierSum; 2],
-    pub quest_levels: Option<Arc<BTreeMap<i32, (i32, i32)>>>,
+    pub quest_rules: Option<Arc<BTreeMap<i32, quest::Rule>>>,
     pub skills: [crate::content::character::SkillRank; 16],
     pub stats: [Option<i32>; 28],
     pub vitals: [[i32; 2]; 2],
@@ -457,6 +457,9 @@ pub(super) struct Interaction {
     pub actor_spell_flags: BTreeMap<crate::sector::objects::OriginalId, u32>,
     pub gold: [i64; 2],
     pub items: Vec<(u8, u32, String)>,
+    // Dialogue inventory sides 0/1/2 are PC, speaker and substitute stock.
+    // Higher sides are active followers in the same order as this list.
+    pub item_followers: Vec<crate::sector::objects::OriginalId>,
     pub substitute: Option<String>,
     pub operations: Vec<Transfer>,
 }
@@ -565,6 +568,14 @@ impl Interaction {
         self.gold[usize::from(actor)] = balance;
         self.operations.push(Transfer::Gold { actor, delta });
         Ok(())
+    }
+    pub fn dialogue_item_side(&self, name: i32) -> Option<u8> {
+        self.items
+            .iter()
+            .filter_map(|&(side, n, _)| {
+                (n == name.unsigned_abs() && matches!(side, 1 | 2) == (name < 0)).then_some(side)
+            })
+            .min()
     }
     pub fn dialogue_gift(&mut self, name: u32) {
         // DIALOG_ACTION_IN searches the speaker before substitute stock. If
@@ -772,13 +783,13 @@ impl State {
         if old < Status::Completed
             && requested == Status::Completed
             && let Some(facts) = self.interaction.as_mut()
-            && let Some(levels) = &facts.quest_levels
+            && let Some(rules) = &facts.quest_rules
         {
-            let &(level, adjustment) = levels.get(&id)?;
-            facts.operations.push(Transfer::QuestExperience(level));
+            let rule = rules.get(&id)?;
+            facts.operations.push(Transfer::QuestExperience(rule.level));
             if self.quests.status(id, false) == Some(Status::Completed) {
                 facts.align(crate::content::character::progression::Alignment::Add(
-                    adjustment,
+                    rule.alignment,
                 ));
             }
         }
@@ -6260,6 +6271,33 @@ pub(super) mod tests {
         assert_eq!(run(&bytes).statement, None);
         bytes.pop();
         assert!(Code::decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn dialogue_item_checks_follow_staged_party_ownership() {
+        let mut facts = Interaction {
+            items: vec![
+                (3, 42, "follower".into()),
+                (2, 42, "stock".into()),
+                (0, 42, "pc".into()),
+            ],
+            ..Interaction::default()
+        };
+        assert_eq!(facts.dialogue_item_side(42), Some(0));
+        assert_eq!(facts.dialogue_item_side(-42), Some(2));
+        facts.give(42, 0, 1).unwrap();
+        assert_eq!(facts.dialogue_item_side(-42), Some(1));
+        assert_eq!(facts.dialogue_item_side(42), Some(3));
+        facts.give(42, 3, 1).unwrap();
+        assert_eq!(facts.dialogue_item_side(42), None);
+        assert_eq!(
+            facts.operations[1],
+            Transfer::Item {
+                id: "follower".into(),
+                from: 3,
+                to: 1
+            }
+        );
     }
 
     #[test]

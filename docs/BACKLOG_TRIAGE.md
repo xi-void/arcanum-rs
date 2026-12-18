@@ -1,5 +1,13 @@
 # Campaign coverage and backlog triage
 
+## M163 Praetor's taxes and Black Root
+
+**Quest 1000 · [Native acceptance passed](SAVEGAMES.md#m163-praetor-playtest).** The player extensively tested Praetor's taxation chain and its alternative resolutions without further discrepancies.
+
+**Automated coverage.** The [installed checks](QUEST_COVERAGE.md#m163-praetors-taxes) cover handover with and without allegiance, nonstandard payments, newspaper timing and the six-guard-deaths condition. Separate records cover 1005 (dagger acquisition and taxes or cash), 1006 (trapped chest and forced access), 1007 (purchase, theft and conflicting exchanges) and C09 (Dante's taxation encounter).
+
+Shared fixes cover Praetor's missing quest replies, spaced signs in dialogue actions, party inventory lookup and witnesses to lockpicking or unlocking spells. Keep [original campaign inconsistencies](KNOWN_ISSUES.md#m163-praetors-taxes) visible. Other Black Root and later royal quests remain separate.
+
 ## M162 Gladys's family ring
 
 **Quest 1003 · [Native acceptance passed](SAVEGAMES.md#m162-gladys-playtest).** The installed interaction succeeds on M161. Both controls start at Persuasion 0. Esquire must first get past Bernard's reaction 38 and can spend his remaining character point to reach effective Persuasion 4. Archibald's success and failure replies look identical. See the [branch evidence](QUEST_COVERAGE.md#m162-gladys-and-the-family-ring).

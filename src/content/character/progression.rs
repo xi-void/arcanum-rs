@@ -60,7 +60,7 @@ pub struct ProgressionRules {
     thresholds: Vec<i32>,
     schemes: BTreeMap<i32, String>,
     pub(crate) ai_packets: BTreeMap<u32, [i32; 17]>,
-    pub(crate) quest_levels: std::sync::Arc<BTreeMap<i32, (i32, i32)>>,
+    pub(in crate::content) quests: std::sync::Arc<BTreeMap<i32, crate::content::quest::Rule>>,
     pub(crate) worn_spells: BTreeMap<u32, Vec<std::sync::Arc<super::Adjustments>>>,
     rewards: BTreeMap<i32, i32>,
     pub spells: Vec<SpellStudy>,
@@ -158,12 +158,9 @@ impl ProgressionRules {
             }
             rules.thresholds.push(threshold);
         }
-        rules.quest_levels = load("rules/gamequest.mes")?
+        rules.quests = load("rules/gamequest.mes")?
             .entries()
-            .filter_map(|(k, v)| {
-                let mut cols = v.split_ascii_whitespace();
-                Some((k, (cols.next()?.parse().ok()?, cols.next()?.parse().ok()?)))
-            })
+            .filter_map(|(k, v)| Some((k, crate::content::quest::Rule::parse(v)?)))
             .collect::<BTreeMap<_, _>>()
             .into();
         rules.rewards = load("rules/xp_quest.mes")?
@@ -360,11 +357,11 @@ impl ProgressionRules {
             .flatten()
     }
     pub(crate) fn quest_reward(&self, id: i32) -> Result<(i32, i32), String> {
-        let &(level, alignment) = self
-            .quest_levels
+        let quest = self
+            .quests
             .get(&id)
             .ok_or_else(|| format!("Missing reward for quest {id}"))?;
-        Ok((self.reward(level)?, alignment))
+        Ok((self.reward(quest.level)?, quest.alignment))
     }
     pub(crate) fn reward(&self, level: i32) -> Result<i32, String> {
         self.rewards
@@ -682,6 +679,14 @@ impl Alignment {
     pub(crate) fn parse(s: &str) -> Option<Self> {
         let s = s.trim();
         Some(match s.as_bytes().first()? {
+            // CE reads the operand with atoi before checking whether the
+            // sign selects a relative change. A separated sign yields zero.
+            b'+' | b'-'
+                if s.as_bytes().get(1).is_some_and(u8::is_ascii_whitespace)
+                    && s[1..].trim_start().bytes().all(|c| c.is_ascii_digit()) =>
+            {
+                Self::Add(0)
+            }
             b'+' | b'-' => Self::Add(s.parse().ok()?),
             b'>' => Self::AtLeast(s[1..].trim().parse().ok()?),
             b'<' => Self::AtMost(s[1..].trim().parse().ok()?),
