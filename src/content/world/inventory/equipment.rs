@@ -11,6 +11,64 @@ pub enum WeaponResource {
     Mana,
 }
 
+impl ItemCallbacks {
+    pub(super) fn survivor<'a>(&self, item: &'a Item) -> Option<&'a Item> {
+        (!self.destroyed.contains(&item.id)).then_some(item)
+    }
+
+    // Finish each leg independently, after all fallible work. Consumed
+    // objects retain their identity but neither a grid cell nor a wield effect.
+    fn place_equipment(
+        &self,
+        inventory: &mut Session,
+        item: Item,
+        place: Place,
+        cell: Option<usize>,
+    ) -> Option<OriginalId> {
+        let id = item.id;
+        inventory.wielded.remove(&id);
+        if self.destroyed.contains(&id) {
+            inventory.state.put(item, Place::Consumed, None);
+            None
+        } else {
+            inventory.state.put(item, place, cell);
+            Some(id)
+        }
+    }
+
+    pub(super) fn return_equipment(
+        &self,
+        inventory: &mut Session,
+        item: Item,
+        owner: Owner,
+        cell: usize,
+    ) -> Option<(String, usize)> {
+        self.place_equipment(inventory, item, Place::Owned(owner), Some(cell))
+            .map(|id| (id.key(), cell))
+    }
+
+    pub(super) fn equip(
+        &self,
+        inventory: &mut Session,
+        item: Item,
+        worn: Place,
+        wield: Option<script::WieldEffect>,
+    ) -> Option<OriginalId> {
+        let id = self.place_equipment(inventory, item, worn, None)?;
+        if let Some(program) = wield {
+            inventory.wielded.insert(id, program);
+        }
+        Some(id)
+    }
+
+    pub(super) fn report_consumed(&self, result: &mut Value) {
+        if !self.destroyed.is_empty() {
+            result["consumed"] =
+                json!(self.destroyed.iter().map(|id| id.key()).collect::<Vec<_>>());
+        }
+    }
+}
+
 impl Session {
     pub(super) fn original_character(
         vfs: &mut Vfs,
@@ -1012,6 +1070,8 @@ impl InteractiveWorld {
         }
         let backpack = Place::Owned(Owner::Player);
         let mut displaced = if let Some(item) = worn {
+            // CE item_wield_set and sub_464C80 require a cell before
+            // InsertItem can request destruction of the returning item.
             check_removal(&item)?;
             let mut records = self.records(vfs);
             let layout = records.layout(&inventory.state, &Owner::Player, None)?;
@@ -1029,38 +1089,6 @@ impl InteractiveWorld {
         } else {
             None
         };
-        let appearance = if slot == EquipmentSlot::Armor {
-            let art = inventory.body_art(incoming.as_ref())?;
-            if art != player.appearance.art {
-                Some(Arc::new(
-                    Appearance::load(vfs, &mut FrameCache::default(), art).map_err(|error| {
-                        format!("Player cannot use body ART {art:#010x}: {error}")
-                    })?,
-                ))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-        let program = incoming
-            .as_ref()
-            .map(|i| inventory.prepare_wield(vfs, i))
-            .transpose()?
-            .flatten();
-        let sound = incoming
-            .as_ref()
-            .or(displaced.as_ref().map(|(item, _)| item))
-            .map(|item| item.handling_sound(false, inventory.aptitude()));
-        let equipped = incoming.as_ref().map(|item| item.id);
-        let before = (program.is_some()
-            || displaced
-                .as_ref()
-                .is_some_and(|(item, _)| inventory.wielded.contains_key(&item.id)))
-        .then(|| inventory.statistics());
-        let unequipped = displaced
-            .as_ref()
-            .map(|(item, cell)| (item.id.key(), *cell));
         use crate::content::script::Event::{InsertItem, RemoveItem};
         let mut callbacks = ItemCallbacks::default();
         if let Some(item) = &mut incoming {
@@ -1073,17 +1101,43 @@ impl InteractiveWorld {
         if let Some(item) = &mut incoming {
             self.stage_inventory_event(vfs, &mut callbacks, item, &backpack, InsertItem)?;
         }
-        let inventory = &mut self.cache.inventory;
-        if let Some(item) = incoming {
-            if let Some(program) = program {
-                inventory.wielded.insert(item.id, program);
+        let surviving = incoming.as_ref().and_then(|item| callbacks.survivor(item));
+        let appearance = if slot == EquipmentSlot::Armor {
+            let art = inventory.body_art(surviving)?;
+            if art != player.appearance.art {
+                Some(Arc::new(
+                    Appearance::load(vfs, &mut FrameCache::default(), art).map_err(|error| {
+                        format!("Player cannot use body ART {art:#010x}: {error}")
+                    })?,
+                ))
+            } else {
+                None
             }
-            inventory.state.put(item, Place::Equipped(slot), None);
-        }
-        if let Some((item, cell)) = displaced {
-            inventory.wielded.remove(&item.id);
-            inventory.state.put(item, backpack, Some(cell));
-        }
+        } else {
+            None
+        };
+        let program = surviving
+            .map(|i| inventory.prepare_wield(vfs, i))
+            .transpose()?
+            .flatten();
+        let sound = incoming
+            .as_ref()
+            .or(displaced.as_ref().map(|(item, _)| item))
+            .map(|item| item.handling_sound(false, inventory.aptitude()));
+        let before = (program.is_some()
+            || displaced
+                .as_ref()
+                .is_some_and(|(item, _)| inventory.wielded.contains_key(&item.id)))
+        .then(|| inventory.statistics());
+        let inventory = &mut self.cache.inventory;
+        let unequipped = displaced.and_then(|(old, cell)| {
+            callbacks.return_equipment(inventory, old, Owner::Player, cell)
+        });
+        let equipped = incoming
+            .and_then(|item| callbacks.equip(inventory, item, Place::Equipped(slot), program));
+        let mut result =
+            json!({"slot":slot,"equipped":equipped.map(|id| id.key()),"unequipped":unequipped});
+        callbacks.report_consumed(&mut result);
         if let Some(appearance) = appearance {
             self.cache
                 .player
@@ -1106,9 +1160,8 @@ impl InteractiveWorld {
         if let Some(id) = sound {
             self.queue_sound(super::super::SoundEvent::Inventory(id));
         }
-        Ok(
-            json!({"slot":slot,"equipped":equipped.map(|id| id.key()),"unequipped":unequipped,"statistics":self.character_statistics()}),
-        )
+        result["statistics"] = json!(self.character_statistics());
+        Ok(result)
     }
 }
 
@@ -1234,6 +1287,8 @@ impl InteractiveWorld {
     }
 }
 
+#[cfg(test)]
+mod destruction;
 #[cfg(test)]
 mod wearables;
 

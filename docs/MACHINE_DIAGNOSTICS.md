@@ -104,7 +104,7 @@ and counts of ordered and object rasters in `result.streaming.cache`.
   ring reports its ordered lock codes in `item_statistics.key_ids`.
 - `pickup ITEM_ID [SLOT]`, `drop ITEM_ID`, and
   `transfer ITEM_ID FROM TO [SLOT]` apply session transactions. `FROM` and
-  `TO` are `player` or eligible container GUIDs. Grid slots are zero-based
+  `TO` are `player` or eligible container or follower GUIDs. Grid slots are zero-based
   row-major. `transferqty ITEM_ID FROM TO QUANTITY [SLOT]` also supports
   `ground` as a destination for partial drops. In barter, pass the active
   merchant ID and `player` as the owners. The result includes `unit_price`
@@ -112,7 +112,13 @@ and counts of ordered and object rasters in `result.streaming.cache`.
   diagnostics include the item, source, destination, stack maximum, input,
   unit price and selected total.
 - `equip EQUIPMENT_SLOT ITEM_ID` and `unequip EQUIPMENT_SLOT [SLOT]`
-  change player equipment. Inspect `pos.result.player.appearance` for the
+  change player equipment. `equipped` identifies the item left in the slot.
+  `unequipped` gives the returned item ID and backpack cell as a pair.
+  Each is null if no item reached that destination. A scripted equipment
+  change that destroys items also lists their IDs in `consumed`. Follower
+  auto-equipment in `transfer` uses the same `unequipped` and `consumed`
+  fields. If the incoming item is destroyed, `to.kind` is `consumed` and
+  `auto_equipped` is false. Inspect `pos.result.player.appearance` for the
   resolved standing critter ART ID and `statistics` for current values.
   Report lookup failures return `inventory_unavailable`. Rejected actions
   return `inventory_rejected` with the reason in `error.message`.

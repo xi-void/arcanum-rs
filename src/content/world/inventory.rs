@@ -1969,27 +1969,6 @@ impl InteractiveWorld {
         } else {
             None
         };
-        let removed_clothing = if let Place::WornBy(_, actor, EquipmentSlot::Armor) = &current {
-            self.prepare_clothing(vfs, *actor, None)?
-        } else {
-            None
-        };
-        let added_clothing = if let Some((Place::WornBy(_, actor, EquipmentSlot::Armor), _)) = &wear
-        {
-            self.prepare_clothing(vfs, *actor, Some(&item))?
-        } else {
-            None
-        };
-        let world_changed = matches!(current, Place::Ground(..))
-            || drop_gift
-            || ground.is_some()
-            || removed_clothing.is_some()
-            || added_clothing.is_some();
-        let wield = if wear.is_some() {
-            self.cache.inventory.prepare_wield(vfs, &item)?
-        } else {
-            None
-        };
         use crate::content::script::Event::{InsertItem, RemoveItem};
         if !incoming && current != destination {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &current, RemoveItem)?;
@@ -2007,6 +1986,29 @@ impl InteractiveWorld {
         if (incoming || current != destination) && !acquiring_ring {
             self.stage_inventory_event(vfs, &mut callbacks, &mut item, &destination, InsertItem)?;
         }
+        let removed_clothing = if let Place::WornBy(_, actor, EquipmentSlot::Armor) = &current {
+            self.prepare_clothing(vfs, *actor, None)?
+        } else {
+            None
+        };
+        let surviving = wear.as_ref().and(callbacks.survivor(&item));
+        let added_clothing = if let Some((Place::WornBy(_, actor, EquipmentSlot::Armor), old)) =
+            &wear
+            && (old.is_some() || surviving.is_some())
+        {
+            self.prepare_clothing(vfs, *actor, surviving)?
+        } else {
+            None
+        };
+        let world_changed = matches!(current, Place::Ground(..))
+            || drop_gift
+            || ground.is_some()
+            || removed_clothing.is_some()
+            || added_clothing.is_some();
+        let wield = surviving
+            .map(|i| self.cache.inventory.prepare_wield(vfs, i))
+            .transpose()?
+            .flatten();
         // CE sub_466E50 collects loose items on an occupied tile into a junk
         // pile. Prepare its resources before publishing the removal callback.
         let spill = if drop_gift && let Place::Ground(_, tile) = destination {
@@ -2031,7 +2033,19 @@ impl InteractiveWorld {
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
-        let mut result = if callbacks.destroyed.contains(&moved_id) {
+        let mut result = if let Some((worn, old)) = wear {
+            // Both insertions have run. Losing the incoming item must not
+            // discard the return (or destruction) of the previous occupant.
+            let unequipped = old.and_then(|(old, owner, cell)| {
+                callbacks.return_equipment(session, old, owner, cell)
+            });
+            let equipped = callbacks.equip(session, item, worn, wield);
+            let to = session.state.changes[&moved_id].place.report();
+            let mut result = json!({"id":moved_id.key(),"from":current.report(),"to":to,"slot":null,
+                "auto_equipped":equipped.is_some(),"unequipped":unequipped});
+            callbacks.report_consumed(&mut result);
+            result
+        } else if callbacks.destroyed.contains(&moved_id) {
             // SAT_DESTROY from InsertItem belongs to this transfer. Publish
             // consumption atomically with the other staged script writes.
             session.state.put(item, Place::Consumed, None);
@@ -2040,17 +2054,6 @@ impl InteractiveWorld {
             spill.commit(session, self.game_second);
             let change = &session.state.changes[&id];
             json!({"id":id.key(),"from":current.report(),"to":change.place.report(),"slot":change.slot})
-        } else if let Some((worn, old)) = wear {
-            if let Some((old, owner, cell)) = old {
-                session.wielded.remove(&old.id);
-                session.state.put(old, Place::Owned(owner), Some(cell));
-            }
-            let result = json!({"id":item.id.key(),"from":current.report(),"to":worn.report(),"slot":null,"auto_equipped":true});
-            if let Some(effect) = wield {
-                session.wielded.insert(item.id, effect);
-            }
-            session.state.put(item, worn, None);
-            result
         } else if let Some(mut target) = merge {
             let quantity = item.stats.quantity.expect("matching stack");
             let total = target

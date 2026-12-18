@@ -1,7 +1,7 @@
 use super::*;
 use crate::content::world::npc::tests::{campaign_at, scene_at};
 
-fn grant(w: &mut InteractiveWorld, r: &mut InventoryReader, proto: u32) -> String {
+pub(super) fn grant(w: &mut InteractiveWorld, r: &mut InventoryReader, proto: u32) -> String {
     w.player_command(
         &mut r.vfs,
         crate::developer::PlayerCommand::AddItem(crate::prototype::SerializedPrototypeId(proto), 1),
@@ -414,9 +414,7 @@ fn installed_wearable_kree_gear_allows_harm() {
     }
 }
 
-#[test]
-#[ignore = "requires installed Virgil and original equipment"]
-fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
+pub(super) fn virgil() -> (InteractiveWorld, InventoryReader, OriginalId) {
     use crate::content::script::{Event, party::Follower};
     let at = (92960, 82595);
     let (mut w, mut r) = campaign_at(at, None);
@@ -434,6 +432,14 @@ fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
         },
     );
     r.prepare_gear(&mut w, actor).unwrap();
+    (w, r, actor)
+}
+
+#[test]
+#[ignore = "requires installed Virgil and original equipment"]
+fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
+    let (mut w, mut r, actor) = virgil();
+    let npc = actor.key();
     let stats = |w: &InteractiveWorld| {
         let (resident, _) = w.cache.npc(w.actor_order(actor).unwrap()).unwrap();
         w.cache
@@ -460,7 +466,7 @@ fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
     assert!(worn.attributes[3] > before.attributes[3]);
     assert!(worn.armor_class > before.armor_class && worn.resistance[0] > before.resistance[0]);
     assert_eq!(w.character_statistics().attributes, [8; 8]);
-    let (mut w, mut r) = campaign_at(at, Some(&w));
+    let (mut w, mut r) = campaign_at((92960, 82595), Some(&w));
     assert_eq!(stats(&w).attributes, worn.attributes);
     for key in [&medallion, &helmet] {
         r.transfer(&mut w, key, &npc, "player", None).unwrap();
