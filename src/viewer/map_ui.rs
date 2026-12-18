@@ -317,6 +317,29 @@ impl MapUi {
         }
     }
 
+    pub(super) fn observe_world(
+        &mut self,
+        map: &str,
+        tile: Point,
+        town_id: u32,
+        world: &mut arcanum_rs::content::world::InteractiveWorld,
+    ) {
+        self.observe(
+            map,
+            tile,
+            town_id,
+            world.script_state(),
+            world.combat_blocks_travel(),
+        );
+        if !self
+            .atlas
+            .discovered
+            .is_subset(&world.script_state().marked_areas)
+        {
+            world.learn_areas(&self.atlas.discovered);
+        }
+    }
+
     pub(super) fn observe(
         &mut self,
         map: &str,

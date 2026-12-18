@@ -282,6 +282,17 @@ impl InteractiveWorld {
         self.account(npc).map_or(0, |a| a.reaction_delta)
     }
 
+    pub(super) fn commit_reaction(
+        &mut self,
+        vfs: &mut Vfs,
+        npc: &str,
+        delta: i32,
+    ) -> Result<(), String> {
+        // First contact must preserve the NPC's original purse.
+        self.adjust_npc_gold(vfs, npc, 0)?;
+        self.adjust_npc_reaction(npc, delta)
+    }
+
     fn adjust_npc_reaction(&mut self, npc: &str, delta: i32) -> Result<(), String> {
         let origin = self.actor_origin(parse_id(npc)?).to_owned();
         let account = self
@@ -1224,10 +1235,7 @@ impl InteractiveWorld {
                         }
                         inv.revision += 1;
                     }
-                    Transfer::Reaction(n) => {
-                        world.adjust_npc_gold(vfs, npc, 0)?;
-                        world.adjust_npc_reaction(npc, n)?;
-                    }
+                    Transfer::Reaction(n) => world.commit_reaction(vfs, npc, n)?,
                     Transfer::Training(skill, tier) => {
                         let stats = world.character_statistics();
                         world.cache.inventory.character.train(skill, tier, &stats)?;

@@ -92,7 +92,12 @@ impl State {
         let mut changed = false;
         // Limit work per presentation iteration; due calls retain their deadlines and order.
         for _ in 0..64 {
-            if self.ending_requested || !self.fades.is_empty() {
+            // CE starts SAT_DIALOG synchronously. Let the queued opening line
+            // publish its effects before another due call tests those flags.
+            if self.ending_requested
+                || !self.fades.is_empty()
+                || self.speeches.iter().any(|s| s.dialogue)
+            {
                 break;
             }
             let Some(mut entry) = self.calls.first_entry().filter(|e| *e.key() <= now) else {

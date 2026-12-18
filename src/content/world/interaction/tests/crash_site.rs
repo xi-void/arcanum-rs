@@ -448,7 +448,7 @@ fn lines(w: &mut InteractiveWorld, r: &mut InventoryReader, ids: &[i32]) {
     }
 }
 
-fn items(
+pub(super) fn items(
     w: &mut InteractiveWorld,
     r: &mut InventoryReader,
     actor: &str,

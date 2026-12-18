@@ -277,6 +277,7 @@ struct Raster {
     click_through: bool,
     night_only: bool,
     hidden: bool,
+    constant_alpha: Option<u8>,
     translucent: bool,
     facing: Option<u8>,
     actor_art: Option<u32>,
@@ -302,6 +303,7 @@ impl Raster {
             click_through: false,
             night_only: false,
             hidden: false,
+            constant_alpha: None,
             translucent: false,
             facing: None,
             actor_art: None,
@@ -365,6 +367,14 @@ impl Raster {
             frame: &frame.decoded.frame,
             anchor: self.anchor,
         }
+    }
+
+    fn hover_tint(&self) -> Option<Modulation<'static>> {
+        // CE sub_43C690 draws a separate marker for critters. Replaying a
+        // constant-alpha body additively would expose its untinted palette.
+        self.constant_alpha
+            .is_none()
+            .then_some(Modulation::AdditiveTint([200; 3]))
     }
 
     fn visible_at(
@@ -804,6 +814,7 @@ impl CachedSector {
             self.report
                 .diagnostics
                 .push(format!("mobile runtime {}: {}", key.5, mobile.diagnostic));
+            raster.constant_alpha = mobile.alpha;
             raster.object_light = if mobile.additive {
                 ObjectLight::Additive
             } else {
@@ -859,6 +870,7 @@ impl CachedSector {
                         closed_edge: None,
                         proto: entry.instance().prototype.0,
                         flags: props.flags.unwrap_or(0),
+                        notify: props.lock_notify.unwrap_or_default(),
                         subtype: entry
                             .instance()
                             .field(64)
@@ -1956,7 +1968,7 @@ impl SectorCache {
             });
             let flat_hover = draw.as_ref().and_then(|draw| {
                 (!raster.key.1.0 && self.hover == Some(raster.key)).then_some(WorldDraw {
-                    modulation: Modulation::AdditiveTint([200; 3]),
+                    modulation: raster.hover_tint()?,
                     ..*draw
                 })
             });
@@ -2004,7 +2016,16 @@ impl SectorCache {
             },
             PreparedShade::modulation,
         );
-        if let Some(corners) = self.fade(raster).or(raster.translucent.then_some([128; 4])) {
+        if let Some(alpha) = raster.constant_alpha {
+            // CE object_setup_blit replaces the normal point-light flags.
+            // TIG then blends from the ambient ART palette (sub_4DE0B0
+            // uses the outdoor tint for critters, even on interior tiles).
+            modulation = Modulation::Fade {
+                corners: [alpha; 4],
+                color: self.ambient.map_or([255; 3], |(a, _)| a.outdoor),
+                columns: &[],
+            };
+        } else if let Some(corners) = self.fade(raster).or(raster.translucent.then_some([128; 4])) {
             let (color, columns) = match modulation {
                 Modulation::Uniform(color) => (color, &[][..]),
                 Modulation::Columns(columns) => ([255; 3], columns),
@@ -2299,14 +2320,15 @@ impl SectorCache {
             .partition_point(|raster| !raster.key.0 || !raster.key.1.0);
         let player = self.player_draw(viewport, elapsed);
         let hover = self.hover.filter(|key| key.1.0).and_then(|key| {
-            let modulation = Modulation::AdditiveTint([200; 3]);
             if let Some((_, draw)) = player.as_ref().filter(|(k, _)| *k == key) {
                 Some(WorldDraw {
-                    modulation,
+                    modulation: Modulation::AdditiveTint([200; 3]),
                     ..*draw
                 })
             } else {
-                let draw = self.visible_raster(self.raster_index(key)?, viewport, elapsed)?;
+                let index = self.raster_index(key)?;
+                let modulation = self.ordered[index].hover_tint()?;
+                let draw = self.visible_raster(index, viewport, elapsed)?;
                 Some(WorldDraw { modulation, ..draw })
             }
         });

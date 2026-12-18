@@ -185,21 +185,15 @@ impl InventoryReader {
                 script: number,
                 initial: item.effective.appearance.use_local.unwrap_or_default(),
             };
-            let vicinity = w
-                .cache
-                .ordered
-                .iter()
-                .filter_map(|row| {
-                    let (r, at) = w.cache.npc(row.key)?;
-                    w.in_script_vicinity(tile, at)
-                        .then(|| script::Actor::Npc(r.id, r.script_name()))
-                })
-                .chain(std::iter::once(script::Actor::Player))
-                .collect();
+            // Written Use can reassign the attachee to the reader before
+            // looping over nearby actors. Both origins are at the PC's tile.
+            let player = w.player_script_context();
             staged.heartbeat = Some(script::HeartbeatContext {
-                vicinity,
+                vicinity: player.vicinity.clone(),
+                player_tile: player.tile,
                 ..Default::default()
             });
+            staged.player_context = Some(player);
             let input = script::Invocation {
                 attachment: &attachment,
                 position: 0,
@@ -213,6 +207,7 @@ impl InventoryReader {
             let execution = program
                 .execute_in(&mut self.vfs, &input, &mut staged)
                 .map_err(|e| format!("{}: {e}", program.source))?;
+            staged.player_context = None;
             let context = staged.heartbeat.take().unwrap();
             if staged.scenery.take().is_some_and(|s| !s.actions.is_empty()) {
                 return Err("Unsupported scenery action during written item Use".into());

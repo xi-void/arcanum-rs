@@ -47,7 +47,7 @@ fn replies(w: &mut InteractiveWorld, r: &mut InventoryReader, ids: &[i32]) {
     }
 }
 
-fn make_space(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+pub(super) fn make_space(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     let largest = r
         .contents(w, None)
         .unwrap()

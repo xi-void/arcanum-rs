@@ -1,7 +1,7 @@
 //! CE combat_hit, combat_dmg, combat_apply_weapon_wear and object_bust.
 use super::*;
 use crate::content::script::{self, Attachment, Event, Invocation, Outcome, SceneryAction, Script};
-use destruction::{Damage, ObjectId};
+use destruction::{Damage, ObjectId, Structure};
 use resolution::Weapon;
 
 fn wear(material: Option<u32>, weapon: Option<&Item>, art: u8) -> i32 {
@@ -27,6 +27,7 @@ fn wear(material: Option<u32>, weapon: Option<&Item>, art: u8) -> i32 {
 }
 
 enum Effect {
+    Feedback(String),
     Damage(WorldOrder, usize, i32, bool),
     SpellEye(i32),
     ScriptEye(i32),
@@ -129,9 +130,14 @@ impl Callbacks {
             ],
             met: None,
         };
+        let outer_lines = staged.print_lines.replace(Vec::new());
         let execution = program
             .execute(&invocation, staged)
             .map_err(|e| format!("{}: {e}", program.source))?;
+        if let Some(message) = reader.script_feedback(staged, &program, w)? {
+            self.actions.push(Effect::Feedback(message));
+        }
+        staged.print_lines = outer_lines;
         for action in staged.scenery.take().unwrap().actions {
             self.actions.push(match action {
                 SceneryAction::Damage(i, ch, n) => {
@@ -159,6 +165,7 @@ impl Callbacks {
         }
         for effect in self.actions {
             match effect {
+                Effect::Feedback(message) => w.ability_feedback(message),
                 Effect::Damage(target, ch, n, dispatch) => {
                     if matches!(ch, 0 | 2 | 3)
                         && let Some(s) = w.cache.structure(target)
@@ -618,7 +625,7 @@ impl InventoryReader {
         Ok(())
     }
 
-    pub(in crate::content::world::inventory) fn damage_structure(
+    pub(in crate::content::world) fn damage_structure(
         &mut self,
         w: &mut InteractiveWorld,
         key: WorldOrder,
@@ -705,6 +712,8 @@ impl InventoryReader {
                 );
                 w.cache.inventory.combat.log(json!({"event":"object_damage","object":s.id.label(),"before":old.damage,"damage":damage,"busted":destroy,"maximum":s.maximum()}));
             }
+            let notify =
+                (allowed && s.notify != 0).then(|| (callbacks.owner.clone(), s.fields.name));
             callbacks.commit(self, w, Some(key), &mut pending);
             if let Some(trap) = trap {
                 self.invoke_trap(w, &trap, trap_victim)?;
@@ -713,7 +722,198 @@ impl InventoryReader {
                 w.cache.inventory.revision += 1;
                 w.cache.activate(&w.cache.active.clone());
             }
+            if let Some(extra) = notify {
+                self.notify_structure_guards(w, &s, source, extra, busted);
+            }
         }
+        Ok(())
+    }
+
+    // CE combat_dmg -> ai_notify_portal_container_guards. Only a hit credited
+    // to the PC's party is an offence. The subsequent Bust script can damage
+    // additional scenery with no attacker of its own.
+    fn notify_structure_guards(
+        &mut self,
+        w: &mut InteractiveWorld,
+        s: &Structure,
+        source: script::Actor,
+        extra: (String, Option<u32>),
+        destroyed: bool,
+    ) {
+        let (attacker, tile, invisible, gender) = match source {
+            script::Actor::Player => {
+                let Some(pc) = &w.cache.player else { return };
+                (
+                    Subject::Player,
+                    pc.tile(),
+                    w.player_flags().0 & 1 != 0,
+                    w.character_statistics().gender,
+                )
+            }
+            script::Actor::Npc(id, _) if w.cache.scripts.following(&id.key()) => {
+                let Some(key) = w.actor_order(id) else { return };
+                let Some((r, at)) = w.cache.npc(key) else {
+                    return;
+                };
+                let Ok(t) = w.npc_target(key, r, at) else {
+                    return;
+                };
+                let Some(stats) = t.stats else { return };
+                (Subject::Mobile(id), at, t.spell & 1 != 0, stats.gender)
+            }
+            _ => return,
+        };
+        let witnesses = w
+            .cache
+            .active_actors
+            .keys()
+            .filter_map(|&key| {
+                Guard::witness(w, key, s, tile, invisible)
+                    .filter(|guard| attacker != Subject::Mobile(guard.id))
+            })
+            .collect::<Vec<_>>();
+        for guard in witnesses {
+            // A fault in an observer's script cannot undo the paid strike.
+            if let Err(reason) =
+                guard.respond(self, w, attacker.clone(), gender, extra.clone(), destroyed)
+            {
+                w.cache.inventory.combat.log(
+                    json!({"event":"guard_notification_rejected","actor":guard.id,"reason":reason}),
+                );
+            }
+        }
+    }
+}
+
+struct Guard {
+    id: OriginalId,
+    sleeping: bool,
+    threshold: Option<i32>,
+    gender: i32,
+    override_script: i32,
+}
+
+impl Guard {
+    fn witness(
+        w: &InteractiveWorld,
+        key: WorldOrder,
+        s: &Structure,
+        tile: Tile,
+        invisible: bool,
+    ) -> Option<Self> {
+        let (r, at) = w.cache.npc(key)?;
+        if distance(s.tile, at) > 10 {
+            return None;
+        }
+        let id = r.id;
+        let o = r.instance();
+        let d = &r.prototype.as_ref()?.defaults;
+        let class = o
+            .field(144)
+            .and_then(FieldValue::scalar)
+            .map(|v| v as i32)
+            .or(d.social_class);
+        const SOCIAL_CLASS_GUARD: i32 = 5;
+        if class != Some(SOCIAL_CLASS_GUARD)
+            && !(s.notify > 0 && r.script_name() == Some(s.notify as u32))
+        {
+            return None;
+        }
+        let (actor, stats) = w.cache.inventory.npc_vitals(id, d, &o);
+        if stats.current_health <= 0
+            || (stats.current_fatigue <= 0 && actor.critter_flags & 4 == 0)
+            || actor.critter_flags & 0x20 != 0
+            || actor.spell_flags & 0x0800_0000 != 0
+        {
+            return None;
+        }
+        // CE ai_can_hear at LOUDNESS_LOUD on an unobstructed ray.
+        // Sleeping halves perception. Only sight depends on facing.
+        let sleeping = actor.critter_flags & 0x1000 != 0;
+        let pe = stats.attributes[5];
+        let hearing = if sleeping { pe / 2 } else { pe };
+        let loud = (15 - 2 + (hearing - 4).clamp(1, 10)) as u32 / 2;
+        let rotation = w
+            .cache
+            .inventory
+            .magick
+            .facing(id)
+            .or_else(|| r.current_art.value().map(|a| ((a >> 11) & 7) as u8));
+        let sees = !sleeping
+            && actor.critter_flags & 0x80 == 0
+            && (!invisible || pe >= 20 || actor.spell_flags & 0x200 != 0)
+            && npc::facing(at, tile)
+                .zip(rotation)
+                .is_none_or(|(toward, rot)| matches!((toward+8-rot)%8,0..=2|6..=7));
+        let range = if sees {
+            loud.max(pe.clamp(1, 10) as u32)
+        } else {
+            loud
+        };
+        if !reachable(w, at, tile, range) {
+            return None;
+        }
+        let packet = o
+            .field(130)
+            .and_then(FieldValue::scalar)
+            .unwrap_or(d.ai_packet);
+        let threshold = w
+            .progression_rules()
+            .ai_packets
+            .get(&packet)
+            .map(|ai| ai[10]);
+        let appearance = mobile::population::Effective::new(&o, r.prototype.as_deref()).appearance;
+        Some(Self {
+            id,
+            sleeping,
+            threshold,
+            gender: stats.gender,
+            override_script: appearance.dialog_override_script.unwrap_or_default(),
+        })
+    }
+
+    fn respond(
+        &self,
+        reader: &mut InventoryReader,
+        w: &mut InteractiveWorld,
+        attacker: Subject,
+        listener: i32,
+        extra: (String, Option<u32>),
+        destroyed: bool,
+    ) -> Result<(), String> {
+        let id = self.id;
+        if let Some((entry, allowed)) = reader.actor_script(
+            w,
+            id,
+            Some(attacker),
+            Event::CatchingThiefPc,
+            "catching_thief_pc",
+            Some(extra),
+        )? {
+            w.cache.inventory.combat.log(entry);
+            if !allowed {
+                return Ok(());
+            }
+        }
+        if destroyed || self.sleeping {
+            return w.provoke_actor(id);
+        }
+        let delta = w.cache.inventory.rules.social(1).apply(-20);
+        w.commit_reaction(&mut reader.vfs, &id.key(), delta)?;
+        if w.npc_reaction(&id.key())
+            .zip(self.threshold)
+            .is_some_and(|(score, limit)| score <= limit)
+        {
+            w.provoke_actor(id)?;
+        }
+        let text = crate::content::dialogue::Conversation::npc_generic_message(
+            &mut reader.vfs,
+            self.override_script,
+            Some(self.gender),
+            listener,
+            4000,
+        )?;
+        w.present_farewell(id.key(), 4000, text, None);
         Ok(())
     }
 }
@@ -1027,7 +1227,22 @@ mod tests {
             assert_eq!(damage(&w), after);
             w.cache.inventory.combat.leave();
         }
+        // Leaving the encounter kept fast TB selected. Drawing the weapon
+        // again must still spend AP and stop after one order without a foe.
         w.toggle_combat();
+        let ap = w.combat_ap().unwrap();
+        let before = damage(&w);
+        assert!(w.combat_click(control));
+        reader.tick_combat(&mut w, Duration::from_secs(28));
+        let after = damage(&w);
+        assert!(after > before);
+        assert!(w.combat_ap().unwrap() < ap);
+        reader.tick_combat(&mut w, Duration::from_secs(32));
+        assert_eq!(damage(&w), after);
+
+        // Only real time repeats a single order through destruction.
+        w.set_turn_based(false);
+        assert!(w.combat_ready() && w.combat_ap().is_none());
         assert!(w.combat_click(control));
         for second in (40..440).step_by(4) {
             reader.tick_combat(&mut w, Duration::from_secs(second));

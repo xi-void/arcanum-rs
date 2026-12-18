@@ -2031,7 +2031,12 @@ impl InteractiveWorld {
         let session = &mut self.cache.inventory;
         let moved_id = item.id;
         let sound = item.handling_sound(pickup, session.aptitude());
-        let mut result = if let Some(spill) = spill {
+        let mut result = if callbacks.destroyed.contains(&moved_id) {
+            // SAT_DESTROY from InsertItem belongs to this transfer. Publish
+            // consumption atomically with the other staged script writes.
+            session.state.put(item, Place::Consumed, None);
+            json!({"id":moved_id.key(),"from":current.report(),"to":Place::Consumed.report(),"slot":null})
+        } else if let Some(spill) = spill {
             spill.commit(session, self.game_second);
             let change = &session.state.changes[&id];
             json!({"id":id.key(),"from":current.report(),"to":change.place.report(),"slot":change.slot})
@@ -2255,6 +2260,7 @@ type ScriptContainer = (OriginalId, u32, Option<u32>);
 
 #[derive(Default)]
 struct ItemCallbacks {
+    destroyed: BTreeSet<OriginalId>,
     toggled_scenery: Vec<(u64, usize)>,
     scripts: Option<script::State>,
     art: BTreeMap<OriginalId, mobile::PropArt>,
@@ -2405,6 +2411,9 @@ impl InventoryEvents<'_> {
         }
         for level in effects.quest_experience {
             callbacks.xp.push(self.rules.reward(level)?);
+        }
+        if effects.destroy {
+            callbacks.destroyed.insert(item.id);
         }
         let mut frames = FrameCache::default();
         for (index, number) in effects.art_numbers {

@@ -9,6 +9,7 @@ struct Schedule {
     goal: Tile,
     waypoint: Option<usize>,
     standpoint: bool,
+    wanders: bool,
     range: u32,
 }
 
@@ -48,6 +49,7 @@ impl InteractiveWorld {
                     goal: next.and_then(point).unwrap_or(goal),
                     waypoint: next,
                     standpoint: false,
+                    wanders: false,
                     range: 3,
                 });
             }
@@ -66,8 +68,18 @@ impl InteractiveWorld {
             goal,
             waypoint: None,
             standpoint: true,
+            wanders: flags & 0x1000 != 0,
             range: if flags & 0x3000 == 0 { 1 } else { 4 },
         })
+    }
+
+    pub(in crate::content::world) fn wander_center(
+        &self,
+        resident: &mobile::population::Resident,
+        at: Tile,
+    ) -> Option<Tile> {
+        let s = self.npc_schedule(resident, at)?;
+        (s.wanders && distance(at, s.goal) <= s.range).then_some(s.goal)
     }
 }
 
@@ -272,6 +284,12 @@ impl InventoryReader {
                 }
                 if distance(at, s.goal) > s.range {
                     routes.push((resident.id, at, s.goal, s.waypoint, false))
+                } else if s.wanders
+                    && let Some(goal) = w.heartbeats.wander_goal(resident.id)
+                    && goal != at
+                    && distance(goal, s.goal) <= s.range
+                {
+                    routes.push((resident.id, at, goal, None, false))
                 }
             }
         }

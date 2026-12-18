@@ -1063,7 +1063,7 @@ impl InventoryReader {
             }
             name
         };
-        let mut targets = self.program_targets(w, &program, aim, &source)?;
+        let mut targets = self.program_targets(w, id, &program, aim, &source)?;
         // Resolve authored armor before taking spell damage/resistance snapshots.
         let mut prepared_actor = false;
         for target in &targets {
@@ -1077,7 +1077,7 @@ impl InventoryReader {
             }
         }
         if prepared_actor {
-            targets = self.program_targets(w, &program, aim, &source)?;
+            targets = self.program_targets(w, id, &program, aim, &source)?;
         }
         let maximized = !environmental
             && program.components.iter().any(|c| c.phase == Phase::Begin)

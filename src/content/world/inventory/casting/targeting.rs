@@ -336,6 +336,7 @@ impl InventoryReader {
     pub(super) fn program_targets(
         &mut self,
         w: &InteractiveWorld,
+        spell: usize,
         p: &Program,
         aim: Aim,
         source: &Subject,
@@ -374,7 +375,9 @@ impl InventoryReader {
                 && (device || sees(w, center, player_tile, false))
             {
                 let player = self.target(w, Aim::Player)?;
-                if player.matches_rules(p.object_rules(), source)? {
+                // target_context_build_list evaluates the inherited target
+                // flags for every object, even when aimed at bare ground.
+                if player.selectable(spell) && player.matches_rules(p.object_rules(), source)? {
                     targets.push(player)
                 }
             }
@@ -399,7 +402,8 @@ impl InventoryReader {
                 }
                 // CE target.c enumerates the radius square for self-centered TGT_CONE.
                 let t = self.target(w, Aim::Object(r.key))?;
-                if t.matches_rules(p.object_rules(), source)?
+                if t.selectable(spell)
+                    && t.matches_rules(p.object_rules(), source)?
                     && (device || sees(w, center, tile, t.kind == Kind::Portal))
                 {
                     targets.push(t)

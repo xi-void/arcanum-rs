@@ -2424,6 +2424,7 @@ pub(super) mod tests {
     pub(in crate::content::world) mod pit;
     mod qintarra;
     mod ship;
+    mod shrouded_hills;
     mod spectral;
     mod stun;
     mod targeting;

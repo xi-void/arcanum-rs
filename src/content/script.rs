@@ -192,6 +192,8 @@ pub struct State {
     pub(super) last_sector: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sound_scheme: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) pending_newspapers: Vec<i32>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) jilted: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -292,6 +294,7 @@ pub(super) struct LockableUse {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ItemEvent {
+    pub destroy: bool,
     pub container_names: Vec<u32>,
     pub art_numbers: Vec<(usize, i32)>,
     pub quest_experience: Vec<i32>,
@@ -352,6 +355,7 @@ pub struct Fade {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
+    pub player_in_dialogue: bool,
     pub create_near: Vec<(u32, (u32, u32))>,
     pub player_tile: Option<(u32, u32)>,
     pub attachee_in_combat: Option<bool>,
@@ -1729,6 +1733,13 @@ impl Code {
             };
             let cond = &row.condition;
             let current_actor = loop_state.as_ref().and_then(ObjectLoop::actor);
+            let player_tile = || {
+                (input.triggerer == Actor::Player)
+                    .then_some(input.locations[0])
+                    .flatten()
+                    .or_else(|| view.state().heartbeat.as_ref()?.player_tile)
+                    .or_else(|| view.state().player_context.as_ref()?.tile)
+            };
             let actor_target = |focus| {
                 let subject = match focus {
                     0 => input.triggerer,
@@ -1947,6 +1958,8 @@ impl Code {
                     let p = view.state().portals.as_ref()?.get(i)?;
                     Some(p.open ^ p.toggled)
                 }),
+                26 if cond.focus(0)==10 && current_actor==Some(Actor::Player) && view.state().heartbeat.is_some() =>
+                    view.state().heartbeat.as_ref().map(|h|h.player_in_dialogue || view.state().speeches.iter().any(|s|s.dialogue)),
                 26 if view.state().lockable_use.is_some() => {
                     let talking = &view.state().lockable_use.as_ref().unwrap().talking;
                     match dialogue_target(cond.focus(0)) {
@@ -2215,14 +2228,10 @@ impl Code {
                     let position = value(action, 1)
                         .and_then(|n| usize::try_from(n).ok())
                         .ok_or_else(unresolved)?;
-                    let player_tile =
-                        if input.triggerer == Actor::Player && input.locations[0].is_some() {
-                            input.locations[0]
-                        } else {
-                            view.state().player_context.as_ref().and_then(|p| p.tile)
-                        };
+                    let player_tile = player_tile();
                     let (triggerer, trigger_tile) = match action.focus(2) {
                         0 => (input.triggerer, input.locations[0]),
+                        10 if current_actor == Some(Actor::Player) => (Actor::Player, player_tile),
                         21 => (Actor::Player, player_tile),
                         _ => return Err(unresolved()),
                     };
@@ -2383,13 +2392,8 @@ impl Code {
                 71 | 95 => {
                     let location = |focus| match focus {
                         0 | 1 => input.location(focus),
-                        21 if input.triggerer == Actor::Player => input.locations[0],
-                        21 => view
-                            .state()
-                            .heartbeat
-                            .as_ref()
-                            .and_then(|h| h.player_tile)
-                            .or_else(|| view.state().player_context.as_ref()?.tile),
+                        21 => player_tile(),
+                        10 if current_actor == Some(Actor::Player) => player_tile(),
                         10 => {
                             let active = loop_state.as_ref()?;
                             if !matches!(active.targets, LoopTargets::Scenery(_)) {
@@ -3139,7 +3143,14 @@ impl Code {
                         .push(Transfer::CreateItem(proto, recipient));
                     None
                 }
-                52 if action.focus(1) == 21 && view.state().heartbeat.is_some() => {
+                52 if view.state().heartbeat.is_some() => {
+                    let at = match action.focus(1) {
+                        0 | 1 => input.location(action.focus(1)),
+                        21 => player_tile(),
+                        10 if current_actor == Some(Actor::Player) => player_tile(),
+                        _ => None,
+                    }
+                    .ok_or_else(unresolved)?;
                     let proto = value(action, 0)
                         .and_then(|n| u32::try_from(n).ok())
                         .and_then(|n| crate::prototype::BasicPrototypeId(n).serialized())
@@ -3148,8 +3159,7 @@ impl Code {
                         return Err(unresolved());
                     };
                     let hb = state.heartbeat.as_mut().unwrap();
-                    hb.create_near
-                        .push((proto.0, hb.player_tile.ok_or_else(unresolved)?));
+                    hb.create_near.push((proto.0, at));
                     None
                 }
                 134 if action.focus(0) == 10 => {
@@ -3523,6 +3533,13 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                68 if action.focus(0) == 1 && attachment.event == Event::InsertItem => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    state.item_event.as_mut().ok_or_else(unresolved)?.destroy = true;
+                    None
+                }
                 68 if view.state().event_mobile.is_some()
                     && (action.focus(0) == 1
                         || action.focus(0) == 0 && attachment.event == Event::Tile) =>
@@ -3829,6 +3846,21 @@ impl Code {
                     .ok_or_else(unresolved)?;
                     None
                 }
+                85 => {
+                    // newspaper_enqueue reserves four past issues and today's
+                    // issue. Priority inserts at the front of the 20 future slots.
+                    let number = value(action, 0).ok_or_else(unresolved)?;
+                    let priority = value(action, 1).ok_or_else(unresolved)? != 0;
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let queue = &mut state.pending_newspapers;
+                    if number >= 5000 || !queue.contains(&number) {
+                        queue.truncate(19);
+                        queue.insert(if priority { 0 } else { queue.len() }, number);
+                    }
+                    None
+                }
                 87 => {
                     let schemes = [
                         value(action, 0).ok_or_else(unresolved)?,
@@ -3875,10 +3907,7 @@ impl Code {
                     state.story_state = state.story_state.max(n);
                     None
                 }
-                45 | 46 | 69 | 74
-                    if action.focus(0) == 1
-                        || matches!((action.focus(0), input.triggerer), (0, Actor::Npc(..))) =>
-                {
+                45 | 46 | 69 | 74 => {
                     let tile = value(action, 1)
                         .zip(value(action, 2))
                         .and_then(|(x, y)| Some((u32::try_from(x).ok()?, u32::try_from(y).ok()?)))
@@ -3886,20 +3915,35 @@ impl Code {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    let owner = match (action.focus(0), input.triggerer) {
-                        (0, Actor::Npc(id, _)) => id.key(),
-                        _ => attachment.owner.clone(),
-                    };
-                    if matches!(action.opcode, 69 | 74) {
-                        if action.opcode == 74 {
-                            state.running_to_tile.insert(owner.clone());
-                        } else {
-                            state.running_to_tile.remove(&owner);
+                    let owner = match action.focus(0) {
+                        1 => Some(attachment.owner.clone()),
+                        0 | 10 => {
+                            let target = if action.focus(0) == 0 {
+                                input.triggerer
+                            } else {
+                                current_actor.ok_or_else(unresolved)?
+                            };
+                            match target {
+                                Actor::Npc(id, _) => Some(id.key()),
+                                // CE only sets standpoints on NPCs, even in a mixed critter loop.
+                                _ if matches!(action.opcode, 45 | 46) => None,
+                                _ => return Err(unresolved()),
+                            }
                         }
-                        state.walk_targets.insert(owner, tile);
-                    } else {
-                        state.standpoints.entry(owner).or_default()
-                            [(action.opcode - 45) as usize] = Some(tile);
+                        _ => return Err(unresolved()),
+                    };
+                    if let Some(owner) = owner {
+                        if matches!(action.opcode, 69 | 74) {
+                            if action.opcode == 74 {
+                                state.running_to_tile.insert(owner.clone());
+                            } else {
+                                state.running_to_tile.remove(&owner);
+                            }
+                            state.walk_targets.insert(owner, tile);
+                        } else {
+                            state.standpoints.entry(owner).or_default()
+                                [(action.opcode - 45) as usize] = Some(tile);
+                        }
                     }
                     None
                 }
@@ -4873,6 +4917,40 @@ pub(super) mod tests {
             source: source(),
             initial: Local::default(),
         }
+    }
+
+    #[test]
+    fn queued_newspapers_respect_priority_capacity_and_saved_story_ids() {
+        let queue = |state: &mut State, id, priority| {
+            let script = fixture(
+                2,
+                &[
+                    (108, 85),
+                    (112, 0x0303),
+                    (120, id),
+                    (124, priority),
+                    (240, 1),
+                ],
+            );
+            let tile = attachment("tile", Event::Tile);
+            script.execute(&invocation(&tile), state).unwrap();
+        };
+        let mut state = State::default();
+        for id in 1..=21 {
+            queue(&mut state, id, 0);
+        }
+        assert_eq!(state.pending_newspapers.len(), 20);
+        assert_eq!(state.pending_newspapers[19], 21);
+        let mut state: State =
+            serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+        queue(&mut state, 7, 1);
+        assert_eq!(state.pending_newspapers[0], 1);
+        queue(&mut state, 22, 1);
+        assert_eq!(state.pending_newspapers[0..2], [22, 1]);
+        assert_eq!(state.pending_newspapers[19], 19);
+        queue(&mut state, 5000, 1);
+        queue(&mut state, 5000, 1);
+        assert_eq!(state.pending_newspapers[0..2], [5000, 5000]);
     }
 
     #[test]

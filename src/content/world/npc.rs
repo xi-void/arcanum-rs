@@ -224,6 +224,12 @@ impl InteractiveWorld {
         &self.cache.scripts
     }
 
+    /// Area tests in dialogue see both script markers and destinations
+    /// discovered by travel, including those from older saves.
+    pub fn learn_areas(&mut self, areas: &std::collections::BTreeSet<i32>) {
+        self.cache.scripts.marked_areas.extend(areas);
+    }
+
     pub fn take_ending(&mut self) -> bool {
         !self.script_fade_pending()
             && self.cache.scripts.ending_requested
