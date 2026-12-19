@@ -187,8 +187,7 @@ impl InventoryReader {
                     let mut t = Target::new(b.target.clone(), (0, 0), None, Kind::Actor);
                     t.maximum = b.maximum;
                     if let Some(v) = w.cache.inventory.magick.actors.get(&id.key()) {
-                        t.hp = v.health.unwrap_or(0);
-                        t.poison = v.poison.unwrap_or(0);
+                        v.restore_poison_stats(&mut t);
                     }
                     targets.push(t)
                 }

@@ -56,6 +56,8 @@ struct VitalChanges {
     #[serde(default)]
     poison_stats: Option<(i32, i32, u32)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    poison_vitals: Option<crate::content::character::PoisonVitals>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     poison_dr: Option<i32>,
     critter_on: u32,
     critter_off: u32,

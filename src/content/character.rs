@@ -354,15 +354,14 @@ impl Rules {
     }
 
     fn evaluate(&self, index: usize, base: i64) -> i64 {
-        self.adjust(index, base, self.modifiers())
+        self.sum(index, self.modifiers()).evaluate(base)
     }
 
-    fn adjust<'a>(
+    fn sum<'a>(
         &'a self,
         index: usize,
-        base: i64,
         modifiers: impl Iterator<Item = &'a Adjustments>,
-    ) -> i64 {
+    ) -> ModifierSum {
         let mut sum = ModifierSum::default();
         let additive = |a: &Adjustments| match index {
             0..26 => a.stats[index],
@@ -396,7 +395,7 @@ impl Rules {
                 }
             }
         }
-        i64::from(sum.apply(base.clamp(i32::MIN.into(), i32::MAX.into()) as i32))
+        sum
     }
     pub(crate) fn stat(&self, index: usize) -> i64 {
         self.modifiers()
@@ -412,6 +411,25 @@ pub(crate) struct Environment {
     pub natural: bool,
     pub sinkable: bool,
     pub dark: bool,
+}
+
+/// A mobile can recover while its prototype and equipment are not resident.
+/// Keep the results of the same stat evaluation for each possible ST/DX
+/// penalty. The change in maximum HP need not be linear at attribute limits.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(crate) struct PoisonVitals {
+    pub(crate) constitution: i32,
+    by_penalty: [[i32; 3]; 4],
+}
+
+impl PoisonVitals {
+    fn penalty(level: i32) -> usize {
+        (level / 100).clamp(0, 3) as usize
+    }
+
+    pub(crate) fn at(self, level: i32) -> [i32; 3] {
+        self.by_penalty[Self::penalty(level)]
+    }
 }
 
 /// Independent CE poison damage and recovery events, on the saved game timeline.
@@ -594,6 +612,8 @@ pub struct CharacterStatistics {
     #[serde(skip)]
     pub attribute_changes: [i8; 8],
     pub poison_level: i32,
+    #[serde(skip)]
+    pub(crate) poison_vitals: PoisonVitals,
     pub race: i32,
     pub gender: i32,
     pub background: i32,
@@ -847,18 +867,25 @@ impl Character {
         let poison_level = adjusted(i64::from(self.base[24]), 24, 0, 1000);
         let penalty = |i| {
             if matches!(i, 0 | 1) {
-                i64::from((poison_level / 100).min(3))
+                PoisonVitals::penalty(poison_level) as i64
             } else {
                 0
             }
         };
-        let attributes: [i32; 8] = std::array::from_fn(|i| {
-            adjusted(
-                i64::from(self.base[i]) + environmental_attribute(i) - penalty(i),
-                i,
-                1,
-                i64::from(self.primary_max(i)),
-            )
+        // Resolve effects once. Crossing a poison threshold changes the
+        // input to ST/DX, before equipment, spells and racial limits.
+        let primary = |i: usize| {
+            let base = i64::from(self.base[i]) + environmental_attribute(i);
+            let limit = i64::from(self.primary_max(i));
+            let effects = rules.sum(i, rules.modifiers());
+            move |loss: i64| effects.evaluate(base - loss).clamp(1, limit) as i32
+        };
+        let st = primary(0);
+        let dx = primary(1);
+        let attributes: [i32; 8] = std::array::from_fn(|i| match i {
+            0 => st(penalty(i)),
+            1 => dx(penalty(i)),
+            _ => primary(i)(0),
         });
         let [
             strength,
@@ -914,13 +941,27 @@ impl Character {
         if incomplete_equipment {
             unresolved.push("equipment results exclude triggered spells or item lighting");
         }
-        let max_health = rules.evaluate(
-            47,
-            i64::from(self.hp[0]) * 4
-                + i64::from(self.hp[1])
-                + i64::from(willpower + 2 * strength + 4)
-                + 2 * i64::from(level),
-        );
+        let health_effects = rules.sum(47, rules.modifiers());
+        let health = |strength: i32| {
+            health_effects.evaluate(
+                i64::from(self.hp[0]) * 4
+                    + i64::from(self.hp[1])
+                    + i64::from(willpower + 2 * strength + 4)
+                    + 2 * i64::from(level),
+            )
+        };
+        let max_health = health(strength);
+        let poison_vitals = PoisonVitals {
+            constitution,
+            by_penalty: std::array::from_fn(|loss| {
+                if loss == PoisonVitals::penalty(poison_level) {
+                    [strength, dexterity, max_health as i32]
+                } else {
+                    let strength = st(loss as i64);
+                    [strength, dx(loss as i64), health(strength) as i32]
+                }
+            }),
+        };
         let max_fatigue = rules.evaluate(
             48,
             i64::from(self.fatigue[0]) * 4
@@ -971,11 +1012,12 @@ impl Character {
             base: self.base,
             attributes,
             poison_level,
+            poison_vitals,
             // CE effect_adjust_stat_level_no_innate excludes race, gender and
             // background. Include poison here too so its penalty can cancel gear.
             attribute_changes: std::array::from_fn(|i| {
                 let base = i64::from(self.base[i]);
-                (rules.adjust(i, base - penalty(i), rules.external()) - base).signum() as i8
+                (rules.sum(i, rules.external()).evaluate(base - penalty(i)) - base).signum() as i8
             }),
             race: self.race(),
             gender: self.gender(),
@@ -1305,6 +1347,10 @@ impl Default for ModifierSum {
     }
 }
 impl ModifierSum {
+    fn evaluate(&self, base: i64) -> i64 {
+        i64::from(self.apply(base.clamp(i32::MIN.into(), i32::MAX.into()) as i32))
+    }
+
     fn include(&mut self, op: Modifier) {
         match op {
             Modifier::Add(n) => self.add += i64::from(n),

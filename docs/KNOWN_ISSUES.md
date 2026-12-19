@@ -40,6 +40,15 @@ and missing poison and trap feedback.
   item. That AI decision remains unverified. A nonresident poisoned actor
   uses its last saved vitals and defenses until the actor is resident again.
   Physical hover, live sound and presentation still need the maintainer's check.
+* **P2 · Corrected in portable tests.** The [PR 173 finding](https://github.com/xi-void/arcanum-rs/pull/173#discussion_r4988383110)
+  reproduced at `db2c288`. An NPC with 100 poison and 27 damage took a
+  one-point pulse after reaching CN 20. RS scheduled death and decay at
+  28 damage before clearing poison. CE `combat_dmg` checks death after
+  the poison write. [Vital updates](../src/content/world/inventory/casting/actors.rs)
+  now retain all 28 damage against the restored 30 maximum. Recovery also
+  refreshes NPC maximum HP before a simultaneous pulse. The review fix
+  passed 14 focused portable checks, 10 installed controls, 370 default
+  and 420 windowed tests, formatting and strict Clippy.
 * **Targeting follow-up.** M164 capped the preview at 100 and used
   malfunction risk for the magick/tech badge. The [CE preview calculation](CONTENT_FORMATS.md#displayed-attack-effectiveness)
   now uses actual opposition and retains values above 100. In Schuyler ·
@@ -54,7 +63,7 @@ and missing poison and trap feedback.
   y offset of 137 already gives the reference baseline. Poison keeps
   its transparent background.
 
-**Automated verification.** 55 distinct installed-data tests passed,
+**Automated verification before PR review.** 55 distinct installed-data tests passed,
 including M150, M152, M155 and M164 controls. Coverage includes actual
 walks by Raethrys and Esquire, disarm outcomes, scene transitions, a
 fresh-process poisoned save, a follower, weapon and natural attacks,

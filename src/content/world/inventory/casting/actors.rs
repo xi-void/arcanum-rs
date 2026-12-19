@@ -2,6 +2,29 @@
 use super::*;
 use crate::content::character::PoisonTimer;
 
+impl VitalChanges {
+    fn remember_poison_stats(&mut self, s: &CharacterStatistics, maximum: i32, flags: u32) {
+        self.poison_stats = Some((s.poison_recovery, maximum, flags));
+        self.poison_dr = Some(s.resistance[0]);
+        self.poison_vitals = Some(s.poison_vitals);
+    }
+
+    pub(super) fn restore_poison_stats(&self, t: &mut Target) {
+        t.hp = self.health.unwrap_or(0);
+        t.poison = self.poison.unwrap_or(0);
+        if t.poison > 0
+            && let Some((_, maximum, flags)) = self.poison_stats
+        {
+            t.maximum = maximum;
+            t.critter2 = flags;
+            t.resistance[0] = self.poison_dr.unwrap_or(0);
+        }
+        if let Some(vitals) = self.poison_vitals {
+            t.attributes[2] = vitals.constitution;
+        }
+    }
+}
+
 impl Session {
     // Handle events in order even when resting or travelling. Death stops the
     // sequence and an extraordinary CN acquired since the dose can clear it
@@ -22,11 +45,8 @@ impl Session {
             let damage = timer.advance(&mut level, rate, t.resistance[0], due);
             if level != t.poison {
                 self.change_vitals(t, Channel::Poison, level - t.poison);
-                if t.subject == Subject::Player {
-                    t.maximum = self.statistics().max_health.clamp(0, i32::MAX.into()) as i32;
-                }
             }
-            if damage > 0 && t.spell & 0x10000 == 0 {
+            if damage > 0 && t.poison > 0 && t.spell & 0x10000 == 0 {
                 let before = t.hp;
                 self.damage_vital(t, Channel::Normal, damage);
                 if t.mobile().is_some() {
@@ -61,20 +81,15 @@ impl InteractiveWorld {
             if let Some(t) = &resident
                 && let Some(s) = &t.stats
             {
-                d.poison_stats = Some((s.poison_recovery, t.maximum, t.critter2));
-                d.poison_dr = Some(t.resistance[0]);
+                d.remember_poison_stats(s, t.maximum, t.critter2);
             }
-            let (Some((rate, maximum, flags)), Some(level)) = (d.poison_stats, d.poison) else {
+            let (Some((rate, _, _)), Some(_)) = (d.poison_stats, d.poison) else {
                 d.poison_timer = None;
                 continue;
             };
             let mut t = resident.unwrap_or_else(|| {
                 let mut t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
-                t.maximum = maximum;
-                t.poison = level;
-                t.resistance[0] = d.poison_dr.unwrap_or(0);
-                t.hp = d.health.unwrap_or(0);
-                t.critter2 = flags;
+                d.restore_poison_stats(&mut t);
                 t
             });
             let timer = d.poison_timer.take().unwrap();
@@ -573,6 +588,19 @@ impl Session {
         after: &CharacterStatistics,
     ) {
         let damage = |max: i64, current: i64| (max - current).clamp(0, i64::from(i32::MAX)) as i32;
+        if let Some(id) = actor
+            && let Some(d) = self.magick.actors.get_mut(&id.key())
+            && d.poison_timer.is_some()
+            && let Some((_, _, flags)) = d.poison_stats
+        {
+            // Equipment can change CN or effective ST before the next tick.
+            // Refresh the off-map snapshot without writing the dose.
+            d.remember_poison_stats(
+                after,
+                after.max_health.clamp(0, i32::MAX.into()) as i32,
+                flags,
+            );
+        }
         if before.max_health != after.max_health {
             let hp = damage(after.max_health, before.current_health);
             if let Some(id) = actor {
@@ -607,6 +635,16 @@ impl Session {
         {
             return;
         }
+        // CE combat_dmg writes poison before checking for death. A CN bonus
+        // alone leaves the dose intact until the next write. Resolve that
+        // write before any death, fall or familiar side effects.
+        if delta > 0
+            && !matches!(channel, Channel::Poison | Channel::Fatigue)
+            && t.poison > 0
+            && t.attributes[2] >= 20
+        {
+            self.change_vitals(t, Channel::Poison, 0);
+        }
         let previous_hp = t.hp;
         let previously_alive = previous_hp < t.maximum;
         let previous_poison = t.poison;
@@ -620,13 +658,26 @@ impl Session {
         };
         *v = v.saturating_add(delta).max(0);
         if channel == Channel::Poison {
-            // CE stat_base_set checks effective CN on a poison write. Merely
-            // equipping a CN bonus does not rewrite an existing dose.
             *v = if t.attributes[2] >= 20 {
                 0
             } else {
                 (*v).min(1000)
             };
+            // Poison changes maximum HP, not accumulated damage. Use the
+            // resident actor's equipment/effects or its last saved results.
+            let vitals = t.stats.as_ref().map(|s| s.poison_vitals).or_else(|| {
+                if let Subject::Mobile(id) = t.subject {
+                    self.magick.actors.get(&id.key())?.poison_vitals
+                } else {
+                    None
+                }
+            });
+            if let Some(vitals) = vitals {
+                let [st, dx, maximum] = vitals.at(*v);
+                t.attributes[0] = st;
+                t.attributes[1] = dx;
+                t.maximum = maximum.max(0);
+            }
         }
         match &t.subject {
             Subject::Player => match channel {
@@ -638,7 +689,7 @@ impl Session {
                         self.pending_poison = 0;
                     }
                     self.character.base[24] = *v;
-                    crate::content::character::PoisonTimer::synchronize(
+                    PoisonTimer::synchronize(
                         &mut self.character.poison_timer,
                         *v,
                         self.game_second,
@@ -690,15 +741,15 @@ impl Session {
                     Channel::Poison => {
                         d.poison = Some(*v);
                         d.health.get_or_insert(previous_hp);
+                        PoisonTimer::synchronize(&mut d.poison_timer, *v, self.game_second);
                         if let Some(s) = &t.stats {
-                            d.poison_stats = Some((s.poison_recovery, t.maximum, t.critter2));
-                            d.poison_dr = Some(s.resistance[0]);
+                            d.remember_poison_stats(s, t.maximum, t.critter2);
+                        } else if let Some((_, maximum, _)) = &mut d.poison_stats {
+                            *maximum = t.maximum;
                         }
-                        crate::content::character::PoisonTimer::synchronize(
-                            &mut d.poison_timer,
-                            *v,
-                            self.game_second,
-                        );
+                        if *v == 0 {
+                            d.poison_vitals = None;
+                        }
                     }
                     Channel::Fatigue => {
                         d.fatigue = Some(*v);
@@ -759,15 +810,6 @@ impl Session {
                 }
             }
             _ => (),
-        }
-        // combat_dmg writes the poison stat even for an ordinary hit. This
-        // includes the first periodic pulse after reaching extraordinary CN.
-        if delta > 0
-            && !matches!(channel, Channel::Poison | Channel::Fatigue)
-            && t.poison > 0
-            && t.attributes[2] >= 20
-        {
-            self.change_vitals(t, Channel::Poison, 0);
         }
     }
     pub(in crate::content::world::inventory) fn permanent_flags(
@@ -983,6 +1025,223 @@ impl InteractiveWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::character::Adjustments;
+
+    fn poisoned_npc(hp: i32, immunity: bool) -> (Session, Target, PoisonTimer) {
+        let mut inv = Session::default();
+        let id = OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut pc = Character::default();
+        pc.base[2] = 19;
+        let mut t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+        t.actor(&pc, &inv.npc_statistics(id, &pc, Rules::default()));
+        inv.change_vitals(&mut t, Channel::Poison, 100);
+        inv.apply_actor_changes(id, &mut pc);
+        t.actor(&pc, &inv.npc_statistics(id, &pc, Rules::default()));
+        let injury = t.maximum - hp;
+        inv.change_vitals(&mut t, Channel::Normal, injury);
+        inv.apply_actor_changes(id, &mut pc);
+        let mut rules = Rules::default();
+        if immunity {
+            rules
+                .temporary
+                .push((Adjustments::parse("cn +1").unwrap().into(), 1));
+        }
+        t.actor(&pc, &inv.npc_statistics(id, &pc, rules));
+        assert_eq!((t.poison, t.attributes[0], t.resistance[0]), (100, 7, 0));
+        assert_eq!(t.attributes[2], if immunity { 20 } else { 19 });
+        assert_eq!(t.maximum - t.hp, hp);
+        let timer = inv.magick.actors[&id.key()].poison_timer.unwrap();
+        (inv, t, timer)
+    }
+
+    fn deaths(inv: &Session) -> usize {
+        serde_json::to_value(&inv.combat).unwrap()["deaths"]
+            .as_array()
+            .unwrap()
+            .len()
+    }
+
+    #[test]
+    fn m165_poison_immunity_before_npc_death() {
+        let (mut inv, mut t, timer) = poisoned_npc(1, true);
+        let id = t.mobile().unwrap();
+        let injury = t.hp;
+        let next = inv.advance_poison(&mut t, timer, 20, timer.due());
+        let d = &inv.magick.actors[&id.key()];
+        assert_eq!((d.health, d.poison), (Some(injury + 1), Some(0)));
+        assert!(next.is_none() && d.poison_timer.is_none());
+        assert!(!d.dead, "maximum {}, actor {d:?}", t.maximum);
+        assert_eq!(t.maximum - t.hp, 2);
+        assert_eq!(t.attributes[..2], [8, 8]);
+        assert_eq!(d.poison_stats.unwrap().1, t.maximum);
+        assert_eq!(deaths(&inv), 0);
+        assert!(!inv.combat.falls.contains(&id));
+        assert!(d.death_anim.is_none() && d.decay_at.is_none());
+    }
+
+    #[test]
+    fn m165_poison_ordinary_hit_and_once_only_death() {
+        for (immune, damage, lethal) in [(true, 1, false), (true, 3, true), (false, 1, true)] {
+            let (mut inv, mut t, _) = poisoned_npc(1, immune);
+            let id = t.mobile().unwrap();
+            let injury = t.hp;
+            inv.damage_vital(&mut t, Channel::Normal, damage);
+            inv.note_death(&t, injury, None);
+            let d = &inv.magick.actors[&id.key()];
+            assert_eq!(d.health, Some(injury + damage));
+            assert_eq!(d.poison, Some(if immune { 0 } else { 100 }));
+            assert!(d.poison_timer.is_none());
+            assert_eq!(d.dead, lethal);
+            assert_eq!(d.death_anim, lethal.then_some(7));
+            assert_eq!(d.decay_at.is_some(), lethal);
+            assert_eq!(inv.combat.falls.contains(&id), lethal);
+            assert_eq!(deaths(&inv), usize::from(lethal));
+            if lethal {
+                let before = t.hp;
+                inv.damage_vital(&mut t, Channel::Normal, 1);
+                inv.note_death(&t, before, None);
+                assert_eq!(deaths(&inv), 1);
+            } else {
+                assert_eq!(t.maximum - t.hp, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn m165_poison_surviving_familiar_keeps_caster_restriction() {
+        let (mut inv, mut t, _) = poisoned_npc(1, true);
+        let id = t.mobile().unwrap();
+        let mut caster = Binding::new(Subject::Player);
+        caster.spell = 0x40000000;
+        inv.magick.active.push(
+            serde_json::from_value(json!({
+                "spell": 0, "aptitude": 0, "bindings": [caster],
+                "summons": [{
+                    "id": id, "map": "", "tile": [0, 0], "prototype": 0,
+                    "spell_flags": 0, "critter_flags": 0, "npc_flags": 0x8000
+                }]
+            }))
+            .unwrap(),
+        );
+        inv.damage_vital(&mut t, Channel::Normal, 1);
+        assert_eq!(inv.magick.flags(&Subject::Player).0, 0x40000000);
+        inv.damage_vital(&mut t, Channel::Normal, 2);
+        assert_eq!(inv.magick.flags(&Subject::Player).0, 0);
+    }
+
+    #[test]
+    fn m165_poison_recovery_precedes_coincident_damage_after_reload() {
+        for resident in [true, false] {
+            let (mut inv, mut t, timer) = poisoned_npc(8, false);
+            let id = t.mobile().unwrap();
+            let timer = inv.advance_poison(&mut t, timer, 19, 119).unwrap();
+            assert_eq!((t.maximum - t.hp, t.poison, timer.due()), (1, 100, 120));
+            inv.magick.actors.get_mut(&id.key()).unwrap().poison_timer = Some(timer);
+            inv.magick = serde_json::from_slice(&serde_json::to_vec(&inv.magick).unwrap()).unwrap();
+            let d = &inv.magick.actors[&id.key()];
+            if !resident {
+                t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+                d.restore_poison_stats(&mut t);
+            }
+            let timer = d.poison_timer.unwrap();
+            let next = inv.advance_poison(&mut t, timer, 19, 120).unwrap();
+            assert_eq!((t.poison, t.hp, t.maximum, next.due()), (81, 28, 30, 135));
+            let d = &inv.magick.actors[&id.key()];
+            assert_eq!(d.poison_stats.unwrap().1, 30);
+            assert_eq!(d.health, Some(28));
+            assert!(!d.dead && !inv.combat.falls.contains(&id));
+            assert_eq!(deaths(&inv), 0);
+            let mut pc = Character::default();
+            pc.base[2] = 19;
+            inv.apply_actor_changes(id, &mut pc);
+            assert_eq!(
+                inv.npc_statistics(id, &pc, Rules::default()).current_health,
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn m165_poison_player_death_animation_uses_restored_maximum() {
+        for (immune, hp, now, remaining) in
+            [(true, 1, 15, 2), (false, 1, 15, 0), (false, 8, 120, 2)]
+        {
+            let mut inv = Session::default();
+            inv.character.base[2] = 19;
+            let mut t = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+            t.actor(&inv.character, &inv.statistics());
+            inv.change_vitals(&mut t, Channel::Poison, 100);
+            inv.character.health_damage = inv.statistics().max_health as i32 - hp;
+            if immune {
+                inv.rules
+                    .temporary
+                    .push((Adjustments::parse("cn +1").unwrap().into(), 1));
+            }
+            let stats = inv.statistics();
+            assert_eq!(stats.poison_level, 100);
+            t.actor(&inv.character, &stats);
+            let timer = inv.character.poison_timer.unwrap();
+            inv.character.poison_timer =
+                inv.advance_poison(&mut t, timer, stats.poison_recovery, now);
+            assert_eq!(inv.statistics().current_health, remaining);
+            assert_eq!(t.maximum, inv.statistics().max_health as i32);
+            assert_eq!(inv.combat.player_death_anim, (remaining == 0).then_some(7));
+            assert_eq!(inv.character.poison_timer.is_some(), now == 120);
+        }
+    }
+
+    #[test]
+    fn m165_poison_equipment_snapshot_tracks_limits_and_effects_off_map() {
+        for (strength, gain) in [(8, 3), (20, 0), (1, 0)] {
+            let (mut inv, mut t, timer) = poisoned_npc(1, false);
+            let id = t.mobile().unwrap();
+            let mut pc = Character::default();
+            inv.apply_actor_changes(id, &mut pc);
+            pc.base[0] = strength;
+            pc.base[2] = 19;
+            let stats = |pc: &Character| {
+                let mut rules = Rules::default();
+                rules
+                    .worn
+                    .push(Adjustments::parse("cn +1, maxhps +50%").unwrap().into());
+                if strength == 20 {
+                    rules
+                        .temporary
+                        .push((Adjustments::parse("st +1").unwrap().into(), 1));
+                }
+                pc.statistics(&rules, Some(0), 0, [0; 5], false)
+            };
+            let before = stats(&pc);
+            inv.preserve_effect_vitals(Some(id), t.stats.as_ref().unwrap(), &before);
+            let saved = serde_json::to_value(&inv.magick).unwrap();
+            inv.magick = serde_json::from_value(saved.clone()).unwrap();
+            let d = &inv.magick.actors[&id.key()];
+            assert_eq!(d.poison, Some(100));
+            t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+            d.restore_poison_stats(&mut t);
+            assert_eq!(t.attributes[2], 20);
+            assert!(inv.advance_poison(&mut t, timer, 20, timer.due()).is_none());
+            inv.apply_actor_changes(id, &mut pc);
+            assert_eq!(pc.base[24], 0);
+            assert_eq!(i64::from(pc.health_damage), before.max_health);
+            assert_eq!(stats(&pc).current_health, gain);
+            assert_eq!(i64::from(t.maximum), stats(&pc).max_health);
+            assert_eq!(inv.magick.down(id), gain == 0);
+
+            // Older saves have a single known maximum until the next
+            // resident evaluation. Recovery rate alone cannot establish CN.
+            let mut legacy = saved["actors"][id.key()].clone();
+            legacy.as_object_mut().unwrap().remove("poison_vitals");
+            let old: VitalChanges = serde_json::from_value(legacy).unwrap();
+            let mut old_target = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+            old.restore_poison_stats(&mut old_target);
+            assert_eq!(i64::from(old_target.maximum), before.max_health);
+            assert_eq!(old_target.poison, 100);
+        }
+    }
 
     #[test]
     #[ignore = "requires installed merchant, original inventory and pricing rules"]
