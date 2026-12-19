@@ -46,7 +46,7 @@ fn attack_cost(speed: i32) -> i32 {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TargetInfo {
-    pub percent: u8,
+    pub percent: i64,
     pub strength: bool,
     pub range: bool,
     pub perception: bool,
@@ -54,6 +54,20 @@ pub struct TargetInfo {
     pub injury: bool,
     pub blocked: bool,
     pub aptitude: bool,
+}
+
+impl TargetInfo {
+    // CE intgame.c sub_554830 shows effectiveness, not the odds of
+    // winning the attack roll. Opposition is separate from malfunction.
+    fn display(mut self, chance: i64, opposition: i32) -> Self {
+        self.aptitude = opposition > 20;
+        self.percent = if self.range || self.blocked || chance <= 0 {
+            0
+        } else {
+            chance - chance * i64::from(opposition) / 100
+        };
+        self
+    }
 }
 
 // Original skill_invocation_difficulty truncates half AC before multiplying.
@@ -81,7 +95,6 @@ fn hit_chance(
         TargetInfo {
             strength: strength > 0,
             perception: perception > 0,
-            aptitude: weapon.aptitude_failure > 20,
             ..Default::default()
         },
     )
@@ -140,11 +153,13 @@ impl Session {
     pub(super) fn worn(&self, actor: Actor, slot: EquipmentSlot) -> Option<&Item> {
         self.equipment_change(actor, slot).map(|c| &c.item)
     }
+    fn wielded_weapon(&self, actor: Actor, t: &Target) -> Option<&Item> {
+        self.worn(actor, EquipmentSlot::Weapon)
+            .filter(|_| t.spell & 0x2003c == 0)
+    }
+
     pub(super) fn weapon(&self, actor: Actor, t: &Target) -> Weapon {
-        let weapon = self
-            .worn(actor, EquipmentSlot::Weapon)
-            .filter(|_| t.spell & 0x2003c == 0);
-        self.weapon_stats(actor, t, weapon)
+        self.weapon_stats(actor, t, self.wielded_weapon(actor, t))
     }
 
     pub(super) fn weapon_stats(&self, actor: Actor, t: &Target, weapon: Option<&Item>) -> Weapon {
@@ -258,11 +273,12 @@ impl Session {
         Some((i64::from(min) + i64::from(max)) / 2 * i64::from(effectiveness) / 100)
     }
 
-    pub(in crate::content::world::inventory) fn inventory_attack(
+    pub(in crate::content::world::inventory) fn inventory_ratings(
         &self,
         id: Actor,
         actor: &Target,
-    ) -> i32 {
+    ) -> Option<CombatRatings> {
+        let stats = actor.stats.as_ref()?;
         let weapon = self.weapon(id, actor);
         let damage = weapon
             .bounds
@@ -270,7 +286,15 @@ impl Session {
             .zip([12, 12, 18, 15, 12])
             .map(|(&[min, max], weight)| ((i64::from(min) + i64::from(max)) / 2) * weight)
             .sum::<i64>();
-        ((15 * i64::from(self.weapon_effectiveness(actor, None, &weapon)) + damage) / 90) as i32
+        let to_hit = self.weapon_effectiveness(actor, None, &weapon);
+        Some(CombatRatings {
+            attack: ((15 * i64::from(to_hit) + damage) / 90) as i32,
+            to_hit,
+            damage: weapon.bounds,
+            defense: stats.defense,
+            ac: stats.appraised_ac,
+            resistance: stats.appraised_resistance,
+        })
     }
 
     fn weapon_effectiveness(&self, a: &Target, t: Option<&Target>, w: &Weapon) -> i32 {
@@ -509,10 +533,15 @@ impl Session {
                 {
                     amount = 0
                 }
-                values[i] = amount;
+                let before_poison = receiver.poison;
                 if matches!(channel, Channel::Poison | Channel::Fatigue) && amount > 0 {
                     self.change_vitals(receiver, channel, amount);
                 }
+                values[i] = if channel == Channel::Poison {
+                    (receiver.poison - before_poison).max(0)
+                } else {
+                    amount
+                };
             }
             let damage = values[0]
                 .saturating_add(values[2])
@@ -817,25 +846,205 @@ impl InventoryReader {
         if !inv.combat.armed {
             return None;
         }
-        if target.stats.as_ref()?.current_health <= 0 || !w.can_attack(key) {
+        let defender = target.stats.as_ref()?;
+        if defender.current_health <= 0 || !w.can_attack(key) {
             return None;
         }
         let player = self.target(w, Aim::Player).ok()?;
-        let weapon = inv.weapon(None, &player);
+        let attacker = player.stats.as_ref()?;
+        let item = inv.wielded_weapon(None, &player);
+        let weapon = inv.weapon_stats(None, &player, item);
         let (_, chance, mut info) =
             inv.attack_rating(&player, target, &weapon, w.cache.combat_light(target.tile));
         info.range = distance(player.tile, target.tile) > weapon.range;
         info.blocked = !info.range && !reachable(w, player.tile, target.tile, weapon.range);
-        if !info.range && !info.blocked {
-            info.percent = chance.clamp(0, 100) as u8;
-        }
-        Some(info)
+        let opposition = item.filter(|_| weapon.skill != 3).map_or(0, |item| {
+            item.stats.opposition(attacker.aptitude, defender.aptitude)
+        });
+        Some(info.display(chance, opposition))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m165_bullseye_effectiveness_and_opposition() {
+        let clear = TargetInfo::default();
+        for (rating, expected) in [(-7, 0), (0, 0), (37, 37), (127, 127), (315, 315)] {
+            assert_eq!(clear.display(rating, 0).percent, expected);
+        }
+        for blocked in [false, true] {
+            let hint = TargetInfo {
+                blocked,
+                range: !blocked,
+                ..clear
+            };
+            assert_eq!(hint.display(127, 0).percent, 0);
+        }
+        for sign in [-1, 1] {
+            let item = ItemStats {
+                complexity: Some(sign * 50),
+                ..Default::default()
+            };
+            let hint =
+                |opposed: i32| clear.display(127, item.opposition(50 * sign, -opposed * sign));
+            assert_eq!(hint(-100), clear.display(127, 0));
+            assert_eq!(hint(40).percent, 102);
+            assert!(!hint(40).aptitude);
+            assert_eq!(hint(42).percent, 101);
+            assert!(hint(42).aptitude);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires the isolated M165 Schuyler Esquire checkpoint"]
+    fn installed_m165_target_lighting() {
+        let s = crate::content::save::Store::user()
+            .unwrap()
+            .load("000000000000000018f299976febe91000002e9a00000006")
+            .unwrap();
+        let (mut w, mut r) = interaction::tests::tulla::restore(&s);
+        w.set_game_hour(crate::content::travel::Clock::from_save(s.clock).hour(Duration::ZERO));
+        w.toggle_combat();
+        let player = r.fighter(&w, None).unwrap();
+        let inv = &w.cache.inventory;
+        let weapon = inv.weapon(None, &player);
+        let stats = player.stats.as_ref().unwrap();
+        assert_eq!(weapon.skill, 13);
+        assert_eq!(stats.skills[weapon.skill].training, 2);
+        assert_eq!(stats.aptitude, -66);
+        assert_eq!(weapon.aptitude_failure, 0);
+        assert_eq!(player.critter & (4 | 0x780000), 0);
+        assert_eq!(player.critter2 & 0x800, 0);
+        assert!(
+            EquipmentSlot::ALL
+                .into_iter()
+                .filter_map(|slot| inv.worn(None, slot))
+                .all(|item| item.flags & 0x1e00 == 0)
+        );
+        for (tile, color, percent) in [
+            ((99, 92), [216, 195, 153], 119),
+            ((100, 86), [74, 80, 98], 105),
+        ] {
+            let key = *w
+                .cache
+                .active_actors
+                .keys()
+                .find(|&&k| w.cache.npc(k).is_some_and(|(_, at)| at == tile))
+                .unwrap();
+            let mut target = r.target(&w, Aim::Object(key)).unwrap();
+            // Same firearm, unobstructed zombies, different light masks.
+            assert_eq!(w.cache.combat_light(tile), Some(color));
+            let hint = r.combat_target_hint(&w, key, &target).unwrap();
+            assert_eq!(
+                hint,
+                TargetInfo {
+                    light: true,
+                    percent,
+                    ..Default::default()
+                }
+            );
+            // Opposing aptitude reduces only the preview. Neither the
+            // weapon's malfunction chance nor the attack roll has changed.
+            target.stats.as_mut().unwrap().aptitude = 100;
+            let opposed = r.combat_target_hint(&w, key, &target).unwrap();
+            assert!(opposed.aptitude);
+            assert_eq!(opposed.percent, percent - percent * 34 / 100);
+            assert_eq!(
+                inv.attack_rating(&player, &target, &weapon, Some(color)).1,
+                percent
+            );
+        }
+    }
+
+    #[test]
+    fn m165_weapon_training_dark_sight_and_emission() {
+        let inv = Session::default();
+        let mut a = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+        a.actor(&inv.character, &inv.statistics());
+        let mut defender = Target::new(Subject::Player, (1, 0), None, Kind::Actor);
+        defender.actor(&inv.character, &inv.statistics());
+        let mut weapon = inv.weapon(None, &a);
+        let penalty = |a: &Target, w: &Weapon, lum| {
+            let (_, base, _) = inv.attack_rating(a, &defender, w, None);
+            let (_, actual, hint) = inv.attack_rating(a, &defender, w, Some([lum; 3]));
+            assert_eq!(hint.light, actual < base);
+            base - actual
+        };
+        for training in 0..=3 {
+            a.stats.as_mut().unwrap().skills[2].training = training;
+            assert_eq!(penalty(&a, &weapon, 0), if training >= 2 { 0 } else { 30 });
+        }
+        for skill in [0, 3, 13] {
+            weapon.skill = skill;
+            a.stats.as_mut().unwrap().skills[skill].training = 3;
+            assert_eq!(penalty(&a, &weapon, 0), 30);
+            assert_eq!(penalty(&a, &weapon, 255), 0);
+        }
+        for (flags, amount) in [
+            (0x80000, 20),
+            (0x100000, 15),
+            (0x200000, 10),
+            (0x400000, 7),
+            (4, 0),
+        ] {
+            a.critter = flags;
+            assert_eq!(penalty(&a, &weapon, 0), amount);
+        }
+        a.critter = 0;
+        a.critter2 = 0x800;
+        assert_eq!(penalty(&a, &weapon, 0), 0);
+        assert_eq!(penalty(&a, &weapon, 255), 30);
+        a.critter = 0x400000;
+        assert_eq!(penalty(&a, &weapon, 0), 23);
+        assert_eq!(use_action::light_penalty(0, 0, 78, [0; 3]), 0);
+    }
+
+    #[test]
+    #[ignore = "requires installed Black Root mobiles and authored equipment"]
+    fn installed_m165_grunwalde_strike() {
+        let (mut w, mut r) = npc::tests::campaign_at((70218, 92141), None);
+        let id = parse_id("2:33c964d72b61a448a4de09e8545561e1").unwrap();
+        r.prepare_gear(&mut w, id).unwrap();
+        check_poison_strike(w, r, id, [10, 35]);
+    }
+
+    #[test]
+    #[ignore = "requires installed Widower prototype and combat rules"]
+    fn installed_m165_widower_strike() {
+        let tile = (80, 102);
+        let (mut w, mut r) = npc::tests::scene_at("5011", Some(tile), None);
+        let id = w.cache.inventory.state.generated_id();
+        r.prepare_script_spawns(&w, &[(28372, tile)]).unwrap()(&mut w);
+        check_poison_strike(w, r, id, [50, 75]);
+    }
+
+    fn check_poison_strike(
+        mut w: InteractiveWorld,
+        mut r: InventoryReader,
+        id: OriginalId,
+        range: [i32; 2],
+    ) {
+        let mut foe = r.fighter(&w, Some(id)).unwrap();
+        let mut pc = r.fighter(&w, None).unwrap();
+        let inv = &mut w.cache.inventory;
+        let mut weapon = inv.weapon(Some(id), &foe);
+        assert_eq!(weapon.bounds[1], range);
+        weapon.hit = 1000;
+        weapon.critical[0] = -100;
+        inv.skill_random = serde_json::from_str("1").unwrap();
+        let result = inv.strike(&mut foe, &mut pc, &weapon, 0, None).0;
+        assert_eq!(result["outcome"], "Hit");
+        assert!(pc.hp > 0 && pc.poison > 0);
+        assert_eq!(result["damage"][1], pc.poison);
+        assert_eq!(w.character_statistics().poison_level, pc.poison);
+        assert!(w.take_poison_notice().is_some());
+        let now = w.game_second;
+        w.update_ability_time(now + 15);
+        assert_eq!(w.cache.inventory.character.health_damage, pc.hp + 1);
+    }
 
     #[test]
     #[ignore = "requires installed castle actors and their directional death ART"]
@@ -944,6 +1153,7 @@ mod tests {
         assert_eq!(world.cache.inventory.character.scars, 1);
         let current = world.character_statistics();
         assert_eq!(current.attributes[3], original.attributes[3] - 1);
+        assert_eq!(current.attribute_changes[3], -1);
         assert_eq!(current.speed, original.speed.map(|s| (s - 5).max(1)));
         let held = world
             .cache

@@ -746,9 +746,10 @@ impl InventoryReader {
                 }
             }
             let before = w.cache.effects.len();
+            let traps = self.spotted_trap_effects(w);
             w.cache
                 .effects
-                .retain(|k, fx| !fx.looping || required.contains(k));
+                .retain(|k, fx| !fx.looping || required.contains(k) || traps.contains(k));
             let removed = before != w.cache.effects.len();
             if removed {
                 w.cache.refresh_dynamic_grid();

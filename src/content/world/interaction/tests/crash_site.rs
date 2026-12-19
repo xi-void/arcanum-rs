@@ -29,7 +29,7 @@ pub(super) fn export(w: &InteractiveWorld, state: &mut save::State, label: &str)
     }
 }
 
-fn opening(elf: bool) -> (InteractiveWorld, InventoryReader, save::State) {
+pub(super) fn opening(elf: bool) -> (InteractiveWorld, InventoryReader, save::State) {
     let mut vfs = Vfs::from_game(
         std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
         crate::vfs::Policy::Ce,

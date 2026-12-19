@@ -1235,6 +1235,24 @@ mod tests {
     #[test]
     #[ignore = "requires installed critter sounds"]
     fn installed_m154_critter_death_audio() {
+        check_effects(&[
+            (341, "sound/death_knight_die.wav"),
+            (342, "sound/death_knight_die.wav"),
+            (21, "sound/human_male_dying.wav"),
+            (22, "sound/human_male_dyinggruesome.wav"),
+        ]);
+    }
+
+    #[test]
+    #[ignore = "requires installed interface and trap sounds"]
+    fn installed_m165_poison_and_electrical_audio() {
+        check_effects(&[
+            (3006, "sound/poisoned.wav"),
+            (24105, "sound/electrical-shockingstaffhit.wav"),
+        ]);
+    }
+
+    fn check_effects(effects: &[(i32, &str)]) {
         let vfs = Vfs::from_game(
             std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
             arcanum_rs::vfs::Policy::Ce,
@@ -1243,12 +1261,7 @@ mod tests {
         let status = Mutex::new(Status::default());
         let (output, mut samples) = rodio::mixer::mixer(2, 44100);
         let mut mixer = Mixer::new(&output, vfs, Volumes::default(), &status).unwrap();
-        for (id, path) in [
-            (341, "sound/death_knight_die.wav"),
-            (342, "sound/death_knight_die.wav"),
-            (21, "sound/human_male_dying.wav"),
-            (22, "sound/human_male_dyinggruesome.wav"),
-        ] {
+        for &(id, path) in effects {
             mixer.command(Command::Effect { id, world: true });
             let clip = mixer.clips.last().unwrap();
             assert_eq!(clip.key, (path.to_owned(), Channel::Effects));

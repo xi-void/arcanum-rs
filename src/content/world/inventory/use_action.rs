@@ -217,35 +217,35 @@ impl InteractiveWorld {
             .retain(|_, v| v.respawn.is_none_or(|at| at > now));
         let respawn = states.structures.len() != old;
         let closed = states.expire_locks(now) || respawn;
+        let actor_poison = self.tick_actor_poison(now);
         let inventory = &mut self.cache.inventory;
         let decayed = inventory.decay_debris(now);
         inventory.game_second = now;
         let mut changed = inventory.magick.recover(now);
-        changed |= inventory.tick_actor_poison(now);
+        changed |= actor_poison;
         let pc = &mut inventory.character;
         if pc.base[24] > 0 && pc.poison_timer.is_none() && inventory.statistics().current_health > 0
         {
             let pc = &mut inventory.character;
             PoisonTimer::synchronize(&mut pc.poison_timer, pc.base[24], now);
         }
-        let pc = &mut inventory.character;
-        if pc.poison_timer.is_some_and(|timer| timer.due() <= now) {
-            let stats = inventory.statistics();
-            let pc = &mut inventory.character;
-            if stats.current_health > 0 {
-                pc.base[24] = pc.base[24].clamp(0, 1000);
-                let damage = pc.poison_timer.as_mut().unwrap().advance(
-                    &mut pc.base[24],
-                    stats.poison_recovery,
-                    now,
-                );
-                if !inventory.combat.god_mode {
-                    pc.health_damage = pc.health_damage.saturating_add(damage);
-                }
-            }
-            if pc.base[24] == 0 || i64::from(pc.health_damage) >= stats.max_health {
-                pc.poison_timer = None;
-            }
+        if let Some(timer) = inventory
+            .character
+            .poison_timer
+            .filter(|timer| timer.due() <= now)
+            && let Ok(mut target) = self.player_target()
+        {
+            let inventory = &mut self.cache.inventory;
+            let rate = target.stats.as_ref().unwrap().poison_recovery;
+            inventory.character.poison_timer =
+                inventory.advance_poison(&mut target, timer, rate, now);
+            changed = true;
+        }
+        let inventory = &mut self.cache.inventory;
+        if inventory.character.base[24] == 0
+            && self.ability.message.kind == crate::content::feedback::Kind::Poison
+        {
+            self.ability.message = Feedback::default();
             changed = true;
         }
         if inventory.character.fatigue_damage > 0 {

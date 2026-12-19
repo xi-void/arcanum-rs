@@ -1,5 +1,91 @@
 //! Read and persist health, fatigue, conditions and spell-derived character statistics.
 use super::*;
+use crate::content::character::PoisonTimer;
+
+impl Session {
+    // Handle events in order even when resting or travelling. Death stops the
+    // sequence and an extraordinary CN acquired since the dose can clear it
+    // on the first write. Do not apply DR to a sum of several small hits.
+    pub(in crate::content::world::inventory) fn advance_poison(
+        &mut self,
+        t: &mut Target,
+        mut timer: PoisonTimer,
+        rate: i32,
+        now: u64,
+    ) -> Option<PoisonTimer> {
+        while t.poison > 0 && t.hp < t.maximum {
+            let due = timer.due();
+            if due > now {
+                return Some(timer);
+            }
+            let mut level = t.poison;
+            let damage = timer.advance(&mut level, rate, t.resistance[0], due);
+            if level != t.poison {
+                self.change_vitals(t, Channel::Poison, level - t.poison);
+                if t.subject == Subject::Player {
+                    t.maximum = self.statistics().max_health.clamp(0, i32::MAX.into()) as i32;
+                }
+            }
+            if damage > 0 && t.spell & 0x10000 == 0 {
+                let before = t.hp;
+                self.damage_vital(t, Channel::Normal, damage);
+                if t.mobile().is_some() {
+                    self.note_death(t, before, None);
+                }
+            }
+        }
+        None
+    }
+}
+
+impl InteractiveWorld {
+    pub(in crate::content::world::inventory) fn tick_actor_poison(&mut self, now: u64) -> bool {
+        let due: Vec<_> = self
+            .cache
+            .inventory
+            .magick
+            .actors
+            .iter()
+            .filter(|(_, d)| d.poison_timer.is_some_and(|t| t.due() <= now))
+            .filter_map(|(key, _)| parse_id(key).ok())
+            .collect();
+        for &id in &due {
+            // Re-read equipment and active effects when resident. Keep the
+            // saved recovery rate and vitals usable across sector eviction.
+            let resident = self.actor_order(id).and_then(|key| {
+                let (r, tile) = self.cache.npc(key)?;
+                self.npc_target(key, r, tile).ok()
+            });
+            let inv = &mut self.cache.inventory;
+            let d = inv.magick.actors.get_mut(&id.key()).unwrap();
+            if let Some(t) = &resident
+                && let Some(s) = &t.stats
+            {
+                d.poison_stats = Some((s.poison_recovery, t.maximum, t.critter2));
+                d.poison_dr = Some(t.resistance[0]);
+            }
+            let (Some((rate, maximum, flags)), Some(level)) = (d.poison_stats, d.poison) else {
+                d.poison_timer = None;
+                continue;
+            };
+            let mut t = resident.unwrap_or_else(|| {
+                let mut t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+                t.maximum = maximum;
+                t.poison = level;
+                t.resistance[0] = d.poison_dr.unwrap_or(0);
+                t.hp = d.health.unwrap_or(0);
+                t.critter2 = flags;
+                t
+            });
+            let timer = d.poison_timer.take().unwrap();
+            if !d.dead {
+                let next = inv.advance_poison(&mut t, timer, rate, now);
+                inv.magick.actors.get_mut(&id.key()).unwrap().poison_timer = next;
+            }
+        }
+        !due.is_empty()
+    }
+}
 
 fn placed_original(
     vfs: &mut Vfs,
@@ -454,40 +540,6 @@ impl Session {
         }
         self.equipment_statistics(pc, &rules, Some(id), 0)
     }
-    pub(in crate::content::world::inventory) fn tick_actor_poison(&mut self, now: u64) -> bool {
-        let mut hits = Vec::new();
-        let mut changed = false;
-        for (key, d) in &mut self.magick.actors {
-            let Some(timer) = d.poison_timer.as_mut().filter(|t| t.due() <= now) else {
-                continue;
-            };
-            let (Some((rate, maximum, flags)), Some(level), Ok(id)) =
-                (d.poison_stats, d.poison.as_mut(), parse_id(key))
-            else {
-                d.poison_timer = None;
-                continue;
-            };
-            let damage = timer.advance(level, rate, now);
-            if *level == 0 {
-                d.poison_timer = None;
-            }
-            if damage > 0 && !d.dead {
-                let mut t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
-                t.maximum = maximum;
-                t.hp = d.health.unwrap_or(0);
-                t.critter2 = flags;
-                hits.push((t, damage));
-            }
-            changed = true;
-        }
-        for (mut t, damage) in hits {
-            let before = t.hp;
-            self.damage_vital(&mut t, Channel::Normal, damage);
-            self.note_death(&t, before, None);
-        }
-        changed
-    }
-
     pub(in crate::content::world::inventory) fn damage_vital(
         &mut self,
         t: &mut Target,
@@ -549,8 +601,15 @@ impl Session {
         if self.combat.god_mode && t.subject == Subject::Player && delta > 0 {
             return;
         }
+        if channel == Channel::Poison
+            && delta > 0
+            && (t.critter & 0x20000004 != 0 || t.spell & 0x10000 != 0)
+        {
+            return;
+        }
         let previous_hp = t.hp;
         let previously_alive = previous_hp < t.maximum;
+        let previous_poison = t.poison;
         if channel == Channel::Fatigue {
             self.combat.invalidate_fatigue();
         }
@@ -560,10 +619,24 @@ impl Session {
             _ => &mut t.hp,
         };
         *v = v.saturating_add(delta).max(0);
+        if channel == Channel::Poison {
+            // CE stat_base_set checks effective CN on a poison write. Merely
+            // equipping a CN bonus does not rewrite an existing dose.
+            *v = if t.attributes[2] >= 20 {
+                0
+            } else {
+                (*v).min(1000)
+            };
+        }
         match &t.subject {
             Subject::Player => match channel {
                 Channel::Poison => {
-                    *v = (*v).min(1000);
+                    self.pending_poison = self
+                        .pending_poison
+                        .saturating_add((*v - previous_poison).max(0));
+                    if *v == 0 {
+                        self.pending_poison = 0;
+                    }
                     self.character.base[24] = *v;
                     crate::content::character::PoisonTimer::synchronize(
                         &mut self.character.poison_timer,
@@ -615,11 +688,11 @@ impl Session {
                 let d = self.magick.actors.entry(id.key()).or_default();
                 match channel {
                     Channel::Poison => {
-                        *v = (*v).min(1000);
                         d.poison = Some(*v);
                         d.health.get_or_insert(previous_hp);
                         if let Some(s) = &t.stats {
                             d.poison_stats = Some((s.poison_recovery, t.maximum, t.critter2));
+                            d.poison_dr = Some(s.resistance[0]);
                         }
                         crate::content::character::PoisonTimer::synchronize(
                             &mut d.poison_timer,
@@ -686,6 +759,15 @@ impl Session {
                 }
             }
             _ => (),
+        }
+        // combat_dmg writes the poison stat even for an ordinary hit. This
+        // includes the first periodic pulse after reaching extraordinary CN.
+        if delta > 0
+            && !matches!(channel, Channel::Poison | Channel::Fatigue)
+            && t.poison > 0
+            && t.attributes[2] >= 20
+        {
+            self.change_vitals(t, Channel::Poison, 0);
         }
     }
     pub(in crate::content::world::inventory) fn permanent_flags(
@@ -1110,6 +1192,64 @@ mod tests {
             apply_vital(&mut inv, &mut t, &harm.components[0], 100, 0);
             assert_eq!(inv.character.base[18], xp);
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed Poison Vapours and character rules"]
+    fn installed_m165_poison_vapours_and_immunity() {
+        let (mut w, mut r) = npc::tests::scene_at("5011", Some((80, 102)), None);
+        let mut pc = r.target(&w, Aim::Player).unwrap();
+        let inv = &mut w.cache.inventory;
+        // Check the installed Weaken penalty and the curse lookup separately
+        // from the numeric stat cap and the character's own starting values.
+        let before = inv.statistics();
+        inv.rules
+            .temporary
+            .push((inv.rules.progression.spell_effects[&326].clone(), 5));
+        assert_eq!(inv.statistics().attribute_changes[0], -1);
+        assert_eq!(inv.statistics().attributes[0], before.attributes[0] - 5);
+        inv.rules.temporary.clear();
+        let mut awards = crate::content::script::State::default();
+        awards
+            .curses
+            .push(crate::content::script::awards::Award { id: 51, second: 0 });
+        inv.restore_awards(&awards);
+        assert_eq!(inv.statistics().attribute_changes[..4], [-1; 4]);
+        awards.curses.clear();
+        inv.restore_awards(&awards);
+        assert_eq!(inv.statistics().attribute_changes, before.attribute_changes);
+        let vapours = inv.program(11).unwrap();
+        for phase in [Phase::Begin, Phase::Maintain] {
+            let component = vapours
+                .components
+                .iter()
+                .find(|c| {
+                    c.phase == phase
+                        && matches!(
+                            c.operation,
+                            Operation::Vital {
+                                heal: false,
+                                channel: Channel::Poison,
+                                ..
+                            }
+                        )
+                })
+                .unwrap();
+            let before = pc.poison;
+            apply_vital(inv, &mut pc, component, 100, 0);
+            assert!(pc.poison > before);
+            assert_eq!(pc.poison, inv.statistics().poison_level);
+        }
+        inv.character.base[2] = 16;
+        inv.rules
+            .temporary
+            .push((inv.rules.progression.spell_effects[&160].clone(), 4));
+        assert_eq!(inv.statistics().attributes[2], 20);
+        assert_eq!(inv.statistics().poison_level, pc.poison);
+        let now = w.game_second;
+        w.update_ability_time(now + 120);
+        assert_eq!(w.character_statistics().poison_level, 0);
+        assert_eq!(w.cache.inventory.character.health_damage, pc.hp + 1);
     }
 
     #[test]

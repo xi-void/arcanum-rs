@@ -361,7 +361,9 @@ Replacement requires room in the backpack for the displaced item.
 Dragging a multi-unit stack between owners or to Drop prompts for a quantity.
 Type the amount and press **Enter**. Right-click in the loot panel to move
 the entire stack. Hover over a stack to view its quantity.
-The Use action remains inactive.
+Drop a carried consumable on the Use hand to select a recipient. Hold
+**Shift** when dropping to use it on yourself. This also applies to Wine,
+Poison and Cure Poison.
 
 A package can opt in with a center-anchored root using
 `inventory_panel = true`, zero offset, and `capture = true`. The root is
@@ -549,9 +551,39 @@ The optional `[messages]` table addresses interface numbers through the winning
 `art/interface/interface.mes`. Artwork is decoded at package load. Each message
 reuses the existing `feedback-panel` and `feedback-icon` bindings. Packages
 without this table keep the text bindings. The 512-element limit counts authored
-components before the fixed Fate rows expand. A message package gets another
+components before the fixed Fate and combat rows expand. A message package gets another
 256 Ki logical pixels for alternate labels above the usual 4 Mi pixel budget.
 
+* M165 adds optional `ratings` (Attack, Defense) and `rating_cell`. The latter
+  expands into six cells in two columns. An element's `rating` identifies the
+  owner and rating for both image and numeric hit regions. Inventory drag,
+  quantity and script messages still take priority. `CombatRatings` is a
+  snapshot of the inspected combatant, including unarmed attacks.
+  CE `inven_ui.c` uses ART 676/677 for the controls. Both profiles preserve
+  ART 486 (LatinXCN30) for the inward-facing player numbers via
+  `preserve_art_font`. At native size the two 23×35 fields start at panel
+  coordinates (80,358) and (261,358). The actual sword icon is 675 and
+  the shield is 674 despite the swapped interface filenames. The message
+  heading and rows use `intgame.mes` 57–70. The three supplied vanilla views
+  are local references only.
+* Only `health-value` and `fatigue-value` use the Classic `counter` settings.
+  CE `intgame_number_boxes` gives (15,578,29,12) and (755,578,27,12).
+  Relative to the bottom HUD at y=441 the offset stays **137**. Each
+  component fills its own 13 rows with opaque black on every update.
+  `intgame_draw_counter` centers the measured line in the first 12 rows.
+  The original Cloister18 face includes one pixel of shadow in TIG's
+  measurement. The foreground starts at y=579 for the reference 165/133.
+  `outline_height` preserves the previous 15-pixel Readable Classic font
+  fit. The brass frame, vial fills and other text layout are independent.
+* `poison-fill` replaces health ART 18 with 17 (`yelovial.art`) at the
+  current HP fraction. `poison-value` uses the minimum three-digit format
+  and Cloister18 over CE's (15,500,29,12) counter, with room for shadow
+  and four digits. Zero removes both. The party portrait changes to ART
+  616 above 20, while the examined NPC gauge uses any positive dose.
+  `poison` selects ART 439. `poison_color` supplies the red Flare12 detail
+  for message 13, with the installed Poison label (62) as the RS heading.
+  CE accepts a caller-supplied heading. The receipt and sound 3006 follow
+  newly absorbed points. Reloading a poisoned save restores the vial alone.
 * `script_icons` maps PRINT_LINE categories 4–6 to ART 442–444. A newline
   separates `message-title` from `message-detail`. Single strings use
   `message-text`. If the body overflows, Classic retries in the corresponding
@@ -577,11 +609,16 @@ components before the fixed Fate rows expand. A message package gets another
   window during targeting, where vanilla showed an empty window. Hovering
   a target takes priority. Cancellation, resolution and errors replace the
   normal typed targeting prompt.
-* `target` selects 582 for the `npc-target` frame. Normal attacks show
-  `npc-combat-hint` and `npc-chance`. Applicable `penalties` use up to six
-  `penalty_slots` relative to the frame, with `npc-penalty-chance` above.
-  The combat query supplies the percentage and penalty flags. Name, level,
-  disposition and gauges remain on their established bindings.
+* `target` selects ART 582 at (207,57) in the bottom HUD. CE `sub_554830`
+  uses a centered 64-pixel column at x=215. With no flags, `npc-combat-hint`
+  shows `intgame.mes` 20 (“To Hit:”) at y=85 and `npc-chance` at y=103.
+  Both typography profiles retain white Flare12 and Flare14 respectively.
+  With penalties, only `npc-penalty-chance` appears at y=66. Up to six
+  icons occupy `penalty_slots` in row order. CE checks 586 strength,
+  588 range, 587 perception, 583 cover, 585 light, 584 injury, 845
+  blocked and 846 magick/tech. RS has no distinct partial cover signal.
+  The [combat query](CONTENT_FORMATS.md#displayed-attack-effectiveness)
+  supplies the number and flags afresh when the target changes.
 
 #### Character sheet
 
@@ -638,6 +675,14 @@ To reproduce the HUD comparison frames, set `ARCANUM_GAME_DIR` to an installed g
 The `inventory-use` binding submits a carried item to the shared targeting system. The `fatigue-fill` and `fatigue-value` bindings display current fatigue as it changes through casting and recovery.
 
 ### Character sheet and learned schematics
+
+Classic uses the inspected character's signed external adjustments for
+the eight primary attributes. The optional `[sheet]` colors
+`positive_color` and `negative_color` apply to a net gain and loss.
+A zero sum restores the label's normal color. CE
+`charedit_refresh_secondary_stats` uses white for derived values and
+resistances. See [poison and attribute effects](CONTENT_FORMATS.md#poison-and-attribute-effects)
+for the poison penalty and its interaction with equipment.
 
 Classic declares the sheet and book through the same HUD theme as the other panels. Use `sheet_panel` for a modal root and `sheet_page` for skills, technology, magick or schematics. `sheet_value`, `sheet_image`, `skill_gauge` and `aptitude_travel` bind components to the active character. The `[sheet]` table maps college and discipline icon IDs through the installed interface table. Sheet actions buy or refund an investment in the current group, select a page or discipline, navigate a learned recipe, or combine components. The spell menu uses `spell-college` actions and zero-based `spell_slot` components. See the Classic package for complete TOML declarations. All measurements use the parent’s reference-scale coordinate system.
 

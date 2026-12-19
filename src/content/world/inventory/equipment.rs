@@ -373,7 +373,7 @@ impl Session {
             &appraised
         };
         // CE item_total_defence uses only appraised armor and resistance.
-        stats.defense = 2
+        let defense = 2
             * ((24 * identified.armor_class
                 + identified
                     .resistance
@@ -382,6 +382,10 @@ impl Session {
                     .map(|(value, weight)| value * weight)
                     .sum::<i32>())
                 / 111);
+        let (ac, resistances) = (identified.armor_class, identified.resistance);
+        stats.appraised_ac = ac;
+        stats.appraised_resistance = resistances;
+        stats.defense = defense;
         stats
     }
 

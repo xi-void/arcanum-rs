@@ -136,6 +136,7 @@ struct Theme {
     help_messages: Option<String>,
     messages: Option<messages::Style>,
     party_messages: Option<String>,
+    party_poison_image: Option<String>,
     journal: Option<journal::Style>,
     #[serde(default)]
     written: BTreeMap<String, written::Style>,
@@ -197,6 +198,7 @@ pub(super) enum Binding {
     SkillMinimum,
     DegreeMinimum,
     MessageDetail,
+    CombatLine(usize),
     MessageWideText,
     MessageWideTitle,
     MessageWideDetail,
@@ -239,6 +241,8 @@ pub(super) enum Binding {
     SchematicLens,
     SheetValue,
     HealthFill,
+    PoisonFill,
+    PoisonValue,
     HealthValue,
     ActionPointsValue,
     JournalLeft,
@@ -319,6 +323,7 @@ impl Binding {
                 | Self::SkillMinimum
                 | Self::DegreeMinimum
                 | Self::MessageDetail
+                | Self::CombatLine(_)
                 | Self::MessageWideText
                 | Self::MessageWideTitle
                 | Self::MessageWideDetail
@@ -332,6 +337,7 @@ impl Binding {
                 | Self::WeaponCounter
                 | Self::FateValue
                 | Self::HealthValue
+                | Self::PoisonValue
                 | Self::ActionPointsValue
                 | Self::FatigueValue
                 | Self::MapTitle
@@ -413,6 +419,14 @@ pub(super) enum MapView {
     Continent,
 }
 
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Counter {
+    text_height: u16,
+    outline_height: u16,
+    bitmap_shadow: Color,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Element {
@@ -429,6 +443,10 @@ struct Element {
     image: Option<String>,
     notice_image: Option<String>,
     binding: Option<Binding>,
+    rating: Option<inventory::Rating>,
+    counter: Option<Counter>,
+    #[serde(default)]
+    preserve_art_font: bool,
     #[serde(default)]
     map_views: Vec<MapView>,
     travel_available: Option<bool>,
@@ -843,6 +861,7 @@ impl Label {
                     config.binding,
                     Some(
                         Binding::ItemName
+                            | Binding::CombatLine(_)
                             | Binding::MessageTitle
                             | Binding::SkillMinimum
                             | Binding::DegreeMinimum
@@ -1247,6 +1266,7 @@ pub(crate) struct Hud {
     party_hidden: bool,
     party_selection: Option<String>,
     party_messages: Option<arcanum_rs::mes::Mes>,
+    party_poison_image: Option<Arc<LoadedFrame>>,
     cursors: BTreeMap<CursorMode, CursorClip>,
     cursor_arrow: Option<SpriteFrame>,
     unavailable_throw_art: Option<u32>,
@@ -1260,6 +1280,7 @@ pub(crate) struct Hud {
     sheet: sheet::Sheet,
     sheet_style: Option<sheet::Style>,
     health_percent: u32,
+    poisoned: bool,
     fatigue_percent: u32,
     fatigue_revision: Option<u64>,
     rest_mode: Option<arcanum_rs::content::world::RestMode>,
@@ -1503,13 +1524,21 @@ impl Hud {
                         .fonts
                         .get(id)
                         .ok_or_else(|| format!("{}: unknown font {id}", config.id))?;
-                    let role = config.role.as_deref().or(font.role.as_deref());
+                    let role = if config.preserve_art_font {
+                        None
+                    } else {
+                        config.role.as_deref().or(font.role.as_deref())
+                    };
                     let font = typography.style(role, font.clone());
                     let fallback = font.fallback.as_ref().map(|id| &theme.fonts[id].source);
+                    // A counter's black backing can be smaller than its type.
+                    let line_height = config
+                        .counter
+                        .map_or(config.size[1], |c| u32::from(c.outline_height));
                     let outline = typography.label_face(
                         role,
                         (!config.wrap).then_some(
-                            config.size[1]
+                            line_height
                                 .saturating_sub(u32::from(config.text_shadow.is_some()))
                                 .max(1),
                         ),
@@ -1617,7 +1646,9 @@ impl Hud {
                 notice_art,
             };
             component.art = native_art(&component, &component.base, None);
-            if !component.config.disabled && component.config.action.is_some() {
+            if !component.config.disabled
+                && (component.config.action.is_some() || component.config.rating.is_some())
+            {
                 component.state_art = std::array::from_fn(|i| {
                     if let Some(frame) = &state_frames[i] {
                         return Some(native_art(&component, frame, None));
@@ -1711,6 +1742,10 @@ impl Hud {
                 .map_or(0, |n| n + 1),
             party_hidden: false,
             party_selection: None,
+            party_poison_image: theme
+                .party_poison_image
+                .map(|path| load_frame(game, &path, 0).map(Arc::new))
+                .transpose()?,
             party_messages: theme
                 .party_messages
                 .map(|path| arcanum_rs::content::load_mes(game, &path).map(|m| m.mes))
@@ -1746,6 +1781,7 @@ impl Hud {
             sheet: sheet::Sheet::default(),
             sheet_style: theme.sheet,
             health_percent: 100,
+            poisoned: false,
             fatigue_percent: 100,
             fatigue_revision: None,
             rest_mode: None,
@@ -1809,6 +1845,13 @@ impl Hud {
         }
         self.set_label(Binding::FateValue, &format!("{:02}", stats.base[20]));
         self.player_speed = stats.speed;
+        self.poisoned = stats.poison_level > 0;
+        let poison = if self.poisoned {
+            format!("{:03}", stats.poison_level)
+        } else {
+            String::new()
+        };
+        self.set_label(Binding::PoisonValue, &poison);
         let (current, maximum) = (stats.current_fatigue, stats.max_fatigue);
         self.health_percent = (stats.current_health.saturating_mul(100) / stats.max_health.max(1))
             .clamp(0, 100) as u32;
@@ -3333,7 +3376,9 @@ impl Hud {
                     return None;
                 }
                 let action = component.config.action;
-                let hot = self.hover == Some(index);
+                let hot = self.hover == Some(index)
+                    || component.config.rating.is_some()
+                        && component.config.rating == self.inventory.rating;
                 let state = if hot && self.pressed == Some(index) {
                     component.state_art[1].as_ref()
                 } else {
@@ -3441,9 +3486,13 @@ impl Hud {
                     (component.config.party_slot, component.config.party_gauge)
                 {
                     let mut clip = p.full;
-                    clip.w = (clip.w
-                        * *self.party.get(self.party_top + slot)?.percent.get(gauge)?)
-                    .div_ceil(100);
+                    let actor = self.party.get(self.party_top + slot)?;
+                    let asset = if gauge == 0 && actor.poison_level > 20 {
+                        self.party_poison_image.as_ref().unwrap_or(asset)
+                    } else {
+                        asset
+                    };
+                    clip.w = (clip.w * *actor.percent.get(gauge)?).div_ceil(100);
                     return Some(overlay(asset, p.full, clip.intersect(p.rect)?));
                 }
                 if let Some(row) = component.config.skill_gauge {
@@ -3453,9 +3502,13 @@ impl Hud {
                 }
                 if matches!(
                     component.config.binding,
-                    Some(Binding::FatigueFill | Binding::HealthFill)
+                    Some(Binding::FatigueFill | Binding::HealthFill | Binding::PoisonFill)
                 ) {
-                    let percent = if component.config.binding == Some(Binding::HealthFill) {
+                    let percent = if component.config.binding != Some(Binding::FatigueFill) {
+                        let use_poison = self.poisoned && self.bound(Binding::PoisonFill).is_some();
+                        if use_poison != (component.config.binding == Some(Binding::PoisonFill)) {
+                            return None;
+                        }
                         self.health_percent
                     } else {
                         self.fatigue_percent
@@ -3557,9 +3610,21 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
         return Err("theme exceeds 128 KiB".into());
     }
     let mut theme: Theme = toml::from_str(source)?;
-    // Bound the authored elements before expanding the fixed set of Fate rows.
+    // Bound authored elements before expanding the fixed Fate and rating rows.
     if theme.hud.len() > 512 {
         return Err("theme exceeds 512 components".into());
+    }
+    if let Some(cell) = theme.messages.as_ref().and_then(|m| m.rating_cell.as_ref()) {
+        for i in 0..6 {
+            let mut field = cell.clone();
+            field.id.push_str(&i.to_string());
+            field.binding = Some(Binding::CombatLine(i));
+            for (axis, n) in [i % 2, i / 2].into_iter().enumerate() {
+                field.offset[axis] = field.offset[axis]
+                    .saturating_add((n as u32).saturating_mul(cell.size[axis]) as i32);
+            }
+            theme.hud.push(field);
+        }
     }
     if let Some(panel) = &theme.fate {
         if !(1..=256).contains(&panel.row_height) {
@@ -3793,7 +3858,31 @@ fn raster(
         }
     }
     if let Some(text) = &c.text {
-        if let Some(panel) = c.label.as_ref().and_then(|label| label.centered_in) {
+        if let Some(counter) = c.config.counter {
+            // CE intgame_draw_counter centers the measured line in the
+            // original rectangle, excluding the extra row of black fill.
+            // TIG includes the one-pixel shadow in both dimensions when
+            // measuring the bitmap line. Outline profiles keep their face.
+            let shadow = (!text.scalable()).then_some(counter.bitmap_shadow);
+            let line = text.height(c.config.size[0], false, 100) + u32::from(shadow.is_some());
+            let above = line.saturating_sub(u32::from(counter.text_height)) / 2;
+            let mut field = full;
+            field.y -= ui_pixels(above, scale) as i32;
+            if shadow.is_some() {
+                field.w = field.w.saturating_sub(ui_pixels(1, scale).max(1));
+                draw_text_passes(
+                    &mut frame,
+                    text,
+                    (c.config.align, false, shadow),
+                    field,
+                    clip,
+                    scale,
+                    text.font.color,
+                );
+            } else {
+                draw_text(&mut frame, text, &c.config, field, clip, scale);
+            }
+        } else if let Some(panel) = c.label.as_ref().and_then(|label| label.centered_in) {
             draw_centered_description(
                 &mut frame,
                 text,
@@ -5138,6 +5227,10 @@ size=13
         use arcanum_rs::gpu::{Compositor, hardware_adapter, instance, read_buffer};
         use wgpu::{TextureFormat, TextureUsages};
 
+        // Each offscreen frame owns a fresh device. Keep its entire lifetime
+        // serial even when the test runner overlaps different HUD fixtures.
+        static OFFSCREEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _frame = OFFSCREEN.lock().unwrap();
         let adapter = hardware_adapter(&instance(), None).unwrap();
         let format = TextureFormat::Rgba8Unorm;
         let mut gpu = Compositor::new(&adapter, format, false).unwrap();

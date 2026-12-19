@@ -583,8 +583,18 @@ impl InventoryReader {
                 if fatigue_only && !p.only_restores_fatigue() {
                     return Err("Only fatigue restorers can be used while unconscious".into());
                 }
+                let poison = p.components.iter().any(|c| {
+                    matches!(
+                        c.operation,
+                        Operation::Vital {
+                            heal: false,
+                            channel: Channel::Poison,
+                            ..
+                        }
+                    )
+                });
                 if !p.item_used
-                    || p.aggressive
+                    || p.aggressive && !poison
                     || p.maintain.is_some()
                     || p.triggers.is_some()
                     || !target.matches(&p.targets)?
@@ -605,21 +615,25 @@ impl InventoryReader {
                 }
                 for c in &p.components {
                     let supported = match &c.operation {
-                        Operation::Vital { heal: true, .. } => c.phase == Phase::Begin,
+                        Operation::Vital { heal: true, .. }
+                        | Operation::Vital {
+                            channel: Channel::Poison,
+                            ..
+                        } => c.phase == Phase::Begin,
                         Operation::Eye { .. } => true,
                         Operation::Effect { id, .. } => {
                             p.duration.is_some()
                                 && inv.rules.progression.spell_effects.contains_key(id)
                         }
                         Operation::Flag {
-                            field: Field::Critter,
+                            field: Field::Critter | Field::Spell,
                             ..
                         } => p.duration.is_some(),
                         _ => false,
                     };
                     if !supported
                         || !matches!(c.phase, Phase::Begin | Phase::End)
-                        || !c.targets.is_empty()
+                        || !target.accepts_component(c, &Subject::Player)?
                         || !c.apply.is_empty()
                     {
                         return Err(format!("Unsupported consumable component in spell {spell}"));
@@ -705,6 +719,11 @@ impl InventoryReader {
                             mask,
                             on: true,
                         } => b.critter |= mask,
+                        Operation::Flag {
+                            field: Field::Spell,
+                            mask,
+                            on: true,
+                        } => b.spell |= mask,
                         _ => (),
                     }
                 }

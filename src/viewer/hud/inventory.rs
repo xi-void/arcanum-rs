@@ -15,8 +15,18 @@ pub(super) enum InventoryView {
     Identify,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Rating {
+    Attack,
+    Defense,
+    NpcAttack,
+    NpcDefense,
+}
+
 #[derive(Default)]
 pub(super) struct InventoryPanel {
+    pub(super) rating: Option<Rating>,
     view: Option<InventoryView>,
     target: Option<String>,
     revision: u64,
@@ -38,6 +48,15 @@ pub(super) struct InventoryPanel {
 }
 
 impl InventoryPanel {
+    pub(super) fn combat_info(&self) -> Option<(bool, arcanum_rs::content::world::CombatRatings)> {
+        let rating = self.rating?;
+        let npc = matches!(rating, Rating::NpcAttack | Rating::NpcDefense);
+        Some((
+            matches!(rating, Rating::Defense | Rating::NpcDefense),
+            self.contents(usize::from(npc))?.ratings?,
+        ))
+    }
+
     pub(super) fn target_portrait(&self) -> Option<&Arc<LoadedFrame>> {
         self.container.as_ref()?.portrait.as_ref()
     }
@@ -461,20 +480,13 @@ impl Hud {
                 .speed
                 .map_or_else(String::new, |speed| format!("Speed: {speed}")),
         );
-        self.set_label(Binding::InventoryDefense, &stats.defense.to_string());
-        if let Some(attack) = self
-            .inventory
-            .backpack
-            .as_ref()
-            .and_then(|b| b.player_attack)
-        {
-            self.set_label(Binding::InventoryAttack, &attack.to_string());
+        if let Some(info) = self.inventory.backpack.as_ref().and_then(|b| b.ratings) {
+            self.set_label(Binding::InventoryAttack, &info.attack.to_string());
+            self.set_label(Binding::InventoryDefense, &info.defense.to_string());
         }
-        if let Some([attack, defense]) =
-            self.inventory.container.as_ref().and_then(|c| c.npc_totals)
-        {
-            self.set_label(Binding::NpcInventoryAttack, &attack.to_string());
-            self.set_label(Binding::NpcInventoryDefense, &defense.to_string());
+        if let Some(info) = self.inventory.container.as_ref().and_then(|c| c.ratings) {
+            self.set_label(Binding::NpcInventoryAttack, &info.attack.to_string());
+            self.set_label(Binding::NpcInventoryDefense, &info.defense.to_string());
         }
         let msr = self
             .equipped(EquipmentSlot::Weapon)
@@ -1167,6 +1179,24 @@ impl Hud {
         if moved {
             self.inventory.script_message = None;
         }
+        let rating = point
+            .filter(|_| {
+                self.inventory.drag.is_none()
+                    && self.inventory.quantity.is_none()
+                    && self.inventory.error.is_none()
+                    && self.inventory.script_message.is_none()
+            })
+            .and_then(|point| {
+                self.placed
+                    .iter()
+                    .zip(&self.components)
+                    .rev()
+                    .find_map(|(p, c)| {
+                        let rating = c.config.rating?;
+                        p.as_ref()?.rect.contains(point).then_some(rating)
+                    })
+            });
+        let rating_changed = std::mem::replace(&mut self.inventory.rating, rating) != rating;
         let item = if let Some(drag) = &self.inventory.drag {
             self.dragged_item(drag)
         } else {
@@ -1194,7 +1224,9 @@ impl Hud {
                     && (feedback.is_none() || self.inventory.view == Some(InventoryView::Identify))
             })
             .map(|i| i.examination.clone());
-        let message = if let Some(quantity) = &self.inventory.quantity {
+        let message = if rating.is_some() {
+            String::new()
+        } else if let Some(quantity) = &self.inventory.quantity {
             format!(
                 "Quantity (1–{}): {}   Enter to move, Esc to cancel",
                 quantity.max, quantity.input
@@ -1279,7 +1311,7 @@ impl Hud {
         if changed {
             self.set_label(Binding::InventoryHover, &message);
         }
-        changed || item_changed || (moved && self.inventory.drag.is_some())
+        rating_changed || changed || item_changed || (moved && self.inventory.drag.is_some())
     }
 
     pub(super) fn inventory_draws(&self) -> impl Iterator<Item = OverlayDraw<'_>> {
@@ -2418,6 +2450,27 @@ pub(super) mod tests {
             hud.layout(size);
             assert!(hud.grid(1).is_none());
             assert_eq!(hud.equipped(EquipmentSlot::Weapon).unwrap().id, weapon);
+            let ratings = reader.contents(&world, Some(npc)).unwrap().ratings.unwrap();
+            for (id, defense) in [
+                ("npc-attack-area", false),
+                ("npc-inventory-attack", false),
+                ("npc-defense-area", true),
+                ("npc-inventory-defense", true),
+            ] {
+                let i = hud
+                    .components
+                    .iter()
+                    .position(|c| c.config.id == id)
+                    .unwrap();
+                let rect = hud.placed[i].as_ref().unwrap().rect;
+                hud.hover(Some((
+                    rect.x as u32 + rect.w / 2,
+                    rect.y as u32 + rect.h / 2,
+                )));
+                assert_eq!(hud.inventory.combat_info(), Some((defense, ratings)));
+                assert!(hud.present_message(&world, hud.inventory_notice().as_deref()));
+            }
+            hud.hover(None);
             let report = hud.inventory_diagnostics();
             assert_eq!(report["equipment"].as_object().unwrap().len(), 9);
             assert_eq!(report["equipment"]["weapon"]["item"], weapon);
