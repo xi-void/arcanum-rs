@@ -543,6 +543,94 @@ The Classic Spells and Skills buttons share the lower message window. Only one c
 
 Controls with a `help_entry` read their labels from the package's `help_messages` MES file. Classic uses the original red feedback icon and text inside `feedback-panel` when the pointer rests on a control. The clock uses the original time and date labels. Button frames, feedback geometry, icon and fonts belong to the theme.
 
+### Classic message window
+
+The optional `[messages]` table addresses interface numbers through the winning
+`art/interface/interface.mes`. Artwork is decoded at package load. Each message
+reuses the existing `feedback-panel` and `feedback-icon` bindings. Packages
+without this table keep the text bindings. The 512-element limit counts authored
+components before the fixed Fate rows expand. A message package gets another
+256 Ki logical pixels for alternate labels above the usual 4 Mi pixel budget.
+
+* `script_icons` maps PRINT_LINE categories 4–6 to ART 442–444. A newline
+  separates `message-title` from `message-detail`. Single strings use
+  `message-text`. If the body overflows, Classic retries in the corresponding
+  `message-wide-*` fields with the icon hidden. Ordinary item examination keeps
+  its own portrait and metadata. Control help retains `feedback-text`.
+* `curse` and `blessing` select 440 and 441. The award table supplies its
+  grant notice (1000) and description (10 × ID + 2). The journal title stays
+  in the journal. Both fields share the script title and detail typography.
+  CE `sub_552770` gives the grant three seconds of priority over hover details.
+  A new explicit message can replace it sooner.
+* `colleges` maps the sixteen colleges in order to 446–461. Learned spells use
+  the name and description in `mes/spell.mes`, the study requirement and the
+  cost parameters in `rules/spelllist.mes`. The requirement and cost share
+  one row. CE shows preflight fatigue with dwarf doubling, integer halving
+  for mastery, and a doubled upkeep interval for mastery. Temporary WP and
+  aptitude do not change these fields. Actual charging still accounts for
+  the target, Begin rounding and available mana. Scroll and item slots keep
+  their own labels. The selector keeps its original caption and buttons.
+  The maintainer accepted two RS enhancements in M164. The floating
+  preview lifts `message-background` and the panel by `selector_lift` (158
+  logical pixels) above the open selector, with no extra input region.
+  Selecting a learned spell retains its details in the ordinary bottom
+  window during targeting, where vanilla showed an empty window. Hovering
+  a target takes priority. Cancellation, resolution and errors replace the
+  normal typed targeting prompt.
+* `target` selects 582 for the `npc-target` frame. Normal attacks show
+  `npc-combat-hint` and `npc-chance`. Applicable `penalties` use up to six
+  `penalty_slots` relative to the frame, with `npc-penalty-chance` above.
+  The combat query supplies the percentage and penalty flags. Name, level,
+  disposition and gauges remain on their established bindings.
+
+#### Character sheet
+
+The `name` sheet value reads the displayed character's statistics, including
+follower inspection. Classic uses yellow Morph15 beside the portrait. The
+passive rectangles in `sheet.help_areas` are `[message, x, y, width, height]`
+in panel units. The three row arrays use `[x, y, width, height]`. They
+supplement visible fields and controls without adding clickable regions.
+The existing TIG idle delay applies to hover. A failed investment keeps its
+message until another field is inspected.
+
+* `charedit.mes` entries 100–139 supply the original personal, progression,
+  attribute, derived, resistance, category, group and current degree hints.
+  The original control dispatch is in CE `charedit_ui.c`. Level, points and
+  experience help follow the actual fields. General feedback uses ART 444.
+* `skill_icons` maps Combat, Thieving, Social and Technological skills to
+  ART 799–802. The supplied vanilla images establish this distinction where
+  CE uses generic feedback. `skill.mes` entries 0–15 and 20–35 provide the
+  headings and descriptions with governing attributes. `skill-minimum`
+  uses the red Flare12 label from `intgame.mes` 28–35. The next investment
+  requires 6, 9, 12, 15 or 18 in the governing attribute. Training, spare
+  points and already meeting the threshold do not suppress it. Five
+  investments remove the line.
+* `tech.mes` supplies discipline titles at 0–7, degree names at 8–15,
+  discipline help at 16–23 and descriptions at `24 + 8 × discipline + degree`.
+  The seven investable degrees use indices 1–7. The right-aligned
+  `degree-minimum` reads the existing Intelligence requirement and
+  `intgame.mes` 17.
+* College buttons use `spell.mes` 500 and 8000 plus the college index
+  (9000 for mastery). All five rows share the spell presentation, including
+  locked and unlearned spells. The list retains the extra RS prerequisites.
+
+#### Save and Load
+
+The pause theme's optional `information` table positions the portrait,
+level, save and character names and four successively narrower story lines.
+The left date and time fields end at x = 448. The toggle is at (499, 82)
+on the full canvas. CE's preview and portrait coordinates are relative to
+the centre panel starting at y = 41. The selected thumbnail stays behind the
+information, with black for an absent image. The original cover frames both
+views. Story lines are measured with the active slot font.
+
+The menu bottom bar reuses the Classic message assets and offsets. Save
+and load operations display ART 442 for three seconds. `mainmenu.mes` 5000
+and 5002 confirm load and save respectively. Entries 5001 and 5003 describe
+corruption only. File access, unsupported versions and gameplay restrictions
+retain their own diagnostics. The save writer reports ordinary failures
+without inferring corruption.
+
 The `weapon-counter` binding displays six digits beneath Combat Toggle. An element's `resource_icon` selects its artwork for `arrows`, `bullets`, `charges`, `fuel`, `mana` or `gold`. The equipped weapon selects the ammunition type, even at zero. A weapon without ammunition displays a positive personal mana store, then gold when the store is empty. Item-spell uses have a separate field. The HUD reads the same carried quantities, equipment and recharge state as inventory and combat.
 
 To reproduce the HUD comparison frames, set `ARCANUM_GAME_DIR` to an installed game and `ARCANUM_TYPOGRAPHY_CAPTURES` to an existing output directory. Run `cargo test --locked --features windowed --bin arcanum-rs installed_classic_control_feedback -- --ignored --test-threads=1`. The captured states cover Original Classic at 800×600 and Readable Classic at 1280×720.

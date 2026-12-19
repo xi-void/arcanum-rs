@@ -1,5 +1,19 @@
 # Campaign coverage and backlog triage
 
+## M165 Classic inventory, attributes, poison and traps
+
+**Planned only.** See the [open issues and reference leads](KNOWN_ISSUES.md#m165-inventory-attributes-poison-and-traps).
+
+* Restore the original inventory Attack and Defense numerals, alignment and detailed hover information for both pictures and values.
+* Color effective character-sheet attributes by the net adjustment, accounting for innate modifiers, equipment and temporary effects.
+* Restore the poisoned health bar, numerical indicator and status feedback. Investigate poison traps at Schuyler & Sons and electrical traps in Vendigroth Ruins. Retain the Entangle regression and trace poisoned weapons and NPC poison use where supported by original resources.
+
+## M164 Classic HUD feedback
+
+**Closed · [Native visual acceptance granted](SAVEGAMES.md#m164-classic-feedback).** The maintainer accepted the implemented Classic HUD, character sheet, save and load information, and world map coordinate corrections. Both intentional RS enhancements are accepted. The open spell selector shows a floating preview and the lower window retains a selected learned spell during targeting.
+
+The [M160 HUD follow-up](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips) and M79 missing name are resolved. Automatic advancement schemes versus Schematics navigation and [combat calculation limitations](KNOWN_ISSUES.md#combat-001--remaining-combat-compatibility) remain separate.
+
 ## M163 Praetor's taxes and Black Root
 
 **Quest 1000 · [Native acceptance passed](SAVEGAMES.md#m163-praetor-playtest).** The player extensively tested Praetor's taxation chain and its alternative resolutions without further discrepancies.
@@ -31,7 +45,7 @@ Keep the [authored dead ends](KNOWN_ISSUES.md#m162-gladyss-family-ring) separate
 * **Corrected in RS.** NPC-006 lost a valid single-rotation NPC frame. NPC-009 first stopped at the AI distance limit, then at S1717's missing location action and S1728's actor loop. D2792 also exposed a missing floating reply cancelling combat. The shared fixes preserve original actor and item identities.
 * **Accepted.** The player confirmed NPC-006 and the linked Arbalah/Brehgo outcomes. WORLD-002 inscription, INV-006 pilot inventory, NPC-010 apparition and both release outcomes have installed evidence. [The priest grants 67 and requests removal of 670](QUESTS.md#arbalahs-blessing-and-death-in-the-installed-campaign). Native vanilla confirms no curse on immediate death and retention after the blessing. Preserve the numeric mismatch.
 * **[Follow-up accepted](SAVEGAMES.md#m160-follow-up).** The player accepted the hostile agent handoff, Virgil's world map choice, Merik's lifecycle and Brehgo's overhead plea. A newly created elf with Dexterity 14 walked past the agent without dialogue in vanilla. Preserve timed proximity and free passage.
-* **[Future Classic HUD audit](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips).** Group passport, shrine, combat target, blessing and learned-spell icon and text composition. Keep the [Space cycle](KNOWN_ISSUES.md#combat-mode-keyboard-cycle) and [corpse paperdoll](KNOWN_ISSUES.md#corpse-equipment-in-the-loot-window) as separate input and inventory tasks. Add M160 evidence to [pause margins](KNOWN_ISSUES.md#ui--pause-menu-background) and [sleep fade](KNOWN_ISSUES.md#recovery-and-rest-presentation). These P2 findings are deferred.
+* **[M164 Classic HUD accepted](#m164-classic-hud-feedback).** The [Space cycle](KNOWN_ISSUES.md#combat-mode-keyboard-cycle), [corpse paperdoll](KNOWN_ISSUES.md#corpse-equipment-in-the-loot-window), [pause margins](KNOWN_ISSUES.md#ui--pause-menu-background) and [sleep fade](KNOWN_ISSUES.md#recovery-and-rest-presentation) remain separate P2 items.
 * **Boundaries.** No new evidence closes NPC-005, DLG-003, QUEST-031 or the later uses of the ring and matchbook. No change to the dedicated altar or training queues.
 
 ## Future necromancy and NPC lifecycle audit
@@ -149,7 +163,7 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | AUD-001 · [Environmental ambient audio](KNOWN_ISSUES.md#aud-001--environmental-ambient-audio) · C/P2 | Ambience is missing in Kree and Glimmering Forest. The specific resources are unknown. | Check map and sector definitions, scheduling and playback lifecycle. Distinguish ambience from music and positional object sounds. |
 | MAG-004 · Entangle permits interaction approach · R/P2 in M150 | Use bypassed the ordinary route check. Walking, interaction and combat approaches now consult the same spell flag. [Schuyler saves and trap placements](KNOWN_ISSUES.md#m150-entangled-approaches) | Native acceptance passed. |
 | COMBAT-001 · Stun Grenade · I/P1 in M151 | Animation preparation treated spatial candidates as actors and aborted before status application. [Original targeting and recovery](CONTENT_FORMATS.md#m151-area-targets-and-stun) | [Native checkpoints](KNOWN_ISSUES.md#m151-stun-grenade) cover a ground impact, skipped turns, real time, shield and single-target spell. Weapon criticals remain separate. |
-| NPC-010 · Brehgo’s spirit and Arbalah’s artifact | Player accepted quest outcomes and overhead plea. [Campaign regressions](../src/content/world/interaction/tests/arbalah.rs) | Blessing icon deferred to the Classic HUD audit. |
+| NPC-010 · Brehgo’s spirit and Arbalah’s artifact | Player accepted quest outcomes and overhead plea. [Campaign regressions](../src/content/world/interaction/tests/arbalah.rs) | The blessing icon and notice are part of the accepted M164 HUD scope. |
 | NPC-009 · Crash Site assassin · Resolved | Hostile handoff accepted. Walking past without dialogue is confirmed original behavior. | Preserve timed proximity. SH-002 and DLG-003/004 remain independent. |
 | SAVE-001 / NPC-006 · Returning passengers and Preston’s body | Both accepted. Merik's S1787 runs once. The old fixture used a zero clock, and the renderer briefly picked standing ART after load. Vanilla confirms eventual decay. | Keep the [adjacent checkpoint](SAVEGAMES.md#m160-merik-lifecycle) for regression testing. Leave normal decay enabled. |
 | NPC-007 · Torian Kel starts hostile · U/P1 | Recruitment can fail at first contact. The placed skeleton overrides prototype KOS/mute. M129 restored Will KOS for Alexander, but Torian lacks that attachment. Test faction protection separately from direct aggression on map 5065. | Compare a quiet room and a nearby engaged undead actor. Identify who starts combat and whether DLG 1653 opens. |

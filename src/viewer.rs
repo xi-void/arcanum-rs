@@ -32,7 +32,7 @@ use arcanum_rs::content::{
         WorldDraw, WorldStream,
     },
 };
-use arcanum_rs::content::{save, travel::Clock};
+use arcanum_rs::content::{feedback::Feedback, save, travel::Clock};
 use classic_menu::{Command as MenuCommand, Menu};
 pub(super) use hud::Hud;
 pub(super) use menu::Settings;
@@ -599,12 +599,30 @@ impl Navigation {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Operation {
+    Load,
+    Save,
+}
+
+struct SaveStatus {
+    message: Feedback,
+    fallback: Option<Arc<LoadedFrame>>,
+    until: Instant,
+}
+
+impl SaveStatus {
+    fn current(&self, now: Instant) -> Option<&Feedback> {
+        (now < self.until).then_some(&self.message)
+    }
+}
+
 struct WindowSurface {
     renderer: gpu::WindowRenderer,
     map_inset: Option<Arc<LoadedFrame>>,
     inventory_inset: Option<Arc<LoadedFrame>>,
     developer_status: Option<Arc<LoadedFrame>>,
-    save_status: Option<(Arc<LoadedFrame>, Instant)>,
+    save_status: Option<SaveStatus>,
     last_frame_time: Duration,
     frame_presented_at: Option<Instant>,
     last_frame_interval: Option<Duration>,
@@ -630,7 +648,14 @@ impl Viewer<'_> {
                 .as_ref()
                 .and_then(|r| r.quest_catalog.award_text(kind, id))
             {
-                world.ability_feedback(format!("{}\n{}", text.notice, text.description));
+                world.set_feedback(arcanum_rs::content::feedback::Feedback::award(
+                    kind,
+                    text.notice,
+                    text.description,
+                ));
+                if let Some(hud) = hud.as_mut() {
+                    hud.award_received(Instant::now());
+                }
             }
             if let Some(audio) = &self.audio {
                 audio.ui_effect(Some(audio::UiSound::Award(kind)));
@@ -1556,20 +1581,16 @@ impl Viewer<'_> {
                 }
             }
             MenuCommand::Quit => event_loop.exit(),
-            MenuCommand::Save { id, name } => match self.save_game(id.as_deref(), name, false) {
-                Ok(()) => {
-                    self.save_feedback("Game Saved Successfully");
-                    self.menu_action(MenuCommand::Continue, event_loop);
-                }
-                Err(error) => self.menu_error(error),
-            },
-            MenuCommand::Load(id) => match self.restore_game(&id, event_loop) {
-                Ok(()) => {
-                    self.save_feedback("Game Loaded Successfully");
-                    self.menu_action(MenuCommand::Continue, event_loop);
-                }
-                Err(error) => self.menu_error(error),
-            },
+            MenuCommand::Save { id, name } => {
+                let result = self
+                    .save_game(id.as_deref(), name, false)
+                    .map_err(Into::into);
+                self.finish_operation(Operation::Save, result, event_loop);
+            }
+            MenuCommand::Load(id) => {
+                let result = self.restore_game(&id, event_loop);
+                self.finish_operation(Operation::Load, result, event_loop);
+            }
             MenuCommand::Delete(id) => {
                 let store = self.saves.as_ref().map_err(String::as_str);
                 match store.and_then(|store| {
@@ -1638,19 +1659,51 @@ impl Viewer<'_> {
         }
     }
 
+    fn finish_operation(
+        &mut self,
+        operation: Operation,
+        result: Result<(), save::ReadError>,
+        event_loop: &ActiveEventLoop,
+    ) {
+        let message = Classic::operation_message(self.pause_theme.as_deref(), operation, &result);
+        match result {
+            Ok(()) if self.pause.is_some() => self.menu_action(MenuCommand::Continue, event_loop),
+            Ok(()) => {}
+            Err(error) => {
+                let reason = error.reason();
+                self.save_event("save_operation_failed", None, Some(&reason));
+                eprintln!("Save operation failed: {reason}");
+                if let Some((menu, _)) = &mut self.pause {
+                    menu.message = None;
+                }
+            }
+        }
+        self.save_feedback(&message);
+    }
+
     fn save_feedback(&mut self, message: &str) {
         eprintln!("{message}");
+        let rich =
+            matches!(&self.content, ViewContent::Stream{hud:Some(hud),..} if hud.has_messages());
+        if let Some((menu, _)) = &mut self.pause
+            && (!rich || !menu.shows_slots())
+        {
+            menu.message = Some(message.into());
+        }
         if let Some(view) = &mut self.view {
-            view.save_status = Some((
-                menu::developer_status(
-                    &message
-                        .to_ascii_uppercase()
-                        .chars()
-                        .take(80)
-                        .collect::<String>(),
-                ),
-                Instant::now() + Duration::from_secs(3),
-            ));
+            view.save_status = Some(SaveStatus {
+                message: Feedback::operation(message.to_owned()),
+                fallback: (!rich).then(|| {
+                    menu::developer_status(
+                        &message
+                            .to_ascii_uppercase()
+                            .chars()
+                            .take(80)
+                            .collect::<String>(),
+                    )
+                }),
+                until: Instant::now() + Duration::from_secs(3),
+            });
             view.window.request_redraw();
         }
     }
@@ -1742,9 +1795,13 @@ impl Viewer<'_> {
         Ok(())
     }
 
-    fn restore_game(&mut self, id: &str, event_loop: &ActiveEventLoop) -> Result<(), String> {
+    fn restore_game(
+        &mut self,
+        id: &str,
+        event_loop: &ActiveEventLoop,
+    ) -> Result<(), save::ReadError> {
         let store = self.saves.as_ref().map_err(Clone::clone)?;
-        let state = store.load(id)?;
+        let state = store.checked_load(id)?;
         if let ViewContent::Stream {
             map_ui: Some(map), ..
         } = &self.content
@@ -1798,7 +1855,7 @@ impl Viewer<'_> {
     }
 
     fn quick_save_or_load(&mut self, key: &NamedKey, event_loop: &ActiveEventLoop) {
-        let result = if *key == NamedKey::F7 {
+        if *key == NamedKey::F7 {
             if self.map_since.is_some() {
                 if let ViewContent::Stream {
                     map_ui: Some(map), ..
@@ -1810,21 +1867,19 @@ impl Viewer<'_> {
                     self.close_map(event_loop);
                 }
             }
-            self.save_game(None, "Auto-Save".into(), true)
-                .map(|()| "Game Saved Successfully")
+            let result = self
+                .save_game(None, "Auto-Save".into(), true)
+                .map_err(Into::into);
+            self.finish_operation(Operation::Save, result, event_loop);
         } else {
             let result = self
                 .saves
                 .as_ref()
                 .map_err(Clone::clone)
-                .and_then(save::Store::recent);
-            result
-                .and_then(|id| self.restore_game(&id, event_loop))
-                .map(|()| "Game Loaded Successfully")
-        };
-        match result {
-            Ok(message) => self.save_feedback(message),
-            Err(error) => self.menu_error(error),
+                .and_then(save::Store::recent)
+                .map_err(Into::into)
+                .and_then(|id| self.restore_game(&id, event_loop));
+            self.finish_operation(Operation::Load, result, event_loop);
         }
         self.update_control_flow(event_loop);
     }
@@ -2390,7 +2445,9 @@ impl Viewer<'_> {
             .chain(self.player_deadline)
             .chain(match &self.content {
                 ViewContent::Stream { hud: Some(hud), .. }
-                    if self.pause.is_none() && self.map_since.is_none() =>
+                    if (self.pause.is_none()
+                        || self.creation_panel() == Some(classic_menu::Screen::Allocate))
+                        && self.map_since.is_none() =>
                 {
                     hud.hover_deadline()
                 }
@@ -2435,7 +2492,7 @@ impl Viewer<'_> {
             .chain(
                 self.view
                     .as_ref()
-                    .and_then(|view| view.save_status.as_ref().map(|(_, until)| *until)),
+                    .and_then(|view| view.save_status.as_ref().map(|status| status.until)),
             )
             .min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
@@ -2574,13 +2631,20 @@ impl ApplicationHandler for Viewer<'_> {
             && view
                 .save_status
                 .as_ref()
-                .is_some_and(|(_, until)| *until <= now)
+                .is_some_and(|status| status.current(now).is_none())
         {
             view.save_status = None;
             view.window.request_redraw();
             self.update_control_flow(event_loop);
         }
         if self.pause.is_some() {
+            if self.creation_panel() == Some(classic_menu::Screen::Allocate)
+                && let ViewContent::Stream { hud: Some(hud), .. } = &mut self.content
+                && hud.settle_hover(now)
+            {
+                self.view.as_ref().unwrap().window.request_redraw();
+                self.update_control_flow(event_loop);
+            }
             return;
         }
         self.sync_turn_clock(now);
@@ -2990,7 +3054,7 @@ impl ApplicationHandler for Viewer<'_> {
                     if let Some(id) = self.load_slot.take()
                         && let Err(error) = self.restore_game(&id, event_loop)
                     {
-                        self.fail(event_loop, error);
+                        self.fail(event_loop, error.reason());
                         return;
                     }
                     if std::mem::take(&mut self.startup_movie) {
@@ -3071,6 +3135,9 @@ impl ApplicationHandler for Viewer<'_> {
         }
         if self.pause.as_ref().is_some_and(|(m, _)| m.front.is_some()) {
             self.front_event(event_loop, id, event);
+            if self.creation_panel() == Some(classic_menu::Screen::Allocate) {
+                self.update_control_flow(event_loop);
+            }
             return;
         }
         if self.pause.is_none()
@@ -4182,9 +4249,14 @@ impl Viewer<'_> {
                             hud.set_game_time(hours);
                         }
                         let scale = hud.as_ref().map_or(self.pause_scale, |hud| hud.scale());
-                        let menu = self.pause.as_ref().zip(self.pause_theme.as_mut()).map(
+                        let menu = self.pause.as_mut().zip(self.pause_theme.as_mut()).map(
                             |((menu, _), theme)| {
-                                theme.render(
+                                menu.prepare_slot(
+                                    theme,
+                                    inventory_reader.as_deref_mut(),
+                                    map_ui.as_deref(),
+                                );
+                                let mut frame = theme.render(
                                     menu,
                                     [size.width, size.height],
                                     scale,
@@ -4192,7 +4264,17 @@ impl Viewer<'_> {
                                         combat_mode: world.combat_mode(),
                                         ..self.settings
                                     },
-                                )
+                                );
+                                if menu.message.is_none()
+                                    && let Some(status) = view
+                                        .save_status
+                                        .as_ref()
+                                        .and_then(|s| s.current(Instant::now()))
+                                    && let Some(hud) = hud.as_deref_mut()
+                                {
+                                    theme.show_operation(&mut frame, hud, world, status);
+                                }
+                                frame
                             },
                         );
                         if let (Some(map_ui), Some(travel), Some((tile, town))) = (
@@ -4525,17 +4607,12 @@ impl WindowSurface {
                 };
                 let (allow, message) = reader.hovered_item_script(world, selected);
                 allow_item = allow;
-                item_message = message.map(str::to_owned);
-                if hud.inventory_open() && !allow {
-                    hud.item_examination(None);
-                }
-                if hud.inventory_open()
-                    && let Some(message) = &item_message
-                {
-                    hud.set_label(hud::Binding::InventoryHover, message);
+                item_message = message;
+                if hud.inventory_open() {
+                    hud.show_default_examination(allow && item_message.is_none());
                 }
             }
-            let ground_item = if ground_visible && allow_item {
+            let ground_item = if ground_visible && allow_item && item_message.is_none() {
                 inventory_reader
                     .as_deref_mut()
                     .and_then(|r| r.examined_ground_item(world))
@@ -4559,7 +4636,37 @@ impl WindowSurface {
             } else {
                 None
             };
-            let npc_text = hud.npc_examination(npc.as_ref());
+            let operation = self
+                .save_status
+                .as_ref()
+                .and_then(|s| s.current(Instant::now()))
+                .filter(|_| hud.has_messages() && hud.accepts_operation());
+            let npc_text = hud.npc_examination(
+                npc.as_ref()
+                    .filter(|_| operation.is_none() && !hud.award_priority(world)),
+            );
+            let inventory_notice = hud.inventory_notice();
+            let notice = if hud.inventory_open() {
+                item_message.as_deref().or(inventory_notice.as_deref())
+            } else if item_message.is_some() {
+                item_message.as_deref()
+            } else if ground_item.is_none()
+                && object_text.is_none()
+                && npc_text.is_none()
+                && hud.hovered_hotkey_label().is_none()
+                && !world.hovered_trap_discovered()
+            {
+                Some(world.feedback())
+            } else {
+                None
+            };
+            let structured = hud.present_message(world, operation.or(notice));
+            if hud.inventory_open()
+                && !structured
+                && let Some(message) = &item_message
+            {
+                hud.set_label(hud::Binding::InventoryHover, message);
+            }
             if let Some(session) = world.conversation() {
                 if !feedback {
                     hud.set_label(
@@ -4567,8 +4674,11 @@ impl WindowSurface {
                         npc_text.as_deref().unwrap_or(&session.speaker),
                     );
                 }
+            } else if structured {
+                hud.set_label(hud::Binding::NpcContext, "");
             } else {
                 let mut context = item_message
+                    .map(|message| message.to_string())
                     .or_else(|| ground_item.as_ref().map(|item| hud.item_context_text(item)))
                     .or(object_text)
                     .or(npc_text)
@@ -4750,8 +4860,9 @@ impl WindowSurface {
                 .chain(
                     self.save_status
                         .iter()
-                        .filter(|(_, until)| menu.is_none() && Instant::now() < *until)
-                        .map(|(asset, _)| OverlayDraw::at(asset, (12, 52))),
+                        .filter(|s| menu.is_none() && s.current(Instant::now()).is_some())
+                        .filter_map(|s| s.fallback.as_ref())
+                        .map(|asset| OverlayDraw::at(asset, (12, 52))),
                 )
                 .chain(
                     self.developer_status

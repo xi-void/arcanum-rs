@@ -38,7 +38,7 @@ impl InventoryReader {
         &mut self,
         world: &mut InteractiveWorld,
         key: &str,
-    ) -> Result<(bool, Option<String>), String> {
+    ) -> Result<(bool, Option<Feedback>), String> {
         let id = parse_id(key)?;
         if !world
             .cache
@@ -59,7 +59,7 @@ impl InventoryReader {
         &mut self,
         world: &mut InteractiveWorld,
         key: &str,
-    ) -> Result<(bool, Option<String>), String> {
+    ) -> Result<(bool, Option<Feedback>), String> {
         let id = parse_id(key)?;
         let item = world
             .records(&mut self.vfs)
@@ -117,11 +117,11 @@ impl InventoryReader {
         Ok((run_default, feedback))
     }
 
-    pub fn hovered_item_script<'a>(
+    pub fn hovered_item_script(
         &mut self,
-        world: &'a mut InteractiveWorld,
+        world: &mut InteractiveWorld,
         key: Option<&str>,
-    ) -> (bool, Option<&'a str>) {
+    ) -> (bool, Option<Arc<Feedback>>) {
         let Some(key) = key else {
             world.examined_item = None;
             return (true, None);
@@ -133,11 +133,11 @@ impl InventoryReader {
         {
             let (allowed, message) = self
                 .examine_selected_item(world, key)
-                .unwrap_or_else(|reason| (false, Some(reason)));
-            world.examined_item = Some((key.into(), allowed, message));
+                .unwrap_or_else(|reason| (false, Some(reason.into())));
+            world.examined_item = Some((key.into(), allowed, message.map(Arc::new)));
         }
         let (_, allowed, message) = world.examined_item.as_ref().unwrap();
-        (*allowed, message.as_deref())
+        (*allowed, message.clone())
     }
 
     pub fn hovered_ground_item(&self, world: &InteractiveWorld) -> Option<String> {
@@ -449,7 +449,7 @@ pub struct NpcExamination {
     pub dead: bool,
     pub level: String,
     pub icon: Option<Arc<LoadedFrame>>,
-    pub combat_hint: Option<String>,
+    pub combat_hint: Option<TargetInfo>,
     pub vitals: Option<HoveredVitals>,
 }
 
@@ -531,7 +531,11 @@ impl InventoryReader {
         } else {
             format!("{}: {}", messages.get(0)?, stats.level)
         };
-        let combat_hint = self.combat_target_hint(world, key, &target);
+        let combat_hint = if in_dialogue {
+            None
+        } else {
+            self.combat_target_hint(world, key, &target)
+        };
         let vitals = Self::target_vitals(&target);
         let icon = if combat_hint.is_some() {
             None

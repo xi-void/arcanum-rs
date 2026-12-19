@@ -11,6 +11,7 @@ pub(super) struct Bank {
 
 struct Slot {
     component: usize,
+    spell: Option<usize>,
     icon: Arc<LoadedFrame>,
     count: Option<usize>,
     badge: Option<Arc<LoadedFrame>>,
@@ -89,6 +90,10 @@ impl Hud {
             let previous = self.hotkeys.slots[index].take();
             c.config.hover_message = None;
             let Some(entry) = entry else { continue };
+            let spell = match &entry {
+                Hotkey::Ability(HotkeyAbility::Spell(id)) => Some(*id),
+                _ => None,
+            };
             let (display, quantity) = match entry {
                 Hotkey::Item { id, quantity } => {
                     (reader.hotkey_item_art(world, id), Some(*quantity))
@@ -127,11 +132,25 @@ impl Hud {
                 };
                 self.hotkeys.slots[index] = Some(Slot {
                     component: i,
+                    spell,
                     icon,
                     count: quantity,
                     badge,
                 });
             }
+        }
+    }
+
+    pub(super) fn hovered_spell(&self, world: &InteractiveWorld) -> Option<usize> {
+        if self.hotkeys.drag.is_some() || self.dragging_inventory() || self.choosing_quantity() {
+            return None;
+        }
+        let index = self.hover?;
+        match self.available_action(index)? {
+            Action::CastSpell(id) => Some(id),
+            Action::Hotkey(slot) => self.hotkeys.slots.get(slot)?.as_ref()?.spell,
+            Action::DismissSpell(slot) => world.maintained_player_spell(slot),
+            _ => None,
         }
     }
 
@@ -274,6 +293,7 @@ mod tests {
         let badge = count_badge(c, Some(9876), &mut hud.typography, 100).unwrap();
         hud.hotkeys.slots[0] = Some(Slot {
             component: i,
+            spell: None,
             icon: c.art.clone(),
             count: Some(9876),
             badge: Some(badge),

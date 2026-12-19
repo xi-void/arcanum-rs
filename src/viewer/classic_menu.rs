@@ -28,6 +28,16 @@ type Rect = [u32; 4];
 type Asset = Arc<LoadedFrame>;
 
 #[derive(Deserialize)]
+struct Information {
+    stories: String,
+    portrait: Rect,
+    level: Rect,
+    save: Rect,
+    player: Rect,
+    story: [Rect; 4],
+}
+
+#[derive(Deserialize)]
 struct Layout {
     canvas: Point,
     pause: String,
@@ -62,6 +72,7 @@ struct Layout {
     list: Rect,
     row_height: u32,
     preview: Rect,
+    information: Option<Information>,
     name: Rect,
     location: Rect,
     time: Rect,
@@ -132,6 +143,7 @@ pub(crate) struct Classic {
     options: options::Theme,
     pub(super) creation: CreationTheme,
     strings: Mes,
+    stories: Option<Mes>,
     art: [Asset; 7],
     buttons: BTreeMap<Control, Vec<Asset>>,
     font: hud::MenuFont,
@@ -149,6 +161,8 @@ enum Style {
     CharacterStats,
     CharacterEditor,
     Normal,
+    Detail,
+    Calendar,
     Message,
     Wrapped,
     Selected,
@@ -169,6 +183,51 @@ enum Style {
 }
 
 impl Classic {
+    pub(super) fn operation_message(
+        theme: Option<&Self>,
+        operation: super::Operation,
+        result: &Result<(), save::ReadError>,
+    ) -> String {
+        use super::Operation::*;
+        let (id, fallback) = match (operation, result) {
+            (Load, Ok(())) => (5000, "Game Loaded Successfully."),
+            (Save, Ok(())) => (5002, "Game Saved Successfully."),
+            (Load, Err(save::ReadError::Corrupt(reason))) => (5001, reason.as_str()),
+            (Save, Err(save::ReadError::Corrupt(reason))) => (5003, reason.as_str()),
+            (_, Err(save::ReadError::Other(reason))) => return reason.clone(),
+        };
+        theme
+            .and_then(|t| t.strings.get(id))
+            .unwrap_or(fallback)
+            .to_owned()
+    }
+
+    pub(super) fn show_operation(
+        &self,
+        out: &mut Frame,
+        hud: &mut hud::Hud,
+        world: &super::InteractiveWorld,
+        message: &super::Feedback,
+    ) {
+        if !out.slots || !hud.present_message(world, Some(message)) {
+            return;
+        }
+        self.draw_panel_message(out, hud);
+    }
+
+    pub(super) fn draw_panel_message(&self, out: &mut Frame, hud: &hud::Hud) {
+        let [x, y, w, h] = asset_rect(self.layout.bottom_at, &self.art[3]);
+        let bottom = hud::Rect {
+            x: x as i32,
+            y: y as i32,
+            w,
+            h,
+        };
+        for (asset, r) in hud.menu_message_parts(bottom) {
+            out.push(asset, [r.x.max(0) as u32, r.y.max(0) as u32, r.w, r.h]);
+        }
+    }
+
     pub(crate) fn load(
         source: &ThemeSource,
         vfs: &mut Vfs,
@@ -194,7 +253,13 @@ impl Classic {
             layout.message,
             layout.dialog_text,
             layout.scroll,
-        ] {
+        ]
+        .into_iter()
+        .chain(layout.information.iter().flat_map(|i| {
+            [i.portrait, i.level, i.save, i.player]
+                .into_iter()
+                .chain(i.story)
+        })) {
             if rect.iter().any(|&d| d > 4096) || rect[2] == 0 || rect[3] == 0 {
                 return Err("Invalid pause theme rectangle".into());
             }
@@ -228,6 +293,11 @@ impl Classic {
             );
         }
         let strings = load_mes(vfs, &layout.strings)?.mes;
+        let stories = layout
+            .information
+            .as_ref()
+            .and_then(|i| load_mes(vfs, &i.stories).ok())
+            .map(|file| file.mes);
         let font = hud::MenuFont::load(vfs, source, &layout.font, layout.font_size)?;
         let menu_font = hud::MenuFont::load(vfs, source, &layout.menu_font, layout.menu_font_size)?;
         let slot_typography = if let Some(hud) = hud {
@@ -272,6 +342,7 @@ impl Classic {
             source: source.clone(),
             layout,
             strings,
+            stories,
             art,
             buttons,
             font,
@@ -369,12 +440,14 @@ impl Classic {
                         role,
                         heading: style == Style::CharacterHeading,
                         state_color: selected.then_some(self.layout.selected_color),
-                        fit_width: out.character,
+                        fit_width: out.character
+                            || matches!(style, Style::Calendar | Style::Detail),
                         bounds,
                         pixels: bounds
                             .map(|n| (n as f32 * out.transform.factor).round().max(1.) as u32),
                         scale: (out.transform.factor * 100.).round().max(1.) as u32,
                         centered,
+                        right: style == Style::Calendar,
                         wrap: matches!(style, Style::Message | Style::Wrapped),
                         top: style == Style::Message,
                         editor: matches!(style, Style::Editor | Style::CharacterEditor),
@@ -423,6 +496,8 @@ impl Classic {
             .or_insert_with_key(|(text, bounds, style)| {
                 let (font, color) = match style {
                     Style::Normal
+                    | Style::Calendar
+                    | Style::Detail
                     | Style::CharacterHeading
                     | Style::CharacterStats
                     | Style::CharacterEditor
@@ -489,7 +564,9 @@ impl Classic {
                 hud::generated_frame("pause/text", frame)
             });
         let sprite = &asset.decoded.frame;
-        let x = if title || centered {
+        let x = if style == Style::Calendar {
+            rect[0] + rect[2].saturating_sub(sprite.width)
+        } else if title || centered {
             (rect[0] + rect[2] / 2).saturating_sub(sprite.hotspot.0 as u32)
         } else {
             rect[0]
@@ -622,7 +699,8 @@ impl Classic {
                 self.draw_text(&mut out, self.rect(control), text, style, true);
             }
         }
-        if menu.front.is_some()
+        if !out.slots
+            && menu.front.is_some()
             && !menu.front.is_some_and(Screen::character)
             && let Some(msg) = &menu.message
         {
@@ -657,44 +735,56 @@ impl Classic {
         }
 
         out.push(&self.black, self.layout.list);
-        out.push(&self.black, self.layout.preview);
-        if let Some(preview) = &menu.preview {
-            out.push(preview, self.layout.preview);
-        }
+        // The oval is a transparent aperture. CE blits the selected thumbnail
+        // first, then overlays its information and finally ART 748.
+        out.push(
+            menu.preview.as_ref().unwrap_or(&self.black),
+            self.layout.preview,
+        );
         if menu.info
+            && menu.down != Some(Control::Info)
             && let Some(slot) = menu.selected_slot()
         {
             match &slot.metadata {
                 Ok(metadata) => {
-                    let hour = metadata.hours % 24;
-                    self.draw_text(
-                        out,
-                        self.layout.date,
-                        format!("Day {}", metadata.hours / 24 + 1),
-                        Style::Normal,
-                        false,
-                    );
-                    self.draw_text(
-                        out,
-                        self.layout.time,
-                        format!("{hour:02}:00"),
-                        Style::Normal,
-                        false,
-                    );
-                    self.draw_text(
-                        out,
-                        self.layout.name,
-                        metadata.name.clone(),
-                        Style::Wrapped,
-                        true,
-                    );
-                    self.draw_text(
-                        out,
-                        self.layout.location,
-                        metadata.location.clone(),
-                        Style::Normal,
-                        true,
-                    );
+                    if let Some(info) = &menu.details {
+                        if let (Some(portrait), Some(layout)) =
+                            (&info.portrait, &self.layout.information)
+                        {
+                            out.push(portrait, layout.portrait);
+                        }
+                        for (rect, value, style) in &info.lines {
+                            self.draw_text(
+                                out,
+                                *rect,
+                                value.clone(),
+                                *style,
+                                *style != Style::Calendar,
+                            );
+                        }
+                    } else {
+                        // Metadata-only packages and slots with no detailed snapshot.
+                        let (date, time) = arcanum_rs::content::travel::Clock::calendar(
+                            metadata.hours.saturating_mul(3600),
+                            1885,
+                        );
+                        self.draw_text(out, self.layout.date, date, Style::Calendar, false);
+                        self.draw_text(out, self.layout.time, time, Style::Calendar, false);
+                        self.draw_text(
+                            out,
+                            self.layout.name,
+                            metadata.name.clone(),
+                            Style::Wrapped,
+                            true,
+                        );
+                        self.draw_text(
+                            out,
+                            self.layout.location,
+                            metadata.location.clone(),
+                            Style::Normal,
+                            true,
+                        );
+                    }
                 }
                 Err(error) => self.draw_message(out, self.layout.name, error),
             }
@@ -981,10 +1071,90 @@ pub(super) struct Menu {
     name: String,
     info: bool,
     preview: Option<Asset>,
+    pending: Option<save::SlotInfo>,
+    details: Option<SlotDetails>,
     pub(super) message: Option<String>,
 }
 
+struct SlotDetails {
+    portrait: Option<Asset>,
+    lines: Vec<(Rect, String, Style)>,
+}
+
 impl Menu {
+    pub(super) fn shows_slots(&self) -> bool {
+        self.slots_screen.is_some()
+    }
+
+    pub(super) fn prepare_slot(
+        &mut self,
+        theme: &mut Classic,
+        reader: Option<&mut super::InventoryReader>,
+        map: Option<&super::MapUi>,
+    ) {
+        if self.slots_screen.is_none() || !self.info {
+            return;
+        }
+        let (Some(info), Some(layout), Some(slot)) = (
+            self.pending.take(),
+            theme.layout.information.as_ref(),
+            self.selected_slot(),
+        ) else {
+            return;
+        };
+        let Ok(metadata) = &slot.metadata else { return };
+        let year = reader
+            .as_ref()
+            .map_or(1885, |r| r.quest_catalog.start_year());
+        let (date, time) = arcanum_rs::content::travel::Clock::calendar(info.seconds, year);
+        let portrait = reader
+            .filter(|_| info.portrait != 0)
+            .and_then(|r| r.portrait(info.portrait).ok());
+        let area = map
+            .and_then(|m| m.saved_area(&info.map, info.tile))
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                if map.is_none() && !metadata.location.is_empty() && metadata.location != info.map {
+                    metadata.location.clone()
+                } else {
+                    theme.label(5050, "")
+                }
+            });
+        let mut lines = vec![
+            (theme.layout.date, date, Style::Calendar),
+            (theme.layout.time, time, Style::Calendar),
+            (
+                layout.level,
+                theme
+                    .label(5051, "Level %d")
+                    .replace("%d", &info.level.to_string()),
+                Style::Detail,
+            ),
+            (layout.save, metadata.name.clone(), Style::Detail),
+            (layout.player, info.player, Style::Detail),
+            (theme.layout.location, area, Style::Detail),
+        ];
+        if let Some(story) = theme
+            .stories
+            .as_ref()
+            .and_then(|m| m.get(info.story_state))
+            .filter(|s| !s.is_empty())
+        {
+            let face = theme
+                .slot_typography
+                .label_face(theme.layout.slot_role.as_deref(), Some(layout.story[0][3]));
+            let rows = theme.font.lens_lines(face.as_ref(), story, &layout.story);
+            lines.extend(
+                layout
+                    .story
+                    .into_iter()
+                    .zip(rows)
+                    .map(|(rect, text)| (rect, text, Style::Detail)),
+            );
+        }
+        self.details = Some(SlotDetails { portrait, lines });
+    }
+
     fn count(&self) -> usize {
         self.slots.len() + usize::from(self.slots_screen == Some(SlotScreen::Save))
     }
@@ -1010,12 +1180,17 @@ impl Menu {
             }
         };
         self.top = 0;
+        self.selected = None;
+        self.details = None;
+        self.pending = None;
+        self.preview = None;
         let first =
             usize::from(self.slots_screen == Some(SlotScreen::Save) && !self.slots.is_empty());
         self.select((self.count() != 0).then_some(first), theme, store.ok());
     }
 
     fn select(&mut self, index: Option<usize>, theme: &Classic, store: Option<&save::Store>) {
+        let changed = self.selected != index;
         self.selected = index;
         if let Some(index) = index {
             self.top = self
@@ -1023,11 +1198,23 @@ impl Menu {
                 .min(index)
                 .max((index + 1).saturating_sub(theme.visible_rows()));
         }
-        self.preview = self
-            .selected_slot()
-            .and_then(|slot| store?.preview(&slot.id).ok())
-            .and_then(|rgb| {
-                (!rgb.is_empty()).then(|| {
+        if !changed {
+            return;
+        }
+        self.message = None;
+        self.preview = None;
+        self.details = None;
+        self.pending = None;
+        let (Some(store), Some(slot)) = (store, self.selected_slot()) else {
+            return;
+        };
+        if slot.metadata.is_err() {
+            return;
+        }
+        match store.selected(&slot.id) {
+            Ok((info, rgb)) => {
+                self.pending = Some(info);
+                self.preview = (!rgb.is_empty()).then(|| {
                     frame(
                         "pause/save-preview",
                         save::PREVIEW_SIZE,
@@ -1037,8 +1224,12 @@ impl Menu {
                             .map(|&[r, g, b]| [r, g, b, 255])
                             .collect(),
                     )
-                })
-            });
+                });
+            }
+            Err(error) => {
+                self.message = Some(error);
+            }
+        }
     }
 
     pub(super) fn back(&mut self) -> Command {
@@ -1457,6 +1648,141 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires installed Classic UI, isolated M164 saves and Vulkan"]
+    fn installed_m164_selected_save_information() {
+        use crate::viewer::{
+            Feedback, InventoryReader, MapUi, Operation, SaveStatus,
+            interaction_tests::{resources, scene},
+        };
+        use std::time::Instant;
+        let store = save::Store::user().unwrap();
+        let state = store
+            .load("000000000000000018f216ee54b9f5cd000ca77200000000")
+            .unwrap();
+        let world = scene(state.tile, Some(&state));
+        let mut reader = InventoryReader::new(resources());
+        let map = MapUi::load(&ThemeSource::map(), resources(), None, false, false).unwrap();
+        let bitmap = hud::Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        let readable = hud::tests::readable_hud(reader.resources());
+        for (mut hud, profile) in [(bitmap, "original"), (readable, "readable")] {
+            let mut theme = Classic::load(
+                &ThemeSource::embedded_pause(),
+                reader.resources(),
+                Some(&hud),
+            )
+            .unwrap();
+            let mut menu = Menu::default();
+            let [_, button_y, _, button_height] = theme.rect(Control::Info);
+            assert!(
+                button_y + button_height <= theme.layout.information.as_ref().unwrap().portrait[1]
+            );
+            for (operation, command, base) in
+                [(Operation::Save, 0, 5002), (Operation::Load, 1, 5000)]
+            {
+                let result = |r| Classic::operation_message(Some(&theme), operation, &r);
+                assert_eq!(result(Ok(())), theme.strings.get(base).unwrap());
+                assert_eq!(
+                    result(Err(save::ReadError::Corrupt("checksum".into()))),
+                    theme.strings.get(base + 1).unwrap()
+                );
+                assert_eq!(
+                    result(Err(save::ReadError::Other("permission".into()))),
+                    "permission"
+                );
+                let now = Instant::now();
+                let status = SaveStatus {
+                    message: Feedback::operation(result(Ok(()))),
+                    until: now + std::time::Duration::from_secs(3),
+                    fallback: None,
+                };
+                assert!(status.current(status.until).is_none());
+                menu.activate(Control::Pause(command), &theme, Ok(&store));
+                let mut last_portrait = None;
+                for (id, name, level, stage) in [
+                    ("arbalah", "Raethrys Telvanni", 2, 0),
+                    ("M160 - World map hint", "Esquire", 1, 0),
+                    ("getblessingfromarbalah", "Raethrys Telvanni", 25, 5),
+                ] {
+                    let index = menu
+                        .slots
+                        .iter()
+                        .position(|slot| slot_name(slot) == id)
+                        .unwrap()
+                        + usize::from(command == 0);
+                    menu.select(Some(index), &theme, Some(&store));
+                    menu.prepare_slot(&mut theme, Some(&mut reader), Some(&map));
+                    let details = menu.details.as_ref().unwrap();
+                    let portrait = details.portrait.as_ref().unwrap();
+                    if let Some(old) = last_portrait.replace(Arc::clone(portrait)) {
+                        assert!(!Arc::ptr_eq(&old, portrait));
+                    }
+                    let values: Vec<_> = details
+                        .lines
+                        .iter()
+                        .map(|(_, text, _)| text.as_str())
+                        .collect();
+                    assert_eq!(&values[2..5], &[&format!("Level {level}"), id, name]);
+                    assert_eq!(
+                        values[6..].join(" "),
+                        theme.stories.as_ref().unwrap().get(stage).unwrap()
+                    );
+                    if id == "arbalah" {
+                        assert_eq!(&values[..2], &["1/5/1885", "08:00:08"]);
+                        assert_eq!(values[5], "Arbalah's House");
+                    }
+                    if name == "Esquire" {
+                        assert!(menu.preview.is_none());
+                    }
+                    let portrait = Arc::clone(portrait);
+                    menu.select(Some(index), &theme, Some(&store));
+                    assert!(menu.pending.is_none());
+                    menu.activate(Control::Info, &theme, Ok(&store));
+                    let preview = theme.render(&menu, [800, 600], 100, Default::default());
+                    assert!(!preview.draws().any(|d| Arc::ptr_eq(d.asset, &portrait)));
+                    assert!(preview.draws().any(|d| Arc::ptr_eq(
+                        d.asset,
+                        menu.preview.as_ref().unwrap_or(&theme.black)
+                    ) && d.rect[2] == 468.));
+                    menu.activate(Control::Info, &theme, Ok(&store));
+                    for (size, scale) in [
+                        ([800, 600], 100),
+                        ([1280, 720], 125),
+                        ([1365, 813], 150),
+                        ([1920, 1080], 200),
+                    ] {
+                        hud.set_scale(scale);
+                        hud.layout((size[0], size[1]));
+                        let mut frame = theme.render(&menu, size, scale, Default::default());
+                        theme.show_operation(
+                            &mut frame,
+                            &mut hud,
+                            &world,
+                            status.current(now).unwrap(),
+                        );
+                        assert!(frame.draws().any(|d| Arc::ptr_eq(d.asset, &portrait)));
+                        assert_eq!(frame.parts.last().unwrap().1[..2], [290, 504]);
+                        if id == "arbalah" && command == 1 {
+                            let size = (size[0], size[1]);
+                            hud::tests::capture_panel(
+                                &format!("m164-slots-{profile}"),
+                                size,
+                                hud::tests::render_overlays(size, 1, [], frame.draws()),
+                            );
+                        }
+                    }
+                }
+                if command == 0 {
+                    menu.select(Some(0), &theme, Some(&store));
+                    assert!(
+                        menu.details.is_none() && menu.preview.is_none() && menu.pending.is_none()
+                    );
+                }
+                menu.back();
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed game data and the three M138 Falchion saves"]
     fn installed_falchion_slots_dispatch_and_validate_all_maps() {
         let store = save::Store::user().unwrap();
@@ -1659,7 +1985,12 @@ mod tests {
                     .unwrap()
                     .1
             };
-            for value in ["Day 3", "01:00", "Crash Site", "Virgil at the crash site"] {
+            for value in [
+                "1/3/1885",
+                "01:00:00",
+                "Crash Site",
+                "Virgil at the crash site",
+            ] {
                 assert!(
                     field(value).decoded.frame.pixels.iter().any(|p| p[3] > 0),
                     "{value}"

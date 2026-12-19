@@ -48,6 +48,7 @@ pub(in crate::viewer) enum Control {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Value {
+    Name,
     Attribute(usize),
     Points,
     Level,
@@ -94,6 +95,24 @@ pub(super) struct Style {
     next_spell_color: Option<Color>,
     next_rank_color: Option<Color>,
     locked_color: Option<Color>,
+    #[serde(default)]
+    help_areas: Vec<[u16; 5]>,
+    #[serde(default)]
+    skill_rows: Vec<[u16; 4]>,
+    #[serde(default)]
+    spell_rows: Vec<[u16; 4]>,
+    #[serde(default)]
+    degree_rows: Vec<[u16; 4]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Hint {
+    General(usize),
+    Skill(usize),
+    College(usize),
+    Spell(usize),
+    Discipline(usize),
+    Degree(usize, usize),
 }
 
 impl Style {
@@ -116,6 +135,9 @@ impl Style {
 
 #[derive(Default)]
 pub(super) struct Sheet {
+    pub(super) hint: Option<Hint>,
+    pub(super) caster: (i32, Option<u32>),
+    pub(super) investments: [u32; 16],
     follower: Option<String>,
     character_view: Option<Arc<()>>,
     pub(super) level_up_notice: bool,
@@ -296,6 +318,7 @@ impl Sheet {
         };
         let named = |id, value: String| format!("{}  {value}", label(id));
         match field {
+            Value::Name => s.name.clone(),
             Value::Attribute(i) => s
                 .attributes
                 .get(i)
@@ -402,6 +425,115 @@ impl Sheet {
 }
 
 impl Hud {
+    // Passive CE hint regions are deliberately independent of button hit
+    // testing. Unlearned icons and disabled rows still describe their entry.
+    fn sheet_hint_at(&self, point: (u32, u32)) -> Option<Hint> {
+        use Hint::*;
+        if !self.sheet.open || self.schematics_open() || self.messages.is_none() {
+            return None;
+        }
+        let style = self.sheet_style.as_ref()?;
+        let sheet = &self.sheet;
+        let skill = |n: usize| Skill(sheet.group * 4 + n);
+        let spell = |n: usize| Spell(sheet.college * 5 + n);
+        let degree = |n: usize| Degree(sheet.discipline, n + 1);
+        let mut panel = None;
+        for (c, p) in self.components.iter().zip(&self.placed).rev() {
+            let Some(p) = p.as_ref().filter(|p| p.rect.contains(point)) else {
+                continue;
+            };
+            let c = &c.config;
+            if c.sheet_panel {
+                panel = Some(p);
+                break;
+            }
+            if let Some(Action::Sheet(action)) = c.action {
+                return match action {
+                    Control::Page(Page::Skills) => Some(General(132)),
+                    Control::Page(Page::Technology) => Some(General(133)),
+                    Control::Page(Page::Magick) => Some(General(134)),
+                    // This RS button opens Schematics. CE hint 140 describes
+                    // a different action (automatic level-up schemes).
+                    Control::Page(Page::Schematics) => None,
+                    Control::Group(n) if n < 4 => Some(General(135 + n)),
+                    Control::College(n) if n < 16 => Some(College(n)),
+                    Control::Discipline(n) if n < 8 => Some(Discipline(n)),
+                    Control::Buy(entry) | Control::Refund(entry) => match entry {
+                        Entry::Attribute(n) => {
+                            Some(General(*[109, 111, 110, 112, 113, 115, 114, 116].get(n)?))
+                        }
+                        Entry::Health => Some(General(106)),
+                        Entry::Fatigue => Some(General(107)),
+                        Entry::Skill(n) if n < 4 => Some(skill(n)),
+                        Entry::Spell(n) if n < 5 => Some(spell(n)),
+                        Entry::Degree(n) if n < 7 => Some(degree(n)),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+            }
+            match (c.sheet_value, c.sheet_image) {
+                (Some(Value::Level), _) => return Some(General(104)),
+                (Some(Value::Points), _) => return Some(General(103)),
+                (Some(Value::XpNext), _) => return Some(General(105)),
+                (Some(Value::Name | Value::Race | Value::Gender | Value::Age), _) => {
+                    return Some(General(101));
+                }
+                (Some(Value::Derived(n)), _) if n < 8 => return Some(General(118 + n)),
+                (Some(Value::Resist(n)), _) if n < 5 => return Some(General(127 + n)),
+                (Some(Value::Discipline | Value::DisciplineGlyph), _) => return Some(General(139)),
+                (Some(Value::Magic | Value::Tech), _) => return Some(General(108)),
+                (Some(Value::Skill(n) | Value::Training(n)), _) if n < 4 => return Some(skill(n)),
+                (Some(Value::Spell(n) | Value::Requirement(n)), _) | (_, Some(Image::Spell(n)))
+                    if n < 5 =>
+                {
+                    return Some(spell(n));
+                }
+                (Some(Value::Degree(n) | Value::DegreeRequirement(n)), _)
+                | (_, Some(Image::Degree(n)))
+                    if n < 7 =>
+                {
+                    return Some(degree(n));
+                }
+                _ => {}
+            }
+        }
+        let p = panel?;
+        let contains = |[x, y, w, h]: [u16; 4]| {
+            Rect {
+                x: p.full.x + (u32::from(x) * p.scale / 100) as i32,
+                y: p.full.y + (u32::from(y) * p.scale / 100) as i32,
+                w: u32::from(w) * p.scale / 100,
+                h: u32::from(h) * p.scale / 100,
+            }
+            .contains(point)
+        };
+        let row = |areas: &[[u16; 4]]| areas.iter().copied().position(contains);
+        match sheet.page {
+            Page::Skills => row(&style.skill_rows).filter(|i| *i < 4).map(skill),
+            Page::Magick => row(&style.spell_rows).filter(|i| *i < 5).map(spell),
+            Page::Technology => row(&style.degree_rows).filter(|i| *i < 7).map(degree),
+            Page::Schematics => None,
+        }
+        .or_else(|| {
+            style.help_areas.iter().find_map(|&[id, x, y, w, h]| {
+                contains([x, y, w, h]).then_some(General(id as usize))
+            })
+        })
+    }
+
+    pub(super) fn track_sheet_hint(&mut self, point: Option<(u32, u32)>, moved: bool) -> bool {
+        let hint = point.and_then(|p| self.sheet_hint_at(p));
+        if self.sheet.hint == hint {
+            return false;
+        }
+        if moved && hint.is_some() {
+            self.sheet.message.clear();
+        }
+        self.sheet.hint = hint;
+        true
+    }
+
     pub(in crate::viewer) fn has_sheet(&self) -> bool {
         self.sheet_style.is_some()
             && self
@@ -442,6 +574,8 @@ impl Hud {
     }
     pub(in crate::viewer) fn close_sheet(&mut self) {
         if self.sheet.open {
+            self.sheet.hint = None;
+            self.clear_message();
             self.sheet.character_view = None;
             self.sheet.follower = None;
             self.sheet.open = false;
@@ -588,6 +722,9 @@ impl Hud {
             world.character_statistics()
         };
         let r = world.progression_rules();
+        self.clear_message();
+        self.sheet.caster = (s.race, s.mastery);
+        self.sheet.investments = s.skills.map(|skill| skill.points);
         self.sheet.known = s.colleges[self.sheet.college];
         self.sheet.degree = s.degrees[self.sheet.discipline];
         self.sheet.refund_spell = self.sheet.known > 0

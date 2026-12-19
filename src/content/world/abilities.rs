@@ -98,9 +98,30 @@ pub(super) struct UseState {
     pub casting: Option<(Aim, Method, Duration)>,
     pub destination_picker: Option<Method>,
     pub last: Option<Value>,
-    pub message: String,
+    pub message: Feedback,
+    // An Examine script temporarily owns the message while its target is hot.
+    covered_prompt: Option<Feedback>,
 }
 impl UseState {
+    fn set_feedback(&mut self, message: Feedback) {
+        let previous = std::mem::replace(&mut self.message, message);
+        if !matches!(self.message.kind, FeedbackKind::Examine(_)) {
+            self.covered_prompt = None;
+        } else if matches!(previous.kind, FeedbackKind::TargetSpell(_)) {
+            self.covered_prompt = Some(previous);
+        }
+    }
+
+    pub fn end_examination(&mut self) {
+        let prompt = self.covered_prompt.take();
+        if matches!(self.message.kind, FeedbackKind::Examine(_)) {
+            self.message = prompt.filter(|p| matches!(
+                (p.kind,self.selected),
+                (FeedbackKind::TargetSpell(id),Some(Method::Spell(current))) if id == current
+            )).unwrap_or_default();
+        }
+    }
+
     pub fn select(&mut self, method: Method) {
         self.message = "Pick Locks — select a portal or container".into();
         self.selected = Some(method);
@@ -128,14 +149,65 @@ impl UseState {
             Some(json!({"method":method,"outcome":"rejected","reason":reason,"fatigue_cost":0}));
     }
     pub fn clear_feedback(&mut self) {
-        self.message.clear();
+        self.message = Feedback::default();
+        self.covered_prompt = None;
     }
     pub fn diagnostic(&self) -> Value {
         json!({"selected":self.selected,"pending":self.pending.or(self.casting.map(|(_,m,_)|m)),"message":self.message,"last":self.last})
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpellInfo<'a> {
+    pub id: usize,
+    pub name: &'a str,
+    pub description: &'a str,
+    pub minimum_wp: i32,
+    pub fatigue: i32,
+    pub upkeep: Option<(i32, u64)>,
+}
+
 impl InteractiveWorld {
+    pub fn learned_spell_info(&self, id: usize) -> Option<SpellInfo<'_>> {
+        let pc = &self.cache.inventory.character;
+        let college = id / 5;
+        if *pc.colleges.get(college)? as usize <= id % 5 {
+            return None;
+        }
+        self.spell_info_for(id, pc.race(), pc.mastery)
+    }
+
+    /// The character sheet also describes spells the displayed actor cannot learn yet.
+    pub fn spell_info_for(
+        &self,
+        id: usize,
+        race: i32,
+        mastery: Option<u32>,
+    ) -> Option<SpellInfo<'_>> {
+        let study = self.progression_rules().spells.get(id)?;
+        let costs = study
+            .costs
+            .as_ref()
+            .ok()?
+            .for_caster(race, mastery == Some((id / 5) as u32));
+        Some(SpellInfo {
+            id,
+            name: &study.name,
+            description: &study.description,
+            minimum_wp: *study.willpower.as_ref().ok()?,
+            fatigue: costs.cast,
+            upkeep: costs.maintain,
+        })
+    }
+
+    pub fn interface_message(&self, id: i32) -> &str {
+        self.progression_rules()
+            .examine_messages
+            .as_ref()
+            .and_then(|m| m.get(id))
+            .unwrap_or_default()
+    }
+
     pub fn fate_flags(&self) -> u16 {
         self.cache.inventory.character.fate_flags
     }
@@ -192,8 +264,14 @@ impl InteractiveWorld {
     pub fn ability_message(&self) -> &str {
         &self.ability.message
     }
+    pub fn feedback(&self) -> &Feedback {
+        &self.ability.message
+    }
+    pub fn set_feedback(&mut self, message: Feedback) {
+        self.ability.set_feedback(message);
+    }
     pub fn ability_feedback(&mut self, message: String) {
-        self.ability.message = message;
+        self.set_feedback(message.into());
     }
     pub fn cancel_ability(&mut self) -> bool {
         if self.follower_aim.take().is_some() || self.ability.cancel() {
@@ -230,10 +308,12 @@ impl InteractiveWorld {
             }
         };
         let auto = program.targets.iter().any(|s| s == "tgt_self") && !self.aims_at_ground(id);
-        self.ability.message = format!("{name} — select a target");
+        self.ability_feedback(format!("{name} — select a target"));
         self.ability.selected = Some(method);
         if auto || program.targets == ["tgt_none"] || program.targets == ["tgt_obj_radius"] {
             self.ability.request = Some((Aim::Player, method))
+        } else if matches!(method, Method::Spell(_)) {
+            self.ability.message.kind = FeedbackKind::TargetSpell(id);
         }
     }
 }
@@ -241,6 +321,34 @@ impl InteractiveWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn examination_only_restores_a_still_active_spell_prompt() {
+        let mut state = UseState {
+            selected: Some(Method::Spell(1)),
+            ..Default::default()
+        };
+        let prompt = || {
+            let mut p: Feedback = "target".into();
+            p.kind = FeedbackKind::TargetSpell(1);
+            p
+        };
+        let examine =
+            || Feedback::printed(6, "detail").for_event(crate::content::script::Event::Examine);
+        state.set_feedback(prompt());
+        state.set_feedback(examine());
+        state.end_examination();
+        assert_eq!(state.message, prompt());
+        state.set_feedback(examine());
+        state.reject(Method::Spell(1), "invalid");
+        state.end_examination();
+        assert_eq!(state.message.text(), "invalid");
+        state.set_feedback(prompt());
+        state.set_feedback(examine());
+        assert!(state.cancel());
+        state.end_examination();
+        assert_eq!(state.message.kind, FeedbackKind::Plain);
+    }
 
     #[test]
     fn lock_expiry_preserves_authored_restrictions_and_other_deadlines() {

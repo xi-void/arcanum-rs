@@ -25,9 +25,10 @@ pub(super) struct InventoryPanel {
     scroll: [usize; 2],
     hovered: Option<String>,
     hovered_script: bool,
+    suppress_examination: bool,
     identification_press: Option<String>,
     error: Option<String>,
-    script_message: Option<String>,
+    script_message: Option<Arc<Feedback>>,
     vertical: bool,
     npc_paperdoll: bool,
     theft: bool,
@@ -251,6 +252,25 @@ impl Hud {
             .filter(|_| self.inventory.hovered_script)
     }
 
+    pub(in crate::viewer) fn inventory_notice(&self) -> Option<Arc<Feedback>> {
+        if self.inventory.error.is_some()
+            || self.choosing_quantity()
+            || self.inventory.view == Some(InventoryView::Identify)
+        {
+            return None;
+        }
+        self.inventory.script_message.clone()
+    }
+
+    pub(in crate::viewer) fn show_default_examination(&mut self, allow: bool) {
+        if self.inventory.suppress_examination == allow {
+            self.inventory.suppress_examination = !allow;
+            if !allow {
+                self.item_examination(None);
+            }
+        }
+    }
+
     pub(in crate::viewer) fn container_sound(&self) -> Option<(&str, i32)> {
         Some((
             self.inventory.target.as_deref()?,
@@ -262,6 +282,7 @@ impl Hud {
         let was_open = self.inventory_open();
         if was_open {
             self.inventory = InventoryPanel::default();
+            self.clear_message();
             self.set_label(Binding::InventoryHover, "");
             self.set_label(Binding::IdentificationOffer, "");
             self.item_examination(None);
@@ -342,9 +363,9 @@ impl Hud {
     ) {
         if let Some(message) = world.take_inventory_feedback() {
             if self.inventory_open() {
-                self.inventory.script_message = Some(message);
+                self.inventory.script_message = Some(Arc::new(message));
             } else {
-                world.ability_feedback(message);
+                world.set_feedback(message);
             }
         }
         let revision = world.inventory_revision();
@@ -1160,15 +1181,16 @@ impl Hud {
         let feedback = self
             .inventory
             .error
-            .as_ref()
-            .or(self.inventory.script_message.as_ref());
+            .as_deref()
+            .or_else(|| self.inventory.script_message.as_deref().map(Feedback::text));
         let scripted = item.is_some_and(|i| i.has_examine_script)
             && self.inventory.quantity.is_none()
             && feedback.is_none();
         let detailed = self.bound(Binding::ItemName).is_some();
         let examination = item
             .filter(|_| {
-                self.inventory.quantity.is_none()
+                !(scripted && self.inventory.hovered == id && self.inventory.suppress_examination)
+                    && self.inventory.quantity.is_none()
                     && (feedback.is_none() || self.inventory.view == Some(InventoryView::Identify))
             })
             .map(|i| i.examination.clone());
@@ -1180,7 +1202,7 @@ impl Hud {
         } else if let Some(message) = feedback
             && self.inventory.view != Some(InventoryView::Identify)
         {
-            message.clone()
+            message.to_owned()
         } else if let Some(item) = item {
             if detailed {
                 String::new()
@@ -1244,6 +1266,9 @@ impl Hud {
             }
         }
         let item_changed = self.inventory.hovered != id;
+        if item_changed || !scripted {
+            self.inventory.suppress_examination = false;
+        }
         self.inventory.hovered = id;
         self.inventory.hovered_script = scripted;
         self.item_examination(examination.as_ref());
@@ -1573,7 +1598,7 @@ pub(super) mod tests {
         (rect.x as u32 + 1, rect.y as u32 + 1)
     }
 
-    fn saved_hud(
+    pub(in crate::viewer::hud) fn saved_hud(
         slot: &str,
     ) -> (
         InteractiveWorld,

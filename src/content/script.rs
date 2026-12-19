@@ -143,7 +143,7 @@ pub struct State {
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub(super) last_item_event: Option<serde_json::Value>,
     #[serde(skip)]
-    pub(super) item_feedback: Option<String>,
+    pub(super) item_feedback: Option<super::feedback::Feedback>,
     #[serde(skip)]
     pub(super) item_hidden: Option<bool>,
     #[serde(skip)]
@@ -245,7 +245,7 @@ pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     random: Option<Random>,
     #[serde(skip)]
-    pub(in crate::content) print_lines: Option<Vec<i32>>,
+    pub(in crate::content) print_lines: Option<Vec<(i32, i32)>>,
     #[serde(skip)]
     pub(super) game_minute: u64,
     #[serde(skip)]
@@ -3242,10 +3242,11 @@ impl Code {
                 }
                 24 if view.state().print_lines.is_some() => {
                     let line = value(action, 0).ok_or_else(unresolved)?;
+                    let category = value(action, 1).ok_or_else(unresolved)?;
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
                     };
-                    state.print_lines.as_mut().unwrap().push(line);
+                    state.print_lines.as_mut().unwrap().push((line, category));
                     None
                 }
                 96..=98 | 105 => {

@@ -36,7 +36,7 @@ impl Viewer<'_> {
         }
     }
 
-    fn creation_panel(&self) -> Option<Screen> {
+    pub(super) fn creation_panel(&self) -> Option<Screen> {
         self.pause.as_ref()?.0.front.filter(|s| s.panel())
     }
 
@@ -78,8 +78,8 @@ impl Viewer<'_> {
             }
             MenuCommand::LastSave => {
                 let id = self.saves.as_ref().map_err(Clone::clone)?.recent()?;
-                self.restore_game(&id, events)?;
-                self.menu_action(MenuCommand::Continue, events);
+                let result = self.restore_game(&id, events);
+                self.finish_operation(Operation::Load, result, events);
             }
             MenuCommand::Preview => {
                 let (menu, _) = self.pause.as_mut().ok_or("Creation menu unavailable")?;
@@ -417,22 +417,33 @@ impl Viewer<'_> {
     fn draw_front(&mut self, size: [u32; 2]) -> Result<(), String> {
         let panel = self.creation_panel();
         let scale = self.ui_scale();
-        let menu = &self.pause.as_ref().unwrap().0;
+        let menu = &mut self.pause.as_mut().unwrap().0;
         let theme = self.pause_theme.as_mut().unwrap();
-        let mut frame = theme.render(menu, size, scale, self.settings);
-        // The gameplay lens in Options has no live camera before a game starts.
-        frame.front_lens();
         let view = self.view.as_mut().unwrap();
         let ViewContent::Stream {
             world,
             hud,
             inventory_reader,
+            map_ui,
             camera,
             ..
         } = &mut self.content
         else {
             unreachable!()
         };
+        menu.prepare_slot(theme, inventory_reader.as_deref_mut(), map_ui.as_deref());
+        let mut frame = theme.render(menu, size, scale, self.settings);
+        // The gameplay lens in Options has no live camera before a game starts.
+        frame.front_lens();
+        if menu.message.is_none()
+            && let Some(status) = view
+                .save_status
+                .as_ref()
+                .and_then(|s| s.current(Instant::now()))
+            && let Some(hud) = hud.as_deref_mut()
+        {
+            theme.show_operation(&mut frame, hud, world, status);
+        }
         let mut panel_hud = hud.as_deref_mut().filter(|_| panel.is_some());
         if let (Some(hud), Some(reader)) =
             (panel_hud.as_deref_mut(), inventory_reader.as_deref_mut())
@@ -477,13 +488,19 @@ impl Viewer<'_> {
                 )?;
                 hud.set_lens_asset(binding, Arc::clone(inset));
             }
-            let message = if panel == Some(Screen::Allocate) {
-                hud.sheet_message()
-            } else {
-                hud.inventory_message()
-            };
-            if !message.is_empty() {
-                theme.creation_message(&mut frame, message);
+            if menu.message.is_none() {
+                if panel == Some(Screen::Allocate) && hud.present_message(world, None) {
+                    theme.draw_panel_message(&mut frame, hud);
+                } else {
+                    let message = if panel == Some(Screen::Allocate) {
+                        hud.sheet_message()
+                    } else {
+                        hud.inventory_message()
+                    };
+                    if !message.is_empty() {
+                        theme.creation_message(&mut frame, message);
+                    }
+                }
             }
         }
         view.renderer.redraw(
@@ -493,7 +510,7 @@ impl Viewer<'_> {
             panel_hud
                 .as_deref()
                 .into_iter()
-                .flat_map(|h| h.base_draws(false))
+                .flat_map(|h| h.base_draws(false, false))
                 .chain(frame.draws())
                 .chain(
                     panel_hud

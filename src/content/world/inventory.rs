@@ -1275,7 +1275,7 @@ impl InteractiveWorld {
         self.cache.inventory.revision
     }
 
-    pub fn take_inventory_feedback(&mut self) -> Option<String> {
+    pub fn take_inventory_feedback(&mut self) -> Option<Feedback> {
         self.cache.scripts.item_feedback.take()
     }
 
@@ -1752,6 +1752,7 @@ impl InteractiveWorld {
                         )?;
                         if result.outcome != (script::Outcome::Return { run_default: true }) {
                             return Err(feedback
+                                .map(|message| message.to_string())
                                 .unwrap_or_else(|| "The container will not accept this item".into())
                                 .into());
                         }

@@ -52,6 +52,7 @@ impl Hud {
 
     pub(super) fn help_visible(&self) -> bool {
         self.hover_deadline.is_none()
+            && !self.showing_priority()
             && self.visible_selector().is_none()
             && !self.dialogue_open
             && !self.choosing_quantity()
@@ -72,17 +73,11 @@ impl Hud {
     }
 
     pub(super) fn clock_feedback(&self, caption: &str) -> String {
-        let t = self.clock_seconds;
-        let days = t / 86400;
+        let (date, time) =
+            arcanum_rs::content::travel::Clock::calendar(self.clock_seconds, self.clock_start_year);
         format!(
-            "{caption}: {:02}:{:02}:{:02}   {}: {}/{}/{}",
-            t / 3600 % 24,
-            t / 60 % 60,
-            t % 60,
+            "{caption}: {time}   {}: {date}",
             self.clock_date_label.as_deref().unwrap_or_default(),
-            days / 30 % 12 + 1,
-            days % 30 + 1,
-            self.clock_start_year + days / 360
         )
     }
 
@@ -94,6 +89,7 @@ impl Hud {
             && point.is_some_and(|p| self.selector_hidden_at(p) != self.selector_hidden);
         // TIG emits one idle event after the pointer has rested for 35 ms.
         self.hover_deadline = (rotate
+            || self.sheet.hint.is_some() && (changed || self.hover_deadline.is_some())
             || help && !clock && (changed || self.hover_deadline.is_some()))
         .then(|| Instant::now() + Duration::from_millis(36));
         if !changed {
@@ -134,11 +130,21 @@ impl Hud {
 
     pub(in crate::viewer) fn hover_deadline(&self) -> Option<Instant> {
         self.hover_deadline
+            .into_iter()
+            .chain(self.messages.as_ref().and_then(|w| w.award_until))
+            .min()
     }
 
     pub(in crate::viewer) fn settle_hover(&mut self, now: Instant) -> bool {
+        let mut expired = false;
+        if let Some(window) = &mut self.messages
+            && window.award_until.is_some_and(|due| now >= due)
+        {
+            window.award_until = None;
+            expired = true;
+        }
         if self.hover_deadline.is_none_or(|due| now < due) {
-            return false;
+            return expired;
         }
         self.hover_deadline = None;
         if self.selector.is_some()

@@ -15,6 +15,7 @@ mod movement;
 mod objects;
 mod presentation;
 mod resolution;
+pub use resolution::TargetInfo;
 mod scripts;
 
 type Actor = Option<OriginalId>;

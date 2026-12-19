@@ -99,7 +99,7 @@ pub(crate) struct MapUi {
     open: bool,
     origin_map: Option<(String, Point, u32)>,
     center: (f64, f64),
-    readout: Point,
+    readout: Option<Point>,
     zoom: usize,
     bounds: Option<(Rect, u32)>,
     dirty: bool,
@@ -169,7 +169,7 @@ impl MapUi {
             open: false,
             origin_map: None,
             center: (0., 0.),
-            readout: (0, 0),
+            readout: None,
             zoom: 2,
             bounds: None,
             dirty: true,
@@ -190,6 +190,10 @@ impl MapUi {
 
     pub(super) fn world_width(&self) -> u32 {
         self.world.size().0
+    }
+
+    pub(super) fn saved_area(&self, directory: &str, tile: (u32, u32)) -> Option<&str> {
+        self.atlas.saved_area(directory, tile)
     }
 
     pub(super) fn location_name(&self, directory: &str) -> Option<&str> {
@@ -296,7 +300,20 @@ impl MapUi {
     pub(super) fn replace_theme(&mut self, mut hud: Hud) {
         hud.set_map_view(self.mode);
         self.hud = hud;
+        if let Some(point) = self.readout.take() {
+            self.set_readout(point);
+        }
         self.invalidate_sheet();
+    }
+
+    fn set_readout(&mut self, point: Point) {
+        if self.readout == Some(point) {
+            return;
+        }
+        let (x, y) = format_world_readout(self.world.size().0, point, self.atlas.offset);
+        self.hud.set_label(Binding::MapWest, &x);
+        self.hud.set_label(Binding::MapSouth, &y);
+        self.readout = Some(point);
     }
 
     pub(super) fn set_scale(&mut self, scale: u16) {
@@ -1177,14 +1194,12 @@ impl MapUi {
                         .is_some_and(|s| x < s.size().0 && y < s.size().1)
                 });
         // CE leaves the last world readout in place when pointing into a town map.
-        if self.mode != Mode::Local
-            && let Some(point) = cursor_pixel
-        {
-            self.readout = point;
-        }
-        let (x, y) = format_world_readout(self.world.size().0, self.readout, self.atlas.offset);
-        self.hud.set_label(Binding::MapWest, &x);
-        self.hud.set_label(Binding::MapSouth, &y);
+        self.set_readout(
+            cursor_pixel
+                .filter(|_| self.mode != Mode::Local)
+                .or(self.readout)
+                .unwrap_or_default(),
+        );
         let hovered_id = cursor.and_then(|point| self.pick(point));
         if self
             .rejected_destination
@@ -1724,6 +1739,26 @@ mod tests {
                 hud.draws(false).chain(map.draws(false)),
             );
             capture_panel("worldmap", size, frame);
+            assert_eq!(ui.readout, ui.transform().unwrap().at(cursor));
+            let last = ui.readout;
+            ui.prepare(size, None, Some(band), Some(&mut hud));
+            assert_eq!(ui.readout, last);
+            ui.switch(Mode::Local);
+            ui.prepare(size, Some(cursor), Some(band), Some(&mut hud));
+            assert_eq!(ui.readout, last);
+            ui.switch(Mode::Continent);
+            ui.prepare(size, Some(cursor), Some(band), Some(&mut hud));
+            assert_eq!(ui.readout, ui.transform().unwrap().at(cursor));
+            ui.switch(Mode::World);
+            ui.prepare(size, None, Some(band), Some(&mut hud));
+            ui.pan(12., -12.);
+            ui.zoom(1);
+            let moved = (cursor.0 + 10, cursor.1 + 15);
+            ui.prepare(size, Some(moved), Some(band), Some(&mut hud));
+            assert_eq!(ui.readout, ui.transform().unwrap().at(moved));
+            assert_ne!(ui.readout, last);
+            ui.zoom(-1);
+            ui.switch(Mode::World);
         }
     }
 

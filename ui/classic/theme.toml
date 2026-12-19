@@ -6,6 +6,18 @@ rest_messages = "mes/sleepui.mes"
 help_messages = "mes/intgame.mes"
 party_messages = "mes/follower_ui.mes"
 
+[messages]
+# Interface numbers in CE message order. Penalty offsets are relative to the bullseye.
+script_icons = [442, 443, 444]
+skill_icons = [799, 800, 801, 802]
+curse = 440
+blessing = 441
+colleges = [446, 447, 448, 449, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461]
+target = 582
+penalties = [586, 588, 587, 585, 584, 845, 846]
+penalty_slots = [[3, 27], [41, 27], [3, 47], [41, 47], [3, 67], [41, 67]]
+selector_lift = 158
+
 [combat_text]
 role = "combat"
 font = "vfs:art/interface/flare12font.art"
@@ -114,6 +126,11 @@ color = [255, 255, 255, 255]
 role = "hud"
 source = "vfs:art/interface/flare12font.art"
 color = [255, 0, 0, 255]
+
+[fonts.chance]
+role = "inventory.title"
+source = "vfs:art/interface/flare14font.art"
+color = [255, 255, 255, 255]
 
 [fonts.object-name]
 role = "hud"
@@ -618,6 +635,7 @@ font = "object-name"
 [[hud]]
 id = "message-background"
 parent = "bottom"
+binding = "message-background"
 offset = [196, 51]
 size = [410, 107]
 image = "vfs:art/interface/dialoguewindow.art"
@@ -1828,14 +1846,38 @@ font = "body"
 align = "right"
 
 [[hud]]
-id = "npc-combat-hint"
+id = "npc-target"
 parent = "bottom"
-offset = [217, 69]
-size = [64, 64]
+offset = [207, 57]
+size = [80, 89]
+binding = "npc-target"
+
+[[hud]]
+id = "npc-combat-hint"
+parent = "npc-target"
+offset = [8, 28]
+size = [64, 18]
 binding = "npc-combat-hint"
 font = "body"
 align = "center"
-wrap = true
+
+[[hud]]
+id = "npc-chance"
+parent = "npc-target"
+offset = [8, 46]
+size = [64, 20]
+binding = "npc-chance"
+font = "chance"
+align = "center"
+
+[[hud]]
+id = "npc-penalty-chance"
+parent = "npc-target"
+offset = [8, 9]
+size = [64, 18]
+binding = "npc-penalty-chance"
+font = "chance"
+align = "center"
 
 [[hud]]
 id = "object-portrait"
@@ -2402,6 +2444,18 @@ size = [83, 47]
 image = "vfs:art/interface/gamble_box_off.art"
 
 [sheet]
+# CE passive regions in sheet coordinates. Each help area begins with a
+# charedit.mes entry. Row order is relative to the selected group.
+help_areas = [
+  [100,141,21,66,66], [101,212,15,243,75], [102,15,138,85,85],
+  [106,410,134,74,37], [107,410,204,74,37], [108,751,88,38,274],
+  [109,124,110,126,31], [110,124,150,126,31], [111,124,190,126,31], [112,124,230,126,31],
+  [113,266,110,126,31], [114,266,150,126,31], [115,266,190,126,31], [116,266,230,126,31],
+  [117,51,282,253,18], [126,315,282,136,18],
+]
+skill_rows = [[520,126,200,60], [520,192,200,60], [520,258,200,60], [520,324,200,60]]
+spell_rows = [[521,142,196,35], [521,190,196,35], [521,237,196,35], [521,285,196,35], [521,332,196,35]]
+degree_rows = [[511,159,221,32], [511,192,221,32], [511,225,221,32], [511,258,221,32], [511,291,221,32], [511,324,221,32], [511,357,221,31]]
 next_spell_color = [255, 210, 0, 255]
 next_rank_color = [255, 255, 0, 255]
 locked_color = [128, 128, 128, 255]
@@ -2412,6 +2466,11 @@ degree_icons = [653, 649, 650, 651, 652, 654, 655, 656]
 role = "character.stats"
 source = "vfs:art/interface/morph15font.art"
 color = [255, 255, 255, 255]
+
+[fonts.sheet-name]
+role = "character.stats"
+source = "vfs:art/interface/morph15font.art"
+color = [255, 255, 0, 255]
 
 [fonts.sheet-small]
 role = "character.stats"
@@ -2480,6 +2539,15 @@ parent = "sheet"
 offset = [142, 22]
 size = [64, 64]
 sheet_image = "portrait"
+
+[[hud]]
+id = "sheet-name"
+parent = "sheet"
+offset = [212, 14]
+size = [243, 18]
+binding = "sheet-value"
+sheet_value = "name"
+font = "sheet-name"
 
 [[hud]]
 id = "sheet-level"
@@ -3075,6 +3143,7 @@ offset = [754, 21]
 image = "vfs:art/interface/char_schem_skills.art"
 size = [32, 32]
 action = { sheet = { page = "schematics" } }
+help_entry = 1003
 pressed_frame = 1
 hover_frame = 2
 selected_frame = 1
@@ -4720,6 +4789,7 @@ binding = "feedback-panel"
 [[hud]]
 id = "feedback-icon"
 parent = "control-feedback"
+binding = "feedback-icon"
 offset = [6, 7]
 size = [64, 64]
 image = "vfs:art/interface/levelupicon.art"
@@ -4731,4 +4801,111 @@ offset = [79, 1]
 size = [291, 78]
 binding = "feedback-text"
 font = "body"
+wrap = true
+
+[[hud]]
+id = "message-text"
+parent = "control-feedback"
+offset = [79, 1]
+size = [291, 78]
+binding = "message-text"
+font = "body"
+role = "inventory.body"
+wrap = true
+
+[[hud]]
+id = "message-title"
+parent = "control-feedback"
+offset = [79, 1]
+size = [291, 19]
+binding = "message-title"
+font = "object-name"
+role = "inventory.title"
+
+[[hud]]
+id = "skill-minimum"
+parent = "control-feedback"
+offset = [79, 1]
+size = [291, 19]
+binding = "skill-minimum"
+font = "health"
+role = "inventory.body"
+align = "right"
+
+[[hud]]
+id = "degree-minimum"
+parent = "control-feedback"
+offset = [79, 1]
+size = [291, 19]
+binding = "degree-minimum"
+font = "body"
+role = "inventory.body"
+align = "right"
+
+[[hud]]
+id = "message-detail"
+parent = "control-feedback"
+offset = [79, 25]
+size = [291, 54]
+binding = "message-detail"
+font = "body"
+role = "inventory.body"
+wrap = true
+
+[[hud]]
+id = "message-wide-text"
+parent = "control-feedback"
+offset = [6, 1]
+size = [364, 78]
+binding = "message-wide-text"
+font = "body"
+role = "inventory.body"
+wrap = true
+
+[[hud]]
+id = "message-wide-title"
+parent = "control-feedback"
+offset = [6, 1]
+size = [364, 19]
+binding = "message-wide-title"
+font = "object-name"
+role = "inventory.title"
+
+[[hud]]
+id = "message-wide-detail"
+parent = "control-feedback"
+offset = [6, 25]
+size = [364, 54]
+binding = "message-wide-detail"
+font = "body"
+role = "inventory.body"
+wrap = true
+
+[[hud]]
+id = "spell-requirement"
+parent = "control-feedback"
+offset = [79, 25]
+size = [291, 18]
+binding = "spell-requirement"
+font = "body"
+role = "inventory.body"
+
+[[hud]]
+id = "spell-cost"
+parent = "control-feedback"
+offset = [79, 25]
+size = [291, 18]
+binding = "spell-cost"
+font = "body"
+role = "inventory.body"
+align = "right"
+
+[[hud]]
+id = "spell-description"
+parent = "control-feedback"
+offset = [79, 43]
+size = [291, 36]
+binding = "spell-description"
+font = "body"
+role = "inventory.body"
 wrap = true

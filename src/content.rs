@@ -7,6 +7,7 @@ pub mod diagnostics;
 pub mod dialogue;
 pub mod effects;
 pub mod fate;
+pub mod feedback;
 mod inventory;
 pub mod items;
 mod jumps;

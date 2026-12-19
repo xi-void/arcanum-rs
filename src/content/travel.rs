@@ -152,6 +152,25 @@ impl Clock {
             .saturating_add(phase * 3600 / REAL_HOUR)
     }
 
+    /// Original 30-day months and 360-day years, shared by the HUD and saves.
+    pub fn calendar(seconds: u64, start_year: u64) -> (String, String) {
+        let days = seconds / 86400;
+        (
+            format!(
+                "{}/{}/{}",
+                days / 30 % 12 + 1,
+                days % 30 + 1,
+                start_year.saturating_add(days / 360)
+            ),
+            format!(
+                "{:02}:{:02}:{:02}",
+                seconds / 3600 % 24,
+                seconds / 60 % 60,
+                seconds % 60
+            ),
+        )
+    }
+
     pub fn until_second(&self, target: u64, play: Duration) -> Duration {
         let (hour, phase) = self.for_save(play);
         let seconds = target.saturating_sub(hour.saturating_mul(3600)).min(3600);

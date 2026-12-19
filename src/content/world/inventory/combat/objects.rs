@@ -27,7 +27,7 @@ fn wear(material: Option<u32>, weapon: Option<&Item>, art: u8) -> i32 {
 }
 
 enum Effect {
-    Feedback(String),
+    Feedback(Feedback),
     Damage(WorldOrder, usize, i32, bool),
     SpellEye(i32),
     ScriptEye(i32),
@@ -165,7 +165,7 @@ impl Callbacks {
         }
         for effect in self.actions {
             match effect {
-                Effect::Feedback(message) => w.ability_feedback(message),
+                Effect::Feedback(message) => w.set_feedback(message),
                 Effect::Damage(target, ch, n, dispatch) => {
                     if matches!(ch, 0 | 2 | 3)
                         && let Some(s) = w.cache.structure(target)

@@ -296,10 +296,10 @@ impl InventoryReader {
             transformation::restore(w, &mut self.vfs, &run.bindings);
         }
         if run.trap_origin.is_none() {
-            w.ability.message = w.progression_rules().spells.get(run.spell).map_or_else(
+            w.ability_feedback(w.progression_rules().spells.get(run.spell).map_or_else(
                 || "Item effect ended".to_owned(),
                 |s| format!("{} ended", s.name),
-            );
+            ));
         }
     }
     fn release_summons(w: &mut InteractiveWorld, index: usize) {

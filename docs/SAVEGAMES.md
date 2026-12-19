@@ -401,6 +401,114 @@ The first two native saves already record peaceful departure (f2323) and a consu
 
 Use the follow-up `play` path for the installed M160 suite above. It needs the new native slots. The headless Classic map control also uses the exported World map hint slot.
 
+### M164 Classic feedback
+
+**Closed · Native visual acceptance granted.** The maintainer accepted the
+implemented M164 scope, including both intentional RS enhancements. The
+open spell selector shows a floating preview. During targeting the lower
+window retains the selected learned spell's information.
+
+The checkpoints below are a regression guide. Acceptance applies to the
+milestone as a whole and does not establish a native run of every case.
+For a retest, launch one optimized window from the repository root with
+the isolated store. Change the slot or use
+Escape → Load Game to switch checkpoints. Choose **New** before testing
+overwrite and replace only that new test slot.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m164-playtest"
+game="$HOME/Work/arcanum-ce-test"
+slot=000000000000000018f216ee54b9f5cd000ca77200000000
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1280 720 --ui classic --no-debug --no-rpc --load-slot "$slot"
+```
+
+| Checkpoint | Slot | Visual check |
+|---|---|---|
+| altarpasswordinventory | `000000000000000018f216ee54b9f5cd000ca77200000000` | Hover Preston's passport, matchbook and ring. Expect red emblem and script text for passport and ring, name and weight for matchbook. Close inventory and hover the shrine for the inscription and separate speech. Hover Harm in slot 1. |
+| arbalah | `000000000000000018f2178127a2509a000ca77200000005` | Return the artifact and finish the conversation (DLG replies 9, 261). Look for the blessing emblem, grant heading and description. Hover Harm and check replacement after three seconds. |
+| getblessingfromarbalah | `000000000000000018f15fc1ffda321a0008519000000001` | Repeat the hand-in and farewell using the M147 control. |
+| M164 - Scout and spells | `000000000000000018f276d5c312eb24000f835100000000` | Hover the adjacent Kite Scout with bow and then without it. Check the bullseye, percentage, penalties and clearing off target and out of combat. Use Options for ordinary turn-based, fast turn-based and real-time. Compare slots 1–6 with the spell selector. |
+| M160 - World map hint | `000000000000000018f219490d52b511000cbfeb00000002` | Walk south to the exit near (92964,82696) and accept Virgil's map response. Move across the map, pan, zoom and change views. Check both gold rims, replacement of digits and centered location descriptions. |
+| M152 walltest | `000000000000000018f1ac51575e9ac2000a14d600000000` | Check the learned quickbar and Molotov item separately. Try targeting and cancelling. |
+
+Five slots are copies. The Scout control places a fresh Raethrys beside a
+resident Scout and uses developer grants for all colleges, a bow and 20 arrows.
+The six bindings are Harm, Minor Healing, Strength of Earth, Fireflash, Orcish
+Champion and Unlocking Cantrip. No hit percentage is fixed. Compare the red
+Harm symbol, WP 6, fatigue 5 and damage description with the maintained cost
+and interval on Strength of Earth. Switch quickly between fields, open and
+close dialogue, inventory, journal and map, and check drag cancellation.
+Try both typography presets at 800×600, 1280×720, 1920×1080 and a custom
+size, adjusting UI scale with `[` and `]`. Compare with the
+[external M160 references](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips).
+
+#### Sheet, targeting and save retest
+
+1. In **altarpasswordinventory**, hover and select Harm with the first
+   quickbar slot, then repeat with **1**. Move over terrain, a target and
+   back to terrain. The lower window should regain Harm. Cancel and check
+   an ordinary hover. In **M164 - Scout and spells**, switch from Harm to
+   Fireflash with **4**. Check cancellation, a rejected target and completion.
+   The floating preview belongs only to the open selector. Persistent
+   selected-spell details are the second intentional RS enhancement.
+2. Press **C**. Check the yellow name above Level, then inspect Virgil and
+   return to Raethrys. Pause over the fields, category buttons, skill names,
+   gauges and investment controls. A hover must neither switch pages nor
+   spend points. Compare all four illustrations and the red requirement.
+   The automated maximum-Bow control uses an in-memory character only.
+3. Compare Healing Salve and Molotov Cocktail. Both show Novice and
+   Minimum IN 5, with distinct text. Check learned Harm, unlearned Disarm,
+   higher locked entries and their adjacent names. Move off each row and
+   close the sheet. No previous emblem should remain.
+4. In Save Game and Load Game, switch between **arbalah** (Raethrys
+   Telvanni, level 2, Arbalah's House, 1/5/1885 08:00:08), **M160 - World
+   map hint** (Esquire, level 1, no thumbnail) and **getblessingfromarbalah**
+   (level 25, story stage 5). Check the portrait, name, clock, area, story
+   and info toggle. The vanilla 23:52:46 image uses a different playthrough
+   and time. The **New** row must clear the previous identity.
+5. Save as **New**, overwrite that test save and reload it. Then use **F7**
+   and **F8**. Check one red exclamation and the appropriate localized
+   confirmation for about three seconds. Compare a load from the title
+   screen too. F8 uses the newest save, which can be a named slot.
+
+The save format is unchanged. Listing reads headers and metadata only.
+Selection validates one snapshot through the normal checksum and state
+reader. The menu retains its display fields and preview, without entering
+the world. The player name, portrait, level, clock phase, map, tile and
+script story state belong to that slot. The calendar uses game time and
+the installed start year. CE's main-map area lookup uses the saved tile.
+Other maps use their assigned area. The story is the matching entry from
+`mes/storystate.mes`. Missing text or portraits leave the corresponding
+field empty. The save timestamp has no role in the displayed date.
+
+The local `SHA256SUMS` covers the six playtest slots relative to
+`$play/arcanum-rs/saves`. `protected.sha256` records source files separately.
+The installed `installed_m164_` tests use `XDG_DATA_HOME="$play"` and
+`ARCANUM_GAME_DIR="$game"`. They do not export slots by default.
+
+The installed controls verified both hand-ins, the examination scripts, the
+Scout reload and melee/ranged hover in all three modes. The Classic tests
+checked both typography profiles at 800×600, 1280×720, 1365×813, 1920×1080
+and 1027×711. Offscreen Vulkan captures on Intel HD 520 include the 800 and
+1280 HUD comparisons. At 1280×720 the coordinate test compared the composite
+with and without labels and found changes only inside the two dark wells.
+
+The follow-up controls `installed_m164_sheet_hints_and_targeting` and
+`installed_m164_selected_save_information` exercise both typography profiles.
+They covered the 16 skills, maximum Bow, all 56 degree and 80 spell rows,
+player and follower names, disabled entries, selection changes and error
+replacement. Vulkan comparisons include Harm, Disarm, Dodge, Healing Salve,
+the save confirmation and the information panel. The panel test switches
+between Raethrys and Esquire and verifies story stages 0 and 5, preview
+toggling and the empty New row. Portable save checks use a temporary store
+for creation, overwrite, quicksave, reload and damaged files.
+
+M164 validation passed 21 installed checks and the portable suites
+(359 default and 409 windowed tests). Formatting, strict all-target,
+all-feature Clippy, both optimized Linux builds and the protected save
+and resource integrity checks passed.
+
 ### M160 Merik lifecycle
 
 **Native acceptance passed.** Use this separate store for SAVE-001. Load **M160 - Merik - near**. Raethrys is at (92958,82632), one tile beside Merik after two returns. Expect the body already lying down on the first frame, hover and empty loot available, no new fall or sound. Save as **New** and reload. For a short return, step into the Crash Site cave and come back before the next afternoon. No long journey or earlier quest replay is necessary.

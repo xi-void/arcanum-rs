@@ -43,6 +43,16 @@ pub struct Objects {
     unlocked: BTreeMap<String, Vec<OriginalId>>,
 }
 
+impl Objects {
+    pub(in crate::content) fn player_header(&self) -> (&str, i32, i32) {
+        (
+            &self.character.name,
+            self.character.portrait,
+            self.character.base[17],
+        )
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct SavedItem {
     id: OriginalId,

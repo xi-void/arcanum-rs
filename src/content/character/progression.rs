@@ -31,6 +31,11 @@ pub const DEGREE_INT: [i32; 8] = [0, 5, 8, 11, 13, 15, 17, 19];
 pub const SPELL_LEVEL: [i32; 5] = [1, 1, 5, 10, 15];
 const BASE_WILLPOWER: [i32; 5] = [6, 9, 12, 15, 18];
 
+fn skill_minimum(points: u32) -> Option<i32> {
+    let level = i32::try_from(points.checked_mul(4)?).ok()?;
+    (1..=20).find(|&v| SkillValue::attribute_cap(v) >= level)
+}
+
 pub fn recipe_id(discipline: usize, rank: u32) -> Option<LegacyRecipeId> {
     (discipline < 8 && (1..=7).contains(&rank))
         .then(|| LegacyRecipeId(1990 + 200 * discipline as i32 + 10 * rank as i32))
@@ -72,6 +77,10 @@ pub struct ProgressionRules {
     pub(crate) curse_effects: BTreeMap<i32, std::sync::Arc<super::Adjustments>>,
     pub stat_names: Vec<String>,
     pub sheet_labels: Vec<String>,
+    pub sheet_help: Vec<String>,
+    pub skill_descriptions: Vec<String>,
+    pub tech_descriptions: Vec<String>,
+    pub college_descriptions: Vec<[String; 2]>,
     skill_requirement_labels: Vec<String>,
     pub(crate) lock_labels: [String; 4],
     pub(crate) examine_messages: Option<crate::mes::Mes>,
@@ -96,7 +105,9 @@ pub struct SchematicPage {
 
 pub struct SpellStudy {
     pub(crate) program: Result<std::sync::Arc<crate::content::magick::Program>, String>,
+    pub(crate) costs: Result<crate::content::magick::Costs, String>,
     pub name: String,
+    pub description: String,
     pub willpower: Result<i32, String>,
 }
 pub struct LearnedRecipe {
@@ -105,6 +116,13 @@ pub struct LearnedRecipe {
 }
 
 impl ProgressionRules {
+    /// CE uses the base investment plus four skill levels. Training,
+    /// modifiers and remaining character points do not change this hint.
+    pub fn next_skill_requirement(&self, skill: usize, invested: u32) -> Option<(&str, i32)> {
+        let label = self.skill_requirement_labels.get(*KEY_STATS.get(skill)?)?;
+        Some((label, skill_minimum(invested.checked_add(1)?)?))
+    }
+
     pub(crate) fn load(vfs: &mut Vfs) -> Result<Self, Box<dyn std::error::Error>> {
         let mut rules = Self::default();
         let mut load = |path: &str| {
@@ -240,6 +258,11 @@ impl ProgressionRules {
         }
         let name = |table: &crate::mes::Mes, id| table.get(id).unwrap_or("?").to_owned();
         rules.colleges = (0..16).map(|i| name(&names, 500 + i)).collect();
+        let description =
+            |table: &crate::mes::Mes, id| table.get(id).unwrap_or_default().to_owned();
+        rules.college_descriptions = (0..16)
+            .map(|i| [description(&names, 8000 + i), description(&names, 9000 + i)])
+            .collect();
         rules.spells = (0..80)
             .map(|i| {
                 let key = 1000 + i * 50;
@@ -258,10 +281,16 @@ impl ProgressionRules {
                 } else {
                     Ok(BASE_WILLPOWER[i as usize % 5])
                 };
+                let costs = crate::content::magick::Costs::decode(&list, key);
+                let program = costs
+                    .clone()
+                    .and_then(|c| crate::content::magick::Program::decode_with_costs(&list, i, c))
+                    .map(std::sync::Arc::new);
                 SpellStudy {
-                    program: crate::content::magick::Program::decode(&list, i)
-                        .map(std::sync::Arc::new),
+                    costs,
+                    program,
                     name: name(&names, i),
+                    description: names.get(700 + i).unwrap_or_default().to_owned(),
                     willpower,
                 }
             })
@@ -270,6 +299,7 @@ impl ProgressionRules {
         rules.stat_names = (0..41).map(|i| name(&stat, i)).collect();
         let labels = load("mes/charedit.mes")?;
         rules.sheet_labels = (0..45).map(|i| name(&labels, i)).collect();
+        rules.sheet_help = (100..=140).map(|i| description(&labels, i)).collect();
         let messages = load("mes/intgame.mes")?;
         rules.lock_labels = [9, 10, 26, 27].map(|i| name(&messages, i));
         rules.skill_requirement_labels = (28..36).map(|i| name(&messages, i)).collect();
@@ -282,9 +312,11 @@ impl ProgressionRules {
             .collect();
         let skills = load("mes/skill.mes")?;
         rules.skills = (0..16).map(|i| name(&skills, i)).collect();
+        rules.skill_descriptions = (20..36).map(|i| description(&skills, i)).collect();
         rules.training = (16..20).map(|i| name(&skills, i)).collect();
         let tech = load("mes/tech.mes")?;
         rules.disciplines = (0..8).map(|i| name(&tech, i)).collect();
+        rules.tech_descriptions = (16..88).map(|i| description(&tech, i)).collect();
         rules.degree_titles = (8..16).map(|i| name(&tech, i)).collect();
         let groups = load("rules/schematic.mes")?;
         let titles = load("mes/schematic_text.mes")?;
@@ -511,9 +543,7 @@ impl Character {
                 }
                 let stat = KEY_STATS[i];
                 if !undo && 4 * points > SkillValue::attribute_cap(stats.attributes[stat]) {
-                    let required = (1..=20)
-                        .find(|&v| SkillValue::attribute_cap(v) >= 4 * points)
-                        .expect("validated skill rank");
+                    let required = skill_minimum(points as u32).expect("validated skill rank");
                     // charedit_error_not_enough_stat and the UI_MSG_TYPE_SKILL hint.
                     let error = [32, 33, 34, 35, 26, 37, 36, 38][stat];
                     let message = rules
@@ -778,6 +808,7 @@ mod tests {
         ] {
             let mut pc = Character::default();
             for (rank, required) in [6, 9, 12, 15, 18].into_iter().enumerate() {
+                assert_eq!(skill_minimum(rank as u32 + 1), Some(required));
                 pc.base[21] = 1;
                 let mut stats = pc.statistics(&rules, None, 0, [0; 5], false);
                 stats.attributes[key] = required - 1;
@@ -791,6 +822,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(pc.base[21], 0);
             }
+            assert_eq!(skill_minimum((pc.skill(skill) & 63) + 1), None);
         }
     }
     #[test]
@@ -838,6 +870,8 @@ mod tests {
         let mut rules = Rules::default();
         rules.progression.spells = (0..80)
             .map(|i| SpellStudy {
+                costs: Ok(Default::default()),
+                description: String::new(),
                 program: Err("no fixture".into()),
                 name: String::new(),
                 willpower: Ok(BASE_WILLPOWER[i % 5]),
