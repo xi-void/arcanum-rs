@@ -2252,22 +2252,25 @@ impl InteractiveWorld {
         self.interrupt_entangled_movement();
         self.cache.activate(&self.cache.active.clone());
     }
+    fn maintained_effects(&self) -> impl Iterator<Item = &Active> {
+        self.cache.inventory.magick.active.iter().filter(|r| {
+            !r.ending
+                && r.trap_origin.is_none()
+                && self
+                    .cache
+                    .inventory
+                    .program(r.spell)
+                    .is_ok_and(|p| p.maintain.is_some())
+        })
+    }
+
     pub fn maintained_spells(&self) -> impl Iterator<Item = usize> + '_ {
-        self.cache
-            .inventory
-            .magick
-            .active
-            .iter()
-            .filter(|r| {
-                !r.ending
-                    && r.trap_origin.is_none()
-                    && self
-                        .cache
-                        .inventory
-                        .program(r.spell)
-                        .is_ok_and(|p| p.maintain.is_some())
-            })
-            .map(|r| r.spell)
+        self.maintained_effects().map(|r| r.spell)
+    }
+
+    pub fn maintained_player_spell(&self, slot: usize) -> Option<usize> {
+        let effect = self.maintained_effects().nth(slot)?;
+        (effect.scroll.is_none() && effect.caster.is_none()).then_some(effect.spell)
     }
 }
 

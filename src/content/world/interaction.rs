@@ -188,7 +188,7 @@ impl InventoryReader {
                     self.execute_object_script(world, key, &attachment, &program)
                 });
                 let allowed = run.unwrap_or_else(|reason| {
-                    world.ability.message = reason;
+                    world.ability_feedback(reason);
                     false
                 });
                 world.examined = Some((key, allowed));
@@ -490,7 +490,7 @@ impl InventoryReader {
         world.cache.replace_scripts(staged);
         effects.apply(world);
         if attachment.event == Event::Use || feedback.is_some() {
-            world.ability.message = feedback.unwrap_or_default();
+            world.set_feedback(feedback.unwrap_or_default().for_event(attachment.event));
         }
         Ok(run_default)
     }
@@ -500,7 +500,7 @@ impl InventoryReader {
         staged: &mut State,
         program: &Script,
         world: &InteractiveWorld,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Option<Feedback>, String> {
         printed_feedback(
             &mut self.vfs,
             staged,
@@ -515,8 +515,8 @@ pub(super) fn printed_feedback(
     staged: &mut State,
     program: &Script,
     female: bool,
-) -> Result<Option<String>, String> {
-    if let Some(line) = staged.print_lines.take().and_then(|v| v.last().copied()) {
+) -> Result<Option<Feedback>, String> {
+    if let Some((line, category)) = staged.print_lines.take().and_then(|v| v.last().copied()) {
         let path = program
             .source
             .virtual_path
@@ -532,7 +532,9 @@ pub(super) fn printed_feedback(
             return Ok(None);
         }
         let table = crate::content::dialogue::Dialogue::load(vfs, &path)?;
-        Ok(table.printed_line(line, female).map(str::to_owned))
+        Ok(table
+            .printed_line(line, female)
+            .map(|text| Feedback::printed(category, text)))
     } else {
         Ok(None)
     }
@@ -706,7 +708,7 @@ pub(super) fn bed_access(
         .virtual_path
         .replace("scr/", "dlg/")
         .replace(".scr", ".dlg");
-    let message = printed.last().and_then(|&id| {
+    let message = printed.last().and_then(|&(id, _)| {
         crate::content::dialogue::Dialogue::load(vfs, &path)
             .ok()?
             .printed_line(id, female)

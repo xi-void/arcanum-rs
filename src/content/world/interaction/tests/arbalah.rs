@@ -47,6 +47,28 @@ fn artifact(w: &mut InteractiveWorld, r: &mut InventoryReader, speaker: &str) ->
 }
 
 #[test]
+#[ignore = "requires installed UAP and isolated arbalah"]
+fn installed_m164_arbalah_notice() {
+    let s = checkpoint("000000000000000018f2178127a2509a000ca77200000005");
+    let (mut w, mut r) = restore(&s);
+    let priest = actors(&w, Event::Dialogue, 2786)[0].key();
+    r.talk_to_actor(&mut w, &priest).unwrap();
+    assert!(responses(&w).contains(&9));
+    reply(&mut r, &mut w, 9);
+    assert!(w.take_award_notices().is_empty());
+    reply(&mut r, &mut w, 261);
+    let notices = w.take_award_notices();
+    assert_eq!(notices, [(AwardKind::Blessing, 67)]);
+    let (kind, id) = notices[0];
+    let text = r.quest_catalog.award_text(kind, id).unwrap();
+    w.set_feedback(Feedback::award(kind, text.notice, text.description));
+    assert_eq!(w.feedback().kind, FeedbackKind::Award(kind));
+    assert!(w.ability_message().contains("warm, pleasant sensation"));
+    w.ability_feedback("replaced".to_owned());
+    assert_eq!(w.feedback().kind, FeedbackKind::Plain);
+}
+
+#[test]
 #[ignore = "requires installed data and the isolated getblessingfromarbalah save"]
 fn installed_arbalah_checkpoint_hand_in_farewell_and_reload() {
     let mut s = checkpoint(BEFORE_REWARD);

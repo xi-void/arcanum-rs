@@ -44,6 +44,18 @@ fn attack_cost(speed: i32) -> i32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TargetInfo {
+    pub percent: u8,
+    pub strength: bool,
+    pub range: bool,
+    pub perception: bool,
+    pub light: bool,
+    pub injury: bool,
+    pub blocked: bool,
+    pub aptitude: bool,
+}
+
 // Original skill_invocation_difficulty truncates half AC before multiplying.
 fn hit_chance(
     effectiveness: i32,
@@ -52,16 +64,27 @@ fn hit_chance(
     d: &crate::content::character::CharacterStatistics,
     distance: u32,
     awareness: i32,
-) -> i64 {
+) -> (i64, TargetInfo) {
     let base = i64::from(effectiveness);
-    let mut chance = base + i64::from(weapon.hit)
-        - base * i64::from(d.armor_class / 2) / 100
-        - 5 * (i64::from(weapon.strength) - i64::from(a.attributes[0])).max(0)
-        + i64::from(awareness);
-    if weapon.skill != 2 && a.skills[weapon.skill].training < 3 {
-        chance -= 5 * (i64::from(distance) - i64::from(a.attributes[5] / 2)).max(0);
-    }
-    chance
+    let strength = (i64::from(weapon.strength) - i64::from(a.attributes[0])).max(0);
+    let perception = if weapon.skill != 2 && a.skills[weapon.skill].training < 3 {
+        (i64::from(distance) - i64::from(a.attributes[5] / 2)).max(0)
+    } else {
+        0
+    };
+    let chance =
+        base + i64::from(weapon.hit) - base * i64::from(d.armor_class / 2) / 100 - 5 * strength
+            + i64::from(awareness)
+            - 5 * perception;
+    (
+        chance,
+        TargetInfo {
+            strength: strength > 0,
+            perception: perception > 0,
+            aptitude: weapon.aptitude_failure > 20,
+            ..Default::default()
+        },
+    )
 }
 
 impl Weapon {
@@ -271,7 +294,7 @@ impl Session {
         t: &Target,
         w: &Weapon,
         light_color: Option<[u8; 3]>,
-    ) -> (i32, i64) {
+    ) -> (i32, i64, TargetInfo) {
         let s = a.stats.as_ref().unwrap();
         let d = t.stats.as_ref().unwrap();
         let effectiveness = self.weapon_effectiveness(a, Some(t), w);
@@ -284,7 +307,8 @@ impl Session {
         } else {
             0
         };
-        let chance = hit_chance(effectiveness, w, s, d, distance(a.tile, t.tile), awareness);
+        let (chance, mut info) =
+            hit_chance(effectiveness, w, s, d, distance(a.tile, t.tile), awareness);
         let light = light_color
             .filter(|_| a.critter & 4 == 0 && !(w.skill == 2 && s.skills[2].training >= 2))
             .map_or(0, |color| {
@@ -306,10 +330,10 @@ impl Session {
         } else {
             0
         };
-        (
-            effectiveness,
-            chance - i64::from(light + arms + 30 * i32::from(a.critter & 0x80 != 0)),
-        )
+        let injury = arms + 30 * i32::from(a.critter & 0x80 != 0);
+        info.injury = injury > 0;
+        info.light = light > 0;
+        (effectiveness, chance - i64::from(light + injury), info)
     }
 
     pub(super) fn commit_attack_fate(
@@ -353,7 +377,7 @@ impl Session {
     ) -> AttackRoll {
         let d = t.stats.as_ref().unwrap();
         let skill = a.stats.as_ref().unwrap().skills[w.skill];
-        let (effectiveness, chance) = self.attack_rating(a, t, w, light_color);
+        let (effectiveness, chance, _) = self.attack_rating(a, t, w, light_color);
         let malfunction =
             w.aptitude_failure > 0 && self.skill_random.below(100) < w.aptitude_failure as u64;
         let roll = 1 + self.skill_random.below(100) as i64;
@@ -788,7 +812,7 @@ impl InventoryReader {
         w: &InteractiveWorld,
         key: WorldOrder,
         target: &Target,
-    ) -> Option<String> {
+    ) -> Option<TargetInfo> {
         let inv = &w.cache.inventory;
         if !inv.combat.armed {
             return None;
@@ -798,12 +822,14 @@ impl InventoryReader {
         }
         let player = self.target(w, Aim::Player).ok()?;
         let weapon = inv.weapon(None, &player);
-        if !reachable(w, player.tile, target.tile, weapon.range) {
-            return Some("Out of range".into());
-        }
-        let (_, chance) =
+        let (_, chance, mut info) =
             inv.attack_rating(&player, target, &weapon, w.cache.combat_light(target.tile));
-        Some(format!("To Hit {}%", chance.clamp(0, 100)))
+        info.range = distance(player.tile, target.tile) > weapon.range;
+        info.blocked = !info.range && !reachable(w, player.tile, target.tile, weapon.range);
+        if !info.range && !info.blocked {
+            info.percent = chance.clamp(0, 100) as u8;
+        }
+        Some(info)
     }
 }
 
@@ -1102,10 +1128,14 @@ mod tests {
         };
         // CE skill_invocation_difficulty with effectiveness 75, AC penalty 11,
         // two missing ST (10), and three tiles past PE / 2 (15).
-        assert_eq!(hit_chance(75, &bow, &attacker, &defender, 7, 0), 42);
+        let (chance, penalties) = hit_chance(75, &bow, &attacker, &defender, 7, 0);
+        assert_eq!(chance, 42);
+        assert!(penalties.perception);
         attacker.skills[0].training = 3;
-        assert_eq!(hit_chance(75, &bow, &attacker, &defender, 7, 0), 57);
+        let (chance, penalties) = hit_chance(75, &bow, &attacker, &defender, 7, 0);
+        assert_eq!(chance, 57);
+        assert!(!penalties.perception);
         bow.skill = 2;
-        assert_eq!(hit_chance(75, &bow, &attacker, &defender, 1, 50), 107);
+        assert_eq!(hit_chance(75, &bow, &attacker, &defender, 1, 50).0, 107);
     }
 }

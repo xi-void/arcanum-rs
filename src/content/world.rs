@@ -4,6 +4,7 @@ use super::{
     LoadedMes,
     art::{FrameCache, FrameCacheStats, FrameLoop, LoadedFrame},
     collision::{self, Collision},
+    feedback::{Feedback, Kind as FeedbackKind},
     lighting::{self, Ambient, LightGrid, LightImport, SectorLights, StaticLight, WallFace},
     load_mes,
     magick::prevents_movement,
@@ -35,6 +36,7 @@ mod debug;
 mod scan;
 pub use scan::{ScanOptions, compatibility_scan};
 mod abilities;
+pub use abilities::SpellInfo;
 mod actor_shadows;
 mod destruction;
 mod heartbeat;
@@ -48,7 +50,7 @@ mod prefetch;
 pub use super::jumps::Destination;
 pub use interaction::{DoorStates, Examination, SavedDoors};
 pub use inventory::casting::Encounter;
-pub use inventory::combat::{CombatCaption, CombatHud, CombatLabel, CombatMode};
+pub use inventory::combat::{CombatCaption, CombatHud, CombatLabel, CombatMode, TargetInfo};
 pub use inventory::rest::RestMode;
 pub use inventory::use_action::TargetedItem;
 pub use inventory::{

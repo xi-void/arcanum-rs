@@ -56,7 +56,7 @@ impl InteractiveWorld {
     }
     pub fn rest_feedback(&mut self, message: String) {
         self.last_rest = Some(json!({"reason":message,"outcome":"rejected"}));
-        self.ability.message = message;
+        self.ability_feedback(message);
     }
 
     pub fn finish_rest_hour(&mut self, hour: u8, elapsed: Duration) {

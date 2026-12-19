@@ -88,16 +88,17 @@ impl Target {
     // spell_cast_cost is the AI preflight. Begin rounds mastery and applies
     // fatigue limiting before drawing on the caster's worn mana stores.
     pub(super) fn follower_spell_cost(&self, spell: usize, base: i32) -> (i32, i32) {
-        let dwarf = self.stats.as_ref().is_some_and(|s| s.race == 1);
-        let racial = |n: i32| if dwarf { n.saturating_mul(2) } else { n };
+        use crate::content::magick::{Costs, racial_cost};
+        let race = self.stats.as_ref().map_or(0, |s| s.race);
         let mastered = self.mastery == Some((spell / 5) as u32);
-        let check = if mastered {
-            racial(base) / 2
-        } else {
-            racial(base)
-        };
+        let check = Costs {
+            cast: base,
+            maintain: None,
+        }
+        .for_caster(race, mastered)
+        .cast;
         let half = base / 2;
-        let cost = racial(if mastered { half + (half & 1) } else { base });
+        let cost = racial_cost(if mastered { half + (half & 1) } else { base }, race);
         let charge = if cost > 0 && self.critter & 0x80000000 != 0 {
             (cost / 2).max(1)
         } else {

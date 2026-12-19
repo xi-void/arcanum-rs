@@ -78,6 +78,60 @@ pub(crate) enum Field {
     Item,
 }
 
+/// The UI can describe a learned spell even when an effect opcode is unsupported.
+/// Keep the authored interval in seconds here. The simulation runs at 8 ticks/s.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Costs {
+    pub cast: i32,
+    pub maintain: Option<(i32, u64)>,
+}
+
+impl Costs {
+    pub fn decode(mes: &Mes, base: i32) -> Result<Self, String> {
+        let mut costs = Self::default();
+        for line in (1..5).filter_map(|offset| mes.get(base + offset)) {
+            for (key, value) in clauses(&line.to_ascii_lowercase()) {
+                match key {
+                    "cost" => {
+                        costs.cast = num::<u32>(value)?.try_into().map_err(|_| "cost overflow")?
+                    }
+                    "maintain" => {
+                        let (cost, period) = pair(value)?;
+                        let cost = num(cost)?;
+                        let period = num::<u64>(period)?;
+                        if cost < 0 || period == 0 || period > u64::MAX / 8 {
+                            return Err("invalid upkeep".into());
+                        }
+                        costs.maintain = Some((cost, period));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(costs)
+    }
+
+    // CE spell_cast_cost and spell_maintain_cost. The UI shows the preflight
+    // cost, before Begin rounding, mana stores and target-dependent resistance.
+    pub fn for_caster(self, race: i32, mastered: bool) -> Self {
+        let factor = if mastered { 2 } else { 1 };
+        Self {
+            cast: racial_cost(self.cast, race) / factor,
+            maintain: self
+                .maintain
+                .map(|(cost, seconds)| (racial_cost(cost, race), seconds * factor as u64)),
+        }
+    }
+}
+
+pub(crate) fn racial_cost(cost: i32, race: i32) -> i32 {
+    if race == 1 {
+        cost.saturating_mul(2)
+    } else {
+        cost
+    }
+}
+
 #[derive(Default, Clone, Debug, Serialize)]
 pub(crate) struct Program {
     pub technological: bool,
@@ -220,7 +274,14 @@ impl Program {
     }
     pub fn decode(mes: &Mes, id: i32) -> Result<Self, String> {
         let base = (if id < 140 { 1000 } else { 3000 }) + 50 * id;
+        Self::decode_with_costs(mes, id, Costs::decode(mes, base)?)
+    }
+
+    pub fn decode_with_costs(mes: &Mes, id: i32, costs: Costs) -> Result<Self, String> {
+        let base = (if id < 140 { 1000 } else { 3000 }) + 50 * id;
         let mut p = Self {
+            cost: costs.cast,
+            maintain: costs.maintain.map(|(cost, seconds)| (cost, seconds * 8)),
             range: 99,
             technological: id >= 140,
             ..Self::default()
@@ -256,20 +317,9 @@ impl Program {
                     "itemtriggers" if matches!(v, "item_used" | "parent_atks_location") => {
                         p.item_used = v == "item_used";
                     }
-                    "cost" => p.cost = num::<u32>(v)?.try_into().map_err(|_| "cost overflow")?,
+                    "cost" | "maintain" => (),
                     "is_tech" => p.technological |= num::<i32>(v)? != 0,
                     "range" => p.range = num(v)?,
-                    "maintain" => {
-                        let (cost, period) = pair(v)?;
-                        let cost = num(cost)?;
-                        let period = num::<u64>(period)?
-                            .checked_mul(8)
-                            .ok_or("upkeep period overflow")?;
-                        if cost < 0 || period == 0 {
-                            return Err("invalid upkeep".into());
-                        }
-                        p.maintain = Some((cost, period))
-                    }
                     "duration" => {
                         let (period, stat) = pair(v)?;
                         if stat != "-1" {
@@ -459,6 +509,19 @@ impl Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spell_display_uses_preflight_rounding_and_authored_seconds() {
+        let rules = Mes::parse_text("{1000}{AoE: Tgt_Self}\n{1001}{Cost: 5, Maintain: (1 @ 10)}\n{1005}{[Begin], Type: Summon, Proto: 55}").unwrap();
+        let costs = Costs::decode(&rules, 1000).unwrap();
+        assert_eq!(costs.cast, 5);
+        assert_eq!(costs.for_caster(0, true).cast, 2);
+        assert_eq!(costs.for_caster(1, false).cast, 10);
+        let mastered = costs.for_caster(1, true);
+        assert_eq!(mastered.cast, 5);
+        assert_eq!(mastered.maintain, Some((2, 20)));
+        assert_eq!(Program::decode(&rules, 0).unwrap().maintain, Some((1, 80)));
+    }
 
     #[test]
     fn devices_keep_the_table_range_and_explicit_technology_flag() {

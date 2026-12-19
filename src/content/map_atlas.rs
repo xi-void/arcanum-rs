@@ -233,6 +233,21 @@ impl Atlas {
             .map(|(_, area)| area)
     }
 
+    /// CE's save panel resolves the saved tile on the main world map.
+    pub fn saved_area(&self, directory: &str, tile: Point) -> Option<&str> {
+        let map = self
+            .catalog
+            .maps
+            .iter()
+            .find(|map| map.directory == directory)?;
+        let area = if map.id == self.start_map {
+            self.nearest_area(tile, true)
+        } else {
+            self.areas.get(&map.area?)
+        }?;
+        (area.id > 0).then_some(area.name.as_str())
+    }
+
     pub fn discover_near(&mut self, tile: Point) {
         if let Some(area) = self.nearby_area(tile) {
             self.discovered.insert(area.id);

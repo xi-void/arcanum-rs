@@ -325,7 +325,7 @@ impl InventoryReader {
                 .inventory
                 .combat
                 .log(json!({"event":"follower_departed","actor":id,"reason":reason}));
-            w.ability.message = reason.to_owned();
+            w.ability.message = reason.into();
         }
         for id in followers {
             if self.follower_cast(w, id, None, now) {

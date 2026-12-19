@@ -30,13 +30,21 @@ row_height = 20
 preview = [281, 96, 468, 300]
 name = [294, 201, 441, 45]
 location = [281, 253, 465, 18]
-time = [448, 179, 139, 18]
-date = [448, 166, 139, 15]
+time = [340, 179, 108, 15]
+date = [340, 167, 108, 15]
 title = [200, 444, 400, 36]
 message = [200, 487, 400, 115]
 dialog_at = [237, 232]
 dialog_text = [267, 246, 265, 80]
 scroll = [213, 152, 12, 232]
+
+[information]
+stories = "mes/storystate.mes"
+portrait = [484, 139, 64, 64]
+level = [547, 167, 109, 18]
+save = [294, 214, 441, 18]
+player = [289, 233, 451, 18]
+story = [[288, 273, 456, 18], [300, 293, 432, 18], [329, 313, 386, 18], [348, 333, 338, 18]]
 
 [next]
 art = "vfs:art/interface/nextbut.art"
@@ -55,7 +63,7 @@ frames = 3
 
 [info]
 art = "vfs:art/interface/texttoggle.art"
-at = [499, 123]
+at = [499, 82]
 frames = 2
 
 [up]

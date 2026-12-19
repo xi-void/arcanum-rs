@@ -232,7 +232,7 @@ impl InventoryReader {
             Ok(Some((_, allowed))) => allowed,
             Ok(None) => true,
             Err(reason) => {
-                w.ability.message = reason;
+                w.ability_feedback(reason);
                 false
             }
         };
@@ -453,7 +453,7 @@ impl InventoryReader {
             self.script_kill(w, current, w.cache.effect_time)?;
         }
         if let Some(message) = feedback {
-            w.ability.message = message;
+            w.set_feedback(message.for_event(event));
         }
         let allow = matches!(
             result.outcome,

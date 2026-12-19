@@ -562,6 +562,8 @@ fn speech_intelligence(intelligence: i32, background: i32) -> i32 {
 #[derive(Clone, Debug, Serialize)]
 pub struct CharacterStatistics {
     pub name: String,
+    #[serde(skip)]
+    pub mastery: Option<u32>,
     pub speech_intelligence: i32,
     pub alignment: i32,
     pub portrait: i32,
@@ -902,6 +904,7 @@ impl Character {
         );
         CharacterStatistics {
             name: self.name.clone(),
+            mastery: self.mastery,
             critical_severity: std::array::from_fn(|index| {
                 rules
                     .modifiers()

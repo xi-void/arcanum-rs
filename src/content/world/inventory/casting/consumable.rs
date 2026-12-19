@@ -63,7 +63,7 @@ impl InteractiveWorld {
     }
     pub fn written_error(&mut self, reason: String) {
         self.close_written();
-        self.ability.message = reason;
+        self.ability_feedback(reason);
     }
     pub fn is_food(&self, id: &str) -> bool {
         parse_id(id)
@@ -276,7 +276,7 @@ impl InventoryReader {
         w.cache.replace_scripts(staged);
         w.cancel_player_route();
         w.cancel_ability();
-        w.ability.message = message;
+        w.ability_feedback(message);
         Ok(())
     }
     pub fn use_backpack_item(
@@ -295,7 +295,7 @@ impl InventoryReader {
             // self-only; consume validates the authored effect before committing it.
             self.sync_fatigue_poses(w, w.cache.effect_time);
             let (message, report) = self.consume(w, id, Aim::Player, w.cache.effect_time)?;
-            w.ability.message = message;
+            w.ability_feedback(message);
             w.ability.last = Some(report);
             return Ok(());
         }
@@ -378,7 +378,7 @@ impl InventoryReader {
                 w.ability.message = "Select the recipient".into();
             } else {
                 let (message, report) = self.consume(w, id, Aim::Player, w.cache.effect_time)?;
-                w.ability.message = message;
+                w.ability_feedback(message);
                 w.ability.last = Some(report);
             }
             Ok(())

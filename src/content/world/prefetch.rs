@@ -296,7 +296,7 @@ pub struct InteractiveWorld {
     bed_request: bool,
     pub(super) scenery_use: Option<WorldOrder>,
     pub(super) examined: Option<(WorldOrder, bool)>,
-    pub(super) examined_item: Option<(String, bool, Option<String>)>,
+    pub(super) examined_item: Option<(String, bool, Option<Arc<Feedback>>)>,
     pub(super) game_second: u64,
     pub(super) npc_request: Option<WorldOrder>,
     pub(super) trade: Option<super::inventory::trade::Merchant>,
@@ -1062,6 +1062,7 @@ impl InteractiveWorld {
         let changed = std::mem::replace(&mut self.cache.hover, target) != target;
         let cursor_changed = std::mem::replace(&mut self.ability.pointer_valid, valid) != valid;
         if changed {
+            self.ability.end_examination();
             self.examined = None;
         }
         changed || cursor_changed

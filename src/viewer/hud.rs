@@ -6,6 +6,7 @@ mod dialogue;
 mod hotkeys;
 mod inventory;
 mod journal;
+mod messages;
 pub(super) mod sheet;
 pub(super) mod typography;
 mod written;
@@ -16,6 +17,7 @@ use arcanum_rs::{
         Source,
         art::{ArtResource, LoadedFrame, load_frame, read_art},
         character::EquipmentSlot,
+        feedback::Feedback,
         world::{
             CombatHud, Examination, InteractiveWorld, InventoryReader, NpcExamination,
             WeaponResource,
@@ -132,6 +134,7 @@ struct Theme {
     selected_route_color: Option<Color>,
     rest_messages: Option<String>,
     help_messages: Option<String>,
+    messages: Option<messages::Style>,
     party_messages: Option<String>,
     journal: Option<journal::Style>,
     #[serde(default)]
@@ -185,8 +188,24 @@ struct Font {
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Binding {
+    MessageBackground,
     FeedbackPanel,
+    FeedbackIcon,
     FeedbackText,
+    MessageText,
+    MessageTitle,
+    SkillMinimum,
+    DegreeMinimum,
+    MessageDetail,
+    MessageWideText,
+    MessageWideTitle,
+    MessageWideDetail,
+    SpellRequirement,
+    SpellCost,
+    SpellDescription,
+    NpcTarget,
+    NpcChance,
+    NpcPenaltyChance,
     SelectorArea,
     SpellCaption,
     SkillCaption,
@@ -295,6 +314,19 @@ impl Binding {
             self,
             Self::SheetValue
                 | Self::FeedbackText
+                | Self::MessageText
+                | Self::MessageTitle
+                | Self::SkillMinimum
+                | Self::DegreeMinimum
+                | Self::MessageDetail
+                | Self::MessageWideText
+                | Self::MessageWideTitle
+                | Self::MessageWideDetail
+                | Self::SpellRequirement
+                | Self::SpellCost
+                | Self::SpellDescription
+                | Self::NpcChance
+                | Self::NpcPenaltyChance
                 | Self::SpellCaption
                 | Self::SkillCaption
                 | Self::WeaponCounter
@@ -811,6 +843,17 @@ impl Label {
                     config.binding,
                     Some(
                         Binding::ItemName
+                            | Binding::MessageTitle
+                            | Binding::SkillMinimum
+                            | Binding::DegreeMinimum
+                            | Binding::MessageWideTitle
+                            | Binding::SpellRequirement
+                            | Binding::SpellCost
+                            | Binding::NpcCombatHint
+                            | Binding::NpcChance
+                            | Binding::NpcPenaltyChance
+                            | Binding::MapWest
+                            | Binding::MapSouth
                             | Binding::ItemMagicName
                             | Binding::ItemHexedName
                             | Binding::ItemProperties
@@ -924,6 +967,7 @@ pub(super) struct TextField<'a> {
     pub pixels: [u32; 2],
     pub scale: u32,
     pub centered: bool,
+    pub right: bool,
     pub wrap: bool,
     pub top: bool,
     pub editor: bool,
@@ -1017,7 +1061,9 @@ impl MenuFont {
         } else {
             (h.saturating_sub(ui_pixels(text.height(bounds[0], field.wrap, 100), scale)) / 2) as i32
         };
-        let align = if field.centered {
+        let align = if field.right {
+            Align::Right
+        } else if field.centered {
             Align::Center
         } else {
             Align::Left
@@ -1049,6 +1095,42 @@ impl MenuFont {
             suffix = start;
         }
         &value[suffix..]
+    }
+
+    /// The save lens narrows toward the bottom. Use the same glyph advances
+    /// and break rules as the renderer, with a different width on each row.
+    pub(super) fn lens_lines(
+        &self,
+        face: Option<&Arc<Face>>,
+        value: &str,
+        rows: &[[u32; 4]],
+    ) -> Vec<String> {
+        let text = match face {
+            Some(face) => face.text(value, self.font.clone()),
+            None => Text::new(&self.glyphs, self.font.clone(), self.native_height, value),
+        };
+        let mut lines = Vec::new();
+        let mut start = 0;
+        for &[_x, _y, width, _h] in rows {
+            let Some(line) = text.lines_from(start, width, true, 100).next() else {
+                break;
+            };
+            start = line.glyphs.end;
+            lines.push(text.slice(line.glyphs).glyphs.value());
+            if start >= text.glyphs.len() {
+                break;
+            }
+            if text
+                .slice(start..start + 1)
+                .glyphs
+                .value()
+                .trim()
+                .is_empty()
+            {
+                start += 1;
+            }
+        }
+        lines
     }
 
     pub(super) fn render(
@@ -1137,6 +1219,7 @@ struct CursorClip {
 
 pub(crate) struct Hud {
     pub(super) typography: Typography,
+    messages: Option<messages::Window>,
     combat_text: Option<combat_text::TextFloats>,
     components: Vec<Component>,
     font_profiles: BTreeMap<String, serde_json::Value>,
@@ -1612,6 +1695,10 @@ impl Hud {
                 .map(|style| combat_text::TextFloats::load(style, source, game, &typography))
                 .transpose()?,
             typography,
+            messages: theme
+                .messages
+                .map(|s| messages::Window::load(s, game, help.as_ref().map(|t| &t.mes)))
+                .transpose()?,
             cursor_frame: None,
             cursor_hidden: false,
             npc_gauges: None,
@@ -1938,6 +2025,7 @@ impl Hud {
             self.hover(None);
             self.item_examination(None);
             self.npc_examination(None);
+            self.clear_message();
             self.object_context(None);
             self.set_label(Binding::NpcContext, "");
         }
@@ -2171,7 +2259,7 @@ impl Hud {
                     || (component.config.journal_panel && !self.journal_open())
                     || (component.config.written_panel && self.written.is_none())
                     || !self.written_action_visible(component.config.action)
-                    || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::NpcName | Binding::NpcDetail | Binding::NpcDead | Binding::NpcLevel | Binding::NpcCombatHint | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
+                    || (matches!(component.config.binding, Some(Binding::NpcContext | Binding::NpcName | Binding::NpcDetail | Binding::NpcDead | Binding::NpcLevel | Binding::NpcCombatHint | Binding::NpcTarget | Binding::NpcChance | Binding::NpcPenaltyChance | Binding::ObjectPortrait | Binding::ObjectContext | Binding::ObjectLock | Binding::ObjectHp))
                         && (panel.is_some() || self.visible_selector().is_some()))
                     || (self.dialogue_open
                         && component.config.binding == Some(Binding::InventoryHover))
@@ -2409,8 +2497,7 @@ impl Hud {
             npc.filter(|n| n.dead).map_or("", |n| &n.detail),
         );
         self.set_label(Binding::NpcLevel, npc.map_or("", |n| &n.level));
-        let hint = npc.and_then(|n| n.combat_hint.as_deref()).unwrap_or("");
-        self.set_label(Binding::NpcCombatHint, hint);
+        let hint = self.target_message(npc.and_then(|n| n.combat_hint));
         let npc = npc?;
         if let Some(icon) = &npc.icon {
             self.set_lens_asset(Binding::ObjectPortrait, icon.clone());
@@ -2419,7 +2506,7 @@ impl Hud {
         Some(if self.bound(Binding::NpcName).is_some() {
             String::new()
         } else {
-            [&npc.name, &npc.detail, &npc.level, hint]
+            [&npc.name, &npc.detail, &npc.level, hint.as_str()]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
@@ -2799,6 +2886,17 @@ impl Hud {
                     &mut self.typography,
                     self.effective_scale,
                 )
+            } else if component.config.wrap
+                && label.outline.is_some()
+                && matches!(
+                    component.config.binding,
+                    Some(Binding::MessageDetail | Binding::SpellDescription)
+                )
+            {
+                // Preserve the governing attribute at the end of long skill
+                // descriptions, even with a wider replacement face.
+                self.typography
+                    .fit_wrapped(label.text(value), component.config.size)
             } else {
                 label.text(value)
             };
@@ -2964,7 +3062,8 @@ impl Hud {
                     .response
                     .is_some_and(|row| self.dialogue_available[row])
         });
-        let controls_changed = std::mem::replace(&mut self.hover, hover) != hover;
+        let hint_changed = self.track_sheet_hint(point, moved);
+        let controls_changed = std::mem::replace(&mut self.hover, hover) != hover || hint_changed;
         let was_waiting = self.hover_deadline.is_some();
         if moved || controls_changed {
             self.track_control_hover(point, controls_changed);
@@ -3127,12 +3226,12 @@ impl Hud {
     }
 
     pub fn draws(&self, running: bool) -> impl Iterator<Item = OverlayDraw<'_>> {
-        self.base_draws(running).chain(self.quantity_draws())
+        self.base_draws(running, true).chain(self.quantity_draws())
     }
 
     pub(super) fn quantity_draws(&self) -> impl Iterator<Item = OverlayDraw<'_>> {
         self.barter_quantity()
-            .then(|| self.component_draws(false, true))
+            .then(|| self.component_draws(false, true, false))
             .into_iter()
             .flatten()
     }
@@ -3141,6 +3240,7 @@ impl Hud {
         &self,
         running: bool,
         quantity_layer: bool,
+        include_feedback: bool,
     ) -> impl Iterator<Item = OverlayDraw<'_>> {
         self.placed
             .iter()
@@ -3148,15 +3248,18 @@ impl Hud {
             .filter_map(move |(index, placement)| {
                 let p = placement.as_ref()?;
                 let component = &self.components[index];
+                let feedback = component.config.binding == Some(Binding::FeedbackPanel)
+                    || component.parent.is_some_and(|i| {
+                        self.components[i].config.binding == Some(Binding::FeedbackPanel)
+                    });
                 if component
                     .config
                     .resource_icon
                     .is_some_and(|kind| kind != self.counter_kind)
-                    || (component.config.binding == Some(Binding::FeedbackPanel)
-                        || component.parent.is_some_and(|i| {
-                            self.components[i].config.binding == Some(Binding::FeedbackPanel)
-                        }))
-                        && !self.help_visible()
+                    || feedback
+                        && (!include_feedback || !self.message_visible(component.config.binding))
+                    || component.config.binding == Some(Binding::InventoryHover)
+                        && self.message_visible(Some(Binding::FeedbackPanel))
                 {
                     return None;
                 }
@@ -3195,6 +3298,11 @@ impl Hud {
                     .is_some_and(|action| !self.journal_action_visible(action))
                 {
                     return None;
+                }
+                if component.config.binding == Some(Binding::NpcTarget) {
+                    let window = self.messages.as_ref()?;
+                    window.target?;
+                    return Some(overlay(window.target_art(), p.full, p.rect));
                 }
                 if !component.config.ap_offsets.is_empty()
                     || component.config.binding == Some(Binding::ContainerThumb)
@@ -3374,12 +3482,39 @@ impl Hud {
                     .and_then(|label| label.centered_in)
                     .and_then(|panel| self.placed[panel.component].as_ref())
                     .unwrap_or(p);
+                let mut asset = asset;
+                if feedback
+                    && !self.help_visible()
+                    && component.config.binding == Some(Binding::FeedbackIcon)
+                {
+                    asset = self.messages.as_ref()?.icon()?;
+                }
+                if (feedback || component.config.binding == Some(Binding::MessageBackground))
+                    && let Some(lift) = self.message_lift()
+                {
+                    let rect = Rect {
+                        y: target.full.y - lift,
+                        ..target.full
+                    };
+                    let screen = Rect {
+                        x: 0,
+                        y: 0,
+                        w: self.size.0,
+                        h: self.size.1,
+                    };
+                    return Some(overlay(asset, rect, rect.intersect(screen)?));
+                }
                 Some(overlay(asset, target.full, target.rect))
             })
     }
 
-    pub(super) fn base_draws(&self, running: bool) -> impl Iterator<Item = OverlayDraw<'_>> {
-        self.component_draws(running, false)
+    pub(super) fn base_draws(
+        &self,
+        running: bool,
+        include_feedback: bool,
+    ) -> impl Iterator<Item = OverlayDraw<'_>> {
+        self.component_draws(running, false, include_feedback)
+            .chain(self.penalty_draws())
             .chain(
                 self.components
                     .iter()
@@ -3422,6 +3557,10 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
         return Err("theme exceeds 128 KiB".into());
     }
     let mut theme: Theme = toml::from_str(source)?;
+    // Bound the authored elements before expanding the fixed set of Fate rows.
+    if theme.hud.len() > 512 {
+        return Err("theme exceeds 512 components".into());
+    }
     if let Some(panel) = &theme.fate {
         if !(1..=256).contains(&panel.row_height) {
             return Err("Invalid Fate Point row height".into());
@@ -3439,7 +3578,6 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
         }
     }
     if theme.name.trim().is_empty()
-        || theme.hud.len() > 512
         || theme.fonts.len() > 32
         || theme
             .fit_viewport
@@ -3504,7 +3642,9 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
                 * (1 + variants + u32::from(hover_fill && e.hover_frame.is_none()));
         }
     }
-    if pixels > 4 * 1024 * 1024
+    // Include a bounded allowance for the alternate message faces.
+    let budget = 4 * 1024 * 1024 + u32::from(theme.messages.is_some()) * 256 * 1024;
+    if pixels > budget
         || theme.hud.iter().filter(|e| e.inventory_panel).count() > 1
         || theme.hud.iter().filter(|e| e.journal_panel).count() > 1
         || theme.fonts.values().any(|font| {
@@ -4244,6 +4384,123 @@ pub(super) mod tests {
         let path = package.0.join("typography.toml");
         fs::write(&path, format!("preset = 'readable-classic'\n{roles}")).unwrap();
         Hud::load_with_override(&ThemeSource::hud(), game, Some(175), Some(&path)).unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic atlas and hardware Vulkan"]
+    fn installed_m164_coordinate_wells_preserve_mapmain() {
+        let mut game =
+            Vfs::from_game(std::env::var_os("ARCANUM_GAME_DIR").unwrap(), Policy::Ce).unwrap();
+        let package = Package::new();
+        let preset = package.0.join("typography.toml");
+        fs::write(&preset, "preset = 'readable-classic'").unwrap();
+        for user in [None, Some(preset.as_path())] {
+            let mut hud =
+                Hud::load_with_override(&ThemeSource::map(), &mut game, None, user).unwrap();
+            hud.set_map_view(MapView::World);
+            for (size, scale) in [
+                ((800, 600), 100),
+                ((1280, 720), 125),
+                ((1365, 813), 150),
+                ((1920, 1080), 175),
+                ((1027, 711), 75),
+            ] {
+                hud.set_scale(scale);
+                hud.layout(size);
+                let frame = hud
+                    .components
+                    .iter()
+                    .position(|c| c.config.id == "frame")
+                    .unwrap();
+                let base = hud.placed[frame].as_ref().unwrap();
+                let (bounds, scale) = (base.full, base.scale);
+                let wells = [Binding::MapWest, Binding::MapSouth];
+                for (binding, top) in wells.into_iter().zip([159, 191]) {
+                    let (r, _) = hud.bounds(binding).unwrap();
+                    assert_eq!(
+                        r,
+                        Rect {
+                            x: bounds.x + (707 * scale / 100) as i32,
+                            y: bounds.y + (top * scale / 100) as i32,
+                            w: 60 * scale / 100,
+                            h: 18 * scale / 100,
+                        }
+                    );
+                    assert!(
+                        hud.components[hud.bound(binding).unwrap()]
+                            .config
+                            .fill
+                            .is_none()
+                    );
+                }
+                let mut short = None;
+                for values in [["7 W", "1 S"], ["1078 W", "1000 S"], ["7 W", "1 S"]] {
+                    for (binding, value) in wells.into_iter().zip(values) {
+                        hud.set_label(binding, value);
+                    }
+                    let pixels = wells.map(|b| {
+                        &hud.components[hud.bound(b).unwrap()]
+                            .art
+                            .decoded
+                            .frame
+                            .pixels
+                    });
+                    for field in pixels {
+                        assert!(field.iter().any(|c| c[3] != 0));
+                        assert!(field.iter().any(|c| c[3] == 0));
+                    }
+                    if values[0] == "7 W" {
+                        if let Some(first) = &short {
+                            assert_eq!(pixels.map(Clone::clone), *first);
+                        } else {
+                            short = Some(pixels.map(Clone::clone));
+                        }
+                    } else if size == (1280, 720) {
+                        let with = render_hud(&hud, size);
+                        let (without, stride) = render_overlays(
+                            size,
+                            1,
+                            [],
+                            hud.draws(false).filter(|d| {
+                                !matches!(
+                                    d.asset.source.virtual_path.as_str(),
+                                    "ui/west" | "ui/south"
+                                )
+                            }),
+                        );
+                        let px = |x: i32, y: i32| (y as u32 * stride + x as u32 * 4) as usize;
+                        for binding in wells {
+                            let (r, _) = hud.bounds(binding).unwrap();
+                            let mut changed = 0;
+                            for y in r.y - 5..r.y + r.h as i32 + 6 {
+                                for x in r.x - 30..r.x + r.w as i32 + 10 {
+                                    let i = px(x, y);
+                                    if with.0[i..i + 4] != without[i..i + 4] {
+                                        assert!(r.contains((x as u32, y as u32)));
+                                        assert!(
+                                            without[i..i + 3].iter().all(|&c| c <= 1),
+                                            "overwrote ornament at {x},{y}: {:?}",
+                                            &without[i..i + 3]
+                                        );
+                                        changed += 1;
+                                    }
+                                }
+                            }
+                            assert!(changed > 30);
+                        }
+                        capture_panel(
+                            if user.is_some() {
+                                "coordinates-readable"
+                            } else {
+                                "coordinates-original"
+                            },
+                            size,
+                            with,
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

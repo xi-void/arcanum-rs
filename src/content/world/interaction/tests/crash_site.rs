@@ -81,6 +81,165 @@ fn advance(w: &mut InteractiveWorld, r: &mut InventoryReader, step: u64) {
 }
 
 #[test]
+#[ignore = "requires installed UAP and isolated altarpasswordinventory"]
+fn installed_m164_scripted_and_ordinary_examination() {
+    let s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f216ee54b9f5cd000ca77200000000")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&s);
+    let (allow, passport) = r.hovered_item_script(&mut w, Some(PASSPORT));
+    let passport = passport.unwrap();
+    assert!(!allow && passport.contains("Preston Radcliffe"));
+    assert_eq!(passport.kind, FeedbackKind::PrintLine(6));
+    assert!(Arc::ptr_eq(
+        &passport,
+        &r.hovered_item_script(&mut w, Some(PASSPORT)).1.unwrap()
+    ));
+    assert_eq!(r.hovered_item_script(&mut w, Some(MATCHBOOK)), (true, None));
+    let pack = r.contents(&w, None).unwrap();
+    let book = &pack
+        .entries
+        .iter()
+        .find(|i| i.id == MATCHBOOK)
+        .unwrap()
+        .examination;
+    assert_eq!(book.name, "Matchbook from The Roseborough Inn");
+    assert_eq!(book.weight, "Weight: 2 stone");
+    assert_eq!(
+        book.icon.as_ref().unwrap().source.virtual_path,
+        "art/interface/levelupicon.art"
+    );
+    let ring = items(&mut w, &mut r, VIRGIL, 0)
+        .into_iter()
+        .find(|(n, _)| *n == 2804)
+        .unwrap()
+        .1;
+    let (allow, ring) = r.hovered_item_script(&mut w, Some(&ring));
+    let ring = ring.unwrap();
+    assert!(!allow && ring.contains("P. Schuyler and Sons"));
+    assert_eq!(ring.kind, FeedbackKind::PrintLine(6));
+    assert_eq!(r.hovered_item_script(&mut w, None), (true, None));
+
+    w.cache.hover = w
+        .cache
+        .ordered
+        .iter()
+        .find(|row| {
+            w.cache
+                .structure(row.key)
+                .and_then(|s| s.fields.examine)
+                .is_some_and(|(id, _)| id == 1238)
+        })
+        .map(|row| row.key);
+    assert!(w.cache.hover.is_some() && r.examined_object(&mut w).is_none());
+    assert_eq!(w.feedback().kind, FeedbackKind::Examine(6));
+    assert!(w.ability_message().contains("wings of fire"));
+    assert!(w.script_state().global_flag(2128) && w.script_state().rumors.contains_key(&2012));
+    let camera = w.region.camera(s.tile).unwrap();
+    w.update_hover(None, SIZE, &camera, Duration::ZERO, Some(&mut r));
+    assert!(w.ability_message().is_empty());
+}
+
+#[test]
+#[ignore = "requires installed UAP"]
+fn installed_m164_scout_and_spells() {
+    use crate::{developer::PlayerCommand, prototype::SerializedPrototypeId};
+    let (w, r, mut s) = opening(true);
+    let scout = w
+        .cache
+        .ordered
+        .iter()
+        .find_map(|row| {
+            let (npc, tile) = w.cache.npc(row.key)?;
+            (r.npc_name(npc, false) == "Kite Scout").then_some((npc.id, tile))
+        })
+        .expect("Kite Scout near the wreck");
+    let (id, (x, y)) = scout;
+    s.tile = (x + 1, y);
+    let (mut w, mut r) = tulla::restore(&s);
+    let key = w.actor_order(id).unwrap();
+    pickable_frame(&w, key);
+    w.player_command(r.resources(), PlayerCommand::LearnAllSpells)
+        .unwrap();
+    for (i, spell) in [55, 60, 15, 22, 71, 1].into_iter().enumerate() {
+        r.assign_hotkey(&mut w, i, Some(HotkeyAbility::Spell(spell)), None)
+            .unwrap();
+    }
+    let weapon = w
+        .player_command(
+            r.resources(),
+            PlayerCommand::AddItem(SerializedPrototypeId(6117), 1),
+        )
+        .unwrap();
+    let bow = weapon["items"][0].as_str().unwrap();
+    w.player_command(
+        r.resources(),
+        PlayerCommand::AddItem(SerializedPrototypeId(7058), 20),
+    )
+    .unwrap();
+    for ranged in [false, true] {
+        if ranged {
+            r.change_equipment(
+                &mut w,
+                crate::content::character::EquipmentSlot::Weapon,
+                Some(bow),
+                None,
+            )
+            .unwrap();
+        }
+        for (turn_based, fast_turn_based) in [(true, false), (true, true), (false, false)] {
+            assert!(w.set_combat_mode(CombatMode {
+                turn_based,
+                fast_turn_based
+            }));
+            w.toggle_combat();
+            w.cache.hover = Some(key);
+            let npc = r.examined_npc(&mut w).unwrap();
+            assert_eq!(npc.name, "Kite Scout");
+            let hint = npc.combat_hint.unwrap();
+            assert!(
+                !hint.range && !hint.blocked && hint.percent <= 100,
+                "{hint:?}"
+            );
+            assert!(npc.icon.is_none() && npc.vitals.is_some());
+            w.toggle_combat();
+            w.cache.hover = Some(key);
+            assert!(r.examined_npc(&mut w).unwrap().combat_hint.is_none());
+            w.cache.hover = None;
+            assert!(r.examined_npc(&mut w).is_none());
+        }
+    }
+    w.set_turn_based(true);
+    w.toggle_combat();
+    snapshot(&w, &mut s);
+    if std::env::var("ARCANUM_M164_EXPORT").as_deref() == Ok("1") {
+        pit::write_playtest(&s, "M164 - Scout and spells", None);
+    }
+    let store = save::Store::user().unwrap();
+    if let Some(slot) = store.slots().unwrap().into_iter().find(|slot| {
+        slot.metadata
+            .as_ref()
+            .is_ok_and(|m| m.name == "M164 - Scout and spells")
+    }) {
+        s = store.load(&slot.id).unwrap();
+    }
+    let (mut w, mut r) = tulla::restore(&s);
+    w.cache.hover = w.actor_order(id);
+    assert!(r.examined_npc(&mut w).unwrap().combat_hint.is_some());
+    assert_eq!(
+        w.hotkeys()[0],
+        Some(Hotkey::Ability(HotkeyAbility::Spell(55)))
+    );
+    w.cache.inventory.character.mastery = Some(3);
+    let buff = w.learned_spell_info(15).unwrap();
+    assert_eq!((buff.fatigue, buff.upkeep), (2, Some((1, 20))));
+    w.cache.inventory.character.base[27] = 1;
+    let buff = w.learned_spell_info(15).unwrap();
+    assert_eq!((buff.fatigue, buff.upkeep), (5, Some((2, 20))));
+}
+
+#[test]
 #[ignore = "requires installed UAP and M160 exit choice"]
 fn installed_m160_hostile_handoff() {
     let mut s = save::Store::user().unwrap().load(EXIT).unwrap();

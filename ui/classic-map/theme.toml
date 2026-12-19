@@ -10,6 +10,11 @@ role = "hud"
 source = "vfs:art/interface/newtimes16font.art"
 color = [250, 250, 250, 255]
 
+[fonts.coordinates]
+role = "hud"
+source = "vfs:art/interface/newtimes16font.art"
+color = [255, 255, 255, 255]
+
 [[hud]]
 id = "frame"
 anchor = "center"
@@ -100,20 +105,20 @@ map_views = ["continent"]
 id = "west"
 parent = "frame"
 offset = [707, 159]
-size = [60, 21]
-font = "map"
+size = [60, 18]
+font = "coordinates"
 align = "left"
-fill = [0, 0, 0, 255]
+text_shadow = [0, 0, 0, 255]
 binding = "map-west"
 
 [[hud]]
 id = "south"
 parent = "frame"
 offset = [707, 191]
-size = [60, 21]
-font = "map"
+size = [60, 18]
+font = "coordinates"
 align = "left"
-fill = [0, 0, 0, 255]
+text_shadow = [0, 0, 0, 255]
 binding = "map-south"
 
 [[hud]]

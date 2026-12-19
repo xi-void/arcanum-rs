@@ -244,7 +244,10 @@ impl InventoryReader {
         }
         w.cancel_player_route();
         w.ability.selected = Some(abilities::Method::Skill(id));
-        w.ability.message = format!("{} — select a target", w.progression_rules().skills[id]);
+        w.ability_feedback(format!(
+            "{} — select a target",
+            w.progression_rules().skills[id]
+        ));
         Ok(())
     }
 
@@ -487,6 +490,27 @@ mod tests {
             r.assign_hotkey(&mut w, 2, Some(HotkeyAbility::Spell(ids[2].1)), None)
                 .is_err()
         );
+        // Check a single learned college before granting the capped mage build.
+        w.player_command(&mut r.vfs, PlayerCommand::LearnSpell("Harm".into()))
+            .unwrap();
+        let before = w.character_statistics();
+        let sector = w.cache.inventory.character.sector_aptitude;
+        w.cache.inventory.character.sector_aptitude = -100;
+        let temporary = crate::content::character::Adjustments::parse("wp +1").unwrap();
+        w.cache
+            .inventory
+            .rules
+            .temporary
+            .push((Arc::new(temporary), 1));
+        let after = w.character_statistics();
+        assert!(after.aptitude < 0 && after.aptitude < before.aptitude);
+        assert_eq!(after.attributes[6], before.attributes[6] + 1);
+        // Technical aptitude and temporary WP affect other checks, but CE
+        // still displays the definition's requirement and the preflight cost.
+        let harm = w.learned_spell_info(ids[0].1).unwrap();
+        assert_eq!((harm.minimum_wp, harm.fatigue), (6, 5));
+        w.cache.inventory.rules.temporary.pop();
+        w.cache.inventory.character.sector_aptitude = sector;
         w.player_command(&mut r.vfs, PlayerCommand::LearnAllSpells)
             .unwrap();
         for (slot, id) in ids {
@@ -718,6 +742,8 @@ mod tests {
         assert_eq!(place(&w, &divine[1]), carried);
         assert_eq!(place(&w, &sense[0]), Place::Consumed);
         assert_eq!(place(&w, &sense[1]), carried);
+        assert!(w.maintained_spells().next().is_some());
+        assert_eq!(w.maintained_player_spell(0), None);
         let due = w.cache.inventory.spell_deadline().unwrap();
         assert!(r.tick_magick(&mut w, due, Duration::from_secs(40)));
         assert_eq!(w.player_flags().0 & 0x300, 0x300);

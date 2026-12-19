@@ -71,6 +71,38 @@ pub struct Slot {
     pub metadata: Result<Metadata, String>,
 }
 
+/// Read from the selected snapshot, including version-one saves without a
+/// separate display header. Never retained as a second copy of the campaign.
+pub struct SlotInfo {
+    pub player: String,
+    pub portrait: i32,
+    pub level: i32,
+    pub seconds: u64,
+    pub story_state: i32,
+    pub map: String,
+    pub tile: (u32, u32),
+}
+
+#[derive(Debug)]
+pub enum ReadError {
+    Corrupt(String),
+    Other(String),
+}
+
+impl From<String> for ReadError {
+    fn from(reason: String) -> Self {
+        Self::Other(reason)
+    }
+}
+
+impl ReadError {
+    pub fn reason(self) -> String {
+        match self {
+            Self::Corrupt(reason) | Self::Other(reason) => reason,
+        }
+    }
+}
+
 pub struct Store(PathBuf);
 
 impl Store {
@@ -128,7 +160,10 @@ impl Store {
             else {
                 continue;
             };
-            let metadata = self.reader(id).and_then(|mut reader| reader.metadata());
+            let metadata = self
+                .reader(id)
+                .map_err(ReadError::reason)
+                .and_then(|mut reader| reader.metadata());
             let modified = entry
                 .metadata()
                 .ok()
@@ -155,18 +190,28 @@ impl Store {
             .ok_or("No saved games".into())
     }
 
-    fn reader(&self, id: &str) -> Result<Reader, String> {
+    fn reader(&self, id: &str) -> Result<Reader, ReadError> {
         let mut file =
             File::open(self.path(id)?).map_err(|error| format!("Save slot {id}: {error}"))?;
         let mut header = [0; 28];
-        file.read_exact(&mut header)
-            .map_err(|error| format!("Invalid save header: {error}"))?;
+        file.read_exact(&mut header).map_err(|error| {
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                ReadError::Corrupt(format!("Invalid save header: {error}"))
+            } else {
+                ReadError::Other(error.to_string())
+            }
+        })?;
         let word = |at| u32::from_le_bytes(header[at..at + 4].try_into().unwrap());
         if header[..8] != MAGIC {
-            return Err("Invalid Arcanum-RS save signature".into());
+            return Err(ReadError::Corrupt(
+                "Invalid Arcanum-RS save signature".into(),
+            ));
         }
         if word(8) != VERSION {
-            return Err(format!("Unsupported Arcanum-RS save version {}", word(8)));
+            return Err(ReadError::Other(format!(
+                "Unsupported Arcanum-RS save version {}",
+                word(8)
+            )));
         }
         let (metadata, preview, state) = (word(12) as usize, word(16) as usize, word(20) as usize);
         if metadata > MAX_METADATA
@@ -175,7 +220,7 @@ impl Store {
             || file.metadata().map_err(|err| err.to_string())?.len()
                 != (header.len() + metadata + preview + state) as u64
         {
-            return Err("Invalid save section sizes".into());
+            return Err(ReadError::Corrupt("Invalid save section sizes".into()));
         }
         Ok(Reader {
             file,
@@ -185,24 +230,58 @@ impl Store {
     }
 
     pub fn load(&self, id: &str) -> Result<State, String> {
+        self.checked_load(id).map_err(ReadError::reason)
+    }
+
+    pub fn checked_load(&self, id: &str) -> Result<State, ReadError> {
+        self.snapshot(id, None)
+    }
+
+    pub fn selected(&self, id: &str) -> Result<(SlotInfo, Vec<u8>), String> {
+        let mut image = Vec::new();
+        let state = self
+            .snapshot(id, Some(&mut image))
+            .map_err(ReadError::reason)?;
+        let (player, portrait, level) = state.objects.player_header();
+        Ok((
+            SlotInfo {
+                player: player.to_owned(),
+                portrait,
+                level,
+                seconds: super::travel::Clock::from_save(state.clock)
+                    .game_second(Default::default()),
+                story_state: state.scripts.story_state,
+                map: state.map,
+                tile: state.tile,
+            },
+            image,
+        ))
+    }
+
+    fn snapshot(&self, id: &str, image: Option<&mut Vec<u8>>) -> Result<State, ReadError> {
         let mut reader = self.reader(id)?;
         let [metadata, preview, state] = reader.lengths;
         let bytes = reader.read(metadata + preview + state)?;
         if checksum(&[&bytes]) != reader.checksum {
-            return Err("Save checksum mismatch".into());
+            return Err(ReadError::Corrupt("Save checksum mismatch".into()));
         }
-        decode_metadata(&bytes[..metadata])?;
+        decode_metadata(&bytes[..metadata]).map_err(ReadError::Corrupt)?;
         let state: State = serde_json::from_slice(&bytes[metadata + preview..])
             .map_err(|error| format!("Invalid saved gameplay state: {error}"))?;
         if state.facing >= 8 || !super::travel::Clock::valid_phase(state.clock.1) {
-            return Err("Invalid saved facing or clock phase".into());
+            return Err(ReadError::Corrupt(
+                "Invalid saved facing or clock phase".into(),
+            ));
         }
         state.scripts.validate()?;
+        if let Some(image) = image {
+            image.extend_from_slice(&bytes[metadata..metadata + preview]);
+        }
         Ok(state)
     }
 
     pub fn preview(&self, id: &str) -> Result<Vec<u8>, String> {
-        let mut reader = self.reader(id)?;
+        let mut reader = self.reader(id).map_err(ReadError::reason)?;
         reader.metadata()?;
         reader.read(reader.lengths[1])
     }
@@ -379,6 +458,12 @@ mod tests {
                 }
             })
             .unwrap();
+        scripts.story_state = 5;
+        let character = Character {
+            name: "Custom player".into(),
+            portrait: 1006,
+            ..Default::default()
+        };
         let state = State {
             map: "fixture".into(),
             tile: (32, 32),
@@ -387,7 +472,7 @@ mod tests {
             clock: (29, 3_000),
             scripts,
             objects: serde_json::from_value(serde_json::json!({
-                "character":Character::default(),"next_generated":0,"items":[],"unlocked":{},
+                "character":character,"next_generated":0,"items":[],"unlocked":{},
             }))
             .unwrap(),
             doors: Default::default(),
@@ -415,6 +500,14 @@ mod tests {
             .unwrap();
         let id = store.recent().unwrap();
         let loaded = store.load(&id).unwrap();
+        let (info, image) = store.selected(&id).unwrap();
+        assert_eq!(image, preview);
+        assert_eq!(info.player, "Custom player");
+        assert_eq!((info.level, info.portrait, info.story_state), (1, 1006, 5));
+        assert_eq!(
+            super::super::travel::Clock::calendar(info.seconds, 1885),
+            ("1/2/1885".into(), "05:00:24".into())
+        );
         assert_eq!(loaded.scripts, state.scripts);
         assert_eq!(loaded.town_notes[&2][0].pixel, (40, 20));
         assert_eq!(loaded.town_notes[&2][0].text, "Shop sign");
@@ -440,6 +533,7 @@ mod tests {
 
         let updated = State {
             tile: (33, 34),
+            scripts: legacy.scripts,
             ..state
         };
         assert!(
@@ -458,6 +552,10 @@ mod tests {
             .unwrap();
         assert_eq!(store.slots().unwrap().len(), 2);
         assert_eq!(store.load(QUICK).unwrap().tile, (33, 34));
+        for key in [id.as_str(), QUICK] {
+            let (info, _) = store.selected(key).unwrap();
+            assert_eq!((info.tile, info.story_state), ((33, 34), 0));
+        }
 
         let path = store.path(&id).unwrap();
         let good = fs::read(&path).unwrap();
@@ -466,10 +564,16 @@ mod tests {
         *last ^= 1;
         fs::write(&path, damaged).unwrap();
         assert_eq!(store.load(&id).err().unwrap(), "Save checksum mismatch");
+        assert!(matches!(
+            store.checked_load(&id),
+            Err(ReadError::Corrupt(_))
+        ));
+        assert!(store.selected(&id).is_err());
         let mut unsupported = good.clone();
         unsupported[8..12].copy_from_slice(&2u32.to_le_bytes());
         fs::write(&path, unsupported).unwrap();
         assert!(store.load(&id).err().unwrap().contains("version 2"));
+        assert!(matches!(store.checked_load(&id), Err(ReadError::Other(_))));
         fs::write(&path, &good[..good.len() - 1]).unwrap();
         assert!(store.load(&id).is_err());
         store.remove(&id).unwrap();

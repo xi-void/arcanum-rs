@@ -65,6 +65,15 @@ translated by half the authored unscaled dimensions and multiplied by the
 TMI scale. The stock local BMPs are 64×32. Local positions and pointer
 handling share the same UI-scale-aware transform as their map canvas.
 
+CE `wmap_ui_draw_coords` uses 60×18 fields at (707,200) and (707,232).
+Relative to the original frame's y=41 these become (707,159) and (707,191).
+Classic uses white NewTimes16 with a black shadow and left alignment. Each
+glyph layer is transparent and clipped to its field. The compositor draws
+`mapmain.art` underneath on every frame, so replacing a value restores the
+well without a black fill. The previous 60×21 fills covered 72 pixels of
+lower trim at the fitted 120% scale. Moving outside the canvas retains the
+last reading. Panning and zooming sample the same transform as picking.
+
 CE displays all mounted bitmap tiles on waitable town maps. For nonwaitable
 maps, the alpha retains each tile visited in the session and uses CE's
 neighbor-corner weights to interpolate the edge tint. Missing local

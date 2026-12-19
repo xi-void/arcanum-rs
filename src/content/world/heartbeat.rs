@@ -640,7 +640,7 @@ impl InventoryReader {
                     let line = dlg
                         .printed_line(speech.line, stats.gender == 0)
                         .ok_or("Missing floating dialogue line")?;
-                    w.ability.message = line.to_owned();
+                    w.ability.message = line.into();
                     Ok::<_, String>(Some(line.to_owned()))
                 }
             }

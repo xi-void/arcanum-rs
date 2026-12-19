@@ -357,7 +357,7 @@ impl InventoryReader {
         self.sync_fatigue_poses(world, now);
         match result {
             Ok((message, result)) => {
-                world.ability.message = message;
+                world.ability_feedback(message);
                 world.ability.last = Some(result);
             }
             Err(e) => world.ability.reject(method, &e),
@@ -587,9 +587,7 @@ impl Session {
         }
         let pc = &self.character;
         let cost = |mut n: i32| {
-            if pc.race() == 1 {
-                n = n.saturating_mul(2);
-            }
+            n = crate::content::magick::racial_cost(n, pc.race());
             if n > 0 && (pc.critter_flags | self.rules.temporary_critter) & 0x80000000 != 0 {
                 n = (n / 2).max(1);
             }
