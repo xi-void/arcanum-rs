@@ -55,6 +55,8 @@ struct VitalChanges {
     poison_timer: Option<crate::content::character::PoisonTimer>,
     #[serde(default)]
     poison_stats: Option<(i32, i32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poison_dr: Option<i32>,
     critter_on: u32,
     critter_off: u32,
     spell_on: u32,
@@ -410,6 +412,7 @@ impl Target {
                     true
                 }
                 "tgt_obj_t_pc" => self.subject == Subject::Player,
+                "tgt_party_critter" => self.party || self.subject == Subject::Player,
                 "tgt_non_party_critters" => {
                     !self.party && self.subject != Subject::Player && self.spell & 0x08004000 == 0
                 }
@@ -433,6 +436,9 @@ impl Target {
                 "tgt_obj_no_st_critter_unrevivifiable" => self.critter & 0x800000 == 0,
                 "tgt_obj_no_st_magically_held" => self.flags & 4 == 0,
                 "tgt_obj_damaged" => self.hp > 0 || self.critter & 0x780 != 0,
+                "tgt_obj_damaged_poisoned" => {
+                    self.hp > 0 || self.kind == Kind::Actor && self.poison > 0
+                }
                 "tgt_obj_poisoned" => self.poison > 0,
                 "tgt_obj_inven" => self.kind == Kind::Item && self.key.is_none(),
                 "tgt_object" | "tgt_obj_radius" => self.kind != Kind::Tile,

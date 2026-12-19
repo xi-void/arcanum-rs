@@ -183,7 +183,7 @@ fn installed_m150_trap_and_combat() {
     assert!(!w.player_moving());
 }
 
-fn cast_on(
+pub(super) fn cast_on(
     w: &mut InteractiveWorld,
     r: &mut InventoryReader,
     spell: usize,

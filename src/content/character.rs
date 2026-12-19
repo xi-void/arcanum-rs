@@ -346,11 +346,23 @@ impl Rules {
             .iter()
             .chain(&self.gender)
             .chain(&self.background)
-            .chain(self.worn.iter().map(AsRef::as_ref))
-            .chain(self.awards.iter().map(AsRef::as_ref))
+            .chain(self.external())
+    }
+
+    fn external(&self) -> impl Iterator<Item = &Adjustments> {
+        self.worn.iter().chain(&self.awards).map(AsRef::as_ref)
     }
 
     fn evaluate(&self, index: usize, base: i64) -> i64 {
+        self.adjust(index, base, self.modifiers())
+    }
+
+    fn adjust<'a>(
+        &'a self,
+        index: usize,
+        base: i64,
+        modifiers: impl Iterator<Item = &'a Adjustments>,
+    ) -> i64 {
         let mut sum = ModifierSum::default();
         let additive = |a: &Adjustments| match index {
             0..26 => a.stats[index],
@@ -358,8 +370,7 @@ impl Rules {
             31..47 => a.skills[index - 31],
             _ => a.special[index - 47],
         };
-        for (a, count) in self
-            .modifiers()
+        for (a, count) in modifiers
             .map(|a| (a, 1))
             .chain(self.temporary.iter().map(|(a, n)| (a.as_ref(), *n)))
         {
@@ -426,7 +437,7 @@ impl PoisonTimer {
         self.damage.min(self.recovery)
     }
 
-    pub(crate) fn advance(&mut self, level: &mut i32, rate: i32, now: u64) -> i32 {
+    pub(crate) fn advance(&mut self, level: &mut i32, rate: i32, resistance: i32, now: u64) -> i32 {
         let mut damage: i32 = 0;
         while *level > 0 && self.due() <= now {
             if self.recovery <= self.damage {
@@ -434,7 +445,11 @@ impl PoisonTimer {
                 self.recovery = self.recovery.saturating_add(120);
             } else {
                 let severity = 1 + i32::from(*level >= 200) + i32::from(*level >= 550);
-                damage = damage.saturating_add(severity);
+                // CE sends each pulse through combat_dmg as normal damage.
+                damage = damage.saturating_add(
+                    super::vitals::Channel::Normal
+                        .after_resistance(severity, &[resistance, 0, 0, 0, 0]),
+                );
                 self.damage = self.damage.saturating_add(15);
             }
         }
@@ -575,6 +590,10 @@ pub struct CharacterStatistics {
     pub current_health: i64,
     pub base: [i32; 28],
     pub attributes: [i32; 8],
+    /// Direction of the non-innate adjustment, before racial limits.
+    #[serde(skip)]
+    pub attribute_changes: [i8; 8],
+    pub poison_level: i32,
     pub race: i32,
     pub gender: i32,
     pub background: i32,
@@ -601,6 +620,10 @@ pub struct CharacterStatistics {
     pub reaction_adjustment: i64,
     pub armor_class: i32,
     pub defense: i32,
+    #[serde(skip)]
+    pub(crate) appraised_ac: i32,
+    #[serde(skip)]
+    pub(crate) appraised_resistance: [i32; 5],
     pub resistance: [i32; 5],
     pub unresolved: Vec<&'static str>,
 }
@@ -821,14 +844,17 @@ impl Character {
                 0
             })
         };
+        let poison_level = adjusted(i64::from(self.base[24]), 24, 0, 1000);
+        let penalty = |i| {
+            if matches!(i, 0 | 1) {
+                i64::from((poison_level / 100).min(3))
+            } else {
+                0
+            }
+        };
         let attributes: [i32; 8] = std::array::from_fn(|i| {
             adjusted(
-                i64::from(self.base[i]) + environmental_attribute(i)
-                    - if matches!(i, 0 | 1) {
-                        ((i64::from(self.base[24]) + rules.stat(24)).max(0) / 100).min(3)
-                    } else {
-                        0
-                    },
+                i64::from(self.base[i]) + environmental_attribute(i) - penalty(i),
                 i,
                 1,
                 i64::from(self.primary_max(i)),
@@ -944,6 +970,13 @@ impl Character {
             current_health: max_health - i64::from(self.health_damage),
             base: self.base,
             attributes,
+            poison_level,
+            // CE effect_adjust_stat_level_no_innate excludes race, gender and
+            // background. Include poison here too so its penalty can cancel gear.
+            attribute_changes: std::array::from_fn(|i| {
+                let base = i64::from(self.base[i]);
+                (rules.adjust(i, base - penalty(i), rules.external()) - base).signum() as i8
+            }),
             race: self.race(),
             gender: self.gender(),
             background: self.background,
@@ -1009,6 +1042,8 @@ impl Character {
                 + armor)
                 .clamp(0, 95) as i32,
             defense: 0,
+            appraised_ac: 0,
+            appraised_resistance: [0; 5],
             resistance: std::array::from_fn(|i| {
                 let constitution = if i == 3 {
                     5 * (constitution - 4).max(0)
@@ -1032,6 +1067,88 @@ impl Character {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn m165_poison_thresholds_and_non_innate_effects() {
+        let mut pc = Character::default();
+        pc.base[..8].fill(10);
+        let mut rules = Rules {
+            race: Some(Adjustments::parse("st +1").unwrap()),
+            gender: Some(Adjustments::parse("be +1").unwrap()),
+            background: Some(Adjustments::parse("in -1").unwrap()),
+            ..Default::default()
+        };
+        let stats = |pc: &Character, r: &Rules| pc.statistics(r, Some(0), 0, [0; 5], false);
+        let bare = stats(&pc, &rules);
+        assert_eq!(bare.attribute_changes, [0; 8]);
+        rules
+            .worn
+            .push(Adjustments::parse("dx +1, pe -1").unwrap().into());
+        for (dose, penalty) in [
+            (0, 0),
+            (99, 0),
+            (100, 1),
+            (101, 1),
+            (199, 1),
+            (200, 2),
+            (300, 3),
+            (550, 3),
+            (1000, 3),
+        ] {
+            pc.base[24] = dose;
+            let s = stats(&pc, &rules);
+            assert_eq!(s.attributes[..2], [11 - penalty; 2]);
+            assert_eq!(
+                s.attribute_changes,
+                [
+                    -penalty.signum() as i8,
+                    (1 - penalty).signum() as i8,
+                    0,
+                    0,
+                    0,
+                    -1,
+                    0,
+                    0
+                ]
+            );
+            assert_eq!(s.carry_capacity, 500 * (11 - penalty));
+            assert_eq!(s.speed, Some(11 - penalty));
+            assert_eq!(s.max_health, bare.max_health - 2 * i64::from(penalty));
+        }
+        pc.base[0] = 1;
+        assert_eq!(stats(&pc, &rules).attributes[0], 1);
+        pc.base[24] = 0;
+        rules
+            .temporary
+            .push((Adjustments::parse("dx -1, be -2, in +2").unwrap().into(), 1));
+        rules
+            .awards
+            .push(Adjustments::parse("pe +1").unwrap().into());
+        assert_eq!(
+            stats(&pc, &rules).attribute_changes,
+            [0, 0, 0, -1, 1, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn m165_poison_pulses_resist_individually_and_renew_without_reset() {
+        for (dose, damage) in [(99, 1), (199, 1), (200, 2), (549, 2), (550, 3), (1000, 3)] {
+            let mut level = dose;
+            let mut timer = None;
+            PoisonTimer::synchronize(&mut timer, 1, 0);
+            PoisonTimer::synchronize(&mut timer, level, 14);
+            let mut timer = timer.unwrap();
+            assert_eq!(timer.advance(&mut level, 8, 0, 14), 0);
+            assert_eq!(timer.advance(&mut level, 8, 0, 15), damage);
+            assert_eq!(
+                timer.advance(&mut level, 8, 50, 105),
+                6 * (damage - damage / 2)
+            );
+            assert_eq!(level, dose);
+            timer.advance(&mut level, 8, 0, 120);
+            assert_eq!(level, dose - 8);
+        }
+    }
     #[test]
     fn poison_hour_skip_matches_ordered_damage_and_recovery() {
         let mut timer = None;
@@ -1041,9 +1158,9 @@ mod tests {
         let (mut a, mut b) = (207, 207);
         let first_due = single.due();
         assert_eq!(first_due, 115);
-        let damage = single.advance(&mut a, 9, 3700);
+        let damage = single.advance(&mut a, 9, 0, 3700);
         let ticks = (100..=3700)
-            .map(|t| stepped.advance(&mut b, 9, t))
+            .map(|t| stepped.advance(&mut b, 9, 0, t))
             .sum::<i32>();
         assert_eq!((a, damage), (0, ticks));
         assert!(damage > 100);

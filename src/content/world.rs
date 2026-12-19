@@ -54,9 +54,9 @@ pub use inventory::combat::{CombatCaption, CombatHud, CombatLabel, CombatMode, T
 pub use inventory::rest::RestMode;
 pub use inventory::use_action::TargetedItem;
 pub use inventory::{
-    ACTIVE_SKILLS, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey, HotkeyAbility,
-    InventoryContents, InventoryEntry, InventoryReader, ItemExamination, NpcExamination, Objects,
-    PartyPortrait, SchematicComponent, WeaponResource,
+    ACTIVE_SKILLS, CombatRatings, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey,
+    HotkeyAbility, InventoryContents, InventoryEntry, InventoryReader, ItemExamination,
+    NpcExamination, Objects, PartyPortrait, SchematicComponent, WeaponResource,
 };
 pub use lighting::DynamicLightState;
 pub use prefetch::{DeveloperAction, InteractiveWorld, PrefetchStats, SoundEvent};

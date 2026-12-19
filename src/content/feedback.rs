@@ -8,6 +8,7 @@ pub enum Kind {
     PrintLine(i32),
     Examine(i32),
     Award(AwardKind),
+    Poison,
     TargetSpell(usize),
     Operation,
 }
@@ -64,8 +65,16 @@ impl Feedback {
     }
 
     pub fn award(kind: AwardKind, title: &str, description: &str) -> Self {
+        Self::titled(Kind::Award(kind), title, description)
+    }
+
+    pub(crate) fn poison(title: &str, description: &str) -> Self {
+        Self::titled(Kind::Poison, title, description)
+    }
+
+    fn titled(kind: Kind, title: &str, description: &str) -> Self {
         Self {
-            kind: Kind::Award(kind),
+            kind,
             title_end: Some(title.len()),
             text: format!("{title}\n{description}"),
         }

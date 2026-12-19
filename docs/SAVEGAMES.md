@@ -401,6 +401,95 @@ The first two native saves already record peaceful departure (f2323) and a consu
 
 Use the follow-up `play` path for the installed M160 suite above. It needs the new native slots. The headless Classic map control also uses the exported World map hint slot.
 
+### M165 combat and status feedback
+
+**Native checks pending.** From the repository root, use one optimized
+window. The two isolated config directories select Normal difficulty,
+floating combat text and the named typography preset. The personal config
+and save store are untouched.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m165-playtest"
+game="$HOME/Work/arcanum-ce-test"
+profile=original-classic
+slot=000000000000000018f29970fecaf91900002e9a00000000
+XDG_CONFIG_HOME="$play/$profile" XDG_DATA_HOME="$play" \
+  ./target/release/arcanum-rs play "$game" --windowed --window-size 800 600 \
+  --ui classic --ui-scale 100 --no-debug --no-rpc --load-slot "$slot"
+```
+
+Use Escape → Load Game to switch rows. For Readable Classic, exit, set
+`profile=readable-classic`, and repeat the launch with `1280 720` and
+`--ui-scale 125` or `1920 1080` and `--ui-scale 175`. Check the hit areas
+again after changing scale with `[` and `]`. Use a new slot for manual
+save/restart checks. Leave the checkpoints intact.
+
+| Checkpoint | Slot | Expected result |
+|---|---|---|
+| Expert melee | `000000000000000018f2abb5d511095b0000f61300000000` | Schuyler, Esquire (100,92). Turn-based combat, unarmed. Hover the adjacent Zombie at (99,92) for **125%**. Equip the Repeater Rifle for **119%** with the light icon. |
+| Equipment | `000000000000000018f29970fecaf91900002e9a00000000` | Attack 7, Defense 30. DX 7 green, PE 9 red, IN 10 white. |
+| Wine and gloves | `000000000000000018f299712225843c00002e9a00000002` | ST 9 and CN 6 green, DX 6 white, IN 7, PE 8 and CH 5 red. |
+| Strong Poison | `000000000000000018f29971087b362500002e9a00000001` | 218, ST 6 and DX 4 red, 26 max HP. Use Cure Poison promptly for 138, ST 7, DX 5, max HP 28. |
+| Schuyler · Raethrys | `000000000000000018f29979ee08718200002e9a00000003` | Map 5002, (100,94) → (99,94). PR 40%, observed 012, HP 90/92. |
+| Schuyler · Esquire | `000000000000000018f299976febe91000002e9a00000006` | Same step. PR 25%, observed 024, HP 46/46. Recovery removes 5 each interval. |
+| Active poison · Raethrys | `000000000000000018f2997f11fd507e00002e9a00000004` | Spent trap. 012 before the first pulse. Lose 1 HP every 15 game seconds, clear at 120 with CN 12. |
+| Vendigroth · Raethrys | `000000000000000018f2998a26512ebe00002e9a00000005` | Map 5032, (2036,1927) → (2035,1927). ER 0%, observed 90 → 68 HP. |
+| Vendigroth · Esquire | `000000000000000018f299a277656f2f00002e9a00000007` | Same step. ER 10%, observed 46 → 24 HP. The two saves draw different raw rolls. |
+| Entangle control | `000000000000000018f17a71de1c60ba00093cfc00000000` | Original M150 `entangle?`, map 5003. Walk from (107,99) to (104,108). Spell 51 stops walking and distant Use for two 80-game-second intervals. Check movement after expiry. |
+
+1. In Equipment, hover each illustration and each total. Look for large
+   inward-aligned white numbers, red sword or blue shield highlight and
+   two aligned columns. Expect 25% Base To Hit, 1–7 physical, 1–3 fatigue,
+   10–35 poison and zero fire and electricity. Defense gives AC 18,
+   DR 26%, magick 0, electrical 20%, fire 5% and poison 25%. Remove
+   shield and armor for Defense 16. With helmet and gloves still on,
+   unarmed and Short Bow give Attack 4, Revolver 5. Equip the sword
+   again for 7. Check a follower's own values from the party equipment view.
+2. Remove and replace gloves (DX 6 → 7) and helmet (PE 10 → 9). Hold
+   Shift while dropping Wine on the Use hand. Compare with the Wine slot.
+   The opposed DX changes cancel. After 2,880 game seconds or one hour
+   of rest, check the original gear colors. Use the same Shift gesture for
+   Cure Poison. A 218 dose causes 2 damage per pulse and 138 causes 1.
+3. Each pre-trap step is **one tile up and right** from the feet, 40 px
+   right and 20 px up at world zoom 1. If detection stops movement,
+   step again to trigger, or try Disarm Traps and reload to compare.
+   The poison hit should flash around the actor, play the poison notification
+   and show the skull and absorbed amount with the cursor over empty ground.
+   Look for a yellow-green vial, white shadowed counter and independently
+   falling HP. Save to a new slot and restart while poisoned. Check that the
+   receipt does not replay and the vial turns red when the counter disappears.
+4. Expect the electrical arc, crack, HP loss and ordinary red vial. No
+   poison should appear. Re-cross a spent tile after reloading or returning.
+   The table records direct headless walks. Changes to movement, detection
+   or combat can change the roll. A raw 30 costs 30 HP at 0% ER and 27 at 10%.
+5. In Expert melee, hover the Zombie one tile up and right without attacking.
+   Expect a centered white “To Hit:” above 125% in the red bullseye. With
+   the rifle, 119% moves to the top and the bulb appears below. Switch
+   back to clear it. The original Schuyler · Esquire slot also gives
+   119% at (99,92) and 105% at (100,86) with the rifle in combat mode.
+   The vanilla 127% reference uses a different attacker.
+6. Check both profiles at 800×600 and 1280×720. The HP and fatigue
+   digits sit on solid black inside the brass frames. Watch a pulse
+   and spend fatigue, then recover. Check that the old digits disappear
+   and that poison has no black panel over the vial.
+
+**Provenance.** The [fixture test](../src/content/world/interaction/tests/combat_feedback.rs)
+uses fresh Crash Site Esquire for Equipment, Wine and gloves, and Strong
+Poison. Equipment grants
+8071, 8200, 10113, 6117, 6053, 6058, 8070 and 8111. Wine consumes 10113.
+Strong Poison grants 10095 and 10097 and consumes 10095. The trap rows
+relocate copies of M163 Raethrys `000000000000000018f256897697d2d0000e739f00000000`
+and Esquire `000000000000000018f2569a7c7cf4b8000e739f00000001` through the
+map transition path, reset camera offset and preserve the campaign loadouts.
+Active poison follows an actual walk. Those two source copies and the M150
+control are byte copies. The derived slots have no screenshot thumbnails.
+
+Expert melee derives from Schuyler · Esquire. It moves the player two
+tiles to (100,92), arranges the pack, stows rifle 6065, sets Melee to
+five ranks, trains through Expert and enters turn-based combat. To clear
+pack space it leaves 15085, 14099, two 14083, 7061, 6102, 14100, 8069
+and 6101 on the floor at the player's feet. Only this copy has those changes.
+
 ### M164 Classic feedback
 
 **Closed · Native visual acceptance granted.** The maintainer accepted the

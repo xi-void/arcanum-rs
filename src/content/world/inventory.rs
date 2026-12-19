@@ -71,6 +71,7 @@ pub(super) struct Session {
     pub(super) character: Character,
     level_up_notice: crate::content::PrimaryButtonNotice,
     pub(super) pending_level_sounds: usize,
+    pending_poison: i32,
     rules: Rules,
     accounts: trade::Accounts,
     restocks: stock::Events,
@@ -824,6 +825,19 @@ pub(super) fn parse_id(key: &str) -> Result<OriginalId, String> {
         .ok_or_else(|| "Expected an original GUID or a session item ID".into())
 }
 
+/// The same identified defenses and weapon ranges used in the two ratings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CombatRatings {
+    pub attack: i32,
+    pub to_hit: i32,
+    /// Physical, poison, electrical, fire, fatigue (CE damage order).
+    pub damage: [[i32; 2]; 5],
+    pub defense: i32,
+    pub ac: i32,
+    /// Physical, fire, electrical, poison, magick (CE resistance order).
+    pub resistance: [i32; 5],
+}
+
 /// Read-only presentation data projected from the same owner layout as inventory RPC.
 pub struct InventoryContents {
     pub columns: usize,
@@ -831,8 +845,7 @@ pub struct InventoryContents {
     pub entries: Vec<InventoryEntry>,
     pub equipment: Vec<InventoryEntry>,
     pub paperdoll_available: bool,
-    pub npc_totals: Option<[i32; 2]>,
-    pub player_attack: Option<i32>,
+    pub ratings: Option<CombatRatings>,
     pub portrait: Option<Arc<LoadedFrame>>,
     pub container_sound: Option<i32>,
     collects_keys: bool,
@@ -1142,9 +1155,8 @@ impl InventoryReader {
         let (stats, combat_totals, portrait) = if let Some(id) = wearer {
             let key = world.actor_order(id).ok_or("Character has left the map")?;
             let actor = self.target(world, abilities::Aim::Object(key))?;
-            let attack = world.cache.inventory.inventory_attack(Some(id), &actor);
+            let ratings = world.cache.inventory.inventory_ratings(Some(id), &actor);
             let stats = actor.stats.ok_or("Missing character statistics")?;
-            let totals = [attack, stats.defense];
             let portrait = if world.follower_orders(id).is_some() && stats.portrait > 0 {
                 self.portrait(stats.portrait)?
             } else {
@@ -1156,13 +1168,12 @@ impl InventoryReader {
                     .ok_or("Missing NPC portrait ART")?;
                 self.sheet_art(path, 0)?
             };
-            (stats, Some(totals), Some(portrait))
+            (stats, ratings, Some(portrait))
         } else if owner == Owner::Player && world.cache.player.is_some() {
             let actor = self.target(world, abilities::Aim::Player)?;
-            let attack = world.cache.inventory.inventory_attack(None, &actor);
+            let ratings = world.cache.inventory.inventory_ratings(None, &actor);
             let stats = actor.stats.ok_or("Missing player statistics")?;
-            let totals = [attack, stats.defense];
-            (stats, Some(totals), None)
+            (stats, ratings, None)
         } else {
             (world.character_statistics(), None, None)
         };
@@ -1261,16 +1272,27 @@ impl InventoryReader {
             equipment,
             portrait,
             paperdoll_available,
-            npc_totals: combat_totals.filter(|_| wearer.is_some()),
-            player_attack: combat_totals
-                .filter(|_| owner == Owner::Player)
-                .map(|[attack, _]| attack),
+            ratings: combat_totals,
             grid: layout.grid,
         })
     }
 }
 
 impl InteractiveWorld {
+    pub fn take_poison_notice(&mut self) -> Option<Feedback> {
+        let amount = std::mem::take(&mut self.cache.inventory.pending_poison);
+        if amount == 0 {
+            return None;
+        }
+        self.queue_sound(SoundEvent::Effect(3006));
+        Some(Feedback::poison(
+            self.interface_message(62),
+            &self
+                .interface_message(13)
+                .replacen("%d", &amount.to_string(), 1),
+        ))
+    }
+
     pub fn inventory_revision(&self) -> u64 {
         self.cache.inventory.revision
     }

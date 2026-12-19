@@ -5,6 +5,7 @@ scale = 125
 rest_messages = "mes/sleepui.mes"
 help_messages = "mes/intgame.mes"
 party_messages = "mes/follower_ui.mes"
+party_poison_image = "art/interface/followerframe_po.art"
 
 [messages]
 # Interface numbers in CE message order. Penalty offsets are relative to the bullseye.
@@ -12,11 +13,23 @@ script_icons = [442, 443, 444]
 skill_icons = [799, 800, 801, 802]
 curse = 440
 blessing = 441
+poison = 439
+poison_color = [255, 0, 0, 255]
+# CE display order, despite the reversed filenames in interface.mes.
+ratings = [675, 674]
 colleges = [446, 447, 448, 449, 450, 451, 452, 453, 454, 455, 456, 457, 458, 459, 460, 461]
 target = 582
 penalties = [586, 588, 587, 585, 584, 845, 846]
 penalty_slots = [[3, 27], [41, 27], [3, 47], [41, 47], [3, 67], [41, 67]]
 selector_lift = 158
+
+[messages.rating_cell]
+id = "combat-line-"
+parent = "control-feedback"
+offset = [79, 25]
+size = [145, 18]
+font = "body"
+role = "inventory.body"
 
 [combat_text]
 role = "combat"
@@ -669,8 +682,10 @@ binding = "fatigue-fill"
 [[hud]]
 id = "fatigue-value"
 parent = "bottom"
-offset = [755,137]
-size = [27,15]
+offset = [755, 137]
+size = [27, 13]
+fill = [0, 0, 0, 255]
+counter = { text_height = 12, outline_height = 15, bitmap_shadow = [10, 10, 10, 255] }
 binding = "fatigue-value"
 role = "hud"
 font = "counters"
@@ -1265,7 +1280,22 @@ size = [358, 266]
 image = "vfs:art/interface/loot_pd.art"
 
 [[hud]]
+id = "npc-attack-area"
+parent = "npc-paperdoll"
+rating = "npc-attack"
+offset = [75, 195]
+size = [55, 40]
+
+[[hud]]
+id = "npc-defense-area"
+parent = "npc-paperdoll"
+rating = "npc-defense"
+offset = [225, 195]
+size = [55, 40]
+
+[[hud]]
 id = "npc-inventory-attack"
+rating = "npc-attack"
 parent = "npc-paperdoll"
 offset = [105, 220]
 size = [22, 16]
@@ -1276,6 +1306,7 @@ align = "right"
 
 [[hud]]
 id = "npc-inventory-defense"
+rating = "npc-defense"
 parent = "npc-paperdoll"
 offset = [227, 220]
 size = [22, 16]
@@ -1456,24 +1487,6 @@ offset = [150, 331]
 size = [64, 63]
 image = "vfs:art/interface/cvr_boot.art"
 hover_message = "Boots"
-
-[[hud]]
-id = "attack"
-parent = "inventory-panel"
-inventory_views = ["inventory", "identify"]
-offset = [29, 318]
-size = [54, 71]
-image = "vfs:art/interface/totalattack.art"
-disabled = true
-
-[[hud]]
-id = "defense"
-parent = "inventory-panel"
-inventory_views = ["inventory", "identify"]
-offset = [254, 319]
-size = [83, 71]
-image = "vfs:art/interface/totaldefens.art"
-disabled = true
 
 [[hud]]
 id = "take-all"
@@ -1675,7 +1688,29 @@ role = "inventory.meta"
 font = "body"
 
 [[hud]]
+id = "inventory-sword"
+parent = "inventory-panel"
+inventory_views = ["inventory", "identify"]
+offset = [29, 318]
+size = [54, 71]
+rating = "attack"
+image = "vfs:art/interface/totalattack.art"
+hover_frame = 2
+
+[[hud]]
+id = "inventory-shield"
+parent = "inventory-panel"
+inventory_views = ["inventory", "identify"]
+offset = [254, 319]
+size = [83, 71]
+rating = "defense"
+image = "vfs:art/interface/totaldefens.art"
+hover_frame = 2
+
+[[hud]]
 id = "inventory-attack"
+rating = "attack"
+preserve_art_font = true
 parent = "inventory-panel"
 inventory_views = ["inventory", "identify"]
 offset = [80, 358]
@@ -1686,6 +1721,8 @@ align = "right"
 
 [[hud]]
 id = "inventory-defense"
+rating = "defense"
+preserve_art_font = true
 parent = "inventory-panel"
 inventory_views = ["inventory", "identify"]
 offset = [261, 358]
@@ -1858,6 +1895,7 @@ parent = "npc-target"
 offset = [8, 28]
 size = [64, 18]
 binding = "npc-combat-hint"
+preserve_art_font = true
 font = "body"
 align = "center"
 
@@ -1867,6 +1905,7 @@ parent = "npc-target"
 offset = [8, 46]
 size = [64, 20]
 binding = "npc-chance"
+preserve_art_font = true
 font = "chance"
 align = "center"
 
@@ -1876,6 +1915,7 @@ parent = "npc-target"
 offset = [8, 9]
 size = [64, 18]
 binding = "npc-penalty-chance"
+preserve_art_font = true
 font = "chance"
 align = "center"
 
@@ -2444,6 +2484,8 @@ size = [83, 47]
 image = "vfs:art/interface/gamble_box_off.art"
 
 [sheet]
+positive_color = [0, 255, 0, 255]
+negative_color = [255, 0, 0, 255]
 # CE passive regions in sheet coordinates. Each help area begins with a
 # charedit.mes entry. Row order is relative to the selected group.
 help_areas = [
@@ -2509,10 +2551,30 @@ image = "vfs:art/interface/redvial.art"
 binding = "health-fill"
 
 [[hud]]
+id = "poison-fill"
+parent = "health-vial"
+size = [28, 96]
+image = "vfs:art/interface/yelovial.art"
+binding = "poison-fill"
+
+[[hud]]
+id = "poison-value"
+parent = "bottom"
+offset = [12, 56]
+size = [35, 18]
+binding = "poison-value"
+preserve_art_font = true
+font = "counters"
+align = "center"
+text_shadow = [0, 0, 0, 255]
+
+[[hud]]
 id = "health-value"
 parent = "bottom"
-offset = [14, 137]
-size = [28, 15]
+offset = [15, 137]
+size = [29, 13]
+fill = [0, 0, 0, 255]
+counter = { text_height = 12, outline_height = 15, bitmap_shadow = [10, 10, 10, 255] }
 binding = "health-value"
 role = "hud"
 font = "counters"

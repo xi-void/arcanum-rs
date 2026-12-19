@@ -5,7 +5,7 @@ use arcanum_rs::content::{
     feedback::Kind,
     load_mes,
     script::awards::AwardKind,
-    world::{SpellInfo, TargetInfo},
+    world::{CombatRatings, SpellInfo, TargetInfo},
 };
 
 #[derive(Deserialize)]
@@ -15,6 +15,10 @@ pub(super) struct Style {
     skill_icons: [i32; 4],
     curse: i32,
     blessing: i32,
+    poison: Option<i32>,
+    poison_color: Option<Color>,
+    ratings: Option<[i32; 2]>,
+    pub(super) rating_cell: Option<Element>,
     colleges: [i32; 16],
     target: i32,
     penalties: [i32; 7],
@@ -30,6 +34,7 @@ impl Style {
             }
             Kind::Award(AwardKind::Blessing) => Some(self.blessing),
             Kind::Award(AwardKind::Curse) => Some(self.curse),
+            Kind::Poison => self.poison,
             Kind::Operation => Some(self.script_icons[0]),
             _ => None,
         }
@@ -38,6 +43,7 @@ impl Style {
 
 #[derive(PartialEq)]
 enum Active {
+    Rating(bool, CombatRatings),
     Notice(Feedback),
     Sheet(sheet::Hint),
     Spell {
@@ -69,6 +75,8 @@ impl Window {
             .script_icons
             .into_iter()
             .chain([style.curse, style.blessing, style.target])
+            .chain(style.poison)
+            .chain(style.ratings.into_iter().flatten())
             .chain(style.colleges)
             .chain(style.skill_icons)
             .chain(style.penalties)
@@ -116,6 +124,51 @@ impl Window {
         .zip(self.style.penalties)
         .filter(|(active, _)| *active)
         .map(|(_, id)| &self.art[&id])
+    }
+}
+
+fn combat_lines<'a>(
+    defense: bool,
+    info: CombatRatings,
+    label: impl Fn(i32) -> &'a str,
+) -> [String; 7] {
+    let value = |id, n| format!("{}: {n}", label(id));
+    let percent = |id, n| {
+        if n == 0 {
+            value(id, n)
+        } else {
+            format!("{}: {n}%", label(id))
+        }
+    };
+    if defense {
+        let [physical, fire, electrical, poison, magick] = info.resistance;
+        [
+            value(63, info.defense),
+            value(70, info.ac),
+            percent(64, physical),
+            percent(65, magick),
+            percent(66, electrical),
+            percent(67, fire),
+            percent(68, poison),
+        ]
+    } else {
+        let range = |id, [lo, hi]: [i32; 2]| {
+            if hi == 0 {
+                value(id, 0)
+            } else {
+                format!("{}: {lo}-{hi}", label(id))
+            }
+        };
+        let [physical, poison, electrical, fire, fatigue] = info.damage;
+        [
+            value(57, info.attack),
+            format!("{}: {}%", label(69), info.to_hit),
+            range(58, physical),
+            range(59, fatigue),
+            range(60, electrical),
+            range(61, fire),
+            range(62, poison),
+        ]
     }
 }
 
@@ -291,7 +344,21 @@ impl Hud {
         let mut cost = String::new();
         let mut minimum = String::new();
         let mut minimum_field = SkillMinimum;
-        if let Some(spell) = spell {
+        let mut lines = None;
+        let mut poison_color = None;
+        if self.inventory.view().is_some()
+            && notice.is_none()
+            && let Some((defense, info)) = self.inventory.combat_info()
+            && let Some(icons) = window.style.ratings
+        {
+            let key = Active::Rating(defense, info);
+            if window.active.as_ref() == Some(&key) {
+                return true;
+            }
+            window.active = Some(key);
+            window.icon = Some(icons[usize::from(defense)]);
+            lines = Some(combat_lines(defense, info, |n| world.interface_message(n)));
+        } else if let Some(spell) = spell {
             let key = Active::Spell {
                 id: spell.id,
                 fatigue: spell.fatigue,
@@ -374,6 +441,9 @@ impl Hud {
             }
             window.active = Some(Active::Notice(notice.clone()));
             window.icon = Some(icon);
+            if notice.kind == Kind::Poison {
+                poison_color = window.style.poison_color;
+            }
             let (binding, body) = if let Some((heading, body)) = notice.fields() {
                 title = heading;
                 detail = body;
@@ -398,11 +468,19 @@ impl Hud {
             self.clear_message();
             return false;
         }
+        if let Some(lines) = &lines {
+            title = &lines[0];
+        }
+        for i in 0..6 {
+            self.set_label(CombatLine(i), lines.as_ref().map_or("", |v| &v[i + 1]));
+        }
         for (normal, expanded, value) in [
             (MessageText, MessageWideText, text),
             (MessageDetail, MessageWideDetail, detail),
         ] {
-            self.set_label(normal, if wide { "" } else { value });
+            if let Some(index) = self.bound(normal) {
+                self.write_label_colored(index, if wide { "" } else { value }, poison_color);
+            }
             self.set_label(expanded, if wide { value } else { "" });
         }
         self.set_label(
@@ -476,6 +554,379 @@ mod tests {
     use super::super::tests::{capture_panel, readable_hud, render_hud};
     use super::*;
     use arcanum_rs::{content::world::HotkeyAbility, developer::PlayerCommand};
+
+    #[test]
+    #[ignore = "requires installed Classic fonts, bullseye and hardware Vulkan"]
+    fn installed_m165_bullseye_and_counters() {
+        use Binding::*;
+        let (world, mut reader, original) = inventory::tests::installed_inventory_hud();
+        let readable = readable_hud(reader.resources());
+        let mut npc = NpcExamination {
+            name: "Zombie".into(),
+            detail: String::new(),
+            dead: false,
+            level: "Level: 3".into(),
+            icon: None,
+            vitals: None,
+            combat_hint: None,
+        };
+        for (profile, mut hud) in [("original", original), ("readable", readable)] {
+            hud.refresh_player_hud(&world);
+            for (size, scale) in [
+                ((800, 600), 100),
+                ((1280, 720), 125),
+                ((1365, 813), 150),
+                ((1920, 1080), 175),
+                ((1027, 711), 75),
+            ] {
+                hud.set_scale(scale);
+                hud.layout(size);
+                for (binding, x, width) in [(HealthValue, 15, 29), (FatigueValue, 755, 27)] {
+                    let (rect, factor) = hud.bounds(binding).unwrap();
+                    let bottom = hud.placed[field(&hud, "bottom")].as_ref().unwrap().full;
+                    assert_eq!(rect.x - bottom.x, (x * factor / 100) as i32);
+                    assert_eq!(rect.y - bottom.y, (137 * factor / 100) as i32);
+                    assert_eq!((rect.w, rect.h), (width * factor / 100, 13 * factor / 100));
+                    let digits = if binding == HealthValue { "165" } else { "133" };
+                    hud.set_label(binding, digits);
+                    let i = hud.bound(binding).unwrap();
+                    let image = hud.components[i].art.clone();
+                    let frame = &image.decoded.frame;
+                    assert!(frame.pixels.iter().all(|p| p[3] == 255));
+                    assert_eq!(frame.pixels[0], [0, 0, 0, 255]);
+                    assert!(frame.pixels.iter().any(|p| p[0] > 128));
+                    if profile == "original" {
+                        // The installed 18px Cloister frame has four blank
+                        // rows at the top. Vanilla ink starts on row 579.
+                        let first = frame.pixels.iter().position(|p| p[0] > 128).unwrap();
+                        assert_eq!(first / frame.width as usize, 1);
+                        assert_eq!(
+                            first % frame.width as usize,
+                            if binding == HealthValue { 5 } else { 3 }
+                        );
+                    }
+                    hud.set_label(binding, "088");
+                    assert_ne!(frame.pixels, hud.components[i].art.decoded.frame.pixels);
+                    hud.set_label(binding, digits);
+                    assert_eq!(frame.pixels, hud.components[i].art.decoded.frame.pixels);
+                }
+                assert!(
+                    hud.components[hud.bound(PoisonValue).unwrap()]
+                        .config
+                        .fill
+                        .is_none()
+                );
+                let clear = TargetInfo {
+                    percent: 127,
+                    ..Default::default()
+                };
+                let all = TargetInfo {
+                    percent: 0,
+                    strength: true,
+                    range: true,
+                    perception: true,
+                    light: true,
+                    injury: true,
+                    blocked: true,
+                    aptitude: true,
+                };
+                hud.target_message(Some(all));
+                assert_eq!(hud.penalty_draws().count(), 6);
+                let window = hud.messages.as_ref().unwrap();
+                for (icon, id) in window.penalties().zip([586, 588, 587, 585, 584, 845, 846]) {
+                    assert!(Arc::ptr_eq(icon, &window.art[&id]));
+                }
+                for (hint, badge) in [
+                    (
+                        TargetInfo {
+                            percent: 37,
+                            ..clear
+                        },
+                        None,
+                    ),
+                    (
+                        TargetInfo {
+                            blocked: true,
+                            ..Default::default()
+                        },
+                        Some(845),
+                    ),
+                    (
+                        TargetInfo {
+                            range: true,
+                            ..Default::default()
+                        },
+                        Some(588),
+                    ),
+                    (
+                        TargetInfo {
+                            percent: 119,
+                            light: true,
+                            ..clear
+                        },
+                        Some(585),
+                    ),
+                    (clear, None),
+                ] {
+                    npc.combat_hint = Some(hint);
+                    hud.npc_examination(Some(&npc));
+                    let chance = format!("{}%", hint.percent);
+                    let window = hud.messages.as_ref().unwrap();
+                    assert_eq!(window.style.target, 582);
+                    let mut icons = window.penalties();
+                    if let Some(id) = badge {
+                        assert!(Arc::ptr_eq(icons.next().unwrap(), &window.art[&id]));
+                        assert_eq!(value(&hud, NpcCombatHint), "");
+                        assert_eq!(value(&hud, NpcChance), "");
+                        assert_eq!(value(&hud, NpcPenaltyChance), chance);
+                    } else {
+                        assert_eq!(value(&hud, NpcCombatHint), "To Hit:");
+                        assert_eq!(value(&hud, NpcChance), chance);
+                        assert_eq!(value(&hud, NpcPenaltyChance), "");
+                    }
+                    assert!(icons.next().is_none());
+                    if hint.percent > 100 {
+                        let label = if badge.is_some() {
+                            NpcPenaltyChance
+                        } else {
+                            NpcChance
+                        };
+                        let c = &hud.components[hud.bound(label).unwrap()];
+                        let ink = ink_bounds(&c.art.decoded.frame).unwrap();
+                        assert!((2 * ink.x + ink.w as i32 - 64).abs() <= 2);
+                        assert!(
+                            c.label
+                                .as_ref()
+                                .unwrap()
+                                .font
+                                .source
+                                .ends_with("/flare14font.art")
+                        );
+                        let title = &hud.components[hud.bound(NpcCombatHint).unwrap()];
+                        assert!(
+                            title
+                                .label
+                                .as_ref()
+                                .unwrap()
+                                .font
+                                .source
+                                .ends_with("/flare12font.art")
+                        );
+                        capture_panel(
+                            &format!("m165-{profile}-bullseye-{}", hint.percent),
+                            size,
+                            render_hud(&hud, size),
+                        );
+                    }
+                }
+                hud.npc_examination(None);
+                assert_eq!(value(&hud, NpcCombatHint), "");
+                assert_eq!(value(&hud, NpcChance), "");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed UAP and hardware Vulkan"]
+    fn installed_m165_classic_ratings_poison_and_colors() {
+        use Binding::*;
+        use arcanum_rs::{content::character::EquipmentSlot, prototype::SerializedPrototypeId};
+        let (mut world, mut reader, original) = inventory::tests::installed_inventory_hud();
+        let readable = readable_hud(reader.resources());
+        let add = |world: &mut InteractiveWorld, reader: &mut InventoryReader, proto| {
+            world
+                .player_command(
+                    reader.resources(),
+                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                )
+                .unwrap()["items"][0]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for (slot, proto) in [
+            (EquipmentSlot::Weapon, 6058),
+            (EquipmentSlot::Helmet, 8071),
+            (EquipmentSlot::Gauntlet, 8200),
+        ] {
+            let id = add(&mut world, &mut reader, proto);
+            reader
+                .change_equipment(&mut world, slot, Some(&id), None)
+                .unwrap();
+        }
+        let mut profiles = [("original", original), ("readable", readable)];
+        for (profile, hud) in &mut profiles {
+            hud.refresh_player_hud(&world);
+            assert_eq!(value(hud, PoisonValue), "");
+            hud.open_inventory(&mut reader, &world, None).unwrap();
+            for (size, scale) in [
+                ((800, 600), 100),
+                ((1280, 720), 125),
+                ((1365, 813), 150),
+                ((1920, 1080), 175),
+                ((1027, 711), 75),
+            ] {
+                hud.set_scale(scale);
+                hud.layout(size);
+                for (id, icon, heading) in [
+                    ("inventory-sword", 675, "Total Attack"),
+                    ("inventory-attack", 675, "Total Attack"),
+                    ("inventory-shield", 674, "Total Defense"),
+                    ("inventory-defense", 674, "Total Defense"),
+                ] {
+                    let rect = hud.placed[field(hud, id)].as_ref().unwrap().rect;
+                    hud.hover(Some((
+                        rect.x as u32 + rect.w / 2,
+                        rect.y as u32 + rect.h / 2,
+                    )));
+                    assert!(hud.present_message(&world, None), "{id}");
+                    assert_eq!(hud.messages.as_ref().unwrap().icon, Some(icon));
+                    assert!(value(hud, MessageTitle).starts_with(heading));
+                    for i in 0..6 {
+                        assert!(value(hud, CombatLine(i)).contains(": "));
+                    }
+                    if icon == 675 {
+                        assert!(value(hud, CombatLine(0)).starts_with("Base To Hit: "));
+                        assert_eq!(value(hud, CombatLine(5)), "Poison: 10-35");
+                    } else {
+                        assert!(value(hud, CombatLine(1)).starts_with("Damage Resistance: "));
+                        assert!(value(hud, CombatLine(5)).starts_with("Poison Resistance: "));
+                    }
+                    if id == "inventory-attack" || id == "inventory-defense" {
+                        let control = if icon == 675 {
+                            "inventory-sword"
+                        } else {
+                            "inventory-shield"
+                        };
+                        let picture = &hud.components[field(hud, control)];
+                        assert_ne!(
+                            picture.art.decoded.frame.pixels,
+                            picture.state_art[0].as_ref().unwrap().decoded.frame.pixels
+                        );
+                        let c = &hud.components[field(hud, id)];
+                        assert_eq!(
+                            c.label.as_ref().unwrap().font.source,
+                            "vfs:art/interface/latinxcn30font.art"
+                        );
+                        assert!(!c.text.as_ref().unwrap().scalable());
+                        let ink = ink_bounds(&c.art.decoded.frame).unwrap();
+                        assert!(ink.h >= 20);
+                        assert!(if icon == 675 {
+                            ink.x + ink.w as i32 >= 21
+                        } else {
+                            ink.x <= 2
+                        });
+                        capture_panel(
+                            &format!("m165-{profile}-{icon}"),
+                            size,
+                            render_hud(hud, size),
+                        );
+                    }
+                }
+                hud.hover(None);
+                assert!(!hud.present_message(&world, None));
+            }
+            hud.close_inventory();
+            hud.sheet_action(Action::ToggleCharacter, &mut world, &mut reader)
+                .unwrap();
+            hud.refresh_sheet(&mut reader, &world);
+            hud.layout((1280, 720));
+            for (id, color) in [
+                ("attribute-1", [0, 255, 0, 255]),
+                ("attribute-5", [255, 0, 0, 255]),
+                ("attribute-4", [255; 4]),
+            ] {
+                assert_eq!(
+                    hud.components[field(hud, id)]
+                        .text
+                        .as_ref()
+                        .unwrap()
+                        .font
+                        .color,
+                    color,
+                    "{id}"
+                );
+            }
+            capture_panel(
+                &format!("m165-{profile}-sheet"),
+                (1280, 720),
+                render_hud(hud, (1280, 720)),
+            );
+            hud.close_sheet();
+        }
+        for (proto, expected) in [(10085, 56), (10085, 112), (10097, 32), (10097, 0)] {
+            let id = add(&mut world, &mut reader, proto);
+            reader.use_backpack_item(&mut world, &id, true).unwrap();
+            let dose = world.character_statistics().poison_level;
+            assert_eq!(dose, expected);
+            if dose == 112 {
+                let before = world.character_statistics().current_health;
+                let pulse = world.ability_character()["poison_timer"]["damage"]
+                    .as_u64()
+                    .unwrap();
+                world.update_ability_time(pulse);
+                assert_eq!(world.character_statistics().current_health, before - 1);
+            }
+            let notice = world.take_poison_notice();
+            assert_eq!(notice.is_some(), proto == 10085);
+            for (profile, hud) in &mut profiles {
+                hud.refresh_player_hud(&world);
+                assert_eq!(hud.poisoned, dose > 0);
+                assert_eq!(hud.health_percent < 100, dose != 56);
+                assert_eq!(
+                    value(hud, PoisonValue),
+                    if dose == 0 {
+                        String::new()
+                    } else {
+                        format!("{dose:03}")
+                    }
+                );
+                assert_eq!(
+                    hud.present_message(&world, notice.as_ref()),
+                    notice.is_some()
+                );
+                if notice.is_some() {
+                    assert_eq!(hud.messages.as_ref().unwrap().icon, Some(439));
+                    assert!(value(hud, MessageDetail).contains("unit(s) of poison"));
+                    let body = &hud.components[hud.bound(MessageDetail).unwrap()];
+                    assert_eq!(body.text.as_ref().unwrap().font.color, [255, 0, 0, 255]);
+                }
+                for (size, scale) in [((800, 600), 100), ((1280, 720), 125), ((1920, 1080), 175)] {
+                    hud.set_scale(scale);
+                    hud.layout(size);
+                    capture_panel(
+                        &format!("m165-{profile}-poison-{dose}"),
+                        size,
+                        render_hud(hud, size),
+                    );
+                }
+                if dose == 112 || dose == 0 {
+                    hud.sheet_action(Action::ToggleCharacter, &mut world, &mut reader)
+                        .unwrap();
+                    hud.refresh_sheet(&mut reader, &world);
+                    hud.layout((1280, 720));
+                    let color = |id| {
+                        hud.components[field(hud, id)]
+                            .text
+                            .as_ref()
+                            .unwrap()
+                            .font
+                            .color
+                    };
+                    assert_eq!(
+                        color("attribute-0"),
+                        if dose > 0 { [255, 0, 0, 255] } else { [255; 4] }
+                    );
+                    assert_eq!(
+                        color("attribute-1"),
+                        if dose > 0 { [255; 4] } else { [0, 255, 0, 255] }
+                    );
+                    hud.close_sheet();
+                }
+            }
+        }
+        assert_eq!(world.character_statistics().poison_level, 0);
+    }
 
     #[test]
     fn classic_message_categories_use_interface_ids() {

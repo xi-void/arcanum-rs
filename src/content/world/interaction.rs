@@ -2413,6 +2413,7 @@ pub(super) mod tests {
 
     mod arbalah;
     mod bank;
+    mod combat_feedback;
     mod companion_passage;
     mod crash_site;
     mod crash_site_loot;

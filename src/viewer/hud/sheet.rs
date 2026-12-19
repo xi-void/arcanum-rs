@@ -95,6 +95,8 @@ pub(super) struct Style {
     next_spell_color: Option<Color>,
     next_rank_color: Option<Color>,
     locked_color: Option<Color>,
+    positive_color: Option<Color>,
+    negative_color: Option<Color>,
     #[serde(default)]
     help_areas: Vec<[u16; 5]>,
     #[serde(default)]
@@ -810,10 +812,14 @@ impl Hud {
                 let text = self
                     .sheet
                     .text(field, &s, r, recipe.as_deref(), &components);
-                let color = self
-                    .sheet_style
-                    .as_ref()
-                    .and_then(|style| style.rank_color(field, &self.sheet));
+                let color = self.sheet_style.as_ref().and_then(|style| match field {
+                    Value::Attribute(index) => match s.attribute_changes.get(index)? {
+                        1 => style.positive_color,
+                        -1 => style.negative_color,
+                        _ => None,
+                    },
+                    _ => style.rank_color(field, &self.sheet),
+                });
                 self.write_label_colored(i, &text, color);
             } else if let Some(image) = c.sheet_image {
                 if matches!(image, Image::Portrait) {

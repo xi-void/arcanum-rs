@@ -13,6 +13,34 @@ pub(super) fn grant(w: &mut InteractiveWorld, r: &mut InventoryReader, proto: u3
 }
 
 #[test]
+#[ignore = "requires installed Virgil and party portraits"]
+fn installed_m165_follower_poison() {
+    let (mut w, mut reader, actor) = virgil();
+    let key = w.actor_order(actor).unwrap();
+    let mut target = reader
+        .target(&w, crate::content::world::abilities::Aim::Object(key))
+        .unwrap();
+    let poison = crate::content::vitals::Channel::Poison;
+    let before = target.stats.as_ref().unwrap().current_health;
+    w.cache.inventory.change_vitals(&mut target, poison, 101);
+    let portrait = |w: &InteractiveWorld, r: &mut InventoryReader| {
+        r.party_portraits(w)
+            .into_iter()
+            .find(|p| p.id == actor.key())
+            .unwrap()
+    };
+    assert_eq!(portrait(&w, &mut reader).poison_level, 101);
+    assert!(w.take_poison_notice().is_none());
+    let (mut w, mut reader) = campaign_at((92960, 82595), Some(&w));
+    let showing = portrait(&w, &mut reader);
+    assert_eq!(showing.poison_level, 101);
+    assert_eq!(showing.health[0], before - 2);
+    w.update_ability_time(15);
+    assert_eq!(portrait(&w, &mut reader).health[0], before - 3);
+    assert_eq!(w.character_statistics().poison_level, 0);
+}
+
+#[test]
 #[ignore = "requires installed original armour prototypes and SCRs"]
 fn installed_head_and_hand_slot_prototypes_support_wielding() {
     let (mut w, mut r) = scene_at("5011", Some((80, 102)), None);
@@ -463,6 +491,10 @@ fn installed_wearable_follower_uses_own_aptitude_and_equipment() {
     }
     let worn = stats(&w);
     assert_eq!(worn.attributes[5], before.attributes[5] - 1);
+    assert_eq!(worn.attribute_changes[5], -1);
+    assert_eq!(worn.attribute_changes[3], 1);
+    let inspected = r.contents(&w, Some(&npc)).unwrap().ratings.unwrap();
+    assert_eq!(inspected.defense, worn.defense);
     assert!(worn.attributes[3] > before.attributes[3]);
     assert!(worn.armor_class > before.armor_class && worn.resistance[0] > before.resistance[0]);
     assert_eq!(w.character_statistics().attributes, [8; 8]);
