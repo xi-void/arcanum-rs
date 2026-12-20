@@ -410,11 +410,10 @@ impl InventoryReader {
                 let channel = if fire { Channel::Fire } else { Channel::Normal };
                 let amount = channel.after_resistance(damage, &t.resistance);
                 let total = amount.saturating_mul(i32::try_from(pulses).unwrap_or(i32::MAX));
-                let before = t.hp;
                 let inv = &mut w.cache.inventory;
-                inv.damage_vital(&mut t, channel, total);
-                inv.note_death(&t, before, Some(emitter));
-                inv.combat_reward(&t, before, true);
+                let change = inv.damage_vital(&mut t, channel, total);
+                inv.note_death(&t, change, Some(emitter));
+                inv.combat_reward(&t, change, true);
                 changed |= total != 0;
             }
         }

@@ -142,7 +142,7 @@ pub(super) struct AttackRoll {
     pub hit: bool,
     pub critical: bool,
     pub critical_impact: bool,
-    location: Location,
+    pub(super) location: Location,
     dodge: bool,
     chance: i64,
     roll: i64,
@@ -387,7 +387,7 @@ impl Session {
         w: &Weapon,
         ammunition: u32,
         light_color: Option<[u8; 3]>,
-    ) -> (Value, Effects, Location) {
+    ) -> (Value, Effects, bool) {
         let roll = self.roll_strike(a, t, w, light_color);
         self.finish_strike(a, t, w, ammunition, roll, true)
     }
@@ -469,7 +469,7 @@ impl Session {
         ammunition: u32,
         result: AttackRoll,
         allow_damage: bool,
-    ) -> (Value, Effects, Location) {
+    ) -> (Value, Effects, bool) {
         let AttackRoll {
             hit,
             critical,
@@ -480,14 +480,15 @@ impl Session {
             roll,
             crit_roll,
         } = result;
-        let before = t.hp;
-        let source_before = a.hp;
+        let before = t.health();
+        let source_before = a.health();
         let mut values = [0; 5];
         let player_attack = a.subject == Subject::Player;
         let fumble = !hit && critical;
         let mut messages = Vec::new();
         let mut effects = Effects::default();
-        if (hit || fumble) && allow_damage {
+        let victim_before = if fumble { source_before } else { before };
+        if (hit || fumble) && allow_damage && victim_before.alive() {
             let source_spell = a.spell;
             let victim = if fumble { &*a } else { &*t };
             let protected = victim.protected_from_damage(w.uber)
@@ -535,7 +536,7 @@ impl Session {
                 }
                 let before_poison = receiver.poison;
                 if matches!(channel, Channel::Poison | Channel::Fatigue) && amount > 0 {
-                    self.change_vitals(receiver, channel, amount);
+                    self.write_vital(receiver, channel, amount);
                 }
                 values[i] = if channel == Channel::Poison {
                     (receiver.poison - before_poison).max(0)
@@ -555,25 +556,18 @@ impl Session {
             if !protected && (values[3] > 0 || w.damages_armor) {
                 effects.flags |= critical::DAMAGE_ARMOR;
             }
-            self.change_vitals(receiver, Channel::Normal, damage);
-            if damage > 20 && receiver.hp >= receiver.maximum {
-                let anim = match location {
-                    Location::Head => 17,
-                    Location::Leg => 19,
-                    _ => 18,
-                };
-                if let Some(id) = receiver.mobile() {
-                    self.magick.set_death_animation(id, anim);
-                } else if receiver.subject == Subject::Player {
-                    self.combat.player_death_anim = Some(anim);
-                }
-            }
-            if !fumble && w.skill == 2 && t.spell & 16 != 0 && a.spell & 16 == 0 {
+            self.write_vital(receiver, Channel::Normal, damage);
+            if !fumble
+                && source_before.alive()
+                && w.skill == 2
+                && t.spell & 16 != 0
+                && a.spell & 16 == 0
+            {
                 let mut burn = Channel::Fire.after_resistance(5, &a.resistance);
                 if t.subject == Subject::Player {
                     burn = self.difficulty.adjust(burn);
                 }
-                self.change_vitals(a, Channel::Fire, burn);
+                self.write_vital(a, Channel::Fire, burn);
             }
         }
         let actor = |target: &Target| match target.subject {
@@ -582,21 +576,29 @@ impl Session {
         };
         let attacker = actor(a);
         let defender = actor(t);
-        let burn = !fumble && a.hp > source_before;
-        self.note_death(t, before, attacker);
-        self.note_death(a, source_before, if burn { defender } else { attacker });
+        let heavy_hit_anim = match location {
+            Location::Head => 17,
+            Location::Leg => 19,
+            _ => 18,
+        };
+        let target = self.finish_health_change(t, before, heavy_hit_anim);
+        let source =
+            self.finish_health_change(a, source_before, if fumble { heavy_hit_anim } else { 18 });
+        let burn = !fumble && source.damage() > 0;
+        self.note_death(t, target, attacker);
+        self.note_death(a, source, if burn { defender } else { attacker });
         let allied = |actor: Actor| {
             actor.is_none() || self.combat.party.iter().any(|p| p.actor == actor && p.ally)
         };
         let credit = allied(attacker);
         let credit_burn = burn && allied(defender);
         let mut xp = if credit {
-            self.combat_reward(t, before, attacker.is_none())
+            self.combat_reward(t, target, attacker.is_none())
         } else {
             0
         };
         if credit_burn {
-            xp = xp.saturating_add(self.combat_reward(a, source_before, defender.is_none()));
+            xp = xp.saturating_add(self.combat_reward(a, source, defender.is_none()));
         }
         let outcome = match (hit, critical, dodge) {
             (true, true, _) => "Critical hit",
@@ -606,23 +608,23 @@ impl Session {
             _ => "Miss",
         };
         (
-            json!({"event":"attack","attacker":a.subject,"target":t.subject,"weapon":w.id.map(OriginalId::key),"skill":w.skill,"chance":chance.clamp(0,100),"roll":roll,"critical_roll":crit_roll,"outcome":outcome,"dodged":dodge,"location":location,"critical_flags":effects.flags,"messages":messages,"damage":values,"health_damage":t.hp-before,"attacker_health_damage":a.hp-source_before,"xp":xp,"target_hp":t.maximum.saturating_sub(t.hp).max(0),"ammo":ammunition,"cost":w.cost,"missile_art":w.missile}),
+            json!({"event":"attack","attacker":a.subject,"target":t.subject,"weapon":w.id.map(OriginalId::key),"skill":w.skill,"chance":chance.clamp(0,100),"roll":roll,"critical_roll":crit_roll,"outcome":outcome,"dodged":dodge,"location":location,"critical_flags":effects.flags,"messages":messages,"damage":values,"health_damage":target.damage(),"attacker_health_damage":source.damage(),"xp":xp,"target_hp":t.maximum.saturating_sub(t.hp).max(0),"ammo":ammunition,"cost":w.cost,"missile_art":w.missile}),
             effects,
-            location,
+            target.died() || source.died(),
         )
     }
     pub(in crate::content::world::inventory) fn combat_reward(
         &mut self,
         t: &Target,
-        before: i32,
+        change: HealthTransition,
         player_damage: bool,
     ) -> i32 {
         let Subject::Mobile(id) = t.subject else {
             return 0;
         };
-        if t.hp <= before
-            || before >= t.maximum
-            || t.maximum <= 0
+        if !change.before.alive()
+            || change.damage() <= 0 && !change.died()
+            || change.after.maximum <= 0
             || id.kind == u16::MAX
             || t.spell & 0x10000 != 0
         {
@@ -633,13 +635,15 @@ impl Session {
             .pools
             .entry(id.key())
             .or_insert(t.worth.map(|n| n.max(0)));
-        let ratio = i64::from(t.hp - before) * 100 / i64::from(t.maximum);
+        // CE combat_dmg pays for actual damage against the final maximum.
+        // critter_notify_killed awards the kill separately, even at zero damage.
+        let ratio = i64::from(change.damage()) * 100 / i64::from(change.after.maximum);
         let mut xp = (i64::from(pool[0]) * ratio / 100).min(i64::from(pool[1])) as i32;
         pool[1] -= xp;
         if !player_damage {
             xp = 0;
         }
-        if t.hp >= t.maximum {
+        if change.died() {
             self.combat.leader_kills.push(id);
             if t.has_dying_script {
                 self.combat
@@ -868,6 +872,185 @@ impl InventoryReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn poison_weapon(inv: &mut Session, pc: &Target) -> Weapon {
+        let item =
+            crate::content::inventory::tests::fixture_item(inv.state.generated_id(), 6053, 5);
+        let mut weapon = inv.weapon_stats(None, pc, Some(&item));
+        weapon.hit = 1000;
+        weapon.critical[0] = -100;
+        weapon.bounds = [[1; 2], [1; 2], [0; 2], [0; 2], [0; 2]];
+        inv.skill_random = serde_json::from_str("1").unwrap();
+        weapon
+    }
+
+    fn poison_strike(inv: &mut Session, damage: i32) -> (Target, Target, Weapon) {
+        let id = OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut pc = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+        pc.actor(&inv.character, &inv.statistics());
+        let mut npc = Character::default();
+        npc.base[24] = 99;
+        npc.health_damage = damage;
+        let mut foe = Target::new(Subject::Mobile(id), (1, 0), None, Kind::Actor);
+        let stats = inv.npc_statistics(id, &npc, Rules::default());
+        assert!(stats.attributes[2] < 20);
+        foe.actor(&npc, &stats);
+        foe.resistance = [0; 5];
+        foe.worth = [100, 100];
+        foe.alignment = 40;
+        assert_eq!((foe.poison, foe.maximum, foe.hp), (99, 30, damage));
+        let weapon = poison_weapon(inv, &pc);
+        (pc, foe, weapon)
+    }
+
+    #[test]
+    fn m165_poison_strike_kills_once_across_maximum_change() {
+        let mut inv = Session::default();
+        let (mut pc, mut foe, mut weapon) = poison_strike(&mut inv, 28);
+        let id = foe.mobile().unwrap();
+        let event = inv.strike(&mut pc, &mut foe, &weapon, 0, None).0;
+        assert_eq!(event["outcome"], "Hit");
+        assert_eq!(event["damage"], json!([1, 1, 0, 0, 0]));
+        assert_eq!(event["health_damage"], 1);
+        assert_eq!((foe.poison, foe.maximum, foe.hp), (100, 28, 29));
+        let actor = &serde_json::to_value(&inv.magick).unwrap()["actors"][id.key()];
+        assert!(inv.magick.down(id));
+        assert_eq!(actor["death_anim"], 7, "{actor} {event}");
+        assert_eq!(actor["decay_at"], 86400);
+        assert!(actor["poison_timer"].is_null());
+        assert!(inv.combat.falls.contains(&id));
+        assert_eq!(inv.combat.deaths, [(id, None)]);
+        assert_eq!(inv.combat.leader_kills, [id]);
+        assert_eq!(event["xp"], 23);
+        assert_eq!(inv.character.base[18..20], [23, -2]);
+        assert_eq!(inv.combat.pools[&id.key()], [0, 0]);
+
+        // A later heavy impact cannot restart the fall or replace its animation.
+        inv.combat.falls.clear();
+        inv.game_second += 60;
+        weapon.bounds[0] = [50; 2];
+        let repeat = inv.strike(&mut pc, &mut foe, &weapon, 0, None).0;
+        assert_eq!(repeat["outcome"], "Hit");
+        assert_eq!(repeat["xp"], 0);
+        assert_eq!(repeat["health_damage"], 0);
+        assert_eq!(inv.character.base[18..20], [23, -2]);
+        assert_eq!(inv.combat.deaths, [(id, None)]);
+        assert_eq!(inv.combat.leader_kills, [id]);
+        assert!(inv.combat.falls.is_empty());
+        assert_eq!(
+            actor,
+            &serde_json::to_value(&inv.magick).unwrap()["actors"][id.key()]
+        );
+    }
+
+    #[test]
+    fn m165_poison_strike_defers_only_the_kill_reward() {
+        let mut inv = Session::default();
+        let (mut pc, mut foe, weapon) = poison_strike(&mut inv, 28);
+        let id = foe.mobile().unwrap();
+        foe.has_dying_script = true;
+        let event = inv.strike(&mut pc, &mut foe, &weapon, 0, None).0;
+        assert_eq!((foe.maximum, foe.hp), (28, 29));
+        assert_eq!(event["xp"], 3);
+        assert_eq!(inv.character.base[18..20], [3, 0]);
+        assert_eq!(inv.combat.pools[&id.key()], [100, 97]);
+        assert_eq!(inv.combat.deaths, [(id, None)]);
+        assert_eq!(inv.combat.leader_kills, [id]);
+        assert_eq!(inv.combat.pending_kill_rewards[&id.key()], (20, 40));
+    }
+
+    #[test]
+    fn m165_poison_strike_separates_damage_and_kill_credit() {
+        for (injury, direct, xp, lethal) in [(26, 1, 3, false), (28, 0, 20, true)] {
+            let mut inv = Session::default();
+            let (mut pc, mut foe, mut weapon) = poison_strike(&mut inv, injury);
+            let id = foe.mobile().unwrap();
+            weapon.bounds[0] = [direct; 2];
+            let event = inv.strike(&mut pc, &mut foe, &weapon, 0, None).0;
+            assert_eq!(event["health_damage"], direct);
+            assert_eq!(
+                (foe.poison, foe.maximum, foe.hp),
+                (100, 28, injury + direct)
+            );
+            assert_eq!(event["xp"], xp);
+            assert_eq!(inv.character.base[18], xp);
+            assert_eq!(inv.character.base[19], if lethal { -2 } else { 0 });
+            assert_eq!(inv.magick.down(id), lethal);
+            assert_eq!(inv.combat.falls.contains(&id), lethal);
+            assert_eq!(inv.combat.deaths.len(), usize::from(lethal));
+            assert_eq!(inv.combat.leader_kills.len(), usize::from(lethal));
+        }
+    }
+
+    #[test]
+    fn m165_poison_critical_self_hit_credits_no_player_kill() {
+        let mut inv = Session::default();
+        let (mut pc, mut foe, mut weapon) = poison_strike(&mut inv, 28);
+        let id = foe.mobile().unwrap();
+        weapon.fate = Some(CriticalOutcome::Miss);
+        weapon.severity = [-100; 2];
+        let event = inv.strike(&mut foe, &mut pc, &weapon, 0, None).0;
+        assert_eq!(event["outcome"], "Critical failure");
+        assert_eq!(event["attacker_health_damage"], 1);
+        assert_eq!(event["health_damage"], 0);
+        assert_eq!((foe.poison, foe.maximum, foe.hp), (100, 28, 29));
+        assert_eq!(inv.combat.deaths, [(id, Some(id))]);
+        assert!(inv.combat.falls.contains(&id));
+        assert!(inv.combat.leader_kills.is_empty() && inv.combat.pools.is_empty());
+        assert_eq!(inv.character.base[18..20], [0, 0]);
+    }
+
+    #[test]
+    #[ignore = "requires installed UAP and isolated getblessingfromarbalah checkpoint"]
+    fn installed_m165_poison_strike_runs_dying_once() {
+        let save = crate::content::save::Store::user()
+            .unwrap()
+            .load("000000000000000018f15fc1ffda321a0008519000000001")
+            .unwrap();
+        let (mut w, mut r) = interaction::tests::tulla::restore(&save);
+        let id = npc::tests::actors(&w, script::Event::Dying, 2788)[0];
+        let mut foe = r.fighter(&w, Some(id)).unwrap();
+        let mut pc = r.fighter(&w, None).unwrap();
+        assert!(foe.has_dying_script && !w.script_state().global_flag(2643));
+        let inv = &mut w.cache.inventory;
+        let weapon = poison_weapon(inv, &pc);
+        inv.change_vitals(&mut foe, Channel::Poison, 99);
+        let maximum = foe.maximum;
+        let injury = maximum - 2 - foe.hp;
+        inv.change_vitals(&mut foe, Channel::Normal, injury);
+        foe.resistance = [0; 5];
+        let xp = inv.character.base[18];
+        let event = r
+            .resolve_strike(&mut w, &mut pc, &mut foe, &weapon, 0)
+            .unwrap();
+        assert_eq!(event["outcome"], "Hit", "{event}");
+        assert_eq!(
+            (foe.poison, foe.maximum, foe.hp),
+            (100, maximum - 2, maximum - 1),
+            "{event}"
+        );
+        assert!(w.script_state().global_flag(2643), "{}", w.combat_report());
+        r.run_dying_scripts(&mut w);
+        let inv = &w.cache.inventory;
+        assert_eq!(
+            inv.combat
+                .history
+                .iter()
+                .filter(|e| e["event"] == "dying_script")
+                .count(),
+            1
+        );
+        let expected = 160 * (100 / foe.maximum) / 100 + 32;
+        assert_eq!(event["xp"], expected);
+        assert_eq!(inv.character.base[18] - xp, expected);
+        assert_eq!(inv.combat.pools[&id.key()], [0, 0]);
+        assert!(inv.combat.pending_kill_rewards.is_empty());
+        assert!(inv.combat.deaths.is_empty() && inv.combat.leader_kills.is_empty());
+        assert!(inv.combat.falls.contains(&id));
+    }
 
     #[test]
     fn m165_bullseye_effectiveness_and_opposition() {

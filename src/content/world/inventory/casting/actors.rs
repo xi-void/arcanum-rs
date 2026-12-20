@@ -47,11 +47,8 @@ impl Session {
                 self.change_vitals(t, Channel::Poison, level - t.poison);
             }
             if damage > 0 && t.poison > 0 && t.spell & 0x10000 == 0 {
-                let before = t.hp;
-                self.damage_vital(t, Channel::Normal, damage);
-                if t.mobile().is_some() {
-                    self.note_death(t, before, None);
-                }
+                let change = self.damage_vital(t, Channel::Normal, damage);
+                self.note_death(t, change, None);
             }
         }
         None
@@ -560,23 +557,26 @@ impl Session {
         t: &mut Target,
         channel: Channel,
         amount: i32,
-    ) {
-        if amount > 0 && t.protected_from_damage(false) {
-            return;
+    ) -> HealthTransition {
+        if t.kind == Kind::Actor && !t.health().alive()
+            || amount > 0 && t.protected_from_damage(false)
+        {
+            return t.health().transition_to(t);
         }
-        let before = (t.hp, t.fatigue, t.poison);
-        self.change_vitals(t, channel, amount);
+        let (fatigue, poison) = (t.fatigue, t.poison);
+        let change = self.change_vitals(t, channel, amount);
         self.combat.caption(
             t,
             combat::CombatCaption::Damage {
-                health: t.hp - before.0,
-                fatigue: t.fatigue - before.1,
+                health: change.damage(),
+                fatigue: t.fatigue - fatigue,
             },
         );
-        if t.poison > before.2 {
+        if t.poison > poison {
             self.combat
-                .caption(t, combat::CombatCaption::Poison(t.poison - before.2));
+                .caption(t, combat::CombatCaption::Poison(t.poison - poison));
         }
+        change
     }
 
     // CE effect_add and effect_remove adjust damage by the change in
@@ -625,6 +625,20 @@ impl Session {
         t: &mut Target,
         channel: Channel,
         delta: i32,
+    ) -> HealthTransition {
+        let before = t.health();
+        self.write_vital(t, channel, delta);
+        // CE uses the torso animation for untargeted hits over 20 HP.
+        self.finish_health_change(t, before, 18)
+    }
+
+    // A strike writes multiple channels. Leave all death effects until
+    // finish_health_change has the final damage and effective maximum.
+    pub(in crate::content::world::inventory) fn write_vital(
+        &mut self,
+        t: &mut Target,
+        channel: Channel,
+        delta: i32,
     ) {
         if self.combat.god_mode && t.subject == Subject::Player && delta > 0 {
             return;
@@ -643,10 +657,9 @@ impl Session {
             && t.poison > 0
             && t.attributes[2] >= 20
         {
-            self.change_vitals(t, Channel::Poison, 0);
+            self.write_vital(t, Channel::Poison, 0);
         }
         let previous_hp = t.hp;
-        let previously_alive = previous_hp < t.maximum;
         let previous_poison = t.poison;
         if channel == Channel::Fatigue {
             self.combat.invalidate_fatigue();
@@ -705,37 +718,9 @@ impl Session {
                         self.character.recover_at = None;
                     }
                 }
-                _ => {
-                    self.character.health_damage = *v;
-                    if previously_alive && *v >= t.maximum {
-                        self.combat.player_death_anim = Some(if delta > 20 { 18 } else { 7 });
-                    } else if *v < t.maximum {
-                        self.combat.player_death_anim = None;
-                    }
-                }
+                _ => self.character.health_damage = *v,
             },
             Subject::Mobile(id) => {
-                if *v >= t.maximum
-                    && t.maximum > 0
-                    && !matches!(channel, Channel::Poison | Channel::Fatigue)
-                {
-                    // CE sub_459EA0 releases the caster's Familiar restriction on death.
-                    for run in &mut self.magick.active {
-                        if run
-                            .summons
-                            .iter()
-                            .any(|s| s.id == *id && s.npc_flags & 0x8000 != 0)
-                        {
-                            for b in run
-                                .bindings
-                                .iter_mut()
-                                .filter(|b| b.target == Subject::Player)
-                            {
-                                b.spell &= !0x40000000;
-                            }
-                        }
-                    }
-                }
                 let d = self.magick.actors.entry(id.key()).or_default();
                 match channel {
                     Channel::Poison => {
@@ -761,30 +746,7 @@ impl Session {
                             d.recover_at = None;
                         }
                     }
-                    _ => {
-                        d.health = Some(*v);
-                        d.dead = *v >= t.maximum && t.maximum > 0;
-                        if d.dead {
-                            d.poison_timer = None;
-                        }
-                        if d.dead && previously_alive {
-                            // CE combat_dmg selects the torso death for untargeted hits over 20 HP.
-                            d.death_anim = Some(if delta > 20 { 18 } else { 7 });
-                            d.vanish_after_fall = t.vanish_after_fall;
-                            d.decay_at = (!d.vanish_after_fall && t.critter2 & 0x40 == 0)
-                                .then(|| self.game_second.saturating_add(86400));
-                            self.combat.falls.insert(*id);
-                        } else if !d.dead {
-                            d.death_handled_by_script = false;
-                            d.vanish_after_fall = false;
-                            if !previously_alive {
-                                self.combat.clear_actor_pose(*id);
-                            }
-                            d.death_anim = None;
-                            d.decay_at = None;
-                            self.combat.falls.remove(id);
-                        }
-                    }
+                    _ => d.health = Some(*v),
                 }
             }
             Subject::Item(id)
@@ -812,6 +774,68 @@ impl Session {
             _ => (),
         }
     }
+
+    pub(in crate::content::world::inventory) fn finish_health_change(
+        &mut self,
+        t: &Target,
+        before: Health,
+        heavy_hit_anim: u8,
+    ) -> HealthTransition {
+        let change = before.transition_to(t);
+        if before.alive() == change.after.alive() {
+            return change;
+        }
+        let animation = change.died().then_some(if change.damage() > 20 {
+            heavy_hit_anim
+        } else {
+            7
+        });
+        match t.subject {
+            Subject::Player => {
+                self.combat.player_death_anim = animation;
+                if change.died() {
+                    self.character.poison_timer = None;
+                }
+            }
+            Subject::Mobile(id) => {
+                let d = self.magick.actors.entry(id.key()).or_default();
+                d.dead = change.died();
+                d.death_anim = animation;
+                if d.dead {
+                    d.poison_timer = None;
+                    d.vanish_after_fall = t.vanish_after_fall;
+                    d.decay_at = (!d.vanish_after_fall && t.critter2 & 0x40 == 0)
+                        .then(|| self.game_second.saturating_add(86400));
+                    self.combat.falls.insert(id);
+                    // CE sub_459EA0 releases the caster's Familiar restriction on death.
+                    for run in &mut self.magick.active {
+                        if run
+                            .summons
+                            .iter()
+                            .any(|s| s.id == id && s.npc_flags & 0x8000 != 0)
+                        {
+                            for b in run
+                                .bindings
+                                .iter_mut()
+                                .filter(|b| b.target == Subject::Player)
+                            {
+                                b.spell &= !0x40000000;
+                            }
+                        }
+                    }
+                } else {
+                    d.death_handled_by_script = false;
+                    d.vanish_after_fall = false;
+                    d.decay_at = None;
+                    self.combat.clear_actor_pose(id);
+                    self.combat.falls.remove(&id);
+                }
+            }
+            _ => (),
+        }
+        change
+    }
+
     pub(in crate::content::world::inventory) fn permanent_flags(
         &mut self,
         t: &Subject,
@@ -1074,7 +1098,7 @@ mod tests {
         assert_eq!((d.health, d.poison), (Some(injury + 1), Some(0)));
         assert!(next.is_none() && d.poison_timer.is_none());
         assert!(!d.dead, "maximum {}, actor {d:?}", t.maximum);
-        assert_eq!(t.maximum - t.hp, 2);
+        assert_eq!((t.hp, t.maximum, t.maximum - t.hp), (28, 30, 2));
         assert_eq!(t.attributes[..2], [8, 8]);
         assert_eq!(d.poison_stats.unwrap().1, t.maximum);
         assert_eq!(deaths(&inv), 0);
@@ -1088,8 +1112,10 @@ mod tests {
             let (mut inv, mut t, _) = poisoned_npc(1, immune);
             let id = t.mobile().unwrap();
             let injury = t.hp;
-            inv.damage_vital(&mut t, Channel::Normal, damage);
-            inv.note_death(&t, injury, None);
+            let change = inv.damage_vital(&mut t, Channel::Normal, damage);
+            inv.note_death(&t, change, None);
+            assert_eq!(change.damage(), damage);
+            assert_eq!(change.died(), lethal);
             let d = &inv.magick.actors[&id.key()];
             assert_eq!(d.health, Some(injury + damage));
             assert_eq!(d.poison, Some(if immune { 0 } else { 100 }));
@@ -1100,12 +1126,57 @@ mod tests {
             assert_eq!(inv.combat.falls.contains(&id), lethal);
             assert_eq!(deaths(&inv), usize::from(lethal));
             if lethal {
-                let before = t.hp;
-                inv.damage_vital(&mut t, Channel::Normal, 1);
-                inv.note_death(&t, before, None);
+                let repeat = inv.damage_vital(&mut t, Channel::Normal, 1);
+                inv.note_death(&t, repeat, None);
                 assert_eq!(deaths(&inv), 1);
             } else {
                 assert_eq!(t.maximum - t.hp, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn m165_poison_spell_uses_the_final_maximum_for_actor_and_device_deaths() {
+        let table = crate::mes::Mes::parse_text(concat!(
+            "{1000}{AoE: Tgt_Object}{1001}{Cost: 3}",
+            "{1005}{[Begin], Type: Damage, DmgType: Dmg_Poison, Dmg: 1-1}"
+        ))
+        .unwrap();
+        let spell = Program::decode(&table, 0).unwrap();
+        for source in [Some(Subject::Player), None] {
+            let mut inv = Session::default();
+            let id = OriginalId {
+                kind: 2,
+                payload: [1; 16],
+            };
+            let mut t = Target::new(Subject::Mobile(id), (0, 0), None, Kind::Actor);
+            t.actor(&inv.character, &inv.statistics());
+            t.resistance = [0; 5];
+            t.worth = [100, 100];
+            inv.change_vitals(&mut t, Channel::Poison, 99);
+            inv.change_vitals(&mut t, Channel::Normal, 28);
+            for first in [true, false] {
+                let died = apply_vital_from(
+                    &mut inv,
+                    &mut t,
+                    &spell.components[0],
+                    100,
+                    0,
+                    source.as_ref(),
+                );
+                assert_eq!(died, first);
+                assert_eq!((t.poison, t.maximum, t.hp), (100, 28, 28));
+                assert_eq!(inv.magick.actors[&id.key()].death_anim, Some(7));
+                assert!(inv.combat.falls.contains(&id));
+                assert_eq!(deaths(&inv), usize::from(source.is_some()));
+                assert_eq!(
+                    inv.combat.device_deaths.len(),
+                    usize::from(source.is_none())
+                );
+                assert_eq!(
+                    inv.character.base[18],
+                    if source.is_some() { 20 } else { 0 }
+                );
             }
         }
     }
@@ -1447,7 +1518,7 @@ mod tests {
             let xp = inv.character.base[18];
             assert_eq!(xp, 192);
             assert!(inv.character.base[19] < 0);
-            assert_eq!(inv.combat_reward(&t, t.hp, true), 0);
+            assert_eq!(inv.combat_reward(&t, t.health().transition_to(&t), true), 0);
             apply_vital(&mut inv, &mut t, &harm.components[0], 100, 0);
             assert_eq!(inv.character.base[18], xp);
         }

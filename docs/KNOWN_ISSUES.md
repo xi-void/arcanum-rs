@@ -49,6 +49,18 @@ and missing poison and trap feedback.
   refreshes NPC maximum HP before a simultaneous pulse. The review fix
   passed 14 focused portable checks, 10 installed controls, 370 default
   and 420 windowed tests, formatting and strict Clippy.
+* **P1 · Corrected in headless tests.** The [second PR 173 finding](https://github.com/xi-void/arcanum-rs/pull/173#discussion_r4989005479)
+  reproduced at `bc5bdd0`. A strike with one poison and one normal damage
+  took a living NPC from 28 damage against 30 HP to 29 against 28 HP.
+  Testing the old damage against the new maximum skipped the fall,
+  Dying and kill credit. [Strike resolution](../src/content/world/inventory/combat/resolution.rs)
+  now uses the same [health transition](CONTENT_FORMATS.md#poison-and-attribute-effects)
+  for death effects, dispatch and rewards. The 100 XP fixture awards
+  3 damage XP and a 20 XP kill bonus once. The installed Arbalah
+  checkpoint ran Dying once and paid the deferred bonus. The review fix
+  passed 22 focused checks, 14 installed controls including Dying
+  interception, 376 default and 426 windowed tests, formatting and
+  strict Clippy.
 * **Targeting follow-up.** M164 capped the preview at 100 and used
   malfunction risk for the magick/tech badge. The [CE preview calculation](CONTENT_FORMATS.md#displayed-attack-effectiveness)
   now uses actual opposition and retains values above 100. In Schuyler ·

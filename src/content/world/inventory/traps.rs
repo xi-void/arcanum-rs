@@ -607,13 +607,12 @@ impl Session {
         }
         let raw = i32::from(min.min(max))
             + self.skill_random.below(u64::from(min.abs_diff(max)) + 1) as i32;
-        let before = target.hp;
-        self.damage_vital(
+        let change = self.damage_vital(
             target,
             channel,
             channel.after_resistance(raw, &target.resistance),
         );
-        self.note_death(target, before, None);
+        self.note_death(target, change, None);
     }
 }
 
@@ -1042,6 +1041,22 @@ mod tests {
             assert_eq!(target.hp - before, expected);
             assert_eq!(target.poison, 0);
         }
+    }
+
+    #[test]
+    fn m165_poison_trap_can_kill_without_direct_damage() {
+        let mut inv = Session::default();
+        let mut pc = casting::Target::new(casting::Subject::Player, (0, 0), None, Kind::Actor);
+        pc.actor(&inv.character, &inv.statistics());
+        pc.resistance = [0; 5];
+        inv.change_vitals(&mut pc, Channel::Normal, 28);
+        inv.trap_damage(&mut pc, Channel::Poison, 99, 99);
+        assert_eq!(inv.combat.player_death_anim, None);
+        inv.trap_damage(&mut pc, Channel::Poison, 1, 1);
+        assert_eq!((pc.poison, pc.maximum, pc.hp), (100, 28, 28));
+        assert_eq!(inv.character.health_damage, 28);
+        assert_eq!(inv.combat.player_death_anim, Some(7));
+        assert!(inv.character.poison_timer.is_none());
     }
 
     #[test]

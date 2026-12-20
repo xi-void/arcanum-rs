@@ -718,9 +718,14 @@ Only a positive penalty requests ART 585.
   turn-based round. Unconsciousness does not cure poison. Lethal pulses
   use the shared damage/death state. The saved player timer and actor
   deltas survive travel. The actor DR snapshot is optional in old saves.
-* CE `combat_dmg` writes poison before checking death. Both an immunity
-  write and ordinary recovery can raise maximum HP while leaving accumulated
-  damage intact. For off-map ticks, optional actor field `poison_vitals`
+* CE `combat_dmg` skips dead actors and checks death after writing poison.
+  A new dose can lower maximum HP. Immunity or recovery can raise it.
+  RS compares accumulated damage with the maximum at each end of the hit.
+  Only the change in accumulated damage counts toward damage XP, using the
+  final maximum. A poison-only kill can therefore earn the kill bonus with
+  zero damage XP. CE `critter_notify_killed` runs Dying before the default
+  kill bonus, alignment change and follower notifications.
+* For off-map ticks, optional actor field `poison_vitals`
   saves effective CN and the ST, DX and maximum HP evaluated at each of
   the four possible penalties. This preserves limits and effect adjustments
   without assuming a fixed HP gain. Older records use the saved maximum
