@@ -401,6 +401,61 @@ The first two native saves already record peaceful departure (f2323) and a consu
 
 Use the follow-up `play` path for the installed M160 suite above. It needs the new native slots. The headless Classic map control also uses the exported World map hint slot.
 
+### M166 Classic map navigation
+
+**Native acceptance granted.** The maintainer completed native playtesting
+and accepted the observed Classic map interaction and navigation. No further
+discrepancies were reported. The [resident sector limit](MAP_UI.md#local-walking)
+still applies to very long local routes.
+
+The report did not identify each control or scale tested. Individual
+shortcuts, mouse capture across focus changes, button sounds and live
+player inset presentation remain unverified separately. The steps below
+are available for regression checks.
+
+Use one release window from the repository root. The isolated store
+contains a copy of the M165 Esquire checkpoint
+and three independent arrivals made from that copy. The commands below
+start in the basement. Use Escape → Load Game for the other rows, or set
+`slot` to a different ID before launching.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m166-playtest"
+profile=original-classic
+slot=000000000000000018f299976febe91000002e9a00000006
+XDG_CONFIG_HOME="$play/$profile" XDG_DATA_HOME="$play" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 800 600 --ui classic --ui-scale 100 \
+  --no-debug --no-rpc --load-slot "$slot"
+```
+
+| Checkpoint | Slot | Manual check |
+|---|---|---|
+| Schuyler · Esquire | `000000000000000018f299976febe91000002e9a00000006` | Map 5002 (100,94). Open Map. At the initial 800×600 scale, plot about 20 pixels directly right of the red cross. Check the dot, blue dashes and unchanged fog. Travel approaches the trap at (99,94). Detection or firing should stop the walk. Reload before repeating. |
+| M166 - Shrouded Hills | `000000000000000018f2e8efcfbfb2810001f1e400000000` | (90236,84209). Plot across the inn doorway toward (90228,84211), up and right. Check the approach, door opening and passage. Give a new move to replace a longer walk. |
+| M166 - Tarant | `000000000000000018f2e8f9af2f4f860001f1e400000001` | (62182,65662). Plot six spaced street points and try a seventh. Select a middle dot and right-click. Remove the last dot too. Try a wall, correct the route, then watch the turns in order. |
+| M166 - Overland | `000000000000000018f2e9034d994af30001f1e400000002` | (92960,82692). Check the world icon, discovered descriptions, **Z**, **Shift+Z**, plotting and editing. Start a trip, try the top buttons, then stop with Travel. Check that the town and basement cannot depart overland. |
+
+1. Toggle Map three times. Switch both ways with Character, Inventory and
+   Logbook, then repeat with **M**, **C**, **I**, **L**. Try the lens,
+   **F**, the clock and **Shift+S**. Check sound, hover, pressed art and
+   clock progression. Press one button and release on another or change
+   focus mid-press. Expect no activation, attack, cast or world movement.
+2. Hold the pad in straight and diagonal directions, release outside,
+   recenter with its middle and **Home**. Compare drag, wheel, arrows and
+   WASD. Drag back to the starting pixel without plotting. Check the four
+   map control descriptions. Closing or changing views clears local points.
+3. Exit before relaunching with `profile=readable-classic`. Check the
+   same targets with window dimensions and requested percentages of
+   1280×720 / 125, 1365×813 / 150 and 1920×1080 / 175. If presentation
+   differs, capture the whole window with one selected point, the cursor
+   over Travel and both HUD bars. Include profile, size and scale.
+
+The ignored `installed_m166_` tests use `ARCANUM_GAME_DIR` pointing to the
+installation, the same XDG variables and a single test thread. Set
+`ARCANUM_M166_EXPORT=1` only to recreate missing arrival rows in this
+isolated store. The Schuyler copy must already be present.
+
 ### M165 combat and status feedback
 
 **Native checks pending.** From the repository root, use one optimized

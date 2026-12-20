@@ -252,6 +252,7 @@ offset = [78, 2]
 size = [34, 34]
 image = "vfs:art/interface/tmap_but.art"
 hover_frame = 2
+pressed_frame = 1
 action = "open-map"
 
 [[hud]]
@@ -263,6 +264,7 @@ offset = [78, 2]
 size = [34, 34]
 image = "vfs:art/interface/wmap_but.art"
 hover_frame = 2
+pressed_frame = 1
 action = "open-map"
 
 [[hud]]

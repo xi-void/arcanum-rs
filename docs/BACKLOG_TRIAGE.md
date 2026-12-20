@@ -1,8 +1,26 @@
 # Campaign coverage and backlog triage
 
+## M167 — Live world overview and fractional camera zoom
+
+**Next planned milestone.** Add a live world overview with world camera
+zoom levels of **0.75×** and **0.5×**. Implementation has not started.
+
+## M166 Classic map navigation
+
+**Closed · [Native acceptance granted](SAVEGAMES.md#m166-classic-map-navigation).**
+The maintainer accepted the observed Classic map interaction and navigation
+with no further discrepancies. This closes UI-004, the local map toggle
+report and the local waypoint navigation issues. Very long local routes
+remain subject to the resident sector budget.
+
+The [map guide](MAP_UI.md) covers direct panel switching, pad navigation,
+local walking orders and the separate overland and spell controls.
+M166 supersedes the proposed Black Root strongbox milestone. Regional
+quest coverage remains postponed.
+
 ## M165 Classic inventory, attributes, poison and traps
 
-**Implemented · Native acceptance pending.** [Checkpoints](SAVEGAMES.md#m165-combat-and-status-feedback)
+**Merged at `0abe3b3`.** [Checkpoints](SAVEGAMES.md#m165-combat-and-status-feedback)
 cover the two inventory ratings, external attribute changes, poison, the
 Schuyler and Vendigroth traps and the M150 Entangle control. The Expert
 melee copy adds both combat bullseye layouts and the vial counter check.
@@ -135,7 +153,7 @@ Read each suffix with its row prefix. Ranges are inclusive. Count each existing 
 
 **Unnumbered records** mix encounters, nested observations and repeated summaries. A count would depend on how each paragraph was split. These also matter for planning.
 
-- **Confirmed or reported.** The Stillwater SCR 1500 timer fault and rejected fortress scenery records have diagnostics. Their gameplay and visible consequences are unverified. Window-climbing pose and mechanical companion deployment are known gaps. Reproduce the rail transactions, paperboy purchase, distant NPC activation, missing sheet name, Ladies Boots eligibility, local-map toggle, pause/save interaction, load/inventory audio and one-session ALSA error before scheduling fixes. The two map-toggle reports can share an input trace.
+- **Confirmed or reported.** The Stillwater SCR 1500 timer fault and rejected fortress scenery records have diagnostics. Their gameplay and visible consequences are unverified. Window-climbing pose and mechanical companion deployment are known gaps. Reproduce the rail transactions, paperboy purchase, distant NPC activation, missing sheet name, Ladies Boots eligibility, pause/save interaction, load/inventory audio and one-session ALSA error before scheduling fixes. [M166](#m166-classic-map-navigation) subsequently resolved both the unnumbered local map toggle and UI-004 in the historical index.
 - **Implemented or superseded.** M113 shop responsiveness/listening, merchant signs, M93 actor shadows, weapon MSR and Pick Pocket still have player checks. The M64-R inventory to-do overlaps later transfer, loot and stack regressions. The M123 Tarant captain has a headless campaign replay. Falcon’s Ache, the M124 pit fights and M114 shop handover have native acceptance.
 - **Deferred or historical.** Optional field repair, rest presentation, Tulla guardian awakening and warm sector preparation remain deferred. The old Bates lighting, dining-room shadow and Kna Tha rabbit failures belong to their recorded baselines. [Regression watchlist](KNOWN_ISSUES.md#regression-watchlist--previously-corrected)
 

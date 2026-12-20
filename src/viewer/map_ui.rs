@@ -5,7 +5,7 @@ use arcanum_rs::{
     art::SpriteFrame,
     content::map_atlas::{Atlas, Bitmap, Point, Sheet, Town, TownNote, world_pixel},
     content::travel::{self, InterruptedTravel, Journey, TravelMap},
-    content::world::Encounter,
+    content::world::{Encounter, InteractiveWorld},
     vfs::Vfs,
 };
 use std::{
@@ -42,13 +42,17 @@ impl Transform {
 
     fn screen(self, point: Point) -> (i32, i32) {
         let origin = self.origin();
+        // In a tie use the earlier sample. On Classic's odd-sized canvas
+        // the next sample at 1:1 would pick the neighbouring map pixel.
         (
             (f64::from(point.0) + 0.5 - origin.0)
                 .mul_add(self.scale, f64::from(self.rect.x))
-                .floor() as i32,
+                .ceil() as i32
+                - 1,
             (f64::from(point.1) + 0.5 - origin.1)
                 .mul_add(self.scale, f64::from(self.rect.y))
-                .floor() as i32,
+                .ceil() as i32
+                - 1,
         )
     }
 }
@@ -59,7 +63,22 @@ struct Waypoint {
     steps: Vec<Point>,
 }
 
+struct WalkingPoint {
+    pixel: Point,
+    tile: Point,
+}
+
+struct Pad {
+    direction: (i32, i32),
+    scrolled: bool,
+    repeat: Instant,
+}
+
+const PAD_REPEAT: Duration = Duration::from_millis(250);
+
 pub(super) enum Arrival {
+    Hud(Action),
+    Walk(Vec<Point>),
     Encounter(i32, Encounter),
     Destination(i32, Point),
     Spell(i32, Point),
@@ -84,6 +103,11 @@ pub(crate) struct MapUi {
     spell_selection: bool,
     waypoints: Vec<Waypoint>,
     active_waypoint: Option<usize>,
+    walking: Vec<WalkingPoint>,
+    pending_walk: Option<WalkingPoint>,
+    selected_walk: Option<usize>,
+    messages: arcanum_rs::content::LoadedMes,
+    pad: Option<Pad>,
     journey: Option<Journey>,
     interrupted: Option<InterruptedTravel>,
     travel_message: Option<String>,
@@ -104,6 +128,7 @@ pub(crate) struct MapUi {
     bounds: Option<(Rect, u32)>,
     dirty: bool,
     drag: Option<(Point, Point)>,
+    right_pressed: bool,
     suppress_click: bool,
     bitmaps: BTreeMap<u32, Option<Bitmap>>,
     bitmap_bytes: usize,
@@ -129,6 +154,7 @@ impl MapUi {
             .map_err(|err| err.to_string());
         let world = atlas.world(&mut vfs, 0)?;
         let hud = Hud::load_user(path, &mut vfs, scale)?;
+        let messages = arcanum_rs::content::load_mes(&mut vfs, "mes/worldmap.mes")?;
         let town_note_radius = TownNote::hit_radius(&mut vfs).unwrap_or_else(|error| {
             eprintln!("Town-map note hit bounds: {error}");
             hud.marker(Binding::TownNoteMarker)
@@ -151,6 +177,11 @@ impl MapUi {
             spell_selection: false,
             waypoints: Vec::new(),
             active_waypoint: None,
+            walking: Vec::new(),
+            pending_walk: None,
+            selected_walk: None,
+            messages,
+            pad: None,
             journey: None,
             interrupted: None,
             travel_message: None,
@@ -174,6 +205,7 @@ impl MapUi {
             bounds: None,
             dirty: true,
             drag: None,
+            right_pressed: false,
             suppress_click: false,
             bitmaps: BTreeMap::new(),
             bitmap_bytes: 0,
@@ -185,6 +217,8 @@ impl MapUi {
             "sector_blocked":self.origin_map.as_ref().and_then(|(name,tile,_)|self.travel_map.as_ref().ok()?.sector_blocked(name,*tile)),
             "journey":self.journey.as_ref().map(Journey::diagnostic),
             "waypoints":self.waypoints.iter().map(|point|point.tile).collect::<Vec<_>>(),
+            "walking_waypoints":self.walking.iter().map(|point|point.tile).collect::<Vec<_>>(),
+            "selected_walk":self.selected_walk,
             "hud":self.hud.diagnostics()})
     }
 
@@ -517,9 +551,10 @@ impl MapUi {
             return None;
         };
         Some(
-            arcanum_rs::content::load_mes(&mut self.vfs, "mes/worldmap.mes")
-                .ok()
-                .and_then(|m| m.mes.get(key).map(str::to_owned))
+            self.messages
+                .mes
+                .get(key)
+                .map(str::to_owned)
                 .unwrap_or_else(|| "The world map is unavailable during this encounter.".into()),
         )
     }
@@ -562,7 +597,7 @@ impl MapUi {
         if detail {
             self.switch(Mode::World);
         } else if self.mode == Mode::Continent {
-            self.switch(if self.town.is_some() {
+            self.switch(if self.town.is_some() && !self.spell_selection {
                 Mode::Local
             } else {
                 Mode::World
@@ -573,13 +608,18 @@ impl MapUi {
     }
 
     pub(super) fn close(&mut self) {
+        self.pending_walk = None;
+        self.walking.clear();
+        self.selected_walk = None;
         self.open = false;
         self.spell_selection = false;
         self.rejected_destination = None;
         self.travel_message = None;
         self.journey = None;
         self.cancel_drag();
-        self.hud.clear_layout();
+        // Keep the last canvas and hit regions together for a same-view
+        // reopen before redraw. View, size and scale changes invalidate layout.
+        self.hud.reset_panel_input();
     }
 
     fn sheet(&self) -> Option<&Sheet> {
@@ -604,6 +644,11 @@ impl MapUi {
     }
 
     fn switch(&mut self, mode: Mode) {
+        self.cancel_drag();
+        // CE reloads the TMI and clears the town route on entering town view.
+        self.pending_walk = None;
+        self.walking.clear();
+        self.selected_walk = None;
         self.rejected_destination = None;
         if self.mode != mode {
             self.invalidate_sheet();
@@ -632,6 +677,7 @@ impl MapUi {
             .flatten()
             .unwrap_or((extent.0 / 2, extent.1 / 2));
         self.center = (f64::from(center.0), f64::from(center.1));
+        self.pan(0., 0.);
         self.dirty = true;
     }
 
@@ -700,10 +746,15 @@ impl MapUi {
         (dx, dy) != (0, 0) && self.pan(f64::from(dx), f64::from(dy))
     }
     pub(super) fn home(&mut self) {
-        self.recenter();
+        if !self.travelling() && self.mode != Mode::Continent {
+            self.recenter();
+        }
     }
 
     pub(super) fn zoom(&mut self, step: i32) {
+        if self.travelling() {
+            return;
+        }
         if self.mode == Mode::Continent {
             if step > 0 {
                 self.switch(Mode::World);
@@ -729,16 +780,26 @@ impl MapUi {
     }
 
     fn action(&mut self, action: Action, now: Duration) -> Option<Arrival> {
-        if self.journey.is_some() && action != Action::MapTravel {
+        if !self.enabled(action) {
             return None;
         }
         match action {
-            Action::MapLocal if self.town.is_some() => self.switch(Mode::Local),
+            Action::OpenMap => return Some(Arrival::Hud(action)),
+            Action::MapLocal if self.town.is_some() => {
+                if self.mode != Mode::Local && !self.spell_selection {
+                    self.switch(Mode::Local)
+                }
+            }
             Action::MapLocal | Action::MapWorld => self.switch(Mode::World),
             Action::MapZoomIn => self.zoom(1),
             Action::MapOverview => self.switch(Mode::Continent),
-            Action::MapRecenter => self.recenter(),
+            Action::MapRecenter => self.home(),
             Action::MapTravel if self.spell_selection => {}
+            Action::MapTravel if self.mode == Mode::Local => {
+                if !self.walking.is_empty() && !self.combat_blocked && self.pending_walk.is_none() {
+                    return Some(Arrival::Walk(self.walking.iter().map(|p| p.tile).collect()));
+                }
+            }
             Action::MapTravel => {
                 if self.journey.is_some() {
                     return self.stop_journey(false);
@@ -752,6 +813,82 @@ impl MapUi {
 
     pub(super) fn can_travel(&self) -> bool {
         self.can_travel
+    }
+
+    pub(super) fn allows_hud(&self) -> bool {
+        !self.spell_selection && !self.travelling()
+    }
+
+    pub(super) fn cancel_pointer(&mut self, hud: Option<&mut Hud>) {
+        if let Some(hud) = hud {
+            hud.hover(None);
+            hud.cancel_press();
+        }
+        self.cursor(None);
+        self.cancel_drag();
+    }
+
+    pub(super) fn right_button(&mut self, point: Option<Point>, down: bool) -> Option<Arrival> {
+        if down {
+            self.right_pressed = point.is_some();
+        } else if std::mem::take(&mut self.right_pressed) && point.is_some() {
+            return self.remove_waypoint(point);
+        }
+        None
+    }
+
+    pub(super) fn pointer_button(
+        &mut self,
+        mut hud: Option<&mut Hud>,
+        cursor: Option<Point>,
+        down: bool,
+        now: Duration,
+        world: &mut InteractiveWorld,
+    ) -> (Option<Arrival>, bool) {
+        let Some(point) = cursor else {
+            self.cancel_pointer(hud);
+            return (None, false);
+        };
+        if let Some(hud) = hud.as_mut() {
+            if down && hud.hit(point) != Hit::World {
+                self.cancel_drag();
+                if self.allows_hud() && matches!(hud.hit(point), Hit::Button(a) if a.over_map()) {
+                    hud.press(point);
+                }
+                return (None, false);
+            }
+            if !down && hud.is_pressed() {
+                let action = hud
+                    .release(point)
+                    .filter(|a| self.allows_hud() && a.over_map());
+                return (action.map(Arrival::Hud), false);
+            }
+        }
+        if down {
+            self.mouse_down(point);
+            (None, false)
+        } else {
+            let button = self
+                .hud
+                .armed_action(point)
+                .is_some_and(|action| self.enabled(action));
+            let result = self.mouse_up(point, now);
+            self.resolve_plot(world);
+            let sound = button && !matches!(result, Some(Arrival::Hud(_)));
+            (result, sound)
+        }
+    }
+
+    pub(super) fn walking_blocked(&mut self) {
+        self.rejected_destination = Some((None, self.message(610)));
+    }
+
+    fn message(&self, id: i32) -> String {
+        self.messages
+            .mes
+            .get(id)
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("Missing worldmap.mes entry {id}"))
     }
 
     pub(super) fn travelling(&self) -> bool {
@@ -930,6 +1067,22 @@ impl MapUi {
         if self.travelling() {
             return self.stop_journey(false);
         }
+        if self.spell_selection {
+            return None;
+        }
+        if self.mode == Mode::Local {
+            if self.pending_walk.take().is_some() {
+                return None;
+            }
+            if let Some(last) = self.walking.len().checked_sub(1) {
+                let index = self.selected_walk.unwrap_or(last);
+                self.walking.remove(index);
+                self.selected_walk = self.walking.len().checked_sub(1).map(|i| i.min(index));
+                self.rejected_destination = None;
+                self.dirty = true;
+            }
+            return None;
+        }
         if let Some(index) = point
             .and_then(|p| self.pick_waypoint(p))
             .or(self.active_waypoint.take())
@@ -1027,31 +1180,145 @@ impl MapUi {
     pub(super) fn focus(&mut self, backwards: bool) {
         self.hud.advance_focus(backwards);
     }
-    pub(super) fn activate_focus(&mut self, now: Duration) -> Option<Arrival> {
-        self.action(self.hud.focused_action()?, now)
+    fn enabled(&self, action: Action) -> bool {
+        if self.travelling() {
+            return action == Action::MapTravel;
+        }
+        !self.spell_selection || action != Action::OpenMap
+    }
+
+    pub(super) fn activate_focus(&mut self, now: Duration) -> (Option<Arrival>, bool) {
+        let Some(action) = self.hud.focused_action().filter(|&a| self.enabled(a)) else {
+            return (None, false);
+        };
+        (self.action(action, now), action != Action::OpenMap)
+    }
+
+    fn plot_walk(&mut self, point: Point) {
+        self.pending_walk = None;
+        let Some(t) = self.transform() else { return };
+        let Some(pixel) = t
+            .at(point)
+            .filter(|&p| self.sheet().is_some_and(|s| s.index(p).is_some()))
+        else {
+            return;
+        };
+        // sub_564780 searches newest first, with five pixels of padding
+        // around the location icon. Markers scale with the UI, not atlas zoom.
+        let radius = self
+            .hud
+            .marker(Binding::PlaceMarker)
+            .map_or((5, 5), |m| (m.width / 2 + 5, m.height / 2 + 5));
+        if let Some(index) = self.walking.iter().rposition(|wp| {
+            let (x, y) = t.screen(wp.pixel);
+            x.abs_diff(point.0 as i32) <= radius.0 * t.ui_scale / 100
+                && y.abs_diff(point.1 as i32) <= radius.1 * t.ui_scale / 100
+        }) {
+            self.selected_walk = Some(index);
+            self.dirty = true;
+            return;
+        }
+        if self.walking.len() == InteractiveWorld::WALKING_LIMIT {
+            self.rejected_destination = Some((None, self.message(611)));
+            return;
+        }
+        if !self.combat_blocked
+            && let Some(tile) = self.town.as_ref().and_then(|town| town.tile_at(pixel))
+        {
+            self.pending_walk = Some(WalkingPoint { tile, pixel });
+        } else {
+            self.walking_blocked();
+        }
+    }
+
+    pub(super) fn resolve_plot(&mut self, world: &mut InteractiveWorld) -> bool {
+        let Some(point) = self.pending_walk.take() else {
+            return false;
+        };
+        let Some(start) = self.tile else {
+            return false;
+        };
+        let mut route = vec![start];
+        route.extend(self.walking.iter().map(|p| p.tile));
+        route.push(point.tile);
+        match world.preview_walk_segment(&route) {
+            Some(true) => {
+                self.selected_walk = Some(self.walking.len());
+                self.walking.push(point);
+                self.dirty = true;
+            }
+            Some(false) => self.walking_blocked(),
+            None => {
+                self.pending_walk = Some(point);
+                return false;
+            }
+        }
+        true
+    }
+
+    fn navigate(&mut self, (x, y): (i32, i32)) -> bool {
+        // wmap_ui_navigate applies 8 * 5 independently on each axis.
+        let Some(t) = self.transform() else {
+            return false;
+        };
+        self.pan(f64::from(x * 40) * t.scale, f64::from(y * 40) * t.scale)
+    }
+
+    pub(super) fn pad_deadline(&self) -> Option<Instant> {
+        self.pad
+            .as_ref()
+            .filter(|pad| pad.direction != (0, 0))
+            .map(|pad| pad.repeat)
+    }
+
+    pub(super) fn repeat_pad(&mut self, now: Instant) -> bool {
+        let Some(pad) = self.pad.as_mut().filter(|p| now >= p.repeat) else {
+            return false;
+        };
+        let direction = pad.direction;
+        pad.repeat = now + PAD_REPEAT;
+        self.navigate(direction)
     }
 
     pub(super) fn mouse_down(&mut self, point: Point) {
+        self.cancel_drag();
         self.suppress_click = false;
+        if matches!(self.hud.hit(point), Hit::Button(action) if !self.enabled(action)) {
+            return;
+        }
         if self.hud.press(point) {
+            if !self.travelling()
+                && let Some(direction) = self.hud.navigation_direction(point)
+            {
+                self.pad = Some(Pad {
+                    direction,
+                    scrolled: direction != (0, 0),
+                    repeat: Instant::now() + PAD_REPEAT,
+                });
+                self.navigate(direction);
+            }
             return;
         }
         self.drag = self
             .bounds
-            .filter(|(rect, _)| rect.contains(point))
+            .filter(|(rect, _)| {
+                !self.travelling() && rect.contains(point) && self.hud.on_canvas(point)
+            })
             .map(|_| (point, point));
     }
 
     pub(super) fn mouse_up(&mut self, point: Point, now: Duration) -> Option<Arrival> {
-        let on_canvas = self.drag.take().is_some();
+        let on_canvas = self.drag.take().is_some_and(|(start, _)| {
+            start.0.abs_diff(point.0).max(start.1.abs_diff(point.1)) <= 4
+        });
         let action = self.hud.release(point);
-        if self.suppress_click {
+        if self.pad.take().is_some_and(|p| p.scrolled) || self.suppress_click {
             return None;
         }
         if let Some(action) = action {
             return self.action(action, now);
         }
-        if on_canvas && !matches!(self.hud.hit(point), Hit::Button(_)) && !self.travelling() {
+        if on_canvas && self.hud.on_canvas(point) && !self.travelling() {
             self.rejected_destination = None;
             if self.spell_selection && matches!(self.mode, Mode::World | Mode::Continent) {
                 let area = self.pick(point);
@@ -1062,6 +1329,8 @@ impl MapUi {
                         None
                     }
                 };
+            } else if self.mode == Mode::Local {
+                self.plot_walk(point);
             } else if self.mode == Mode::World {
                 let area = self.pick(point);
                 if let Err(error) = self.place_waypoint(point, area) {
@@ -1075,6 +1344,7 @@ impl MapUi {
             {
                 self.switch(Mode::World);
                 self.center = (f64::from(pixel.0), f64::from(pixel.1));
+                self.pan(0., 0.);
             }
         }
         None
@@ -1100,6 +1370,20 @@ impl MapUi {
     }
 
     pub(super) fn cursor(&mut self, point: Option<Point>) {
+        if self.mode == Mode::Local && point.is_none_or(|p| !self.hud.on_canvas(p)) {
+            self.rejected_destination = None;
+        }
+        if let Some(pad) = self.pad.as_mut() {
+            let direction = point
+                .and_then(|p| self.hud.navigation_direction(p))
+                .unwrap_or_default();
+            if pad.direction != direction {
+                pad.direction = direction;
+                pad.scrolled |= direction != (0, 0);
+                pad.repeat = Instant::now() + PAD_REPEAT;
+                self.navigate(direction);
+            }
+        }
         if let Some(point) = point
             && let Some((start, last)) = self.drag
             && (self.suppress_click || start.0.abs_diff(point.0).max(start.1.abs_diff(point.1)) > 4)
@@ -1115,6 +1399,8 @@ impl MapUi {
     }
 
     pub(super) fn cancel_drag(&mut self) {
+        self.right_pressed = false;
+        self.pad = None;
         self.drag = None;
         self.hud.cancel_press();
     }
@@ -1163,16 +1449,29 @@ impl MapUi {
         band: Option<(Rect, u32)>,
         gameplay_hud: Option<&mut Hud>,
     ) -> &mut Hud {
-        self.hud.set_unavailable_action(
-            (!self.travelling() && (!self.can_travel || self.arrival_waypoint().is_none()))
-                .then_some(Action::MapTravel),
-        );
+        let local = self.mode == Mode::Local;
+        let visible = !self.spell_selection
+            && if local {
+                self.town.is_some()
+            } else {
+                self.can_travel
+            };
+        self.hud.set_travel_available(visible);
+        let ready = visible
+            && if local {
+                !self.combat_blocked && self.pending_walk.is_none() && !self.walking.is_empty()
+            } else {
+                self.arrival_waypoint().is_some()
+            };
+        self.hud
+            .set_unavailable_action((!self.travelling() && !ready).then_some(Action::MapTravel));
         self.hud
             .set_active_action(self.travelling().then_some(Action::MapTravel));
         self.hud.layout_group(size, None, band);
         let bounds = self.hud.bounds(Binding::MapCanvas);
         if self.bounds != bounds {
             self.bounds = bounds;
+            self.pan(0., 0.);
             self.dirty = true;
         }
         if let Some(t) = self.transform()
@@ -1204,7 +1503,7 @@ impl MapUi {
         if self
             .rejected_destination
             .as_ref()
-            .is_some_and(|(id, _)| *id != hovered_id || cursor_pixel.is_none())
+            .is_some_and(|(id, _)| !local && (*id != hovered_id || cursor_pixel.is_none()))
         {
             self.rejected_destination = None;
         }
@@ -1241,10 +1540,20 @@ impl MapUi {
             .or(arrival_status)
             .or(data_error)
             .unwrap_or("");
-        let in_hud =
-            gameplay_hud.is_some_and(|hud| hud.set_map_feedback(feedback, description.is_some()));
-        self.hud
-            .set_label(Binding::MapStatus, if in_hud { "" } else { feedback });
+        let control = cursor.and_then(|point| self.hud.control_description(point));
+        // Revalidation may reject a route while the pointer is still on
+        // Travel. Show that warning until the next interaction.
+        let control = control.filter(|_| !local || self.rejected_destination.is_none());
+        let feedback = control.unwrap_or(feedback);
+        let in_hud = gameplay_hud.is_some_and(|hud| {
+            hud.set_map_feedback(feedback, control.is_none() && description.is_some())
+        });
+        let status = if in_hud {
+            String::new()
+        } else {
+            feedback.to_owned()
+        };
+        self.hud.set_label(Binding::MapStatus, &status);
         &mut self.hud
     }
 
@@ -1320,9 +1629,7 @@ impl MapUi {
                     }
                 }
             }
-            if self.mode != Mode::Local {
-                self.paint_route(&mut canvas, t);
-            }
+            self.paint_route(&mut canvas, t);
             if let Some(pixel) = self.player_pixel()
                 && sheet.index(pixel).is_some()
             {
@@ -1338,6 +1645,12 @@ impl MapUi {
     }
 
     fn paint_route(&self, canvas: &mut SpriteFrame, t: Transform) {
+        let local = self.mode == Mode::Local;
+        let selected = if local {
+            self.selected_walk
+        } else {
+            self.active_waypoint
+        };
         let width = self.world.size().0;
         let passed = self
             .journey
@@ -1345,29 +1658,36 @@ impl MapUi {
             .map_or(0, |travel| travel.traversed().len());
         let points = || {
             let mut cumulative = 0;
-            self.waypoints
+            self.walking
                 .iter()
                 .enumerate()
-                .filter_map(move |(index, waypoint)| {
-                    cumulative += waypoint.steps.len();
-                    (cumulative > passed)
-                        .then(|| world_pixel(waypoint.tile, width))
-                        .flatten()
-                        .map(|pixel| (index, pixel))
-                })
+                .map(|(i, p)| (i, p.pixel))
+                .chain(
+                    self.waypoints
+                        .iter()
+                        .filter(move |_| !local)
+                        .enumerate()
+                        .filter_map(move |(index, waypoint)| {
+                            cumulative += waypoint.steps.len();
+                            (cumulative > passed)
+                                .then(|| world_pixel(waypoint.tile, width))
+                                .flatten()
+                                .map(|pixel| (index, pixel))
+                        }),
+                )
         };
         if let Some(start) = self.player_pixel() {
             let mut previous = t.screen(start);
             for (index, pixel) in points() {
                 let next = t.screen(pixel);
-                if let Some(color) = self.hud.route_color(self.active_waypoint == Some(index)) {
+                if let Some(color) = self.hud.route_color(selected == Some(index)) {
                     dashed_segment(canvas, t.rect, previous, next, color);
                 }
                 previous = next;
             }
         }
         for (index, pixel) in points() {
-            let binding = if self.active_waypoint == Some(index) {
+            let binding = if !local && selected == Some(index) {
                 Binding::SelectedMarker
             } else {
                 Binding::WaypointMarker
@@ -1601,7 +1921,529 @@ fn draw_marker(canvas: &mut SpriteFrame, t: Transform, pixel: Point, frame: Opti
 
 #[cfg(test)]
 mod tests {
+    use super::super::{
+        hud::tests::{control_rect, preset_hud},
+        interaction_tests::{resources, scene},
+    };
     use super::*;
+
+    fn middle(rect: Rect) -> Point {
+        (rect.x as u32 + rect.w / 2, rect.y as u32 + rect.h / 2)
+    }
+
+    #[test]
+    #[ignore = "requires installed campaign, isolated Schuyler checkpoint and hardware Vulkan"]
+    fn installed_m166_local_maps() {
+        use super::super::{
+            hud::tests::{capture_panel, render_overlays},
+            save,
+        };
+        let state = save::Store::user()
+            .unwrap()
+            .load("000000000000000018f299976febe91000002e9a00000006")
+            .unwrap();
+        let mut world = scene(state.tile, Some(&state));
+        let mut ui =
+            MapUi::load(&ThemeSource::map(), resources(), Some(100), false, false).unwrap();
+        let (at, town) = world.player_map_position().unwrap();
+        ui.observe_world(&state.map, at, town, &mut world);
+        assert!(ui.town.is_some() && !ui.can_travel());
+        let camera = ui
+            .atlas
+            .catalog
+            .find(&state.map)
+            .unwrap()
+            .files(&mut ui.vfs)
+            .unwrap()
+            .bounds()
+            .camera(at)
+            .unwrap();
+        let trap = (99, 94);
+        let pixel = ui
+            .town
+            .as_ref()
+            .unwrap()
+            .pixel((trap.0, trap.1 + 1))
+            .unwrap();
+        assert_eq!(ui.town.as_ref().unwrap().tile_at(pixel), Some(trap));
+        for preset in ["original-classic", "readable-classic"] {
+            let mut hud = preset_hud(&ThemeSource::hud(), &mut ui.vfs, preset);
+            hud.refresh_player_hud(&world);
+            let panel = preset_hud(&ThemeSource::map(), &mut ui.vfs, preset);
+            ui.replace_theme(panel);
+            for (size, scale) in [
+                ((800, 600), 100),
+                ((1280, 720), 125),
+                ((1365, 813), 150),
+                ((1920, 1080), 175),
+            ] {
+                hud.set_scale(scale);
+                ui.open(Some(scale), false);
+                let band = hud.layout_with_panel(size, ui.panel_size());
+                ui.prepare(size, None, Some(band), Some(&mut hud));
+                let pad = control_rect(&ui.hud, "navigate");
+                let center = middle(pad);
+                assert_eq!(ui.hud.navigation_direction(center), Some((0, 0)));
+                assert_eq!(
+                    hud.hit(middle(control_rect(&hud, "local-map"))),
+                    Hit::Button(Action::OpenMap)
+                );
+                for (id, entry) in [
+                    ("zoom", 501),
+                    ("overview", 502),
+                    ("navigate", 510),
+                    ("travel", 512),
+                ] {
+                    let point = middle(control_rect(&ui.hud, id));
+                    ui.prepare(size, Some(point), Some(band), Some(&mut hud));
+                    assert_eq!(hud.diagnostics()["context_message"], ui.message(entry));
+                }
+                let home = ui.center;
+                let corner = (pad.x as u32 + pad.w / 4, pad.y as u32 + pad.h / 4);
+                assert_eq!(ui.hud.navigation_direction(corner), Some((-1, -1)));
+                ui.mouse_down(corner);
+                let due = ui.pad_deadline().unwrap();
+                ui.repeat_pad(due);
+                assert_ne!(ui.center, home);
+                let moved = ui.center;
+                ui.mouse_up(center, Duration::ZERO);
+                assert_eq!(ui.center, moved);
+                assert!(ui.pad_deadline().is_none());
+                ui.mouse_down(center);
+                ui.mouse_up(center, Duration::ZERO);
+                assert_eq!(ui.center, home);
+                let point = middle(ui.transform().unwrap().rect);
+                ui.mouse_down(point);
+                ui.cursor(Some((point.0 + 25, point.1 + 10)));
+                ui.cursor(Some(point));
+                ui.mouse_up(point, Duration::ZERO);
+                assert!(ui.walking.is_empty());
+                ui.home();
+                ui.zoom(1);
+                ui.pan(27., -35.);
+                let t = ui.transform().unwrap();
+                let (x, y) = t.screen(pixel);
+                let p = (x as u32, y as u32);
+                assert_eq!(t.at(p), Some(pixel));
+                ui.pointer_button(Some(&mut hud), Some(p), true, Duration::ZERO, &mut world);
+                ui.pointer_button(Some(&mut hud), Some(p), false, Duration::ZERO, &mut world);
+                assert_eq!(ui.walking.first().map(|w| w.tile), Some(trap));
+                assert!(!world.player_moving());
+                ui.zoom(-1);
+                ui.home();
+                let travel = middle(control_rect(&ui.hud, "travel"));
+                let panel = ui.prepare(size, Some(travel), Some(band), Some(&mut hud));
+                assert_eq!(panel.hit(travel), Hit::Button(Action::MapTravel));
+                let frame = render_overlays(
+                    size,
+                    1,
+                    world.visible_assets_at(&camera, size, Duration::ZERO),
+                    panel.draws(false).chain(hud.draws(false)),
+                );
+                capture_panel(&format!("m166-{preset}"), size, frame);
+                ui.mouse_down(travel);
+                assert!(
+                    matches!(ui.mouse_up(travel,Duration::ZERO),Some(Arrival::Walk(points)) if points == [trap])
+                );
+                ui.close();
+                assert!(ui.walking.is_empty() && !world.player_moving());
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed Tarant atlas and original collision"]
+    fn installed_m166_route_editing() {
+        let mut world = scene((62182, 65662), None);
+        let mut ui =
+            MapUi::load(&ThemeSource::map(), resources(), Some(100), false, false).unwrap();
+        let directory = ui.atlas.catalog.new_game().unwrap().directory.clone();
+        let (at, town) = world.player_map_position().unwrap();
+        ui.observe_world(&directory, at, town, &mut world);
+        ui.open(None, false);
+        assert!(ui.mode == Mode::Local && !ui.can_travel());
+        let size = (800, 600);
+        ui.prepare(size, None, None, None);
+        let t = ui.transform().unwrap();
+        let middle = middle(t.rect);
+        let mut valid = Vec::new();
+        let mut blocked = None;
+        // Select distinct pixels in the installed street and adjoining buildings.
+        for dy in [-20, 20, -40, 40, 0] {
+            for dx in [-20, 20, -40, 40, -60, 60, -80, 80] {
+                let point = (
+                    middle.0.checked_add_signed(dx).unwrap(),
+                    middle.1.checked_add_signed(dy).unwrap(),
+                );
+                let tile = ui
+                    .town
+                    .as_ref()
+                    .unwrap()
+                    .tile_at(t.at(point).unwrap())
+                    .unwrap();
+                if world.can_walk_segment(valid.last().map_or(at, |&(_, p)| p), tile) {
+                    valid.push((point, tile));
+                } else {
+                    blocked = Some(point);
+                }
+                if valid.len() >= 7 && blocked.is_some() {
+                    break;
+                }
+            }
+        }
+        assert!(valid.len() >= 7);
+        let mut click = |ui: &mut MapUi, p| {
+            ui.pointer_button(None, Some(p), true, Duration::ZERO, &mut world);
+            assert!(
+                ui.pointer_button(None, Some(p), false, Duration::ZERO, &mut world)
+                    .0
+                    .is_none()
+            );
+        };
+        click(&mut ui, valid[0].0);
+        click(&mut ui, blocked.unwrap());
+        assert_eq!(ui.walking.len(), 1);
+        assert_eq!(ui.rejected_destination.as_ref().unwrap().1, ui.message(610));
+        for &(p, _) in &valid[1..7] {
+            click(&mut ui, p);
+        }
+        assert_eq!(ui.walking.len(), 6);
+        assert_eq!(ui.rejected_destination.as_ref().unwrap().1, ui.message(611));
+        ui.action(Action::MapLocal, Duration::ZERO);
+        assert_eq!(ui.walking.len(), 6);
+        click(&mut ui, valid[2].0);
+        assert_eq!(ui.selected_walk, Some(2));
+        ui.right_button(Some(middle), true);
+        ui.cancel_pointer(None);
+        ui.right_button(Some(middle), false);
+        assert_eq!(ui.walking.len(), 6);
+        ui.right_button(Some(middle), true);
+        ui.right_button(Some(middle), false);
+        assert_eq!(ui.walking[2].tile, valid[3].1);
+        click(&mut ui, valid[5].0);
+        assert!(!world.player_moving());
+        ui.remove_waypoint(None);
+        assert_eq!(ui.walking.len(), 4);
+        ui.toggle_overview(false);
+        ui.prepare(size, None, None, None);
+        assert!(!ui.pan(100., 100.) && ui.walking.is_empty());
+        ui.toggle_overview(false);
+        assert!(ui.mode == Mode::Local && ui.walking.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires installed Crash Site outskirts and world atlas"]
+    fn installed_m166_overland_controls() {
+        let origin = (92960, 82692);
+        let mut world = scene(origin, None);
+        let mut ui =
+            MapUi::load(&ThemeSource::map(), resources(), Some(100), false, false).unwrap();
+        let directory = ui.atlas.catalog.new_game().unwrap().directory.clone();
+        let (at, town) = world.player_map_position().unwrap();
+        ui.observe_world(&directory, at, town, &mut world);
+        assert!(ui.can_travel());
+        let mut hud = Hud::load(&ThemeSource::hud(), &mut ui.vfs, Some(100)).unwrap();
+        hud.set_travel_available(ui.can_travel());
+        ui.open(None, false);
+        let size = (800, 600);
+        let band = hud.layout_with_panel(size, ui.panel_size());
+        ui.prepare(size, None, Some(band), Some(&mut hud));
+        let point = Some(middle(control_rect(&hud, "world-map")));
+        let mut toggle = |ui: &mut MapUi| {
+            ui.pointer_button(Some(&mut hud), point, true, Duration::ZERO, &mut world);
+            ui.pointer_button(Some(&mut hud), point, false, Duration::ZERO, &mut world)
+                .0
+        };
+        assert!(matches!(
+            toggle(&mut ui),
+            Some(Arrival::Hud(Action::OpenMap))
+        ));
+        let target = ui
+            .atlas
+            .areas
+            .values()
+            .find(|a| a.name == "Shrouded Hills")
+            .unwrap()
+            .tile;
+        let next = ui
+            .travel_map
+            .as_ref()
+            .unwrap()
+            .route(origin, target)
+            .unwrap()[0];
+        for tile in [next, origin].into_iter().cycle().take(30) {
+            ui.append_waypoint(tile, None).unwrap();
+        }
+        assert!(ui.append_waypoint(next, None).is_err());
+        assert_eq!(ui.waypoints.len(), 30);
+        ui.remove_waypoint(None);
+        assert_eq!(ui.waypoints.len(), 29);
+        ui.start_journey(Duration::ZERO);
+        assert!(toggle(&mut ui).is_none());
+        assert!(ui.travelling());
+        assert!(matches!(
+            ui.stop_journey(false),
+            Some(Arrival::Cancelled(..))
+        ));
+        ui.close();
+        ui.observe(&directory, at, town, world.script_state(), true);
+        assert!(!ui.can_travel());
+        assert!(ui.append_waypoint(next, None).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires installed Classic atlas and campaign"]
+    fn installed_m166_primary_switches_and_clock() {
+        use super::super::{InventoryReader, ViewContent, new_viewer};
+        use winit::{dpi::PhysicalSize, keyboard::Key};
+        let tile = (90236, 84209);
+        let mut world = scene(tile, None);
+        let mut ui =
+            MapUi::load(&ThemeSource::map(), resources(), Some(100), false, false).unwrap();
+        let map = ui.atlas.catalog.new_game().unwrap();
+        let camera = map
+            .files(&mut ui.vfs)
+            .unwrap()
+            .bounds()
+            .camera(tile)
+            .unwrap();
+        let directory = map.directory.clone();
+        ui.observe_world(
+            &directory,
+            tile,
+            world.player_map_position().unwrap().1,
+            &mut world,
+        );
+        let mut reader = InventoryReader::new(resources());
+        let hud = Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap();
+        let size = (800, 600);
+        let mut app = new_viewer(
+            String::new(),
+            ViewContent::Stream {
+                world: Box::new(world),
+                camera,
+                shift: false,
+                direction: (0, 0),
+                last_presented: None,
+                last_viewport: size,
+                last_zoom: 1,
+                waiting: false,
+                explore: false,
+                debug: false,
+                trace: false,
+                animation_ms: None,
+                travel: None,
+                hud: Some(Box::new(hud)),
+                inventory_reader: Some(Box::new(reader)),
+                map_ui: Some(Box::new(ui)),
+            },
+            PhysicalSize::<u32>::from(size).into(),
+            None,
+            Default::default(),
+        );
+        let mut current = None;
+        for (control, letter, action) in [
+            ("local-map", "m", Action::OpenMap),
+            ("local-map", "m", Action::OpenMap),
+            ("local-map", "m", Action::OpenMap),
+            ("inventory", "i", Action::ToggleInventory),
+            ("local-map", "m", Action::OpenMap),
+            ("character", "c", Action::ToggleCharacter),
+            ("journal", "l", Action::ToggleJournal),
+            ("inventory", "i", Action::ToggleInventory),
+            ("character", "c", Action::ToggleCharacter),
+            ("local-map", "m", Action::OpenMap),
+            ("journal", "l", Action::ToggleJournal),
+            ("local-map", "m", Action::OpenMap),
+        ] {
+            let ViewContent::Stream {
+                hud: Some(hud),
+                map_ui: Some(map),
+                world,
+                ..
+            } = &mut app.content
+            else {
+                unreachable!()
+            };
+            if map.is_open() {
+                let band = hud.layout_with_panel(size, map.panel_size());
+                map.prepare(size, None, Some(band), Some(hud));
+            } else {
+                hud.layout(size);
+            }
+            let p = middle(control_rect(hud, control));
+            assert_eq!(
+                hud.primary_shortcut(&Key::Character(letter.into()), false),
+                Some(action)
+            );
+            assert_eq!(hud.hit(p), Hit::Button(action));
+            let dispatched = if map.is_open() {
+                let other = middle(control_rect(hud, "fate"));
+                assert!(
+                    map.pointer_button(Some(hud), Some(p), true, Duration::ZERO, world)
+                        .0
+                        .is_none()
+                );
+                assert!(
+                    map.pointer_button(Some(hud), Some(other), false, Duration::ZERO, world)
+                        .0
+                        .is_none()
+                );
+                assert!(!hud.is_pressed());
+                map.pointer_button(Some(hud), Some(p), true, Duration::ZERO, world);
+                let Some(Arrival::Hud(a)) = map
+                    .pointer_button(Some(hud), Some(p), false, Duration::ZERO, world)
+                    .0
+                else {
+                    panic!("missing {control}")
+                };
+                a
+            } else {
+                assert!(hud.press_book_button(p).is_none());
+                hud.release_book_button(p).unwrap()
+            };
+            assert_eq!(dispatched, action);
+            app.dispatch_hud_action(dispatched);
+            current = (current != Some(action)).then_some(action);
+            let ViewContent::Stream {
+                hud: Some(hud),
+                map_ui: Some(map),
+                world,
+                ..
+            } = &app.content
+            else {
+                unreachable!()
+            };
+            assert_eq!(map.is_open(), current == Some(Action::OpenMap));
+            assert_eq!(app.map_since.is_some(), map.is_open());
+            assert_eq!(
+                hud.inventory_open(),
+                current == Some(Action::ToggleInventory)
+            );
+            assert_eq!(hud.sheet_open(), current == Some(Action::ToggleCharacter));
+            assert_eq!(hud.journal_open(), current == Some(Action::ToggleJournal));
+            assert!(!world.player_moving() && !hud.is_pressed());
+            let now = Instant::now();
+            let later = now + Duration::from_secs(2);
+            assert_eq!(
+                app.play_elapsed(later) - app.play_elapsed(now),
+                if map.is_open() {
+                    Duration::ZERO
+                } else {
+                    Duration::from_secs(2)
+                }
+            );
+            assert_eq!(
+                app.game_elapsed(later) - app.game_elapsed(now),
+                Duration::from_secs(2)
+            );
+        }
+        let ViewContent::Stream {
+            hud: Some(hud),
+            map_ui: Some(map),
+            world,
+            ..
+        } = &mut app.content
+        else {
+            unreachable!()
+        };
+        for mode in [Mode::Continent, Mode::World, Mode::Local] {
+            map.switch(mode);
+            let band = hud.layout_with_panel(size, map.panel_size());
+            map.prepare(size, None, Some(band), Some(hud));
+            for id in [
+                "character",
+                "inventory",
+                "journal",
+                "local-map",
+                "rest",
+                "fate",
+            ] {
+                let p = Some(middle(control_rect(hud, id)));
+                map.pointer_button(Some(hud), p, true, Duration::ZERO, world);
+                assert!(matches!(
+                    map.pointer_button(Some(hud), p, false, Duration::ZERO, world)
+                        .0,
+                    Some(Arrival::Hud(_))
+                ));
+            }
+        }
+        let lens = middle(map.hud.bounds(Binding::PlayerLens).unwrap().0);
+        map.mouse_down(lens);
+        assert!(matches!(
+            map.mouse_up(lens, Duration::ZERO),
+            Some(Arrival::Hud(Action::OpenMap))
+        ));
+        let button = Some(middle(control_rect(hud, "local-map")));
+        map.pointer_button(Some(hud), button, true, Duration::ZERO, world);
+        map.cancel_pointer(Some(hud));
+        assert!(
+            map.pointer_button(Some(hud), button, false, Duration::ZERO, world)
+                .0
+                .is_none()
+        );
+        assert_eq!(
+            hud.primary_shortcut(&Key::Character("s".into()), true),
+            Some(Action::ToggleRest)
+        );
+        assert_eq!(
+            hud.primary_shortcut(&Key::Character("f".into()), false),
+            Some(Action::ToggleFate)
+        );
+        map.select_teleport().unwrap();
+        map.toggle_overview(false);
+        map.toggle_overview(false);
+        assert!(map.mode == Mode::World);
+        map.pointer_button(Some(hud), button, true, Duration::ZERO, world);
+        assert!(!hud.is_pressed());
+        assert!(
+            map.pointer_button(Some(hud), button, false, Duration::ZERO, world)
+                .0
+                .is_none()
+        );
+        app.dispatch_hud_action(Action::ToggleInventory);
+        app.dispatch_hud_action(Action::OpenMap);
+        let goal = (90228, 84211);
+        app.start_map_walk(&[goal]);
+        assert!(app.map_since.is_some());
+        app.dismiss_map();
+        app.dispatch_hud_action(Action::OpenMap);
+        let ViewContent::Stream {
+            hud: Some(hud),
+            map_ui: Some(map),
+            world,
+            ..
+        } = &mut app.content
+        else {
+            unreachable!()
+        };
+        let band = hud.layout_with_panel(size, map.panel_size());
+        map.prepare(size, None, Some(band), Some(hud));
+        let pixel = map
+            .town
+            .as_ref()
+            .unwrap()
+            .pixel((goal.0, goal.1 + 1))
+            .unwrap();
+        let (x, y) = map.transform().unwrap().screen(pixel);
+        let p = Some((x as u32, y as u32));
+        map.pointer_button(Some(hud), p, true, Duration::ZERO, world);
+        map.pointer_button(Some(hud), p, false, Duration::ZERO, world);
+        assert!(!world.player_moving());
+        map.prepare(size, p, Some(band), Some(hud));
+        let travel = Some(middle(control_rect(&map.hud, "travel")));
+        map.pointer_button(Some(hud), travel, true, Duration::ZERO, world);
+        let Some(Arrival::Walk(points)) = map
+            .pointer_button(Some(hud), travel, false, Duration::ZERO, world)
+            .0
+        else {
+            panic!("expected an ordinary walking route")
+        };
+        assert_eq!(points, [goal]);
+        app.start_map_walk(&points);
+        assert!(app.map_since.is_none() && app.player_deadline.is_some());
+        assert!(matches!(&app.content, ViewContent::Stream{ world, .. } if world.player_moving()));
+    }
 
     #[test]
     #[ignore = "requires installed UAP and M160 World map hint"]
@@ -1957,6 +2799,9 @@ mod tests {
         ui.append_waypoint(first, None).unwrap();
         ui.append_waypoint(tarant, Some(id)).unwrap();
         ui.start_journey(Duration::ZERO);
+        assert!(!ui.allows_hud());
+        assert!(ui.action(Action::OpenMap, Duration::ZERO).is_none());
+        assert!(ui.travelling());
         let (steps, arrival) = ui.advance_travel(travel::INITIAL_DELAY, |_, tile, done| {
             assert_eq!(tile, first);
             assert!(!done);
@@ -2033,6 +2878,16 @@ mod tests {
             let tile = travel::sector_center(picked, 2000).unwrap();
             assert_eq!(world_pixel(tile, 2000), Some(player));
             assert_eq!(transform.at((119, y as u32)), None);
+            let odd = Transform {
+                rect: Rect {
+                    w: 501,
+                    h: 365,
+                    ..transform.rect
+                },
+                ..transform
+            };
+            let (x, y) = odd.screen(player);
+            assert_eq!(odd.at((x as u32, y as u32)), Some(player));
         }
     }
 

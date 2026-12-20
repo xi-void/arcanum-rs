@@ -574,6 +574,24 @@ impl Town {
             (y as f32 * self.scale) as u32,
         ))
     }
+
+    /// CE townmap_coords_to_loc uses location_xy's tile origin (40 pixels
+    /// left of the diamond), then location_at's integer half-pixel shift.
+    /// Keep the clicked pixel for the marker, independently of this rounding.
+    pub fn tile_at(&self, pixel: Point) -> Option<Point> {
+        self.sheet.index(pixel)?;
+        let offset = |p: u32, extent: u32| (p as f32 / self.scale) as i64 - i64::from(extent / 2);
+        let dx = (offset(pixel.0, self.unscaled.0) - 40) >> 1;
+        let dy = offset(pixel.1, self.unscaled.1);
+        Some((
+            (i64::from(self.center.0) + (dy - dx).div_euclid(40))
+                .try_into()
+                .ok()?,
+            (i64::from(self.center.1) + (dy + dx).div_euclid(40))
+                .try_into()
+                .ok()?,
+        ))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -734,6 +752,10 @@ mod tests {
         assert_eq!(town.sheet.chunk, (64, 32));
         assert_eq!(town.pixel((96, 96)), Some((640, 320)));
         assert_eq!(town.pixel((97, 96)), Some((630, 325)));
+        assert_eq!(town.tile_at((640, 320)), Some((96, 95)));
+        assert_eq!(town.tile_at((650, 325)), Some((96, 96)));
+        assert_eq!(town.tile_at((640, 330)), Some((97, 96)));
+        assert_eq!(town.tile_at((1280, 320)), None);
         assert_eq!(town.pixel((0, 0)), None);
         assert!(Town::parse("Bates", "bates".into(), false, &input[..47]).is_err());
     }

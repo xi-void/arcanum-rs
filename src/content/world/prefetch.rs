@@ -10,6 +10,12 @@ use std::{
 const LOOKAHEAD_PIXELS: i32 = 320;
 const SPECULATIVE_LIMIT: usize = 2;
 
+fn walk_sector_span(a: Tile, b: Tile) -> impl Iterator<Item = u64> {
+    let range = |a: u32, b: u32| (a.min(b) >> 6)..=(a.max(b) >> 6);
+    range(a.0, b.0)
+        .flat_map(move |x| range(a.1, b.1).map(move |y| tile_sector_id((x << 6, y << 6))))
+}
+
 fn pointer_pixel(screen: (u32, u32), size: (u32, u32), camera: &Camera) -> Option<(i64, i64)> {
     let (x, y) = camera.position();
     (screen.0 < size.0 && screen.1 < size.1).then(|| {
@@ -312,6 +318,10 @@ pub struct InteractiveWorld {
     pub(super) open_scripted_container: Option<crate::sector::objects::OriginalId>,
     pickup_request: Option<crate::sector::objects::OriginalId>,
     pub(super) route_goal: Option<((u32, u32), bool)>,
+    // Front is the *required* endpoint of the current ordinary move. An
+    // empty step queue alone can also mean a door, collision or interruption.
+    walking: VecDeque<Tile>,
+    walk_runs: bool,
     wait_for_door: Option<Duration>,
     pub(super) notice: Option<String>,
     diagnostic_completion: Option<(u64, bool, Duration)>,
@@ -413,6 +423,8 @@ impl InteractiveWorld {
             open_scripted_container: None,
             pickup_request: None,
             route_goal: None,
+            walking: VecDeque::new(),
+            walk_runs: false,
             wait_for_door: None,
             notice: None,
             diagnostic_completion: None,
@@ -602,7 +614,7 @@ impl InteractiveWorld {
         } else if self.hold_started.is_none() {
             self.hold_started = Some(Instant::now());
         }
-        let free = capacity
+        let mut free = capacity
             - next.len()
             - self
                 .cache
@@ -610,6 +622,26 @@ impl InteractiveWorld {
                 .iter()
                 .filter(|id| !next.contains(id))
                 .count();
+        // Keep already validated legs ahead of speculative camera loads.
+        // Never activate their actors or displace the current view for them.
+        if !self.walking.is_empty()
+            && let Some(player) = &self.cache.player
+        {
+            let mut from = player.tile();
+            for &to in &self.walking {
+                for id in walk_sector_span(from, to) {
+                    if free > 0
+                        && self.cache.entries.contains_key(&id)
+                        && !self.cache.active.contains(&id)
+                        && !self.required.contains(&id)
+                    {
+                        self.required.push(id);
+                        free -= 1;
+                    }
+                }
+                from = to;
+            }
+        }
         self.speculative = predict(
             self.region,
             self.reference,
@@ -753,7 +785,8 @@ impl InteractiveWorld {
     }
 
     pub fn player_moving(&self) -> bool {
-        self.pending_use.is_some()
+        !self.walking.is_empty()
+            || self.pending_use.is_some()
             || self.ability.request.is_some()
             || self.ability.casting.is_some()
             || self.wait_for_door.is_some()
@@ -1079,7 +1112,7 @@ impl InteractiveWorld {
                 self.route_goal = key.map(|_| (tile, run));
             }
             Err(reason) => {
-                self.route_goal = None;
+                self.cancel_route_goal();
                 self.notice = Some(reason);
             }
         }
@@ -1096,6 +1129,93 @@ impl InteractiveWorld {
         Ok(())
     }
 
+    pub const WALKING_LIMIT: usize = 6;
+
+    /// Ask the ordinary sector worker for the collision data between two
+    /// atlas points, without activating a remote scene or revealing the map.
+    /// A pending request is retried on sector completion. The next camera
+    /// prepare replaces these reservations, including after a cancelled plot.
+    pub fn preview_walk_segment(&mut self, route: &[Tile]) -> Option<bool> {
+        let [.., from, to] = *route else {
+            return Some(false);
+        };
+        // Rebuild the footprint from the retained points. A rejected or
+        // removed leg must not exhaust the cache budget for the next click.
+        let mut sectors = self.cache.active.clone();
+        for (&a, &b) in route.iter().zip(&route[1..]) {
+            if a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) > 200 || self.region.camera(b).is_none() {
+                return Some(false);
+            }
+            for id in walk_sector_span(a, b) {
+                if !sectors.contains(&id) {
+                    sectors.push(id);
+                }
+            }
+        }
+        let jobs: Vec<_> = sectors
+            .iter()
+            .filter(|id| !self.cache.entries.contains_key(id))
+            .map(|&id| (id, Priority::Required))
+            .collect();
+        if !jobs.is_empty()
+            && (sectors.len() > MAX_SECTORS
+                || self
+                    .worker
+                    .thread
+                    .as_ref()
+                    .is_none_or(JoinHandle::is_finished))
+        {
+            return Some(false);
+        }
+        self.ready_plan = None;
+        self.required = sectors;
+        self.worker.plan(&jobs, self.trace);
+        jobs.is_empty().then(|| self.can_walk_segment(from, to))
+    }
+
+    /// Validate the complete leg, including the edges beyond an openable
+    /// door. CE sub_44EB40 supplies a 200-rotation animation path.
+    pub fn can_walk_segment(&self, from: Tile, to: Tile) -> bool {
+        from != to
+            && self
+                .cache
+                .player_path(from, to, true)
+                .is_ok_and(|steps| steps.len() <= 200)
+    }
+
+    pub fn walk_waypoints(&mut self, points: &[Tile], run: bool) -> Result<(), String> {
+        if !(1..=Self::WALKING_LIMIT).contains(&points.len())
+            || self.walk_interrupted()
+            || self.selecting_spell_destination()
+        {
+            return Err("Cannot start a walking route now".into());
+        }
+        let mut from = self
+            .cache
+            .player
+            .as_ref()
+            .ok_or("no active player")?
+            .route_origin();
+        for &to in points {
+            if !self.can_walk_segment(from, to) {
+                return Err("Walking route is blocked".into());
+            }
+            from = to;
+        }
+        self.walk_to_tile(points[0], run)?;
+        self.walking.extend(points);
+        self.walk_runs = run;
+        Ok(())
+    }
+
+    fn walk_interrupted(&self) -> bool {
+        self.combat_blocks_travel()
+            || self.dialogue.is_some()
+            || self.transition.is_some()
+            || self.rest_deadline().is_some()
+            || self.script_fade_pending()
+    }
+
     pub(super) fn cancel_route_keep_spell(&mut self) -> Option<abilities::Method> {
         let selected = self.ability.selected.take();
         self.cancel_player_route();
@@ -1110,7 +1230,13 @@ impl InteractiveWorld {
         self.cancel_movement_order();
     }
 
+    pub(super) fn cancel_route_goal(&mut self) {
+        self.route_goal = None;
+        self.walking.clear();
+    }
+
     fn cancel_movement_order(&mut self) {
+        self.cancel_route_goal();
         if let Some(theft) = &mut self.theft {
             theft.cancel_approach();
         }
@@ -1118,7 +1244,6 @@ impl InteractiveWorld {
         self.cache.inventory.combat.repeat_structure = None;
         self.cache.inventory.combat.request = None;
         self.pending_use = None;
-        self.route_goal = None;
         self.wait_for_door = None;
         if let Some(player) = &mut self.cache.player {
             player.cancel_route();
@@ -1321,6 +1446,10 @@ impl InteractiveWorld {
         if !self.player_started {
             return false;
         }
+        if !self.walking.is_empty() && self.walk_interrupted() {
+            self.interrupt_player_movement();
+            return true;
+        }
         if self.interrupt_entangled_movement() {
             return true;
         }
@@ -1431,6 +1560,29 @@ impl InteractiveWorld {
         if let Some(footstep) = footstep {
             self.queue_sound(footstep);
         }
+        if let Some(&goal) = self.walking.front() {
+            if self.transition.is_some() {
+                self.cancel_movement_order();
+            } else if !moving && self.route_goal.is_none() {
+                if self.cache.player.as_ref().unwrap().tile() != goal {
+                    self.cancel_movement_order();
+                    self.notice = Some("Walking route is blocked".into());
+                } else {
+                    self.walking.pop_front();
+                    if let Some(&next) = self.walking.front() {
+                        if self.can_walk_segment(goal, next) {
+                            self.route_to(next, self.walk_runs);
+                        } else {
+                            self.cancel_movement_order();
+                            self.notice = Some("Walking route is blocked".into());
+                        }
+                    }
+                }
+                // A new leg may have armed a door use. Its approach hasn't
+                // run yet, so the previous leg's idle state cannot fire it.
+                return true;
+            }
+        }
         if self.transition.is_none()
             && !moving
             && let Some(key) = self.pending_use.take()
@@ -1504,11 +1656,11 @@ impl InteractiveWorld {
                 Some(Ok(Some(dst))) => self.transition = Some((dst, facing, None)),
                 Some(Err(error)) => {
                     self.notice = Some(error);
-                    self.route_goal = None;
+                    self.cancel_route_goal();
                 }
                 None => {
                     self.notice = Some("object is unavailable".into());
-                    self.route_goal = None;
+                    self.cancel_route_goal();
                 }
                 Some(Ok(None)) => {
                     if let Some(interaction::Action::Door(door)) =

@@ -473,8 +473,11 @@ data bindings, map-specific actions and the `--map-ui` option.
 Image-backed actions can use zero-based `hover_frame`, `pressed_frame`
 and `selected_frame` from their existing `image`. Frame artwork takes
 precedence over a configured hover fill. The Classic top panel uses
-the original empty spell-slot artwork and a fixed daytime crop of
-`Clk_timestrip.ART`. Clock simulation remains deferred.
+the original empty spell-slot artwork and the current game time to select
+its clock strip. During map browsing, primary buttons use the same
+scaled bounds and matching-release checks as the gameplay HUD. The
+atlas has its own `map-canvas` and optional `navigation_center` for the
+directional pad. The [map guide](MAP_UI.md#external-layout) describes both.
 
 
 Bind an equipment component with `equipment_slot` set to `helmet`,
