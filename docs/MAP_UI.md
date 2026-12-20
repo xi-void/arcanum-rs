@@ -5,8 +5,13 @@ cargo run --locked --release --features windowed -- \
   play "$HOME/Work/arcanum-ce-test" --discover-all
 ```
 
-- **M** or the Classic map icon opens the map. **M** or **Escape** closes it.
-  CE uses **W**. The alpha keeps **W** for walking.
+- **M** or either Classic map icon opens and closes the map. Click the
+  circular player view or press **Escape** to close. RS reserves CE's **W**
+  for navigation. During ordinary browsing, switch directly with Character
+  (**C**), Logbook (**L**) and Inventory (**I**). The same controls switch
+  back. Fate (**F**) opens over the map, the clock shows date and time,
+  and the hourglass (**Shift+S**) requests ordinary rest. A destination
+  picker or moving journey owns input until selection, arrival or cancellation.
 - The original magnifying-glass button opens the local map when the
   current sector has one. Otherwise it opens the detailed world map.
   The original whole-map button opens the continent overview. **Z**
@@ -16,8 +21,9 @@ cargo run --locked --release --features windowed -- \
   world map. Keyboard pan uses the configured camera keyboard speed in screen
   pixels per second. It works with camera follow enabled. The overview stays fixed.
   Use the wheel to change atlas zoom. Scrolling in from the overview
-  enters the detailed sheet. **Home** and the original navigate button
-  recenter the detailed views. Use **Tab**, **Enter** and **Space** to
+  enters the detailed sheet. Hold the rim of the bottom pad for eight-way
+  scrolling. Release its center without scrolling or press **Home** to
+  recenter. Use **Tab**, **Enter** and **Space** to
   operate map buttons with the keyboard.
 - Hover over a known location to read its authored description in the bottom
   HUD. In the detailed
@@ -41,6 +47,38 @@ dimensions. The Vulkan compositor writes it to a resident texture, and the
 theme draws `PCWinCvr.ART` over it. The same lighting and shadow settings apply. Gameplay is frozen in this alpha
 map view. CE may continue rendering and updating the gameplay inset.
 
+## Local walking
+
+Click up to six points on the town or dungeon canvas. The red dots are
+the clicked points. The blue dashed line ends at the selected point.
+Click a dot to select it and right-click to remove the selection or the
+last point. A drag pans without plotting. A blocked or seventh click keeps
+the existing route. Leaving local view or closing the map discards the
+preview. Re-clicking the already active Map View preserves it.
+
+The green lower-right button checks the whole route again and closes the
+map on success. Each leg runs through ordinary player orders with the
+current run preference, door approaches, party following and tile events.
+The next leg requires actual arrival. A new move replaces the order.
+Combat, a discovered or triggered trap, or an impassable step can stop
+the route. A local route never starts an overland journey or awards
+sector travel time.
+
+* CE `townmap_coords_to_loc` removes the TMI scale and half-dimensions,
+  then uses the projected tile origin from `location_xy` and the integer
+  half-X calculation from `location_at`. Rounding a player marker back to
+  a tile as though its pixel were a diamond center gives different results.
+* `sub_5643E0`, `sub_564780` and `sub_564840` define append, newest-first
+  picking and removal. `sub_44EB40` checks up to 200 directions per leg.
+  RS shares the ordinary path search and checks the exact endpoint.
+  Missing collision sectors are requested from the streaming worker
+  within the resident budget. Requests do not move the camera or reveal fog.
+  Routes exceeding that budget, missing data or failed paths are rejected.
+* CE queues `anim_goal_move_to_tile` then `sub_433A00`. RS keeps only
+  outstanding destinations across ordinary step and door updates. The
+  preview and movement queue are transient. See the [M166 native acceptance
+  record and regression checkpoints](SAVEGAMES.md#m166-classic-map-navigation).
+
 ## Original data and coordinates
 
 CE's `src/ui/wmap_ui.c`, `src/game/townmap.c`, `src/game/area.c` and
@@ -49,7 +87,8 @@ CE's `src/ui/wmap_ui.c`, `src/game/townmap.c`, `src/game/area.c` and
 | Source | Native use |
 | --- | --- |
 | `art/interface/interface.mes`, entry 138 | `MapMain.ART`, 800×400. The compass is part of this frame. CE's separate compass arrow setter is a stub. |
-| Interface entries 139, 198, 217 and 811–813 | Navigate, player lens cover, continent navigate cover, magnifier, overview and travel artwork. The manifest uses frame-local positions derived from `wmap_ui_window_frame` at (0,41). |
+| Interface entries 139, 198, 217 and 811–813 | Navigate, player lens cover, pad surround, magnifier, overview and travel artwork. The manifest uses frame-local positions derived from `wmap_ui_window_frame` at (0,41). |
+| `mes/worldmap.mes` | Map View (501), Continent View (502), Scroll Map (510), Toggle Walking Waypoint Path (512), blocked path (610) and waypoint limit (611). |
 | Interface entries 204–206 and 840 | Player cross, location and waypoint ART, and `NewTimes16Font.ART`. The theme also supplies the small continent marker colors. |
 | `worldmap/worldmap.mes`, rows 20 and 50+ | Coordinate display offsets and the original atlas grid. The stock detailed sheet uses 64 indexed BMP tiles, `SmallMapChunks001.bmp` through `064.bmp`. The separate continent overview uses the authored 365×365 `Map_Zoomed.bmp` from `ZoomedName`. |
 | `mes/gamearea.mes` | Area identifiers, overworld tiles, display names, descriptions, label offsets and proximity radii. |
@@ -254,6 +293,12 @@ location names using their original offsets. Readable Classic assigns it the
 views (`local`, `world`, `continent`). The public map actions are
 `open-map`, `map-local`, `map-world`, `map-overview`,
 `map-zoom-in`, `map-recenter` and `map-travel`. The optional
+`navigation_center = [x, y, width, height]` is relative to the authored
+`map-recenter` control. Outside that center, CE's `wmap_ui_navigate`
+scrolls 40 map pixels per axis on press and TIG repeats at 250 ms.
+Use `open-map` on the lens to close. In the atlas package,
+`travel_available = true` shows the travel control for the current route
+type. A valid route enables activation. The optional
 `waypoint-marker` binding and top-level `route_color` and
 `selected_route_color` style straight dashed segments from the live party
 marker through each outstanding waypoint. The terrain-aware route and its
@@ -262,8 +307,9 @@ or `false` to select the enabled or local form of the map icon. The
 `game-clock` binding takes the day strip in `image` plus eight original
 moon strips in `clock_phases`.
 
-The alpha currently omits multi-member party markers, in-map notes,
-and map music. The Classic window keeps the
+Authored shop notes remain visible when learned. The alpha currently omits
+multi-member party markers, player-authored notes and map music.
+The Classic window keeps the
 authored canvas, compass, coordinate plates and control artwork. Its
 buttons use indexed ART for pressed and selected states. Two-frame
 buttons retain their idle artwork on hover when unselected. Its

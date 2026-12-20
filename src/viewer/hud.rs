@@ -92,6 +92,23 @@ pub(super) enum Action {
     MapTravel,
 }
 
+impl Action {
+    pub(super) fn primary(self) -> bool {
+        matches!(
+            self,
+            Self::OpenMap
+                | Self::ToggleInventory
+                | Self::ToggleCharacter
+                | Self::ToggleJournal
+                | Self::ToggleRest
+        )
+    }
+
+    pub(super) fn over_map(self) -> bool {
+        self.primary() || matches!(self, Self::ToggleFate | Self::Fate(_))
+    }
+}
+
 #[derive(Clone, Copy, Deserialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 enum Anchor {
@@ -449,6 +466,7 @@ struct Element {
     preserve_art_font: bool,
     #[serde(default)]
     map_views: Vec<MapView>,
+    navigation_center: Option<[u32; 4]>,
     travel_available: Option<bool>,
     #[serde(default)]
     turn_panel: bool,
@@ -2278,7 +2296,7 @@ impl Hud {
                             _=>self.party_hidden,
                         }
                         || component.config.party_slot.is_some_and(|i|i+self.party_top>=self.party.len()) || component.config.party_menu && self.party_selection.is_none())
-                    || (component.config.fate_panel && (!self.fate_open || self.dialogue_open || panel.is_some() || self.sheet.open || self.journal_open() || self.written.is_some() || external_panel.is_some()))
+                    || (component.config.fate_panel && (!self.fate_open || self.dialogue_open || panel.is_some() || self.sheet.open || self.journal_open() || self.written.is_some()))
                     || (component.config.rest_panel && self.rest_mode.is_none())
                     || (self.rest_mode.is_some_and(|m|m.waiting()) && (component.config.rest_label==Some(7) || component.config.action==Some(Action::Rest(7))))
                     || component.config.turn_panel && !show_turn
@@ -3079,6 +3097,7 @@ impl Hud {
                 (placement.as_ref()?.rect.contains(point)
                     && (!quantity || self.components[index].quantity_layer)
                     && (config.capture
+                        || config.binding == Some(Binding::MapCanvas)
                         || config.action.is_some()
                         || config.response.is_some()
                         || config.help_entry.is_some()))
@@ -3089,6 +3108,84 @@ impl Hud {
         self.select(point).map_or(Hit::World, |index| {
             self.available_action(index).map_or(Hit::Panel, Hit::Button)
         })
+    }
+
+    pub(super) fn on_canvas(&self, point: (u32, u32)) -> bool {
+        self.select(point)
+            .is_some_and(|i| self.components[i].config.binding == Some(Binding::MapCanvas))
+    }
+
+    pub(super) fn control_description(&self, point: (u32, u32)) -> Option<&str> {
+        self.components[self.select(point)?]
+            .config
+            .hover_message
+            .as_deref()
+    }
+
+    /// The pad's neutral rectangle is relative to the authored button, so
+    /// moving the component or scaling the panel moves all eight zones.
+    pub(super) fn navigation_direction(&self, point: (u32, u32)) -> Option<(i32, i32)> {
+        let index = self.select(point)?;
+        if self.available_action(index)? != Action::MapRecenter {
+            return None;
+        }
+        let config = &self.components[index].config;
+        let [x, y, w, h] = config.navigation_center?;
+        let rect = self.placed[index].as_ref()?.full;
+        let axis = |p: u32, start: i32, size: u32, authored: u32, low: u32, span: u32| {
+            let value = (i64::from(p) - i64::from(start)) * i64::from(authored) / i64::from(size);
+            i32::from(value > i64::from(low) + i64::from(span)) - i32::from(value < i64::from(low))
+        };
+        Some((
+            axis(point.0, rect.x, rect.w, config.size[0], x, w),
+            axis(point.1, rect.y, rect.h, config.size[1], y, h),
+        ))
+    }
+
+    pub(super) fn primary_shortcut(
+        &self,
+        key: &winit::keyboard::Key,
+        shift: bool,
+    ) -> Option<Action> {
+        let winit::keyboard::Key::Character(ch) = key else {
+            return None;
+        };
+        let action = match ch.to_ascii_lowercase().as_str() {
+            "m" => Action::OpenMap,
+            "i" if self.has_inventory() => Action::ToggleInventory,
+            "c" if self.has_sheet() => Action::ToggleCharacter,
+            "f" => Action::ToggleFate,
+            "s" if shift && self.has_rest() => Action::ToggleRest,
+            _ => self.journal_shortcut(key)?,
+        };
+        let mut controls = self
+            .components
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.config.action == Some(action))
+            .peekable();
+        (controls.peek().is_none() || controls.any(|(i, _)| self.available_action(i).is_some()))
+            .then_some(action)
+    }
+
+    pub(super) fn reset_panel_input(&mut self) {
+        self.cancel_press();
+        self.cancel_hotkey_drag();
+        self.hover(None);
+        self.focus = None;
+    }
+
+    pub(super) fn leave_other_panels(&mut self, action: Action, world: &mut InteractiveWorld) {
+        self.reset_panel_input();
+        if action != Action::ToggleCharacter {
+            self.close_sheet();
+        }
+        if action != Action::ToggleJournal {
+            self.close_journal();
+        }
+        if action != Action::ToggleInventory {
+            self.dismiss_inventory(world);
+        }
     }
     pub fn hover(&mut self, point: Option<(u32, u32)>) -> bool {
         let moved = std::mem::replace(&mut self.hotkeys.pointer, point) != point;
@@ -3159,7 +3256,13 @@ impl Hud {
     }
 
     pub(super) fn release(&mut self, point: (u32, u32)) -> Option<Action> {
-        let index = self.pressed.take()?;
+        let action = self.armed_action(point);
+        self.pressed = None;
+        action
+    }
+
+    pub(super) fn armed_action(&self, point: (u32, u32)) -> Option<Action> {
+        let index = self.pressed?;
         (self.select(point) == Some(index))
             .then(|| self.available_action(index))
             .flatten()
@@ -3211,6 +3314,7 @@ impl Hud {
         let config = &self.components[index].config;
         config.action.filter(|action| {
             !config.disabled
+                && (self.external_panel.is_none() || action.over_map())
                 && (*action != Action::EndTurn
                     || matches!(self.combat, Some(CombatHud::PlayerTurn(_))))
                 && (!self.choosing_quantity() || matches!(action, Action::Quantity(_)))
@@ -3243,6 +3347,7 @@ impl Hud {
                         | Action::UseSkill(_)
                 ) || !self.inventory_open() && !self.dialogue_open)
                 && (!self.sheet.open
+                    || action.primary()
                     || matches!(
                         action,
                         Action::ToggleCharacter | Action::ToggleSchematics | Action::Sheet(_)
@@ -3251,6 +3356,7 @@ impl Hud {
                     || self.has_sheet() && !self.dialogue_open)
                 && (*action != Action::ToggleInventory || self.has_inventory())
                 && (!self.journal_open()
+                    || action.primary()
                     || matches!(
                         action,
                         Action::ToggleJournal
@@ -4466,6 +4572,21 @@ pub(super) mod tests {
 
     pub(in crate::viewer) fn readable_hud(game: &mut Vfs) -> Hud {
         readable_hud_with(game, "")
+    }
+
+    pub(in crate::viewer) fn preset_hud(source: &ThemeSource, game: &mut Vfs, preset: &str) -> Hud {
+        let package = Package::new();
+        let path = package.0.join("typography.toml");
+        fs::write(&path, format!("preset = '{preset}'")).unwrap();
+        Hud::load_with_override(source, game, Some(100), Some(&path)).unwrap()
+    }
+
+    pub(in crate::viewer) fn control_rect(hud: &Hud, id: &str) -> Rect {
+        hud.components
+            .iter()
+            .zip(&hud.placed)
+            .find_map(|(c, p)| (c.config.id == id).then_some(p.as_ref()?.rect))
+            .unwrap_or_else(|| panic!("missing visible control {id}"))
     }
 
     pub(super) fn readable_hud_with(game: &mut Vfs, roles: &str) -> Hud {
@@ -6166,7 +6287,20 @@ size=13
                 .map(|draw| draw.asset.source.virtual_path.as_str())
                 .collect();
             let idle_draw_count = draw_ids.len();
-            assert_eq!(idle_draw_count, 38);
+            // M165 gives both vial number wells an opaque backing, even
+            // before the first player refresh. Keep the 38 other layers.
+            let wells = ["ui/fatigue-value", "ui/health-value"];
+            assert_eq!(
+                draw_ids
+                    .iter()
+                    .copied()
+                    .filter(|id| wells.contains(id))
+                    .collect::<Vec<_>>(),
+                wells
+            );
+            assert_eq!(idle_draw_count, 38 + wells.len(), "{draw_ids:?}");
+            assert!(draw_ids.contains(&"ui/local-map"));
+            assert!(!draw_ids.contains(&"ui/world-map"));
             assert!(draw_ids.contains(&"ui/counter-gold"));
             assert!(draw_ids.contains(&"ui/weapon-counter"));
             // CE intgame_clock_refresh paints the time strip before interface ART 216.

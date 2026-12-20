@@ -388,11 +388,39 @@ fn run_content(
         dev.start_automation(event_loop.create_proxy())?;
     }
     event_loop.set_control_flow(ControlFlow::Wait);
+    let mut app = new_viewer(title, content, size, developer, startup);
+    event_loop
+        .run_app(&mut app)
+        .map_err(|error| format!("window event loop failed: {error}"))?;
+    if let ViewContent::Stream { world, .. } = &app.content {
+        eprintln!("World cache {:?}", world.stats());
+    }
+    if let Some(error) = app.failure {
+        return Err(error);
+    }
+    if let Some(preferences) = app.preferences {
+        preferences.save().map_err(|error| {
+            format!(
+                "Cannot save preferences to {}: {error}",
+                preferences.path().display()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn new_viewer(
+    title: String,
+    content: ViewContent<'_>,
+    size: Size,
+    developer: Option<Developer>,
+    startup: Startup,
+) -> Viewer<'_> {
     let clock = match &content {
         ViewContent::Stream { world, .. } => world.game_clock(),
         _ => None,
     };
-    let mut app = Viewer {
+    Viewer {
         title,
         size,
         movie: None,
@@ -427,25 +455,7 @@ fn run_content(
         clock,
         developer,
         modifiers: Default::default(),
-    };
-    event_loop
-        .run_app(&mut app)
-        .map_err(|error| format!("window event loop failed: {error}"))?;
-    if let ViewContent::Stream { world, .. } = &app.content {
-        eprintln!("World cache {:?}", world.stats());
     }
-    if let Some(error) = app.failure {
-        return Err(error);
-    }
-    if let Some(preferences) = app.preferences {
-        preferences.save().map_err(|error| {
-            format!(
-                "Cannot save preferences to {}: {error}",
-                preferences.path().display()
-            )
-        })?;
-    }
-    Ok(())
 }
 
 struct Viewer<'a> {
@@ -1005,8 +1015,38 @@ impl Viewer<'_> {
         self.update_control_flow(event_loop);
     }
 
+    fn start_map_walk(&mut self, points: &[(u32, u32)]) {
+        let ViewContent::Stream {
+            world,
+            map_ui: Some(map),
+            ..
+        } = &mut self.content
+        else {
+            return;
+        };
+        if !map.is_open() || !map.allows_hud() {
+            return;
+        }
+        match world.walk_waypoints(points, self.settings.run) {
+            Ok(()) => self.dismiss_map(),
+            Err(reason) => {
+                eprintln!("Walking route: {reason}");
+                map.walking_blocked();
+                if let Some(view) = &self.view {
+                    view.window.request_redraw();
+                }
+            }
+        }
+    }
+
     fn finish_travel(&mut self, event_loop: &ActiveEventLoop, arrival: Arrival) {
         let (map, tile, cancelled, checkpoint) = match arrival {
+            Arrival::Hud(action) => return self.hud_action(action, event_loop),
+            Arrival::Walk(points) => {
+                self.start_map_walk(&points);
+                self.update_control_flow(event_loop);
+                return;
+            }
             Arrival::Encounter(map, encounter) => {
                 let facing = match &self.content {
                     ViewContent::Stream { world, .. } => world.player_facing().unwrap_or(4),
@@ -1209,6 +1249,41 @@ impl Viewer<'_> {
     }
 
     fn hud_action(&mut self, action: hud::Action, event_loop: &ActiveEventLoop) {
+        if action == hud::Action::Pause
+            && (self.map_since.is_some()
+                || matches!(&self.content, ViewContent::Stream {world,..} if world.in_dialogue_inventory()))
+        {
+            return;
+        }
+        self.dispatch_hud_action(action);
+        if action == hud::Action::Pause {
+            self.pause_game(event_loop);
+        }
+        self.update_control_flow(event_loop);
+    }
+
+    fn dispatch_hud_action(&mut self, action: hud::Action) {
+        let closing_map = self.map_since.is_some() && action.primary();
+        if self.map_since.is_some()
+            && (!action.over_map()
+                || !matches!(&self.content, ViewContent::Stream {map_ui: Some(map), ..} if map.allows_hud()))
+        {
+            return;
+        }
+        if action.over_map()
+            && let ViewContent::Stream {
+                world,
+                hud: Some(hud),
+                ..
+            } = &self.content
+            && (world.selecting_spell_destination()
+                || world.selecting_spell_item()
+                || hud.dragging_inventory()
+                || hud.written_open()
+                || world.in_dialogue_inventory() && action != hud::Action::ToggleInventory)
+        {
+            return;
+        }
         if matches!(&self.content,ViewContent::Stream{world,..} if world.in_dialogue_inventory())
             && matches!(
                 action,
@@ -1223,12 +1298,19 @@ impl Viewer<'_> {
         }
         let previous = self.settings;
         let mut sound = Some(audio::UiSound::Button);
+        if closing_map {
+            self.dismiss_map();
+        }
         if let ViewContent::Stream {
             world,
             hud: Some(hud),
             ..
         } = &mut self.content
         {
+            if action.primary() && action != hud::Action::OpenMap {
+                hud.leave_other_panels(action, world);
+                self.navigation = Navigation::default();
+            }
             if !matches!(
                 action,
                 hud::Action::ToggleFate
@@ -1326,7 +1408,6 @@ impl Viewer<'_> {
                     }
                     self.navigation = Navigation::default();
                 }
-                self.update_control_flow(event_loop);
             }
             hud::Action::ToggleSpells
             | hud::Action::ToggleSkills
@@ -1424,10 +1505,10 @@ impl Viewer<'_> {
                     reader.dismiss_spell(world, slot, elapsed);
                 }
             }
-            hud::Action::Pause => self.pause_game(event_loop),
             hud::Action::ToggleRun => self.settings.run = !self.settings.run,
             hud::Action::ResetZoom => self.settings.zoom = 1,
-            hud::Action::OpenMap => self.open_map(event_loop, false),
+            hud::Action::OpenMap if closing_map => {}
+            hud::Action::OpenMap => self.show_map(false),
             hud::Action::ToggleCharacter
             | hud::Action::ToggleSchematics
             | hud::Action::Sheet(_) => {
@@ -2059,6 +2140,14 @@ impl Viewer<'_> {
     }
 
     fn open_map(&mut self, event_loop: &ActiveEventLoop, world_page: bool) {
+        self.show_map(world_page);
+        self.update_control_flow(event_loop);
+    }
+
+    fn show_map(&mut self, world_page: bool) {
+        if self.map_since.is_some() {
+            return;
+        }
         let elapsed = self.play_elapsed(Instant::now());
         if let ViewContent::Stream {
             map_ui,
@@ -2096,7 +2185,9 @@ impl Viewer<'_> {
                 }
             }
             if let Some(hud) = hud {
-                hud.dismiss_inventory(world);
+                hud.leave_other_panels(hud::Action::OpenMap, world);
+                hud.show_fate(false);
+                hud.close_spells();
             }
             map.open(hud.as_ref().map(|hud| hud.scale()), world_page);
             if world.selecting_spell_destination()
@@ -2110,7 +2201,7 @@ impl Viewer<'_> {
             self.map_since = Some(Instant::now());
             self.navigation = Navigation::default();
             self.player_deadline = None;
-            self.schedule_animation(event_loop, None);
+            self.animation_deadline = None;
             if let Some(view) = &mut self.view {
                 view.map_inset = None;
                 view.window.request_redraw();
@@ -2119,6 +2210,11 @@ impl Viewer<'_> {
     }
 
     fn close_map(&mut self, event_loop: &ActiveEventLoop) {
+        self.dismiss_map();
+        self.update_control_flow(event_loop);
+    }
+
+    fn dismiss_map(&mut self) {
         if let ViewContent::Stream {
             map_ui: Some(map),
             world,
@@ -2132,7 +2228,11 @@ impl Viewer<'_> {
                 world.cancel_ability();
             }
             if let Some(hud) = hud {
+                hud.cancel_press();
+                hud.hover(None);
+                hud.show_fate(false);
                 hud.set_label(hud::Binding::InventoryHover, "");
+                hud.clear_layout();
             }
             self.paused_for += self.map_since.take().expect("open map timestamp").elapsed();
             self.player_deadline = world.player_moving().then(Instant::now);
@@ -2141,7 +2241,6 @@ impl Viewer<'_> {
                 view.window.request_redraw();
             }
         }
-        self.update_control_flow(event_loop);
     }
 
     fn map_event(&mut self, loop_: &ActiveEventLoop, event: &WindowEvent) -> bool {
@@ -2167,8 +2266,24 @@ impl Viewer<'_> {
         if !map.is_open() {
             return false;
         }
+        if map.allows_hud()
+            && let WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } = event
+            && event.state.is_pressed()
+            && !event.repeat
+            && let Some(action) = hud
+                .as_ref()
+                .and_then(|h| h.primary_shortcut(&event.logical_key, *shift))
+        {
+            self.hud_action(action, loop_);
+            return true;
+        }
         let view = self.view.as_mut().unwrap();
         let mut arrival = None;
+        let mut button_sound = false;
         match event {
             WindowEvent::RedrawRequested => {
                 let size = view.window.inner_size();
@@ -2237,33 +2352,41 @@ impl Viewer<'_> {
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x >= 0. && position.y >= 0.)
                     .then_some((position.x as u32, position.y as u32));
-                map.cursor(self.cursor);
+                if let Some(hud) = hud {
+                    hud.hover(self.cursor.filter(|_| map.allows_hud()));
+                }
+                map.cursor(
+                    self.cursor
+                        .filter(|&p| hud.as_ref().is_none_or(|h| h.hit(p) == hud::Hit::World)),
+                );
             }
             WindowEvent::CursorLeft { .. } => {
                 self.cursor = None;
-                map.cursor(None);
-                map.cancel_drag();
+                map.cancel_pointer(hud.as_deref_mut());
             }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } => {
-                if let Some(point) = self.cursor {
-                    if state.is_pressed() {
-                        map.mouse_down(point);
-                    } else {
-                        arrival = map.mouse_up(point, now);
-                    }
-                } else {
-                    map.cancel_drag();
-                }
+                (arrival, button_sound) = map.pointer_button(
+                    hud.as_deref_mut(),
+                    self.cursor,
+                    state.is_pressed(),
+                    now,
+                    world,
+                );
             }
             WindowEvent::MouseInput {
-                state: ElementState::Released,
+                state,
                 button: MouseButton::Right,
                 ..
-            } => arrival = map.remove_waypoint(self.cursor),
+            } => {
+                let point = self
+                    .cursor
+                    .filter(|&p| hud.as_ref().is_none_or(|h| h.hit(p) == hud::Hit::World));
+                arrival = map.right_button(point, state.is_pressed());
+            }
             WindowEvent::MouseWheel { delta, .. } => {
                 let delta = match delta {
                     MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
@@ -2273,7 +2396,8 @@ impl Viewer<'_> {
             }
             WindowEvent::ModifiersChanged(modifiers) => *shift = modifiers.state().shift_key(),
             WindowEvent::Focused(false) => {
-                map.cancel_drag();
+                self.cursor = None;
+                map.cancel_pointer(hud.as_deref_mut());
                 self.navigation = Navigation::default();
                 *shift = false;
             }
@@ -2315,10 +2439,13 @@ impl Viewer<'_> {
                 Key::Character(key) if key.eq_ignore_ascii_case("z") && !event.repeat => {
                     map.toggle_overview(*shift);
                 }
-                Key::Named(NamedKey::Home) => map.home(),
+                Key::Named(NamedKey::Home) => {
+                    map.home();
+                    button_sound = true;
+                }
                 Key::Named(NamedKey::Tab) => map.focus(*shift),
                 Key::Named(NamedKey::Enter | NamedKey::Space) if !event.repeat => {
-                    arrival = map.activate_focus(now);
+                    (arrival, button_sound) = map.activate_focus(now);
                 }
                 Key::Character(key) if key == "[" || key == "]" => {
                     let previous = map.scale();
@@ -2344,6 +2471,9 @@ impl Viewer<'_> {
             }
             WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {}
             _ => return true,
+        }
+        if button_sound && let Some(audio) = &self.audio {
+            audio.ui_effect(Some(audio::UiSound::Button));
         }
         if let Some(arrival) = arrival {
             self.finish_travel(loop_, arrival);
@@ -2394,7 +2524,12 @@ impl Viewer<'_> {
         let travel = match &self.content {
             ViewContent::Stream {
                 map_ui: Some(map), ..
-            } if map.is_open() => map.travel_deadline().map(|time| self.epoch + time),
+            } if map.is_open() => map
+                .travel_deadline()
+                .map(|time| self.epoch + time)
+                .into_iter()
+                .chain(map.pad_deadline())
+                .min(),
             _ => None,
         };
         let stock = match (&self.content, &self.clock) {
@@ -2455,9 +2590,8 @@ impl Viewer<'_> {
             .chain(self.player_deadline)
             .chain(match &self.content {
                 ViewContent::Stream { hud: Some(hud), .. }
-                    if (self.pause.is_none()
-                        || self.creation_panel() == Some(classic_menu::Screen::Allocate))
-                        && self.map_since.is_none() =>
+                    if self.pause.is_none()
+                        || self.creation_panel() == Some(classic_menu::Screen::Allocate) =>
                 {
                     hud.hover_deadline()
                 }
@@ -2684,7 +2818,10 @@ impl ApplicationHandler for Viewer<'_> {
                             .travel_encounter(world, terrain, tile, clock.game_second(game_elapsed))
                     },
                 );
-                let mut redraw = steps > 0;
+                let mut redraw = steps > 0 || map.repeat_pad(now);
+                if let Some(hud) = hud {
+                    redraw |= hud.settle_hover(now);
+                }
                 if let Some(clock) = &mut self.clock {
                     if !map.travelling() && arrival.is_none() {
                         redraw |= world.set_game_hour(clock.hour(game_elapsed));
@@ -2905,8 +3042,15 @@ impl ApplicationHandler for Viewer<'_> {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
         let paste = self.developer_paste();
-        if let ViewContent::Stream { world, .. } = &mut self.content {
+        if let ViewContent::Stream { world, map_ui, .. } = &mut self.content {
             let received = world.receive();
+            if received
+                && let Some(map) = map_ui
+                && map.resolve_plot(world)
+                && let Some(view) = &self.view
+            {
+                view.window.request_redraw();
+            }
             if let Some((id, accepted, duration)) = world.take_diagnostic_completion()
                 && let Some(dev) = &mut self.developer
             {
@@ -3332,6 +3476,7 @@ impl ApplicationHandler for Viewer<'_> {
             return;
         }
         if playing
+            && matches!(&self.content, ViewContent::Stream { hud: None, .. })
             && let WindowEvent::KeyboardInput {
                 event: key,
                 is_synthetic: false,
@@ -3373,6 +3518,10 @@ impl ApplicationHandler for Viewer<'_> {
                     && !hud.written_open()
                     && !world.in_dialogue_inventory()
                     && world.conversation().is_none();
+                if playing && let Some(action) = hud.primary_shortcut(&key.logical_key, *shift) {
+                    self.hud_action(action, event_loop);
+                    return;
+                }
                 if hotkeys_available && let Some(n) = hotkey_digit(key.physical_key) {
                     self.hud_action(hud::Action::Hotkey(n), event_loop);
                     return;
@@ -3384,10 +3533,7 @@ impl ApplicationHandler for Viewer<'_> {
                     return;
                 }
                 if !hud.inventory_open() && world.conversation().is_none() {
-                    if playing
-                        && (matches!(&key.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("f"))
-                            || hud.fate_open && key.logical_key == Key::Named(NamedKey::Space))
-                    {
+                    if playing && hud.fate_open && key.logical_key == Key::Named(NamedKey::Space) {
                         self.hud_action(hud::Action::ToggleFate, event_loop);
                         return;
                     }
@@ -3428,29 +3574,6 @@ impl ApplicationHandler for Viewer<'_> {
                 ) && let Some(action) = hud.focused_action()
                 {
                     self.hud_action(action, event_loop);
-                    return;
-                }
-                if *shift
-                    && matches!(&key.logical_key,Key::Character(ch) if ch.eq_ignore_ascii_case("s"))
-                    && hud.has_rest()
-                {
-                    self.hud_action(hud::Action::ToggleRest, event_loop);
-                    return;
-                }
-                if matches!(&key.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("c"))
-                    && hud.has_sheet()
-                {
-                    self.hud_action(hud::Action::ToggleCharacter, event_loop);
-                    return;
-                }
-                if let Some(action) = hud.journal_shortcut(&key.logical_key) {
-                    self.hud_action(action, event_loop);
-                    return;
-                }
-                if matches!(&key.logical_key, Key::Character(ch) if ch.eq_ignore_ascii_case("i"))
-                    && hud.has_inventory()
-                {
-                    self.hud_action(hud::Action::ToggleInventory, event_loop);
                     return;
                 }
                 if adjust_hud_scale(hud, &mut self.preferences, &key.logical_key) {
@@ -3610,19 +3733,19 @@ impl ApplicationHandler for Viewer<'_> {
                         ..
                     } => {
                         if let hud::Hit::Button(action) = hit {
-                            if matches!(
-                                action,
-                                hud::Action::ToggleInventory
-                                    | hud::Action::Hotkey(_)
-                                    | hud::Action::UseSkill(_)
-                                    | hud::Action::ToggleJournal
-                                    | hud::Action::InventoryScrollUp
-                                    | hud::Action::InventoryScrollDown
-                                    | hud::Action::InventoryArrange
-                                    | hud::Action::InventoryTakeAll
-                                    | hud::Action::NpcInventory
-                                    | hud::Action::NpcEquipment
-                            ) {
+                            if action.over_map()
+                                || matches!(
+                                    action,
+                                    hud::Action::Hotkey(_)
+                                        | hud::Action::UseSkill(_)
+                                        | hud::Action::InventoryScrollUp
+                                        | hud::Action::InventoryScrollDown
+                                        | hud::Action::InventoryArrange
+                                        | hud::Action::InventoryTakeAll
+                                        | hud::Action::NpcInventory
+                                        | hud::Action::NpcEquipment
+                                )
+                            {
                                 hud.press(self.cursor.unwrap());
                                 view.window.request_redraw();
                             } else {
@@ -3722,9 +3845,6 @@ impl Viewer<'_> {
                     Key::Named(NamedKey::Escape) if hud.sheet_open() => {
                         action = Some(hud.close_sheet_action())
                     }
-                    Key::Character(ch) if hud.sheet_open() && ch.eq_ignore_ascii_case("c") => {
-                        action = Some(hud::Action::ToggleCharacter)
-                    }
                     Key::Named(NamedKey::Escape) => action = Some(hud::Action::ToggleJournal),
                     Key::Named(NamedKey::Tab) => hud.advance_focus(*shift),
                     Key::Named(NamedKey::Enter | NamedKey::Space) => action = hud.focused_action(),
@@ -3735,8 +3855,8 @@ impl Viewer<'_> {
                         action = Some(hud::Action::JournalNext)
                     }
                     key => {
-                        if hud.journal_open() {
-                            action = hud.journal_shortcut(key);
+                        if !hud.written_open() {
+                            action = hud.primary_shortcut(key, *shift);
                         }
                         if action.is_none() {
                             adjust_hud_scale(hud, &mut self.preferences, key);
@@ -4921,10 +5041,9 @@ impl WindowSurface {
         map: &'a Hud,
         hud: Option<&'a Hud>,
     ) -> Result<(), String> {
-        let layers = hud
-            .into_iter()
-            .flat_map(|hud| hud.draws(false))
-            .chain(map.draws(false));
+        let layers = map
+            .draws(false)
+            .chain(hud.into_iter().flat_map(|hud| hud.draws(false)));
         self.renderer.redraw(
             ((size.width, size.height), zoom),
             stream_background(true),

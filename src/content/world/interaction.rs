@@ -307,7 +307,7 @@ impl InventoryReader {
                     true
                 };
                 if !allowed {
-                    world.route_goal = None;
+                    world.cancel_route_goal();
                     return Ok(());
                 }
                 let sector = &world.cache.entries[&tile_sector_id((key.1.2, key.1.1))].0;
@@ -344,7 +344,7 @@ impl InventoryReader {
             Ok(())
         })();
         if let Err(reason) = result {
-            world.route_goal = None;
+            world.cancel_route_goal();
             world.written_error(reason);
         }
         true
@@ -1754,33 +1754,63 @@ impl SectorCache {
         goal: Tile,
         run: bool,
     ) -> Result<(usize, Option<WorldOrder>), String> {
-        if prevents_movement(self.player_spell_flags()) {
-            return Err("Movement prevented by Entangle".into());
-        }
         let origin = self
             .player
             .as_ref()
             .ok_or("no active player")?
             .route_origin();
+        let mut route = self.player_path(origin, goal, false)?;
+        let count = route.len();
+        let mut pending = None;
+        if !self.collision_disabled {
+            let movement = self.movement_cells(None, self.player_can_jump_window());
+            let mut tile = origin;
+            for (index, &direction) in route.iter().enumerate() {
+                let (next, door) = self
+                    .planned_edge(tile, direction, |at| movement.cell(at, None))
+                    .expect("planned edge");
+                if let Some((key, _)) = door {
+                    pending = Some(key);
+                    route.truncate(index);
+                    break;
+                }
+                tile = next;
+            }
+        }
+        self.player
+            .as_mut()
+            .expect("active player")
+            .follow_route(route, run);
+        Ok((count, pending))
+    }
+
+    /// Also used for atlas previews. No movement, door uses or pending
+    /// interactions are committed until plan_route installs a leg.
+    pub(super) fn player_path(
+        &self,
+        origin: Tile,
+        goal: Tile,
+        exact: bool,
+    ) -> Result<std::collections::VecDeque<u8>, String> {
+        if prevents_movement(self.player_spell_flags()) {
+            return Err("Movement prevented by Entangle".into());
+        }
         if self.collision_disabled {
             if !Self::available_tile(&self.entries, goal) {
                 return Err("destination sector is unavailable".into());
             }
-            let route = super::super::player::path::find_with(origin, goal, |tile, direction| {
+            return super::super::player::path::find_with(origin, goal, |tile, direction| {
                 Self::unrestricted_step(&self.entries, tile, direction).map(|next| (next, 0))
             })
-            .ok_or("destination is beyond the loaded route")?;
-            let count = route.len();
-            self.player
-                .as_mut()
-                .expect("active player")
-                .follow_route(route, run);
-            return Ok((count, None));
+            .ok_or_else(|| "destination is beyond the loaded route".into());
         }
         let movement = self.movement_cells(None, self.player_can_jump_window());
         let cell = |tile| movement.cell(tile, None);
         let approach_party = !collision::can_stand(movement.cell(goal, Some(goal)))
             && collision::can_stand(cell(goal));
+        if exact && !collision::can_stand(movement.cell(goal, Some(goal))) {
+            return Err("cannot stand at the waypoint".into());
+        }
         let find = |allow_locked: bool| {
             super::super::player::path::find_with(origin, goal, |tile, direction| {
                 let (next, door) = self.planned_edge(tile, direction, cell)?;
@@ -1816,25 +1846,7 @@ impl SectorCache {
             if approach_party {
                 route.pop_back();
             }
-            let count = route.len();
-            let mut tile = origin;
-            let mut pending = None;
-            for (index, &direction) in route.iter().enumerate() {
-                let (next, door) = self
-                    .planned_edge(tile, direction, cell)
-                    .expect("planned edge");
-                if let Some((key, _)) = door {
-                    pending = Some(key);
-                    route.truncate(index);
-                    break;
-                }
-                tile = next;
-            }
-            self.player
-                .as_mut()
-                .expect("active player")
-                .follow_route(route, run);
-            return Ok((count, pending));
+            return Ok(route);
         }
         let mut tile = origin;
         for direction in find(true).into_iter().flatten() {
@@ -2423,6 +2435,7 @@ pub(super) mod tests {
     mod fatigue;
     mod gifts;
     mod gladys;
+    mod map_walk;
     mod nasrudin;
     mod pillar;
     pub(in crate::content::world) mod pit;

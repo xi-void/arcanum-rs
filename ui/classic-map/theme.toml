@@ -1,4 +1,5 @@
 name = "Classic Atlas"
+help_messages = "mes/worldmap.mes"
 typography = "../classic/typography.toml"
 scale = 125
 route_color = [160, 50, 50, 255]
@@ -38,6 +39,7 @@ image = "vfs:art/interface/mapzoombut.art"
 pressed_frame = 1
 selected_frame = 1
 action = "map-local"
+help_entry = 501
 
 [[hud]]
 id = "overview"
@@ -48,10 +50,12 @@ image = "vfs:art/interface/mapwholebut.art"
 pressed_frame = 1
 selected_frame = 1
 action = "map-overview"
+help_entry = 502
 
 [[hud]]
 id = "travel"
-map_views = ["world"]
+travel_available = true
+map_views = ["local", "world"]
 parent = "frame"
 offset = [698, 312]
 size = [57, 57]
@@ -59,6 +63,7 @@ image = "vfs:art/interface/maptravelbut.art"
 pressed_frame = 1
 selected_frame = 1
 action = "map-travel"
+help_entry = 512
 
 [[hud]]
 id = "player-lens"
@@ -66,6 +71,7 @@ parent = "frame"
 offset = [25, 24]
 size = [89, 89]
 binding = "player-lens"
+action = "open-map"
 
 [[hud]]
 id = "player-lens-cover"
@@ -75,6 +81,14 @@ size = [89, 89]
 image = "vfs:art/interface/pcwincvr.art"
 
 [[hud]]
+id = "navigate-cover"
+parent = "frame"
+offset = [294, 341]
+size = [207, 35]
+image = "vfs:art/interface/nav_cvr.art"
+capture = true
+
+[[hud]]
 id = "navigate"
 parent = "frame"
 offset = [375, 347]
@@ -82,6 +96,8 @@ size = [45, 45]
 image = "vfs:art/interface/navbutton.art"
 pressed_frame = 1
 action = "map-recenter"
+navigation_center = [16, 15, 10, 12]
+help_entry = 510
 map_views = ["local", "world"]
 
 [[hud]]
@@ -91,14 +107,6 @@ offset = [375, 347]
 size = [45, 45]
 image = "vfs:art/interface/navbutton.art"
 disabled = true
-map_views = ["continent"]
-
-[[hud]]
-id = "navigate-cover"
-parent = "frame"
-offset = [294, 341]
-size = [207, 35]
-image = "vfs:art/interface/nav_cvr.art"
 map_views = ["continent"]
 
 [[hud]]
@@ -186,6 +194,6 @@ binding = "place-label"
 
 [[hud]]
 id = "waypoint"
-size = [12, 12]
+size = [9, 9]
 image = "vfs:art/interface/mm_wayp.art"
 binding = "waypoint-marker"

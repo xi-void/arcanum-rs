@@ -1604,10 +1604,14 @@ Across all corrected warm samples the scene activation, sector light-grid rebuil
 3. At 23:00 visit the lit Bates Mansion interior at `coc 5011 82 83`, then return to either street. Save there in a new slot, exit and reload. Check the clock, lamp heads, floor pools and frame pacing.
 
 ### UI-004 — World map HUD toggle
-- Priority: P2
-- Clicking the world map HUD button while the map is open does not close it.
-- Escape closes the map correctly.
-- Investigate modal input routing and shared toggle behavior.
+
+**P2 · Resolved in M166 · [Native acceptance granted](SAVEGAMES.md#m166-classic-map-navigation).**
+The atlas consumed events before the visible gameplay HUD could handle them.
+Both icons and the player lens now use the shared toggle. Inventory, Character
+and Logbook switch directly using the same press and release checks and
+panel cleanup. The clock continues during map browsing while player movement
+is paused. A moving overland journey or teleport destination picker retains
+control.
 
 ### UI-005 — Uneven inventory grid lines
 - Priority: P2
@@ -1730,10 +1734,18 @@ For Garret, ask about Hallaway, question the repairs and follow the intimidation
   - Release RPC reported all three signs eligible for scene submission. Installed Rust checks picked exposed sign pixels through the ordinary depth and alpha tests and read the authored shop names.
 
 ### UI — Local map toggle
-- Priority: P2
-- Clicking the local map HUD button opens the map but does not close it.
-- Escape works.
-- Investigate alongside the existing world-map toggle issue through shared modal input routing.
+
+**P2 · Resolved in M166 · [Native acceptance granted](SAVEGAMES.md#m166-classic-map-navigation).**
+The local and world map icons share the toggle fixed in UI-004. The pad
+supports directional scrolling and recentering. [Local walking](MAP_UI.md#local-walking)
+uses the original TMI projection and ordinary player pathfinding. Installed
+tests cover the Schuyler trap, Shrouded Hills doorway and Tarant editing.
+The local coordinate wells retain the last world reading, including the
+initial 2000 W / 0 S.
+
+**Remaining limitation.** Very long local routes can exceed the resident
+sector budget. A rejected leg leaves the previous points available for
+correction.
 
 ### EQUIP — Gender-specific equipment restrictions
 - Priority: P2
