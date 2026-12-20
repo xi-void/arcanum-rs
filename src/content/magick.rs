@@ -209,6 +209,7 @@ pub(crate) fn flag(s: &str) -> Result<(Field, u32), String> {
         "osf_spoken_with_dead" => (Spell, 0x02000000),
         "osf_tempus_fugit" => (Spell, 0x04000000),
         "osf_mind_controlled" => (Spell, 0x08000000),
+        "osf_drunk" => (Spell, 0x10000000),
         "osf_enshrouded" => (Spell, 0x20000000),
         "osf_familiar" => (Spell, 0x40000000),
         "osf_hardened_hands" => (Spell, 0x80000000),

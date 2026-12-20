@@ -643,6 +643,16 @@ impl Viewer<'_> {
         else {
             return;
         };
+        if let Some(notice) = world.take_poison_notice()
+            && !hud.as_ref().is_some_and(|h| h.award_priority(world))
+            && !matches!(
+                world.feedback().kind,
+                arcanum_rs::content::feedback::Kind::TargetSpell(_)
+                    | arcanum_rs::content::feedback::Kind::Examine(_)
+            )
+        {
+            world.set_feedback(notice);
+        }
         for (kind, id) in world.take_award_notices() {
             if let Some(text) = inventory_reader
                 .as_ref()

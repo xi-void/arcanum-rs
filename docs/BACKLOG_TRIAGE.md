@@ -2,11 +2,14 @@
 
 ## M165 Classic inventory, attributes, poison and traps
 
-**Planned only.** See the [open issues and reference leads](KNOWN_ISSUES.md#m165-inventory-attributes-poison-and-traps).
-
-* Restore the original inventory Attack and Defense numerals, alignment and detailed hover information for both pictures and values.
-* Color effective character-sheet attributes by the net adjustment, accounting for innate modifiers, equipment and temporary effects.
-* Restore the poisoned health bar, numerical indicator and status feedback. Investigate poison traps at Schuyler & Sons and electrical traps in Vendigroth Ruins. Retain the Entangle regression and trace poisoned weapons and NPC poison use where supported by original resources.
+**Implemented · Native acceptance pending.** [Checkpoints](SAVEGAMES.md#m165-combat-and-status-feedback)
+cover the two inventory ratings, external attribute changes, poison, the
+Schuyler and Vendigroth traps and the M150 Entangle control. The Expert
+melee copy adds both combat bullseye layouts and the vial counter check.
+See the [evidence and limits](KNOWN_ISSUES.md#m165-inventory-attributes-poison-and-traps).
+The installed inventory check distinguishes Grunwalde's sword from Stout's
+Strong Poison and Chambers's equipment. General hostile NPC item selection,
+mastery quests and unrelated interface requests remain separate.
 
 ## M164 Classic HUD feedback
 

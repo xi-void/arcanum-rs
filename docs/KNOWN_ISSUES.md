@@ -15,13 +15,102 @@ The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by
 
 ## M165 inventory, attributes, poison and traps
 
-**Open · Planned for M165.** The following items are outside M164 acceptance.
+**Implemented · [Native acceptance pending](SAVEGAMES.md#m165-combat-and-status-feedback).**
+M164 was accepted and merged into master at `18972e1`. Its native findings
+identified undersized totals, generic Weapon hover, white modified values
+and missing poison and trap feedback.
 
-* **Inventory Attack and Defense.** Classic lacks the detailed hover information and differs in numerical font size and alignment. Compare the supplied vanilla inventory screenshots with CE `inven_ui.c`. Reference leads are ART 486 for the large numerals and ART 676 and 677 for the Attack and Defense controls. Right-align Attack and left-align Defense within their fields. Hovering either the illustration or its value should show the corresponding details.
-  * **Total Attack** uses the weapon illustration and lists base chance to hit, physical damage, fatigue damage, fire damage, electrical damage and poison.
-  * **Total Defense** uses the shield illustration and lists total AC and physical, magick, fire, electrical and poison resistances.
-* **Character-sheet attribute colors.** Effective values currently retain the ordinary color. Trace CE `charedit_refresh_stat()` and `effect_adjust_stat_level_no_innate()` for green increases, red decreases and white when the net adjustment is zero. Distinguish innate modifiers from equipment and temporary effects. Compare Dexterity-raising gloves, a Perception-reducing helmet and alcohol lowering Intelligence. Check cancellation of opposing adjustments, equipment removal, effect expiry, save/load and follower inspection.
-* **Poison and traps.** Restore the poisoned health bar, numerical poison indicator and status feedback. Check poison trap effects at Schuyler & Sons and electrical trap effects in Vendigroth Ruins. Keep the M96 TRAP-001 poisoned chest evidence and the [Entangle regression](#m150-entangled-approaches). The existing Vendigroth mechanical trap control does not establish electrical behavior. Investigate poisoned weapons and NPC poison use where supported by installed resources.
+* **Classic.** The readable inventory role displaced the large ART digits.
+  The controls lacked a shared hover target and the inventory exposed only
+  totals. Both pictures and values now use the [structured window](UI_THEMES.md#classic-message-window).
+  The weapon and defense formulas already agreed with CE at the rating level.
+* **Character sheet.** The renderer had no source-aware adjustment sign.
+  CE `charedit_refresh_stat` and `effect_adjust_stat_level_no_innate` exclude
+  innate causes. RS evaluates worn, award and temporary effects (including
+  scars) without race, gender or background. Positive is green, negative
+  red and zero white. Derived and resistance values keep ordinary colors.
+  Counting the direct poison penalty in that same sum is an explicit M165
+  extension to CE's effect-only color test.
+* **Gameplay.** Accumulation, timers, damage channels and trap dispatch
+  existed. Missing pieces included the extraordinary Constitution write
+  check, physical resistance on pulses, the Wine flag, offensive poison
+  consumables, the poisoned HUD and TrapEyeCandy playback. See
+  [calculations and installed sources](CONTENT_FORMATS.md#m165-combat-ratings-and-poison).
+  Observed ownership alone cannot establish autonomous use of an offensive
+  item. That AI decision remains unverified. A nonresident poisoned actor
+  uses its last saved vitals and defenses until the actor is resident again.
+  Physical hover, live sound and presentation still need the maintainer's check.
+* **P2 · Corrected in portable tests.** The [PR 173 finding](https://github.com/xi-void/arcanum-rs/pull/173#discussion_r4988383110)
+  reproduced at `db2c288`. An NPC with 100 poison and 27 damage took a
+  one-point pulse after reaching CN 20. RS scheduled death and decay at
+  28 damage before clearing poison. CE `combat_dmg` checks death after
+  the poison write. [Vital updates](../src/content/world/inventory/casting/actors.rs)
+  now retain all 28 damage against the restored 30 maximum. Recovery also
+  refreshes NPC maximum HP before a simultaneous pulse. The review fix
+  passed 14 focused portable checks, 10 installed controls, 370 default
+  and 420 windowed tests, formatting and strict Clippy.
+* **P1 · Corrected in headless tests.** The [second PR 173 finding](https://github.com/xi-void/arcanum-rs/pull/173#discussion_r4989005479)
+  reproduced at `bc5bdd0`. A strike with one poison and one normal damage
+  took a living NPC from 28 damage against 30 HP to 29 against 28 HP.
+  Testing the old damage against the new maximum skipped the fall,
+  Dying and kill credit. [Strike resolution](../src/content/world/inventory/combat/resolution.rs)
+  now uses the same [health transition](CONTENT_FORMATS.md#poison-and-attribute-effects)
+  for death effects, dispatch and rewards. The 100 XP fixture awards
+  3 damage XP and a 20 XP kill bonus once. The installed Arbalah
+  checkpoint ran Dying once and paid the deferred bonus. The review fix
+  passed 22 focused checks, 14 installed controls including Dying
+  interception, 376 default and 426 windowed tests, formatting and
+  strict Clippy.
+* **Targeting follow-up.** M164 capped the preview at 100 and used
+  malfunction risk for the magick/tech badge. The [CE preview calculation](CONTENT_FORMATS.md#displayed-attack-effectiveness)
+  now uses actual opposition and retains values above 100. In Schuyler ·
+  Esquire, Expert Firearms with rifle 6065 still incurs a six-point light
+  penalty against the Zombie at (99,92), RGB (216,195,153). The expected
+  result is 119% with ART 585. At (100,86), RGB (74,80,98), the penalty is
+  20 and the result is 105%. Expert melee next to the first target shows
+  125% with no icon. The vanilla 127% screenshot verifies layout separately.
+* **Vial counters.** The previous 15-row transparent labels let the HUD
+  show through. The [Classic fields](UI_THEMES.md#classic-message-window)
+  restore 12 rows for centering and 13 for black fill. The original
+  y offset of 137 already gives the reference baseline. Poison keeps
+  its transparent background.
+
+**Automated verification before PR review.** 55 distinct installed-data tests passed,
+including M150, M152, M155 and M164 controls. Coverage includes actual
+walks by Raethrys and Esquire, disarm outcomes, scene transitions, a
+fresh-process poisoned save, a follower, weapon and natural attacks,
+and decoding and mixing the two sounds. Both Classic typography profiles
+ran offscreen on Intel HD 520 Vulkan. The initial 46 captures include inventory
+at 800×600, 1280×720, 1920×1080, 1365×813 and 1027×711 (requested scales
+100%, 125%, 175%, 150% and 75%), plus sheet and poison transitions.
+Portable suites passed 364 default and 414 windowed tests. Formatting,
+strict all-target, all-feature Clippy and both optimized Linux builds
+passed. SHA-256 verification matched 830 original saves, 3,538 protected
+entries including the installed data and walkthrough, and 12 isolated slots.
+
+**Follow-up verification.** The [Schuyler comparison](../src/content/world/interaction/tests/combat_feedback.rs)
+checks the same Zombie and light with a rifle, all four melee training
+states, a reload and the re-equipped rifle. The [Vulkan checks](../src/viewer/hud/messages.rs)
+add 20 captures across the same profiles and sizes. In the 800×600
+Original Classic capture, the foreground masks for “To Hit:”, 127%,
+165 HP and 133 fatigue matched vanilla at a 65% grayscale threshold.
+Changing both counters to 088 and back reproduced the first frames.
+The installed M152, M155, M164, weapon counter and M165 poison and
+inventory controls passed on rerun.
+
+**P2 · Existing lighting and cover limits.** The attack calculation handles
+critter emission flags, Dark Sight and live scene lights. CE also derives
+emission from worn item flags in `item_recalc_light`. RS still lacks that
+equipment light source. Esquire's loadout has no such item. Partial cover
+also has no distinct RS flag. Neither limitation calls for hiding a genuine
+lighting icon or changing strike resolution in this display correction.
+
+**Offscreen testing.** One two-worker run exited with SIGSEGV while
+M164 and M165 were capturing frames. A subsequent single-worker run
+was terminated before completion. The test helper now serializes each
+offscreen device's lifetime. The same four tests passed together with
+two workers. The cause of the original fault is unconfirmed. Production
+Vulkan device handling is unchanged.
 
 ## Equipment destroyed during insertion
 
@@ -1303,7 +1392,7 @@ edge, and (560, 360) on open floor.
   - **Dialogue.** In `dialogue_virgil.png` and `dialogue_ce.png`, “What can I answer for you?” measures 139 native pixels in Flare12. The previous Flare14 assignment measured 158. The first three responses measure 244, 157 and 185 pixels in both clients, on a 19-pixel pitch. `dialogue.png` shows the constable's three centered speech lines at 196, 157 and 136 pixels in a 200-pixel strip. The two clients show different farewell strings for Virgil.
   - **Inventory and render path.** Vanilla inventory frame `20261203-092026/0005.png` shows an attack value of 29. At a palette intensity of at least 200, those digits span 22 rows in LatinXCN30 and 11 in the previous Cloister18 face. CE uses LatinXCN30 for the player totals and centers Cloister18 in the five counter boxes. M111 also separates palette-tinted glyphs and shadows from source alpha, uses the ART advances and line pitch, and corrects fractional-scale sampling at texel boundaries. See [Classic font sources and roles](UI_THEMES.md#assets-and-fonts).
   - **Vulkan and player verification.** The Intel HD 520 offscreen book test passed at 800×600/100%, 1280×720/125% requested (120% viewport fit), and 1920×1080/175%, with world zooms 1, 2 and 3. It retained the same ink texture. The test accepts an optional `ARCANUM_BOOK_CAPTURE` path to a new PNG. For player acceptance, open book entry 1410 or Virgil's questions at the two widescreen sizes, change world zoom and check the text against the surrounding artwork. Also check the inventory totals, logbook strike, sheet values, damage captions and Options lettering in normal play.
-  - **[Attribute colors remain open for M165](#m165-inventory-attributes-poison-and-traps).** The Rust sheet displays the effective number in its ordinary Morph15 color. Advancement rows have separate learned, next and locked colors.
+  - **[M165 attribute colors](#m165-inventory-attributes-poison-and-traps).** Advancement rows retain their separate learned, next and locked colors.
   - **Extended reading.** The player withheld native acceptance of the original bitmap type at widescreen sizes. Readable Classic now offers separate item, book, dialogue and character styles. Their package defaults use IM FELL English Regular. The player's configuration also uses IM FELL English for HUD, journal and combat. Reproduce the comparison with the first spread of book 1410, Virgil's opening conversation and a populated quest log. Readability and physical response selection at the player's preferred HUD scale await player confirmation. [Preset and overrides](UI_THEMES.md#classic-typography)
   - **Widescreen comparison.** With `ARCANUM_GAME_DIR` set to the installation and `ARCANUM_TYPOGRAPHY_CAPTURES` set to an existing output directory, run `cargo test --locked --features windowed --bin arcanum-rs installed_typography_presets_at_widescreen_reading_sizes -- --ignored`. It writes offscreen Vulkan PNGs covering both presets at 1280×720 and 1920×1080. The journal fixture seeds three additional installed quest descriptions. The comparison also checks every word across the book's spreads and hit testing on a wrapped choice.
   - **M112 document typography.** The player supplied vanilla references for Joachim’s note, M’in Gorad’s letter to Loghaire, the Bates–Schuyler telegram, the Franklin Payne Tarantian and the Hunley Vendigroth Times. Readable Classic now distinguishes manuscript passages, printed books, newspapers and telegrams. Installed checks exercise the signed messages, mixed-font journal, telegram form and both newspaper layouts. The player confirmed that multipage notes are expected and that loose-note arrows turn the page. Native reading comfort, navigation in other document types and closing the panel await player confirmation. [Roles, native examples and fitting](UI_THEMES.md#written-documents) · [Tarantian paperboy gameplay](#tarantian-newspaper-boy)

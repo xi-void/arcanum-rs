@@ -6,6 +6,13 @@ use std::error::Error;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+// TrapEyeCandy and SpellEyeCandy reuse the same row numbers. Keep the
+// playback keys separate, including from negative projectile IDs.
+const TRAP_BASE: i32 = 1_000_003;
+pub(super) fn trap_key(entry: i32) -> i32 {
+    TRAP_BASE + entry
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Cue {
     Forward,
@@ -230,7 +237,11 @@ impl Definition {
             basename,
             authored_scale,
             looping,
-            entry,
+            entry: if path == "rules/trapeyecandy.mes" {
+                trap_key(entry)
+            } else {
+                entry
+            },
             underlay,
             projectile_speed,
             palette,
@@ -480,7 +491,11 @@ impl SectorCache {
             .min()
     }
     pub(super) fn effect_report(&self) -> Value {
-        json!(self.effects.iter().map(|((owner,id),fx)|json!({"entry":id,"owner":owner,"caster":owner.is_none() && id%10==0,"playback":fx.report(self.effect_time)})).collect::<Vec<_>>())
+        json!(self.effects.iter().map(|((owner,id),fx)| {
+            let trap = *id >= TRAP_BASE;
+            let entry = if trap { *id - TRAP_BASE } else { *id };
+            json!({"entry":entry,"owner":owner,"caster":!trap && owner.is_none() && id%10==0,"playback":fx.report(self.effect_time)})
+        }).collect::<Vec<_>>())
     }
 }
 

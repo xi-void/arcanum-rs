@@ -55,6 +55,10 @@ struct VitalChanges {
     poison_timer: Option<crate::content::character::PoisonTimer>,
     #[serde(default)]
     poison_stats: Option<(i32, i32, u32)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poison_vitals: Option<crate::content::character::PoisonVitals>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    poison_dr: Option<i32>,
     critter_on: u32,
     critter_off: u32,
     spell_on: u32,
@@ -248,6 +252,53 @@ pub(super) struct Target {
     pub(super) alignment: i32,
     pub(super) sound: Option<i32>,
 }
+
+// Target::hp is accumulated damage. Poison can move the maximum in either
+// direction without changing that damage, so compare each value at its own time.
+#[derive(Clone, Copy)]
+pub(super) struct Health {
+    damage: i32,
+    pub(super) maximum: i32,
+}
+
+impl Target {
+    pub(super) fn health(&self) -> Health {
+        Health {
+            damage: self.hp,
+            maximum: self.maximum,
+        }
+    }
+}
+
+impl Health {
+    pub(super) fn alive(self) -> bool {
+        self.damage < self.maximum
+    }
+
+    fn transition_to(self, target: &Target) -> HealthTransition {
+        HealthTransition {
+            before: self,
+            after: target.health(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct HealthTransition {
+    pub(super) before: Health,
+    pub(super) after: Health,
+}
+
+impl HealthTransition {
+    pub(super) fn damage(self) -> i32 {
+        self.after.damage - self.before.damage
+    }
+
+    pub(super) fn died(self) -> bool {
+        self.before.alive() && !self.after.alive()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Kind {
     Scenery,
@@ -410,6 +461,7 @@ impl Target {
                     true
                 }
                 "tgt_obj_t_pc" => self.subject == Subject::Player,
+                "tgt_party_critter" => self.party || self.subject == Subject::Player,
                 "tgt_non_party_critters" => {
                     !self.party && self.subject != Subject::Player && self.spell & 0x08004000 == 0
                 }
@@ -433,6 +485,9 @@ impl Target {
                 "tgt_obj_no_st_critter_unrevivifiable" => self.critter & 0x800000 == 0,
                 "tgt_obj_no_st_magically_held" => self.flags & 4 == 0,
                 "tgt_obj_damaged" => self.hp > 0 || self.critter & 0x780 != 0,
+                "tgt_obj_damaged_poisoned" => {
+                    self.hp > 0 || self.kind == Kind::Actor && self.poison > 0
+                }
                 "tgt_obj_poisoned" => self.poison > 0,
                 "tgt_obj_inven" => self.kind == Kind::Item && self.key.is_none(),
                 "tgt_object" | "tgt_obj_radius" => self.kind != Kind::Tile,
@@ -2098,9 +2153,7 @@ impl InventoryReader {
         {
             return false;
         }
-        let alive = t.hp < t.maximum;
-        apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source);
-        if alive && t.hp >= t.maximum {
+        if apply_vital_from(&mut w.cache.inventory, t, c, apt, resistance, source) {
             self.run_dying_scripts(w);
         }
         true
@@ -2133,7 +2186,7 @@ fn apply_vital_from(
     apt: i32,
     resisted: i32,
     source: Option<&Subject>,
-) {
+) -> bool {
     let Operation::Vital {
         heal,
         channel,
@@ -2142,24 +2195,24 @@ fn apply_vital_from(
         flags,
     } = &c.operation
     else {
-        return;
+        return false;
     };
     if t.kind != Kind::Actor
         && (t.item.is_none()
             || t.maximum <= 0
             || matches!(channel, Channel::Poison | Channel::Fatigue))
     {
-        return;
+        return false;
     }
     if !heal && t.protected_from_damage(false) {
-        return;
+        return false;
     }
     if *heal && t.kind == Kind::Actor && t.hp >= t.maximum && t.maximum > 0 {
         let reanimate = has(flags, "reanimate");
         if !(reanimate || has(flags, "resurrect"))
             || t.critter & if reanimate { 0x800000 } else { 0x1000000 } != 0
         {
-            return;
+            return false;
         }
     }
     let mut amount = vital_roll(
@@ -2186,33 +2239,30 @@ fn apply_vital_from(
             amount = inv.difficulty.adjust(amount);
         }
     }
-    let before = t.hp;
     if *heal {
         inv.change_vitals(t, *channel, -amount);
     } else {
-        inv.damage_vital(t, *channel, amount);
-    }
-    if !heal {
+        let change = inv.damage_vital(t, *channel, amount);
         match source {
             Some(Subject::Player) => {
-                inv.note_death(t, before, None);
-                inv.combat_reward(t, before, true);
+                inv.note_death(t, change, None);
+                inv.combat_reward(t, change, true);
             }
             Some(Subject::Mobile(id)) => {
-                inv.note_death(t, before, Some(*id));
-                inv.combat_reward(t, before, false);
+                inv.note_death(t, change, Some(*id));
+                inv.combat_reward(t, change, false);
             }
             _ => {
-                if before < t.maximum
-                    && t.hp >= t.maximum
+                if change.died()
                     && let Subject::Mobile(id) = t.subject
                 {
                     inv.combat.device_deaths.push((id, source.cloned()));
                 }
             }
         }
+        return change.died();
     }
-    if *heal && has(flags, "full") {
+    if has(flags, "full") {
         if t.subject == Subject::Player {
             inv.character.scars = inv.character.scars.saturating_sub(5);
             inv.refresh_magick();
@@ -2220,9 +2270,10 @@ fn apply_vital_from(
         inv.change_vitals(t, Channel::Fatigue, -i32::MAX);
         inv.permanent_flags(&t.subject, Field::Critter, 0x780, false)
     }
-    if *heal && has(flags, "crippling") {
+    if has(flags, "crippling") {
         inv.permanent_flags(&t.subject, Field::Critter, 0x700, false)
     }
+    false
 }
 
 impl InteractiveWorld {

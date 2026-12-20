@@ -1,5 +1,5 @@
 //! Encounter scheduling, weapon attacks and corpse access over session actor and inventory state.
-use super::casting::{Kind, Subject, Target};
+use super::casting::{HealthTransition, Kind, Subject, Target};
 use super::*;
 use crate::content::world::abilities::Aim;
 use crate::content::{player::path, vitals::Channel};
@@ -2088,9 +2088,8 @@ impl Session {
         self.combat.spend(cost);
         before - self.combat.ap
     }
-    pub(super) fn note_death(&mut self, target: &Target, before: i32, source: Actor) {
-        if before < target.maximum
-            && target.hp >= target.maximum
+    pub(super) fn note_death(&mut self, target: &Target, change: HealthTransition, source: Actor) {
+        if change.died()
             && let Subject::Mobile(id) = target.subject
             && (id.kind == 2 || id.kind == u16::MAX && !self.magick.has_spawn(id))
         {

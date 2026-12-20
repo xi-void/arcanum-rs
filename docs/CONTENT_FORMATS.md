@@ -646,3 +646,136 @@ The pointer check never rolls scatter, spends resources or enumerates
 blast victims. The normal action resolver checks the live target again.
 See the [cave and weapon regressions](../src/content/world/interaction/tests/targeting.rs)
 and [native acceptance and checkpoints](KNOWN_ISSUES.md#m152-ability-targeting).
+
+## M165 combat ratings and poison
+
+### Inventory values
+
+CE `item_total_attack` uses weapon skill effectiveness with no opponent,
+also shown as Base To Hit. Multiply by 15 and add each integer midpoint
+times its damage weight. Divide by 90. The weights at installed executable
+`0x5B32EC` onward agree with CE. In weapon order they are 12 physical,
+12 poison, 18 electrical, 15 fire and 12 fatigue. The percentages against
+an actual target include other adjustments. CE `item_total_defence` uses
+appraised values. Multiply AC by 24 and resistances in physical, fire,
+electrical, poison and magick order by 25, 15, 10, 16 and 15. Divide by
+111 before doubling, so Defense is even. Both divisions truncate.
+The [inventory projection](../src/content/world/inventory/combat/resolution.rs)
+shares the weapon ranges with strikes and the identified values with
+[equipment statistics](../src/content/world/inventory/equipment.rs).
+
+### Displayed attack effectiveness
+
+CE `intgame.c::sub_554830` starts with weapon skill effectiveness less
+invocation difficulty. For a wielded non-throwing weapon, `sub_461620`
+uses the target's opposing aptitude mitigated by the wielder's aligned
+aptitude. Subtract the integer part of effectiveness × opposition / 100.
+Only opposition above 20 adds the magick/tech icon. Negative effectiveness,
+blocked shots and out-of-range attacks display zero. The signed 64-bit
+preview has no upper cap. The strike roll, dodge, critical and malfunction
+checks remain independent of this display adjustment.
+
+CE `skill_invocation_difficulty` samples the light on the target. RS
+combines indoor or outdoor ambient light with nearby static, dynamic and
+effect lights. The penalty is the integer part of 30 × (255 − luminance)
+/ 255. Small, medium, large and extra-large critter light flags scale
+it by 2/3, 1/2, 1/3 and 1/4 respectively, largest first. Dark Sight
+(background 78 or flag 0x800 in the second critter field) then takes
+30 minus the result. Undead and Expert or Master melee skip this check.
+Training in melee does not exempt a firearm, bow or throwing attack.
+Only a positive penalty requests ART 585.
+
+### Poison and attribute effects
+
+* CE `stat_level_get`, `stat_base_set` and the poison events in `stat.c`
+  correspond to the installed code around `0x4B0490`, `0x4B0980` and
+  `0x4B1170`. Base stat 24 holds 0–1000 points. Each incoming dose loses
+  `floor(dose × resistance / 100)`. CE `object_get_resistance` adds five
+  points per effective CN over four before resistance effects and the
+  0–95 limit. Poison and physical damage have separate channels.
+* Effective CN 19 contributes 75%. At 20 or more, including a temporary
+  boost, the next poison write stores zero. Raising CN alone leaves the
+  previous dose in place. CE `combat_dmg` also writes the stat during
+  ordinary hits. The next normal poison pulse can therefore land and
+  clear the dose. Undead, mechanical and stone forms reject poison damage.
+* The supplied wiki rule needs a cap. Each complete 100 points costs one
+  ST and DX through 300, then the penalty stays at three. The primary
+  stat minimum is one. The [stat evaluator](../src/content/character.rs)
+  applies the penalty before adjustments. Changes flow through speed,
+  carrying capacity, AC, HP and combat. CE ignores race, class, gender
+  and background causes for primary stat color. RS includes poison in
+  the external sum so Gloves of Dexterity cancel one level of DX loss.
+  Scar effect 50, Vitality of Air 160, Strength of Earth 161, curse 51
+  (effect 176) and Weaken 326 are examples from the installed tables.
+  Wine program 172 supplies temporary effects and the drunk flag for
+  360 real seconds.
+* Every 15 **game seconds**, CE deals 1 normal HP damage below 200,
+  2 at 200–549 and 3 from 550. Apply physical resistance per pulse.
+  Recovery every 120 game seconds removes effective poison recovery
+  (CN with stat 13 adjustments, limited to 1–20). At equal deadlines
+  recovery runs first. New doses preserve deadlines. In RS the clock
+  advances eight game seconds per real second or one per completed
+  turn-based round. Unconsciousness does not cure poison. Lethal pulses
+  use the shared damage/death state. The saved player timer and actor
+  deltas survive travel. The actor DR snapshot is optional in old saves.
+* CE `combat_dmg` skips dead actors and checks death after writing poison.
+  A new dose can lower maximum HP. Immunity or recovery can raise it.
+  RS compares accumulated damage with the maximum at each end of the hit.
+  Only the change in accumulated damage counts toward damage XP, using the
+  final maximum. A poison-only kill can therefore earn the kill bonus with
+  zero damage XP. CE `critter_notify_killed` runs Dying before the default
+  kill bonus, alignment change and follower notifications.
+* For off-map ticks, optional actor field `poison_vitals`
+  saves effective CN and the ST, DX and maximum HP evaluated at each of
+  the four possible penalties. This preserves limits and effect adjustments
+  without assuming a fixed HP gain. Older records use the saved maximum
+  until the next resident refresh. Recovery rate alone cannot establish
+  immunity.
+
+### Authored sources
+
+Numbers here are serialized prototype IDs unless marked otherwise.
+Installed `SpellList.mes` has Poison 10085 (164, 70), Strong Poison
+10095 (171, 290), Herbology Cure Poison 10097 (152, heal 80) and
+spell 61 **Halt Poison** (heal 50). Heal Poison 10157 uses SCR 30282.
+Poison Vapours (11) has scaled poison 15–50 plus a distinct magick
+component on Begin and Maintain. The census found 28 poisonous natural
+attacks, including Widower 28372 at 50–75. Weapon poison ranges are
+6058 Envenomed Sword 10–35, 6115 Sword of Sickness 1–20, 6151 Envenomed
+Axe 20–40 and 6167 Envenomed Bow 10–30. Schematic rows 5030, 5210 and
+5220 combine Strong Poison (basic 10075) with specific weapons to produce
+the bow, sword and axe. No general coating action was established.
+
+Black Root's Grunwalde (D1012) carries 6058 and the separate 10085 item
+named 3611. The installed Adkin Chambers (D1626) carries 8062. Garrick
+Stout (D1672) owns 10095. Its program has an offensive AI weight. The
+[record checks](../src/content/world/interaction/tests/combat_feedback.rs)
+establish ownership. [Combat tests](../src/content/world/inventory/combat/resolution.rs)
+force an ordinary hit with Grunwalde's equipped sword and with a spawned
+Widower's natural attack. Both increment the same player stat, queue the
+receipt and inflict the next pulse. Neither test exercises NPC item selection.
+
+### Trap records
+
+CE `trap_script_execute` dispatches built-in handlers by Use SCR, taking
+the range, link and spell from the placed counter bytes. The winning
+Schuyler records on 5002–5004 have four 26026 floors (99,94 on level 1,
+104,77 on level 2, 87,91 and 104,95 on level 3), two chests and a portal
+(2029 at 95,114). They use 30006 with [10,50,0,0]. On 5032 the nine 26025
+electrical floors have 30005 with [5,50,0,0]. Five electrical chests
+use 15–25 or 20–30. One poison chest uses 15–30. Flags 5 on the tested
+floors select a single triggering actor and consume the attachment.
+Ordinary failed disarm leaves the discovered trap intact. Critical
+failure fires it. The saved attachment owner distinguishes otherwise
+identical placements. Spell trap 30000 reads the fourth byte, including
+[Entangle 51](KNOWN_ISSUES.md#m150-entangled-approaches).
+
+`TrapEyeCandy.mes` uses ten rows per type. Trigger 50 is ART 141
+(`frc-shocking-grasp-hit`), sound 24105 (`Electrical-ShockingStaffHit.wav`
+from `snd_spell.mes`). Trigger 60 is ART 239
+(`nec-evil-poison-hit`), with no separate authored hit sound. Both request
+palette 1, additive back/front layers and light 1. Poison requests light
+color (255,50,50). Victim slots 51 and 61 are empty. Discovery exposes
+the floor raster or a looping object marker (52/352 and 62/357).
+Trigger visuals are transient. The poisoned player's receipt sound 3006
+(`poisoned.wav` from `snd_interface.mes`) is independent of the trap.

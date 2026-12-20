@@ -239,7 +239,8 @@ impl InventoryReader {
             } else {
                 !roll.critical || self.allow_actor_damage(w, a, Some(&a.subject.clone()))
             };
-            let (mut event, effects, location) =
+            let location = roll.location;
+            let (mut event, effects, died) =
                 w.cache
                     .inventory
                     .finish_strike(a, t, weapon, ammo, roll, allow_damage);
@@ -260,7 +261,7 @@ impl InventoryReader {
                 }
                 w.cache.update_character_movement();
             }
-            if a.hp >= a.maximum || t.hp >= t.maximum {
+            if died {
                 let before = w.cache.inventory.character.base[18];
                 self.run_dying_scripts(w);
                 let bonus = w.cache.inventory.character.base[18].saturating_sub(before);

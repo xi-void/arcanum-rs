@@ -187,8 +187,7 @@ impl InventoryReader {
                     let mut t = Target::new(b.target.clone(), (0, 0), None, Kind::Actor);
                     t.maximum = b.maximum;
                     if let Some(v) = w.cache.inventory.magick.actors.get(&id.key()) {
-                        t.hp = v.health.unwrap_or(0);
-                        t.poison = v.poison.unwrap_or(0);
+                        v.restore_poison_stats(&mut t);
                     }
                     targets.push(t)
                 }
@@ -411,11 +410,10 @@ impl InventoryReader {
                 let channel = if fire { Channel::Fire } else { Channel::Normal };
                 let amount = channel.after_resistance(damage, &t.resistance);
                 let total = amount.saturating_mul(i32::try_from(pulses).unwrap_or(i32::MAX));
-                let before = t.hp;
                 let inv = &mut w.cache.inventory;
-                inv.damage_vital(&mut t, channel, total);
-                inv.note_death(&t, before, Some(emitter));
-                inv.combat_reward(&t, before, true);
+                let change = inv.damage_vital(&mut t, channel, total);
+                inv.note_death(&t, change, Some(emitter));
+                inv.combat_reward(&t, change, true);
                 changed |= total != 0;
             }
         }
@@ -746,9 +744,10 @@ impl InventoryReader {
                 }
             }
             let before = w.cache.effects.len();
+            let traps = self.spotted_trap_effects(w);
             w.cache
                 .effects
-                .retain(|k, fx| !fx.looping || required.contains(k));
+                .retain(|k, fx| !fx.looping || required.contains(k) || traps.contains(k));
             let removed = before != w.cache.effects.len();
             if removed {
                 w.cache.refresh_dynamic_grid();

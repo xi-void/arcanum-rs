@@ -65,6 +65,7 @@ impl Trap {
     }
 
     fn mark(&self, w: &mut InteractiveWorld, state: TrapState) {
+        w.cache.sync_spell_fx = true;
         w.cache
             .scripts
             .traps
@@ -212,6 +213,7 @@ impl SectorCache {
         let detected =
             self.player_spell_flags() & 0x100 != 0 || self.trap_skill(trap, 7, observer).0;
         if detected && party {
+            self.sync_spell_fx = true;
             self.scripts
                 .traps
                 .insert(trap.handler.0.owner.clone(), TrapState::Discovered);
@@ -222,6 +224,77 @@ impl SectorCache {
 }
 
 impl InventoryReader {
+    // CE trap_known_set unhides a floor raster. A trap attached to an
+    // object instead uses the looping spotted slot until use or disarm.
+    pub(super) fn spotted_trap_effects(
+        &mut self,
+        w: &mut InteractiveWorld,
+    ) -> Vec<(Option<WorldOrder>, i32)> {
+        if !w
+            .cache
+            .scripts
+            .traps
+            .values()
+            .any(|s| *s == TrapState::Discovered)
+        {
+            return Vec::new();
+        }
+        let visible: Vec<_> = w
+            .cache
+            .active
+            .iter()
+            .flat_map(|sector| w.cache.entries[sector].0.interactions.keys())
+            .filter_map(|&key| {
+                if !w.discovered_object_trap(key) {
+                    return None;
+                }
+                let trap = self.object_trap(w, key).ok()??;
+                let script = trap.handler.0.script;
+                matches!(script, 30005 | 30006).then_some((key, (script - 30000) * 10 + 2))
+            })
+            .collect();
+        visible
+            .into_iter()
+            .map(|(key, entry)| {
+                let id = (Some(key), spell_fx::trap_key(entry));
+                if !w.cache.effects.contains_key(&id) {
+                    self.trap_effect(w, entry, Aim::Object(key));
+                }
+                id
+            })
+            .collect()
+    }
+
+    fn trap_effect(&mut self, w: &mut InteractiveWorld, entry: i32, aim: Aim) {
+        let key = match aim {
+            Aim::Object(key) => Some(key),
+            Aim::Player => None,
+            _ => return,
+        };
+        let result =
+            spell_fx::Definition::from_table(&mut self.vfs, "rules/trapeyecandy.mes", entry)
+                .and_then(|effect| {
+                    if let Some(def) = effect {
+                        w.play_spell_effect(
+                            &mut self.vfs,
+                            &mut self.frames,
+                            &def,
+                            key,
+                            w.cache.effect_time,
+                            if entry % 10 == 2 {
+                                spell_fx::Cue::Silent
+                            } else {
+                                spell_fx::Cue::Forward
+                            },
+                        )?;
+                    }
+                    Ok(())
+                });
+        if let Err(error) = result {
+            w.notice = Some(format!("TrapEyeCandy {entry}: {error}"));
+        }
+    }
+
     pub(in crate::content::world) fn step_on_trap(
         &mut self,
         w: &mut InteractiveWorld,
@@ -339,9 +412,20 @@ impl InventoryReader {
             if trap.flags & 4 != 0 {
                 trap.mark(w, TrapState::Triggered);
             }
+            // CE trap_script_execute: one trigger overlay, then the authored
+            // victim slot for each target, independent of damage resistance.
+            let eye = (a.script - 30000) * 10;
+            if matches!(a.script, 30005 | 30006)
+                && let Some(aim) = triggerer
+            {
+                self.trap_effect(w, eye, aim);
+            }
             for (aim, mut target) in targets {
                 if let Some(ch) = channel {
                     w.cache.inventory.trap_damage(&mut target, ch, min, max);
+                }
+                if matches!(a.script, 30005 | 30006) {
+                    self.trap_effect(w, eye + 1, aim);
                 }
                 if spell != 0 || a.script == 30000 {
                     // A resisted or ineligible spell still consumes the original trap.
@@ -523,13 +607,12 @@ impl Session {
         }
         let raw = i32::from(min.min(max))
             + self.skill_random.below(u64::from(min.abs_diff(max)) + 1) as i32;
-        let before = target.hp;
-        self.damage_vital(
+        let change = self.damage_vital(
             target,
             channel,
             channel.after_resistance(raw, &target.resistance),
         );
-        self.note_death(target, before, None);
+        self.note_death(target, change, None);
     }
 }
 
@@ -698,9 +781,12 @@ impl SectorCache {
 
 impl InteractiveWorld {
     pub fn hovered_trap_discovered(&self) -> bool {
-        let Some(key) = self.cache.hover else {
-            return false;
-        };
+        self.cache
+            .hover
+            .is_some_and(|key| self.discovered_object_trap(key))
+    }
+
+    fn discovered_object_trap(&self, key: WorldOrder) -> bool {
         let Some(target) = self.cache.target(key) else {
             return false;
         };
@@ -750,6 +836,7 @@ mod tests {
         let mut prototypes = Prototypes::default();
         let mut defaults = BTreeMap::new();
         let mut hits = BTreeSet::new();
+        let mut hazards = BTreeMap::new();
         let mut sectors = 0;
         let mut containers = 0;
         let mut crash_chest = None;
@@ -776,6 +863,9 @@ mod tests {
                     || (map.id == 5000
                         && tile.0.abs_diff(92958) <= 150
                         && tile.1.abs_diff(82592) <= 150);
+                if matches!(map.id, 5002..=5004 | 5032) && matches!(id, 30005 | 30006) {
+                    *hazards.entry((map.id, id, counters)).or_insert(0) += 1;
+                }
                 if crash || counters[3] == 51 {
                     eprintln!(
                         "{} {} {tile:?} {record} SCR {id} {counters:?}",
@@ -862,6 +952,18 @@ mod tests {
         assert!(cave_sectors > 0);
         assert!(crash_chest.is_some());
         assert_eq!(
+            hazards,
+            BTreeMap::from([
+                ((5002, 30006, [10, 50, 0, 0]), 2),
+                ((5003, 30006, [10, 50, 0, 0]), 2),
+                ((5004, 30006, [10, 50, 0, 0]), 3),
+                ((5032, 30005, [5, 50, 0, 0]), 9),
+                ((5032, 30005, [15, 25, 0, 0]), 2),
+                ((5032, 30005, [20, 30, 0, 0]), 3),
+                ((5032, 30006, [15, 30, 0, 0]), 1),
+            ])
+        );
+        assert_eq!(
             hits,
             BTreeSet::from([
                 (5003, (104, 108)),
@@ -901,6 +1003,60 @@ mod tests {
             w.notice
         );
         assert_eq!(w.cache.inventory.character.fatigue_damage, before);
+    }
+
+    #[test]
+    fn m165_immunity_checks_current_constitution_on_writes() {
+        let mut session = Session::default();
+        session.character.base[2] = 19;
+        let mut target = casting::Target::new(casting::Subject::Player, (0, 0), None, Kind::Actor);
+        target.actor(&session.character, &session.statistics());
+        assert_eq!(target.resistance[3], 75);
+        session.trap_damage(&mut target, Channel::Poison, 100, 100);
+        assert_eq!(target.poison, 25);
+        session.change_vitals(&mut target, Channel::Poison, 2000);
+        assert_eq!(session.statistics().poison_level, 1000);
+        session.rules.temporary.push((
+            crate::content::character::Adjustments::parse("cn +1")
+                .unwrap()
+                .into(),
+            1,
+        ));
+        target.actor(&session.character, &session.statistics());
+        assert_eq!(session.statistics().attributes[2], 20);
+        assert_eq!(target.poison, 1000);
+        session.trap_damage(&mut target, Channel::Poison, 100, 100);
+        assert_eq!(target.poison, 0);
+        assert!(session.character.poison_timer.is_none());
+        session.rules.temporary.clear();
+        session.character.base[2] = 20;
+        target.actor(&session.character, &session.statistics());
+        session.trap_damage(&mut target, Channel::Poison, 100, 100);
+        assert_eq!(session.statistics().poison_level, 0);
+        target.maximum = 100;
+        for (resistance, expected) in [(0, 30), (33, 21), (95, 2)] {
+            target.resistance[2] = resistance;
+            let before = target.hp;
+            session.trap_damage(&mut target, Channel::Electrical, 30, 30);
+            assert_eq!(target.hp - before, expected);
+            assert_eq!(target.poison, 0);
+        }
+    }
+
+    #[test]
+    fn m165_poison_trap_can_kill_without_direct_damage() {
+        let mut inv = Session::default();
+        let mut pc = casting::Target::new(casting::Subject::Player, (0, 0), None, Kind::Actor);
+        pc.actor(&inv.character, &inv.statistics());
+        pc.resistance = [0; 5];
+        inv.change_vitals(&mut pc, Channel::Normal, 28);
+        inv.trap_damage(&mut pc, Channel::Poison, 99, 99);
+        assert_eq!(inv.combat.player_death_anim, None);
+        inv.trap_damage(&mut pc, Channel::Poison, 1, 1);
+        assert_eq!((pc.poison, pc.maximum, pc.hp), (100, 28, 28));
+        assert_eq!(inv.character.health_damage, 28);
+        assert_eq!(inv.combat.player_death_anim, Some(7));
+        assert!(inv.character.poison_timer.is_none());
     }
 
     #[test]
@@ -952,6 +1108,55 @@ mod tests {
             }
         }
         panic!("Chest use did not arrive: {}", w.debug_navigation());
+    }
+
+    #[test]
+    #[ignore = "requires installed Schuyler and Vendigroth traps"]
+    fn installed_m165_floor_disarm() {
+        for (map, tile) in [("5002", (99, 94)), ("5032", (2035, 1927))] {
+            let (mut w, camera, mut r) =
+                npc::tests::prepared_scene(map, Some((tile.0 + 1, tile.1)), None);
+            w.start_placed_player().unwrap();
+            w.prepare(&camera, (1280, 720), (0, 0)).unwrap();
+            let trap = w.cache.floor_trap(tile).unwrap().clone();
+            let aim = Aim::Tile(tile);
+            assert!(r.disarm_trap(&mut w, aim).is_err());
+            w.cache.inventory.character.spell_flags |= 0x100;
+            assert!(w.cache.spot_player_trap(&trap));
+            assert_eq!(trap.state(w.script_state()), TrapState::Discovered);
+            let before = w.character_statistics();
+            for (success, critical) in [(false, false), (true, false), (false, true)] {
+                w.cache.inventory.character.tech_skills[3] = 5;
+                let seed = (1..=512)
+                    .find_map(|s| {
+                        let seed = serde_json::from_value(json!(s)).unwrap();
+                        w.cache.inventory.skill_random = seed;
+                        (w.cache.trap_skill(&trap, 15, None) == (success, critical)).then_some(seed)
+                    })
+                    .unwrap();
+                w.cache.inventory.skill_random = seed;
+                let (_, result) = r.disarm_trap(&mut w, aim).unwrap();
+                assert_eq!(result["success"], success);
+                assert_eq!(result["critical"], critical);
+                let now = w.character_statistics();
+                if critical {
+                    assert_eq!(trap.state(w.script_state()), TrapState::Triggered);
+                    assert_eq!(now.poison_level > before.poison_level, map == "5002");
+                    assert_eq!(now.current_health < before.current_health, map == "5032");
+                } else {
+                    assert_eq!(now.poison_level, before.poison_level);
+                    assert_eq!(now.current_health, before.current_health);
+                    if success {
+                        assert_eq!(trap.state(w.script_state()), TrapState::Disarmed);
+                        assert!(r.disarm_trap(&mut w, aim).is_err());
+                        // Replay the same discovered attachment with a failed roll.
+                        trap.mark(&mut w, TrapState::Discovered);
+                    } else {
+                        assert_eq!(trap.state(w.script_state()), TrapState::Discovered);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -1062,6 +1267,9 @@ mod tests {
                 assert_eq!(info(&w, &mut reader)["state"], "discovered");
                 assert_eq!(w.cache.inventory.character.base[24], initial);
                 (w, reader) = npc::tests::scene_at(map, Some(at), Some(&w));
+                reader.tick_magick(&mut w, 0, Duration::ZERO);
+                let spotted = (Some(key), spell_fx::trap_key(62));
+                assert!(w.cache.effects[&spotted].looping);
                 w.cache.inventory.character.tech_skills[3] = 5;
                 w.cache.inventory.skill_random = serde_json::from_value(json!(116)).unwrap();
                 reader
@@ -1070,6 +1278,8 @@ mod tests {
                 reader.activate_hotkey(&mut w, 0, false).unwrap();
                 w.ability.request = Some((Aim::Object(key), w.ability.selected.unwrap()));
                 assert!(reader.resolve_targeted_action(&mut w, Duration::ZERO));
+                reader.tick_magick(&mut w, 0, Duration::ZERO);
+                assert!(!w.cache.effects.contains_key(&spotted));
                 assert_eq!(
                     info(&w, &mut reader)["state"],
                     "disarmed",
