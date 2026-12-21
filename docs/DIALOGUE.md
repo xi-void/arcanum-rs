@@ -105,6 +105,8 @@ Unresolved conditions hide the associated responses and identify their line
 IDs in diagnostics. A mixed effect list with an unsupported operation cannot
 commit a partial set of writes. The existing text fallback can display
 speaker lines with deferred gameplay effects. Alignment, reaction, gold, training and quest rewards commit through the shared character and inventory transaction. Generated T/ET trainer choices use the installed dialogue and original skill tiers. Declining the fee leaves training and gold intact.
+The [quest giver's reaction](QUESTS.md) changes in the same transaction
+as a new `qu` state. Later `re` effects and conditions see the updated value.
 Plain `G:` greetings use the original class or race tables and available
 character state. Several simple CE generic response directives use the installed `gd_*.mes`
 tables. More complex directives depend on their corresponding gameplay systems.

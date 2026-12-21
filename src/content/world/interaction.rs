@@ -2460,6 +2460,7 @@ pub(super) mod tests {
     mod ship;
     mod shrouded_hills;
     mod spectral;
+    mod strongbox;
     mod stun;
     mod targeting;
     mod temple;

@@ -362,7 +362,7 @@ impl Catalog {
                 json!({"entry": entry, "last_change": record.origin,
                 "original_rules": self.rules.as_ref().and_then(|table| table.mes.get(entry.id)),
                 "unimplemented_completion_effects": (entry.status == Status::Completed)
-                    .then_some(["reaction", "sound"])})
+                    .then_some(["sound"])})
             })
             .collect();
         json!({"entries": entries, "sources": self.sources(), "errors": self.errors,

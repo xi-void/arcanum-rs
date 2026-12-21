@@ -1,4 +1,4 @@
-# Campaign quest coverage · M159 census through M163 Praetor
+# Campaign quest coverage · M159 census through M168 Black Root
 
 M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) for scope. Keep dedicated training and divine tests for later. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
 
@@ -141,8 +141,8 @@ See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Bla
 | 1006 D'ak Taan · statuette | D1010–11 S2174 | Pick or break the Hedgewizard's chest, deliver 5604. | 12346 g6 · 800/−200 | A M163 trap, force, handover, destruction and thief death. |
 | 1007 D'ak Taan · poison | D1010,1012 S2174 | Buy from Grunwalde or steal 3611. | 12346 g6 · 800/−200 | A M163 failed explanation, retry, theft, exchange, loss and switch to buying. |
 | 1009 Black Root · ancient game | D1034–36 S2176 | Three placed halflings, eastern shore, west of thieves, then north. Clock, spring, fire vs wrong answers, death or fighting. | 12346 · 800/0, name 5700, f2730, R1071 | P s RD mention only. Verify XRiddlers outcomes and gem use. |
-| 1083 Hallaway · strongbox | D1726–27 S1725,1729,2109,2391 | Object to inn rate. Pay or intimidate Garret for key 4420, retrieve box and negotiate lodging. Check breakage or refusal. | 12346 · 3100/+10, bed access | P a M144 GG key only INV-007. Return and free stay unverified. |
-| U05 Garret's loss | D1727 | Ask about half-orc ancestry and respond sympathetically vs insult. | gauntlets, reaction | U GG adjacent. Test independent of strongbox. |
+| 1083 Hallaway · strongbox | D1726–27 S1725–26,2109,2391,2429,2452 | Object to inn rate. Negotiate or bypass the key, return the box, obtain or forfeit lodging. | 12346 · 3100/+10, bed access | A [M168 branches](#m168-hallaway-and-garret), GG and M144. n Tested campaign route accepted. |
+| U05 Garret's loss | D1727 | Ask about half-orc ancestry and Gurney. Sympathy, dismissal or neutral reply. | gauntlets, reaction | A [M168](#m168-hallaway-and-garret) independent of 1083. |
 | U06 Kietzel's pupil | D1008,2852 | Meet bowyer in Black Root, pass relocation news to Dudley Crosston in Dernholm. Return to bowyer. Distinguish Caladon master offer. | rumor 2216, 1700 XP at 1008.148 | U. Test arrival order. |
 | 1119 Lydia Cameron · find Liam | D1730 S1731–33 | Reveal workshop area 42. Examine son or journal and bring 5240 to mother, before/after portal. | 12346 · 4600/+40 | U. Check report without physical journal. |
 | 1120 Liam's portal | S1733,1734,2259 D1730 | Read journal, discuss destruction with Lydia. Destroy portal at workshop, verify summoned creatures disappear vs leave active. | 124 · 4600/+40 | U. Compare journal-first and premature destruction. |
@@ -469,25 +469,25 @@ S1616 marks area 38, S2122 marks 48, S2204 marks 57 and S2820 marks 72. S2514 is
 
 These are **M159 audit units**, counted once by the first column of the tables. A formal unit is one journal ID. Distinct outcomes sharing that ID are branches. Alternate IDs remain separate even if mutually exclusive. Count one other unit for each distinct non-journal objective or consequential scene, each fence assignment and each college, and one for the entire divine sequence. The first table partitions the inventory. The second cuts across it. A checkpoint, an actor, a reward, and a walkthrough heading are never counting units in themselves.
 
-**M163 recount.** [1000](#m163-praetors-taxes) moved from P to A on installed tests and then to N on player acceptance of the taxation chain and its alternative resolutions. The player reported results for the chain as a whole. Separate records for 1005–07 and C09 retain A based on their individual automated checks.
+**M168 recount.** [1083 and U05](#m168-hallaway-and-garret) moved to A from P and U respectively. [1000](#m163-praetors-taxes) moved from P to A on installed tests and then to N on player acceptance of the taxation chain and its alternative resolutions. The player reported results for the chain as a whole. Separate records for 1005–07 and C09 retain A based on their individual automated checks.
 
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 4 | 3 | 0 | 30 | 1 | 115 |
+| Regional side quests including Underground | 101 | 52 | 153 | 4 | 5 | 0 | 29 | 1 | 114 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **5** | **4** | **0** | **75** | **17** | **165** |
+| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **74** | **17** | **164** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 5 | 50 | 0 | 98 |
-| All non-journal records | 113 | 4 | 25 | 17 | 67 |
-| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 4 | 25 | 1 | 64 |
-| Same, excluding the 21 rumor assignments | 73 | 4 | 25 | 1 | 43 |
-| **Active regional and companion queue** | **185** | **8** | **39** | **1** | **137** |
+| Formal journal candidates | 153 | 6 | 49 | 0 | 98 |
+| All non-journal records | 113 | 5 | 25 | 17 | 66 |
+| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 25 | 1 | 63 |
+| Same, excluding the 21 rumor assignments | 73 | 5 | 25 | 1 | 42 |
+| **Active regional and companion queue** | **185** | **10** | **38** | **1** | **136** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
@@ -549,6 +549,13 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 
 ## Regional testing order
 
+**Outstanding after M168.** Keep regional trainer interactions and the
+associated [Master quests](#3-skill-and-magickal-college-mastery) open.
+Reuse the [matched social saves](SAVEGAMES.md#m168-black-root-playtest)
+for remaining Persuasion and Haggle comparisons, including native checks
+of dialogue thresholds and merchant prices. Track effective skill,
+investment and training separately.
+
 **Controls.** Use Raethrys for magick, spell-dependent shortcuts, evil alignment and the later campaign. Use Esquire for technology, firearms, crafting and the second route. Confirm the actual sheet in each slot. SH's tech run, LL and the first two BT saves are J.G. Landje controls. They cannot establish an Esquire replay. Record effective INT, CH, reaction, race, sex, aptitude, training, party, current hour and story state before a split. Keep unrelated variables fixed. No need to replay a whole campaign for each branch.
 
 * Add a good, persuasive character where neither control qualifies, especially Magnus, Chukka and later idealistic followers. Use a focused INT ≤4 start for alternate log and responses, then an ordinary INT and a high INT comparison for deductions. A negative DLG intelligence field is a ceiling. Compare Persuasion just below and at the named gates.
@@ -592,6 +599,94 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 | 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
 
 **Reproduce before scheduling a correction.** P1 NPC-007 (M107), QUEST-007, DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+
+### M168 Hallaway and Garret
+
+[Playtest slots](SAVEGAMES.md#m168-black-root-playtest) · [Installed tests](../src/content/world/interaction/tests/strongbox.rs) · [M144 gift controls](../src/content/world/interaction/tests/gifts.rs)
+
+**Native acceptance granted.** The maintainer accepted the Hallaway and
+Garret gameplay observed on the tested campaign route. No individual
+alternative or separate U05 outcome was identified. The census therefore
+records route-level player evidence alongside the automated coverage of
+1083 and retains automated coverage for U05.
+
+**Effective UAP content.** Arcanum5 wins both dialogues over Arcanum3. D1726
+changes wording only. D1727.84/89 now stop at CH 6, removing an overlap at 7.
+Arcanum2 supplies S1725–27, 1729, 2109, 2391, 2429 and 2452. Module DAT
+supplies the map and `rules/gamequest.mes` (1083 begins `10 10`). PATCH1 wins
+the normal journal. Arcanum3 `rules/xp_quest.mes` level 10 is 3,100 XP.
+CE `dialog.c` uses inclusive bounds, signed speech Intelligence and NPC
+inventory followed by substitute stock for gifts. `quest.c` timestamps
+advances and applies the raw +10 alignment and speaker adjustments.
+
+**M167 baseline.** The installed M144 probe already passed the gift,
+full-pack and trunk checks. A direct 145 return changed XP and alignment
+but gave zero reaction instead of +10. Paid lodging already used working
+bed scripts. M168 applies CE's reaction adjustment in the shared quest
+write. Other rows describe coverage of existing paths. The final column
+names automated tests and suggested player checks.
+
+**Route key.** Numbers are resource lines. The ordinary speech options start
+at IN 5. IN ≤4 has parallel, shorter exchanges, including 15/57/64/88/95/106
+for acceptance. Classic labels both Accepted and Achieved as Accepted.
+
+| Branch | Installed behavior and M167 comparison | Automated test suffix · suggested player check |
+|---|---|---|
+| Hallaway | Reaction ≥41 opens the 25g offer. At ≤40 the 35g offer has no work proposal. CH ≥11 or Melee ≥12 can instead win a +10 apology. The unconvincing threat and repeated insults can end in combat. | `greetings`, `rental` · compare the room offers |
+| Assignment | Object via 61 or 120, then 87. 92 or 93/100 reaches 103 (Mentioned). 105 leaves it open, 9 returns, 104 accepts. 10 asks for patience. Unknown hides the job at Garret, Mentioned already enables it. | `rental`, `loss` · inspect journal after each step |
+| Garret | More → 47/48 → 71/72 → 76–78. CH ≤6 rejects goodwill. CH 7–10 gives 80g (−10 reaction), 11–14 gives 50g (−5) and ≥15 gives the key free (+5). At effective alignment ≤−50, 85/87 → 178/179 → 185/186 costs 20 reaction and no gold. At ≥−49 the threat fails. 140 or 150 gold can settle hostile negotiations. | `bargains`, `social` · compare identical wording at different stats |
+| Payment | 122/134/138 remember offers through locals 5/4/6. Repeat via 7/6/8. The 50/80/140/150g offers generally require that balance. 151/154/171/190 set f2325, request Achieved and give key 4420. Backing down at 180 after a credible threat can reach 117 even below CH 7. | `bargains` · check purse and keyring |
+| Trunk | Key prototype 12080 matches lock 31, difficulty 40 at (70219,92106). Original box 5645 is loose prototype 15085, 4×3. S2109 on insert requests Achieved only from states 1–3. Taking it independently does not set f2325. | M144 `installed_garret_trunk_key`, M168 `return`, `early`, `cantrip`, `force`, `lock_and_breakage`, `smith_death` · free a rectangle and retry |
+| Early possession | 94 at the first explanation incurs −10 reaction, hands over at 113 and botches. 114 starts combat. Asking for the job first allows normal return. | `early` · compare both answers |
+| Death and breakage | S1725 on Hallaway's Dying event botches a known, unfinished job (states 1–3). Garret's death leaves it open and permits taking his key from the corpse. Destroying the trunk spills the intact box. Destroying the box itself after retrieval fires S2391 and botches the job without a completion award. | `greetings`, `smith_death`, `force`, `lock_and_breakage` · compare the journal and dropped contents |
+| Handover | 11/24 tests party possession and states 1–3. 144 takes that instance before the explanation. 145/147 → 156 and 149 → 159 grant the suite. Admitting theft also works via 146/162/167/173. M167 omitted the +10 completion reaction. M168 totals are +10, +20 and +15 respectively. No gold refund. | `return`, `rpc_return` · inspect inventory and journal |
+| Claiming a killing | 148 tests no death flag. Leaving via 186/191 completes without lodging, sets local 2. Threatening via 184/196 gets the suite too. Both net +5 reaction. | `return` · compare bed access |
+| Rest | D1726.119 or .70/.126 resumes S1726 at statement 2. Attachment counter 9 selects v1051. The script sets expiry to current hours + 24 and recomputes local 10 on entry. Clean S2429 requires f2326 and either an unexpired rental or f2400. Dirty S2452 requires f2326 clear and unexpired time. S1729 is not the binding on these beds. 132/195 set both flags indefinitely. | `rental`, `return`, `installed_reload_m168` · use the actual bed, compare the town Wait selector |
+| U05 | 49/53 asks about ancestry regardless of race. 57/58 leads to Gurney. Sympathy 63/65 adds 10 and 67 gives 2824. Dismissal 61/64 costs 5. 62/66 gives nothing. All set local 3. Exiting earlier at 59 leaves the topic open. No journal entry, XP or cash. | `loss`, `loss_full`, `half_orc`, `return` · compare the ground gift with direct delivery |
+
+**Content limits.** The walkthrough's 50g is one outcome and buys a key.
+Neither encounter uses Persuasion or Haggle to negotiate. Garret's 7/10
+and Hallaway's 119/121 lack affordability tests on return. CE's dialogue action
+does not check the gold transfer result. RS retains its existing atomic
+rejection on insufficient funds. The agreement, key, quest and balances
+stay unchanged on failure. The speaker's explicit effects and the new
+quest reaction share a transaction. No campaign overrides were added.
+
+**Identity checks.** The original key `2:d1835f281ac4724ead73b7511a6e6fcd`
+goes onto the carried ring. The lock reports the ring as its match. With
+no ring, M144 checks direct delivery and the full-pack ground fallback,
+sector reactivation, reload and retry. The trunk
+`2:3e7df55cb291614e8390ea78c33f277c` contains
+`2:daff47216d1fb24a93b6bfe84a60969d`. Dropping it hides 11 until pickup.
+The gauntlets `2:f68fa536a032cd47a4401f56f8c5ac99` follow the same
+full-pack recovery path. Lockpicking and theft use the ordinary tools or
+skill with Fate. The spell check teaches Unlocking Cantrip. Structural
+damage, lethal attacks and the Dying event use the existing simulation
+entry points. These tests establish consequences independently of aim,
+combat tactics and the native interface.
+
+**Stat controls.** Test the same choices at CH 6/7, 10/11 and 14/15. The
+separate −50/−49 comparison removes background 61, whose effect caps
+alignment at −200. The social controls retain it. Hallaway's parallel tests
+cross reaction 40/41, Melee 11/12 and speech Intelligence 4/5. M162's
+`prior_contacts_and_fee` and `controls` demonstrate a genuine Persuasion
+gate in D1007. Effective 3 selects 122, 4 selects 121 with identical text.
+For independent barter, open Garret's B: service and buy one Dread Armour
+(`2:eeb42adf0f47244c96e8eb9d2095d444`). With CH 18, WP 21, reaction 32,
+unchanged stock and no training, the displayed and charged prices agree.
+Haggle 0 costs 4,275g and Haggle 20 costs 2,384g at both Persuasion 0 and
+20. Each purchase starts from the same balances. The four builds all reach
+the free offer at 151.
+
+**Automated verification.** All 13 installed M168 campaign tests, the separate
+reload and the socket handover passed. The socket test also loaded and
+validated all 17 playtest slots. After leaving and returning to map 5000,
+the paid bed still worked through hour 1303 and refused at 1304. The
+earned bed still worked at 1328. Another conversation changed neither
+reward nor ownership. The only other journal transition in the second
+day came from the existing S1037 timer. The 24 historical controls cover
+M144 gifts, M149 bank, barter, M162, M163, M165 inventory feedback, M166
+local routes and M167 offscreen Vulkan overview.
 
 ### M163 Praetor's taxes
 
@@ -692,8 +787,8 @@ The original module's map 5000 and loose NPC prototypes identify Gladys (17101, 
 
 | Choice | Journal, ring and rewards |
 |---|---|
-| f1001 set, 102 → 130 | Give ring to Gladys, Completed, +25 reaction, 800 XP and +70 alignment. Follow with 131 → 200 for f1002 and another 800 XP. Total 1,600 XP. The two flags and spoken invitation mark reconciliation. No meeting or move is scripted. |
-| f1001 clear, 101 → 250 | Theft or death can be concealed. Hand over at 261 or ask for 50 at 260 and relent at 141. Both reach 110, Completed, +10 reaction, 800 XP, +70 alignment. Gladys pays nothing. |
+| f1001 set, 102 → 130 | Give ring to Gladys, Completed, +25 explicit reaction (+35 with M168 completion), 800 XP and +70 alignment. Follow with 131 → 200 for f1002 and another 800 XP. Total 1,600 XP. The two flags and spoken invitation mark reconciliation. No meeting or move is scripted. |
+| f1001 clear, 101 → 250 | Theft or death can be concealed. Hand over at 261 or ask for 50 at 260 and relent at 141. Both reach 110, Completed, +10 explicit reaction (+20 with M168 completion), 800 XP, +70 alignment. Gladys pays nothing. |
 | Hold out at 142 | Botched, keep ring, no gold or XP, −50 alignment, −20 reaction, local 2 then 213 on repeat. |
 | f1001 clear and f2621 set, confess at 103 | Botched, keep ring, no quest XP, gold or alignment change, −20 reaction, local 5 then 280 on repeat. |
 

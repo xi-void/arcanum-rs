@@ -1,5 +1,7 @@
 # Native savegames
 
+[M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
+
 Final character confirmation starts a new campaign at the original Crash Site. Press **Escape** or click the HUD menu
 button to open the Classic pause menu. Choose **Save Game**, select **New**,
 type a name, and click the right arrow or press **Enter**. Select an existing
@@ -991,6 +993,145 @@ sha256sum --quiet -c "$replay/originals.sha256"
 (cd "$replay/arcanum-rs/saves" && sha256sum --quiet -c ../../inputs.sha256)
 (cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
 (cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
+```
+
+## M168 Black Root playtest
+
+**Native acceptance granted.** The maintainer completed native playtesting
+and accepted the Hallaway and Garret gameplay observed on the tested
+campaign route. The slots and choices below describe available checks.
+The maintainer did not specify individual alternatives or social comparisons.
+
+Start from the repository root. **Escape → Load Game** switches checkpoints
+in the isolated store. Choose **New** to keep the prepared saves intact.
+Generated slots have no screenshot preview. Use their names.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m168-playtest"
+game="$HOME/Work/arcanum-ce-test"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$game" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc \
+  --load-slot 000000000000000018f34b1bc5e431010000bb2f00000008
+```
+
+**Source characters.** Both December 14 saves match the [M144 hashes](KNOWN_ISSUES.md#m144-playtest-checkpoints).
+Raethrys Telvanni is a level 25 elf with Virgil, story state 5, quest 1000
+Accepted at minute 76753, 257,281 XP, 39,756g and a full 120-cell backpack
+with a keyring. Effective ST/DX/CN/BE/IN/PE/WP/CH are 14/19/7/9/8/7/21/8.
+Melee has two investments, effective 8. Persuasion and Haggle have zero
+investment and effective level 0. All three are untrained. Starting reaction
+is 52 with Hallaway and 32 with Garret.
+
+| Load Game name | Slot ID | Starting point |
+|---|---|---|
+| blackroot, full inventory | `000000000000000018f12f459037e61800077bb700000000` | (70218,92096), raw alignment −315, 1083 absent. Hallaway is at (70215,92084). |
+| strongbox quest, full inventory | `000000000000000018f12f6202b2b97900077bb700000001` | (70220,92110), −317, 1083 Accepted at minute 76757 from D1726.104. Garret is at (70218,92110). |
+| M144 Garret - full | `000000000000000018f1309220aaace3000788b900000001` | Isolated copy, no carried ring. Key lands at your feet. Step away, free a cell and pick it up. |
+| M144 Garret - space | `000000000000000018f1309f0d726f6a000788b900000004` | Same with space. The key goes into the pack. |
+| M168 - Inn | `000000000000000018f34b1bc5e431010000bb2f00000008` | At the counter before first contact, quest absent. |
+| M168 - Paid room | `000000000000000018f34b1bfbf4b63c0000bb2f00000009` | Beside a clean bed, 39,731g. Rental through hour 1303 inclusive. |
+| M168 - Gurney | `000000000000000018f34b1877f2f57d0000bb2f00000006` | Before meeting Garret, space made for the gauntlets, 1083 absent. |
+| M168 - Early box | `000000000000000018f34b77ed3fdc4b0000bf3a00000000` | At the counter after stealing the key with Fate and taking the box. Before 1083, compare revealing it at 94 with accepting at 104 first. |
+| M168 - 50 coins | `000000000000000018f34b8a3b5d37f30000bf3a00000001` | 1083 Accepted, 50g, CH 11, background removed for effective alignment −49. Compare intimidation with good faith. |
+| M168 - Trunk | `000000000000000018f34b201595a3bc0000bb2f0000000a` | (70220,92106), original key on ring, full pack, Achieved by intimidation. |
+| M168 - Return | `000000000000000018f34ba78128d0820000bf3a00000003` | At the counter, carrying the original box. Spare gear left beside the trunk. Compare all five explanations. |
+| M168 - Suite | `000000000000000018f34c0a07fe07ca0000c26100000004` | (70213,92076), Completed via 145 and 156. Before using earned accommodation. Garret's personal question is still open. |
+| M168 - After both | `000000000000000018f34c0d689c9e830000c26100000005` | At Garret with gauntlets after 24 hours of earned rest and sympathy. Check repeats and permanent access. |
+| M168 - Charisma | `000000000000000018f34b23818a38e50000bb2f0000000b` | At Garret with CH 18 and both skills at 0. |
+| M168 - Persuasion | `000000000000000018f34b239e8e54bb0000bb2f0000000c` | Same with Persuasion 20, Haggle 0. |
+| M168 - Haggle | `000000000000000018f34b23beafeeb90000bb2f0000000d` | Same with Persuasion 0, Haggle 20. |
+| M168 - Social | `000000000000000018f34b23e9fcf6850000bb2f0000000e` | Same with both at 20. Reusable regional comparison. |
+
+**Social controls.** None of the 79 ordinary saves had investment in either
+skill. The four matched copies of *strongbox quest, full inventory* use the
+character stat and investment setters, preserving quests, equipment, gold,
+companions and background. Each high skill has five investments for
+20 effective points, with training still 0. WP remains 21, IN 8. Background
+61 applies effect 341 (−200 alignment with a ceiling of −200), so the
+smithy character has −517 effective alignment. Compare the four copies to
+one another to isolate skills. Compare Charisma to the original to isolate CH.
+Select barter at the smithy before changing his reaction. The price for
+one Dread Armour is 4,275g in Charisma and Persuasion, 2,384g in Haggle
+and Social. Free space first to buy it. All four can get the key free.
+
+The Trunk and Return checkpoints have Achieved at minute 76769 (D1727.190).
+The Suite and After both checkpoints show Completed at the same minute
+(D1726.145) since the fixture kept the clock fixed during the handover.
+Both have 260,381 XP, −307 raw alignment and 39,756g. Manual travel and
+conversation timing can change the journal timestamp.
+
+### M168 routes
+
+Numbers refer to resource responses. Use the wording
+to select a response. **L** shows Achieved as Accepted.
+
+* **Inn.** Ask about Hallaway's position and services. Pay 25g via
+  2/55/63/119/138 or object to the cost via 61 (also 63/120).
+  Ask about the task, then about retrieving it (87/92). Think it over at
+  105 and return via 9, or accept at 104. Declining leaves it Mentioned.
+* **Smithy.** Ask if he is the blacksmith, ask a question, choose More,
+  mention the inn and question the repairs (4/24/30/47/71/76). Intimidate
+  and sustain the threat (85/178/185/191). A key goes onto the existing
+  ring even with a full pack. For a peaceful route ask about a good customer,
+  lost business, returning the box and good faith. At ordinary CH this costs
+  80g (83/96/105/110/116/123/155). The added referrals question at higher
+  CH opens 95/101. Try 105/110/115/135/155 for 50g or 105/109/147/152 free.
+* **Personal dialogue.** At More ask about his half-orc ancestry, Black Root
+  and his loss (49/57/63). Compare the dismissive 61 and neutral 62. Look
+  for the gauntlets in the pack or on the ground, then ask again. No journal
+  entry should appear for this interaction.
+* **Trunk.** Open (70219,92106), make a contiguous 4×3 space and take the
+  antique strongbox. In a full pack try once before clearing space. The
+  same box should remain available. Return it via 11. Compare describing
+  the negotiation (145/156/133), claiming an apology (149/159/133) and
+  claiming a killing, then leaving without lodging (148/179/186/191).
+* **Rooms.** Use the actual bed. The clean pair is at (70212–13,92075),
+  the dirty bed at (70218,92075). Compare sleeping for 24 hours and then
+  one more hour on a paid stay with sleeping again after the reward.
+  Leave and return, save to New and reload to check the permanent benefit.
+  The town clock alone offers waiting.
+
+### M168 player checkpoint
+
+The maintainer added **cant give strongbox** to the isolated
+`m168-playtest/arcanum-rs/saves` directory after the 17 prepared slots.
+Preserve the original for possible regression work and use a separate
+copy for any future replay. This save is outside the original automated
+verification and checksum manifest.
+
+* Slot ID `000000000000000018f3506995b79e380000e43a00000000`
+* SHA-256 `d4eb304a225abd378ab3da928939c0c09377252fad64cf3818f4b003569b23d6`
+
+### M168 headless replay
+
+**Verified on Linux.** Formatting, strict all-feature Clippy, 382 default
+and 434 windowed portable tests, 39 distinct installed checks, both
+optimized builds and the whitespace check passed. SHA-256 verification
+covered the 79 original saves, 6,238 installed files, 1,167 prior fixture
+files and the walkthrough. The 127 isolated replay inputs and 17 playtest
+saves also matched their manifests. No GUI input was automated.
+
+The local `m168-replay` store contains copies of the original inputs.
+Use it to regenerate derived slots without touching native playtest
+progress. Export is opt-in. It replaces same-name M168 outputs within
+that store. Start a separate process to verify the two room permissions,
+repeat dialogue, original ownership and the combined social build.
+The socket check validates the isolated playtest slots and starts the
+handover with `talk`, then selects the actual responses through the
+normal dialogue handler.
+
+```sh
+export ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test"
+fixtures="$HOME/.local/share/arcanum-rs/regression-fixtures"
+play="$fixtures/m168-playtest"
+replay="$fixtures/m168-replay"
+XDG_DATA_HOME="$replay" ARCANUM_M168_EXPORT=1 cargo test --locked -j2 --lib \
+  -- --ignored --test-threads=2 installed_m168_ installed_garret_trunk_key
+XDG_DATA_HOME="$replay" cargo test --locked -j2 --lib -- --ignored installed_reload_m168
+XDG_DATA_HOME="$play" cargo test --locked -j2 --features windowed --bin arcanum-rs \
+  -- --ignored installed_m168_rpc_return
+(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
 ```
 
 ## M163 Praetor playtest

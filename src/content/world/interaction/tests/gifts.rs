@@ -3,13 +3,13 @@ use crate::content::{inventory::Grid, quest::Status};
 use crate::developer::PlayerCommand;
 use npc::tests::{actors, reply};
 
-const GARRET: &str = "000000000000000018f12f6202b2b97900077bb700000001";
+pub(super) const GARRET: &str = "000000000000000018f12f6202b2b97900077bb700000001";
 const NORIAN: &str = "000000000000000018f13102d6767240000786f400000000";
 const LOGHAIRE: &str = "000000000000000018ef9b846dc83a0b0000e79b00000001";
 const LLOYD: &str = "000000000000000018ee6d42d10e6c13000a3ed000000000";
-const TRUNK: &str = "2:3e7df55cb291614e8390ea78c33f277c";
-const STRONGBOX: &str = "2:daff47216d1fb24a93b6bfe84a60969d";
-const BESIDE_TRUNK: Tile = (70220, 92106);
+pub(super) const TRUNK: &str = "2:3e7df55cb291614e8390ea78c33f277c";
+pub(super) const STRONGBOX: &str = "2:daff47216d1fb24a93b6bfe84a60969d";
+pub(super) const BESIDE_TRUNK: Tile = (70220, 92106);
 
 fn checkpoint(slot: &str) -> (save::State, InteractiveWorld, InventoryReader) {
     let s = save::Store::user().unwrap().load(slot).unwrap();
@@ -30,7 +30,7 @@ fn speaker(w: &mut InteractiveWorld, script: i32) -> String {
     id
 }
 
-fn named(w: &InteractiveWorld, r: &mut InventoryReader, npc: &str, name: u32) -> String {
+pub(super) fn named(w: &InteractiveWorld, r: &mut InventoryReader, npc: &str, name: u32) -> String {
     let facts = w.dialogue_inventory(r.resources(), npc, None).unwrap();
     facts
         .items
@@ -59,7 +59,11 @@ pub(super) fn make_space(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     r.drop_item(w, &largest.id).unwrap();
 }
 
-fn make_space_for(w: &mut InteractiveWorld, r: &mut InventoryReader, item: &serde_json::Value) {
+pub(super) fn make_space_for(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    item: &serde_json::Value,
+) {
     let id = inventory::parse_id(item["id"].as_str().unwrap()).unwrap();
     let cells = serde_json::from_value(item["footprint"].clone()).unwrap();
     let pack = r.contents(w, None).unwrap();
@@ -72,7 +76,8 @@ fn make_space_for(w: &mut InteractiveWorld, r: &mut InventoryReader, item: &serd
     {
         let id = inventory::parse_id(&entry.id).unwrap();
         grid.items.insert(id, (entry.slot, entry.cells));
-        if entry.movable && entry.removable && !matches!(entry.category, 11 | 12) {
+        // Keep the purse and keys available for the following transaction.
+        if entry.movable && entry.removable && !matches!(entry.category, 8 | 11 | 12) {
             removable.push((entry.cells[0] * entry.cells[1], id));
         }
     }
@@ -97,7 +102,7 @@ fn export(w: &InteractiveWorld, s: &mut save::State, name: &str) {
     }
 }
 
-fn assert_same_item(before: &serde_json::Value, after: &serde_json::Value) {
+pub(super) fn assert_same_item(before: &serde_json::Value, after: &serde_json::Value) {
     for field in [
         "id",
         "prototype",
@@ -118,7 +123,7 @@ fn pickup_target(w: &InteractiveWorld, item: &str) -> bool {
     })
 }
 
-fn recover(
+pub(super) fn recover(
     w: &mut InteractiveWorld,
     r: &mut InventoryReader,
     s: &mut save::State,

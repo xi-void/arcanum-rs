@@ -44,6 +44,52 @@ pub(super) fn rpc_interaction(
 
 #[cfg(target_os = "linux")]
 #[test]
+#[ignore = "requires installed UAP and the isolated M168 playtest store"]
+fn installed_m168_rpc_return() {
+    let store = save::Store::user().unwrap();
+    let mut reader = InventoryReader::new(resources());
+    let catalog = Catalog::load(reader.resources()).unwrap();
+    let mut handover = None;
+    for slot in store.slots().unwrap() {
+        let state = store.load(&slot.id).unwrap();
+        state.validate_maps(reader.resources(), &catalog).unwrap();
+        if slot.metadata.unwrap().name == "M168 - Return" {
+            handover = Some(state);
+        }
+    }
+    let s = handover.unwrap();
+    let mut world = scene(s.tile, Some(&s));
+    let clock = Clock::from_save(s.clock);
+    world.set_game_hour(clock.hour(Duration::ZERO));
+    world.set_quest_time(clock.hours(Duration::ZERO), clock.minute(Duration::ZERO));
+    let server = arcanum_rs::developer_ipc::Server::bind_automatic(|| {}).unwrap();
+    let npc = "2:1c98eef69c4fca4b81a991ef77800ea0";
+    let result = rpc_interaction(&server, &mut world, &mut reader, "talk", npc);
+    assert_eq!(result["status"], "completed", "{result}");
+    let before = world.character_statistics().base;
+    for id in [11, 145, 156, 133] {
+        let index = world
+            .conversation()
+            .unwrap()
+            .turn
+            .responses
+            .iter()
+            .position(|r| r.available && r.id == Some(id))
+            .unwrap();
+        assert!(reader.choose_dialogue_response(&mut world, index));
+    }
+    let after = world.character_statistics().base;
+    assert_eq!((after[18] - before[18], after[19] - before[19]), (3100, 10));
+    assert_eq!(
+        world
+            .inspect_item_owner(reader.resources(), "2:daff47216d1fb24a93b6bfe84a60969d")
+            .unwrap()["current"]["id"],
+        npc
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 #[ignore = "requires installed UAP and the isolated M155 playtest store"]
 fn installed_equipment_checkpoint_interactions() {
     use arcanum_rs::content::character::EquipmentSlot;
