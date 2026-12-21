@@ -99,7 +99,7 @@ pub(crate) const DEFAULT_SCROLL_SPEED: u16 = 300;
 #[derive(Deserialize)]
 #[serde(default)]
 pub(crate) struct Camera {
-    pub zoom: u8,
+    pub zoom: arcanum_rs::camera::Zoom,
     pub follow: bool,
     pub edge_scroll: bool,
     pub keyboard_pan: bool,
@@ -112,7 +112,7 @@ pub(crate) struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
-            zoom: 1,
+            zoom: Default::default(),
             follow: false,
             edge_scroll: true,
             keyboard_pan: true,
@@ -276,6 +276,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn camera_zoom_accepts_only_supported_numeric_multipliers() {
+        use arcanum_rs::camera::Zoom;
+        for zoom in Zoom::ALL {
+            let value = Value::try_from(zoom).unwrap();
+            let config: Config = toml::from_str(&format!("[camera]\nzoom = {value}")).unwrap();
+            assert_eq!(config.camera.zoom, zoom);
+            assert_eq!(value.to_string().parse::<Zoom>(), Ok(zoom));
+            assert_eq!(value.is_integer(), zoom.factor() >= 1.);
+        }
+        for value in ["-1", "0", "0.3", "1.5", "4", "nan", "inf", "'0.5'"] {
+            assert!(toml::from_str::<Config>(&format!("[camera]\nzoom = {value}")).is_err());
+            assert!(value.parse::<Zoom>().is_err());
+        }
+    }
+
+    #[test]
     fn saving_only_changed_preferences_keeps_other_values_and_later_edits() {
         let dir = env::temp_dir().join(format!("arcanum-config-test-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
@@ -298,7 +314,7 @@ mod tests {
         assert_eq!(merged.game_data, Some("game".into()));
         assert_eq!(merged.ui.scale, Some(150));
         assert_eq!(merged.ui.hud_scale, Some(125));
-        assert_eq!(merged.camera.zoom, 2);
+        assert_eq!(merged.camera.zoom, arcanum_rs::camera::Zoom::Two);
         assert!(!merged.display.floating_combat_text);
         second.set("audio", "effects", 0_i64);
         second.set("audio", "voice", 7_i64);

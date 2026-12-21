@@ -139,6 +139,15 @@ impl InteractiveWorld {
     }
 
     pub fn combat_labels(&mut self, now: Duration, line_height: u32) -> Vec<CombatLabel> {
+        self.combat_labels_at_zoom(now, line_height, crate::camera::Zoom::One)
+    }
+
+    pub fn combat_labels_at_zoom(
+        &mut self,
+        now: Duration,
+        line_height: u32,
+        zoom: crate::camera::Zoom,
+    ) -> Vec<CombatLabel> {
         let h = line_height.clamp(2, 128) as i32;
         self.cache.inventory.combat.floaters.advance(now, h);
         self.cache
@@ -191,11 +200,15 @@ impl InteractiveWorld {
                         }
                     }
                 };
+                // Preserve line spacing and speed for unscaled text over a
+                // reduced world. The actor and head clearance stay in world units.
+                let rise = (5 * h - offset) as u32;
+                let rise = zoom.logical((0, rise)).1.max(rise);
                 Some(CombatLabel {
                     caption: line.caption,
                     color: line.color,
                     opacity,
-                    anchor: (x, y - 90 - 5 * h + offset),
+                    anchor: (x, y - 90 - rise as i32),
                 })
             })
             .collect()

@@ -120,7 +120,10 @@ impl InventoryReader {
             return Ok(None);
         };
         if distance(at, schedule.goal) <= schedule.range
-            || !w.cache.active.contains(&tile_sector_id(schedule.goal))
+            || !w
+                .cache
+                .simulation_sectors()
+                .contains(&tile_sector_id(schedule.goal))
         {
             return Ok(None);
         }
@@ -208,7 +211,7 @@ impl InventoryReader {
             let Some((resident, at)) = w.cache.npc(r.key) else {
                 continue;
             };
-            if r.hidden || w.cache.inventory.magick.down(resident.id) {
+            if r.hidden || !w.cache.simulates(at) || w.cache.inventory.magick.down(resident.id) {
                 continue;
             }
             if in_combat {

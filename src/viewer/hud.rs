@@ -5315,8 +5315,9 @@ size=13
                 opacity,
             }]
         };
-        let one = hud.combat_captions(line(255), 1).pop().unwrap().0;
-        let two = hud.combat_captions(line(255), 2).pop().unwrap().0;
+        use crate::viewer::Zoom;
+        let one = hud.combat_captions(line(255), Zoom::One).pop().unwrap().0;
+        let two = hud.combat_captions(line(255), Zoom::Two).pop().unwrap().0;
         assert_eq!(two.decoded.frame.height, 2 * one.decoded.frame.height);
         assert!(
             two.decoded
@@ -5325,7 +5326,7 @@ size=13
                 .iter()
                 .any(|p| p[0] == 255 && p[3] > 0)
         );
-        let (faded, _, opacity) = hud.combat_captions(line(128), 2).pop().unwrap();
+        let (faded, _, opacity) = hud.combat_captions(line(128), Zoom::Two).pop().unwrap();
         assert!(Arc::ptr_eq(&two, &faded));
         assert_eq!(opacity, 128);
     }
@@ -5355,8 +5356,13 @@ size=13
         let adapter = hardware_adapter(&instance(), None).unwrap();
         let format = TextureFormat::Rgba8Unorm;
         let mut gpu = Compositor::new(&adapter, format, false).unwrap();
-        gpu.prepare_with_overlay(size, zoom, draws, overlays)
-            .unwrap();
+        gpu.prepare_with_overlay(
+            size,
+            crate::viewer::Zoom::try_from(f64::from(zoom)).unwrap(),
+            draws,
+            overlays,
+        )
+        .unwrap();
         let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Classic HUD regression"),
             size: wgpu::Extent3d {

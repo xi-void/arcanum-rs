@@ -81,7 +81,7 @@ const USAGE: &str = "Usage:
   arcanum-rs rpc SOCKET [--id N] COMMAND [ARGS...]
   arcanum-rs world-scan GAME [--map MAP] [--sector ID] [--limit N] [--category CATEGORY] [--group CODE] [--summary | --examples N]
   play options: --debug | --no-debug, --rpc SOCKET | --no-rpc, --diagnostics DIRECTORY, --load-slot ID
-                --window-size WIDTH HEIGHT, --fullscreen | --windowed, --zoom 1|2|3
+                --window-size WIDTH HEIGHT, --fullscreen | --windowed, --zoom 0.25|0.5|0.75|1|2|3
                 --follow | --no-follow, --lighting-on | --lighting-off, --shadows | --no-shadows
                 --run | --walk-by-default, --no-map-reveal, --no-discover-all, --no-mods";
 
@@ -1391,10 +1391,11 @@ fn show_world(
                 config.window.fullscreen = flag == "--fullscreen"
             }
             Some("--zoom") => {
-                config.camera.zoom = parse_view_number(
-                    args.next().ok_or("--zoom expects 1, 2 or 3")?,
-                    "camera zoom",
-                )?;
+                config.camera.zoom = args
+                    .next()
+                    .and_then(|v| v.to_str())
+                    .ok_or(arcanum_rs::camera::Zoom::EXPECTED)?
+                    .parse()?;
             }
             Some("--follow" | "--no-follow") => config.camera.follow = flag == "--follow",
             Some("--lighting-on" | "--lighting-off") => {
@@ -1410,9 +1411,6 @@ fn show_world(
         return Err(
             "--console-ui, --rpc and --diagnostics require --debug or developer.enabled".into(),
         );
-    }
-    if playing && !(1..=3).contains(&config.camera.zoom) {
-        return Err("camera.zoom (--zoom) expects 1, 2 or 3".into());
     }
     for (setting, speed) in [
         ("keyboard_scroll_speed", config.camera.keyboard_scroll_speed),
@@ -2027,7 +2025,7 @@ fn streaming_world(
     } else {
         return Ok(None);
     };
-    if size.0 == 0 || size.1 == 0 || u64::from(size.0) * u64::from(size.1) > 16 * 1024 * 1024 {
+    if arcanum_rs::content::world::minimum_zoom(size).is_none() {
         return Err("invalid world viewport size".into());
     }
     let mut center_override = None;

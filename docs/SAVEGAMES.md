@@ -401,6 +401,75 @@ The first two native saves already record peaceful departure (f2323) and a consu
 
 Use the follow-up `play` path for the installed M160 suite above. It needs the new native slots. The headless Classic map control also uses the exported World map hint slot.
 
+### M167 live world overview
+
+**Native acceptance granted.** The maintainer manually tested Tarant by
+day and night at the desktop resolution of 1920×1080 with Classic UI at
+175%. The maintainer accepted the visual presentation and observed zoom
+behaviour at 0.25×, 0.5×, 0.75×, 1×, 2× and 3×. The 0.25× overview
+remains selectable and experimental. [Scrolling and performance improvements](BACKLOG_TRIAGE.md#m167--live-world-overview-and-fractional-camera-zoom)
+are deferred.
+
+The checkpoints, launch commands and checks below remain available for
+regression testing.
+
+The six local slots below use the existing save format. They derive from
+copies of the M166 arrivals and Schuyler fixtures. Tarant uses the same
+player, camera centre and game state at two clock settings. The Caladon
+arrival uses the ordinary map loader. No quest edits are required.
+
+| Checkpoint | Slot | Tile | Hour |
+|---|---|---|---|
+| M167 - Tarant daytime | `000000000000000018f33841d88f23ef0000187800000000` | 62182,65662 | 12 |
+| M167 - Tarant nighttime | `000000000000000018f33846b6715a000000187800000001` | 62182,65662 | 23 |
+| M167 - Caladon | `000000000000000018f33853a026dead0000187800000002` | 102630,116943 | 23 |
+| M167 - Shrouded Hills | `000000000000000018f33859c27e13600000187800000003` | 90236,84209 | 07 |
+| M167 - Schuyler basement | `000000000000000018f33861631659e10000187800000004` | 100,94 | 07 |
+| M167 - Schuyler combat | `000000000000000018f33864aa1713810000187800000005` | 100,92 | 07 |
+
+Run from the repository root. Start one window at a time. Select another
+row with Escape → Load Game, or pass its slot as the third argument.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m167-playtest"
+day=000000000000000018f33841d88f23ef0000187800000000
+night=000000000000000018f33846b6715a000000187800000001
+play_m167() {
+  XDG_CONFIG_HOME="$play/$1" XDG_DATA_HOME="$play" \
+    ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+    --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+    --zoom "$2" --no-debug --no-rpc --load-slot "$3"
+}
+play_m167 original-classic 1 "$day"
+# After exiting, try the other profile and initial scales individually.
+play_m167 readable-classic 0.25 "$night"
+play_m167 original-classic 0.5 "$day"
+play_m167 readable-classic 0.75 "$day"
+play_m167 original-classic 2 "$night"
+play_m167 readable-classic 3 "$night"
+```
+
+1. Wheel through all six levels without panning. Check the same street
+   under the centre, fixed HUD size, **0** and the HUD reset. Test **Home**,
+   **F5**, edges, arrows, WASD, Shift, resize and **[** / **]**.
+2. Compare lamps, rails, shadows, roof corners and actor edges at noon and
+   night. Pan slowly across sector seams and reverse direction while zooming.
+   Check for shimmer, holes, duplicates and stalls. Click a street on the
+   held frame and verify the destination when the view catches up.
+3. Check door approach and NPC hover in Shrouded Hills. Repeat the
+   [M166 map checks](#m166-classic-map-navigation) with the world at 0.25×.
+   Check atlas wheel routing, player inset, editing six points and changing
+   zoom mid-walk. Verify interruption at the basement trap and check the
+   adjacent zombie's combat cursor before attacking. Reload between checks.
+4. Repeat with both profiles and the smaller 1280×720 / 125% and
+   800×600 / 100% configurations. Capture the full window at 1× and 0.25×
+   from the same centre, including the cursor, HUD and profile details.
+   For a movement issue include the direction, scale and observed pause.
+
+The ignored `installed_m167_checkpoints` test checks the isolated store.
+Only set `ARCANUM_M167_EXPORT=1` to create missing rows from the pre-existing
+source copies there. Newly created slots receive new identifiers.
+
 ### M166 Classic map navigation
 
 **Native acceptance granted.** The maintainer completed native playtesting

@@ -1,7 +1,8 @@
 //! Experimental sprite compositor using wgpu and the existing ordered world draws.
 
 use crate::{
-    compositor::{Modulation, scaled_sprite_rect, sprite_origin},
+    camera::Zoom,
+    compositor::{MAX_DRAWS, Modulation, scaled_sprite_rect, sprite_origin},
     content::{art::LoadedFrame, world::WorldDraw},
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -12,10 +13,9 @@ use std::{
 };
 use wgpu::*;
 
-const MAX_DRAWS: usize = 32_768;
-const MAX_COLUMNS: usize = 524_288;
-const CACHE_BYTES: usize = 96 * 1024 * 1024;
-const CACHE_TEXTURES: usize = 4096;
+const MAX_COLUMNS: usize = 1_048_576;
+const CACHE_BYTES: usize = 192 * 1024 * 1024;
+const CACHE_TEXTURES: usize = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Blend {
@@ -70,6 +70,75 @@ impl<'a> OverlayDraw<'a> {
 
 type TextureId = usize;
 
+// Arc addresses are non-null. Reserve zero for a shared binding so that
+// adjacent terrain instances keep their exact order and individual lights.
+const TERRAIN: TextureId = 0;
+const TILE_GRID: (u32, u32) = (32, 48);
+// Two transparent texels on each side isolate the widest filter footprint.
+const TILE_PITCH: (u32, u32) = (82, 44);
+const SHEET: (u32, u32) = (TILE_GRID.0 * TILE_PITCH.0, TILE_GRID.1 * TILE_PITCH.1);
+const SHEET_BYTES: usize = (4 * SHEET.0 * SHEET.1) as usize;
+
+struct TerrainSheet {
+    texture: Texture,
+    bind: BindGroup,
+    tiles: std::collections::HashMap<TextureId, (Weak<LoadedFrame>, u32)>,
+    free: Vec<u32>,
+}
+
+impl TerrainSheet {
+    fn retain_live(&mut self) {
+        self.tiles.retain(|_, (weak, slot)| {
+            let live = weak.strong_count() != 0;
+            if !live {
+                self.free.push(*slot);
+            }
+            live
+        });
+    }
+
+    fn tile(
+        &mut self,
+        queue: &Queue,
+        asset: &Arc<LoadedFrame>,
+        stats: &mut Preparation,
+    ) -> Option<[f32; 2]> {
+        let origin = |slot: u32| {
+            [
+                (slot % TILE_GRID.0 * TILE_PITCH.0 + 2) as f32,
+                (slot / TILE_GRID.0 * TILE_PITCH.1 + 2) as f32,
+            ]
+        };
+        let id = Arc::as_ptr(asset) as usize;
+        if let Some((_, slot)) = self.tiles.get(&id) {
+            return Some(origin(*slot));
+        }
+        let slot = self.free.pop()?;
+        let [x, y] = origin(slot);
+        queue.write_texture(
+            TexelCopyTextureInfo {
+                origin: Origin3d {
+                    x: x as u32,
+                    y: y as u32,
+                    z: 0,
+                },
+                ..self.texture.as_image_copy()
+            },
+            cast_slice(&asset.decoded.frame.pixels),
+            TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(78 * 4),
+                rows_per_image: None,
+            },
+            extent((78, 40)),
+        );
+        self.tiles.insert(id, (Arc::downgrade(asset), slot));
+        stats.uploaded += 1;
+        stats.uploaded_bytes += 78 * 40 * 4;
+        Some([x, y])
+    }
+}
+
 struct SpriteTexture {
     // Holding the weak allocation prevents pointer reuse while this key exists.
     asset: Weak<LoadedFrame>,
@@ -110,8 +179,10 @@ pub struct Compositor {
     commands: Vec<(TextureId, Blend, std::ops::Range<u32>)>,
     columns: Vec<u32>,
     textures: BTreeMap<TextureId, SpriteTexture>,
+    terrain: Option<TerrainSheet>,
     texture_bytes: usize,
     texture_budget: (usize, usize), // bytes and distinct textures
+    filter_world: bool,
     frame: u64,
     prepared: bool,
     timestamp_query: Option<Timestamps>,
@@ -324,8 +395,10 @@ impl Compositor {
             commands: Vec::new(),
             columns: Vec::new(),
             textures: BTreeMap::new(),
+            terrain: None,
             texture_bytes: 0,
             texture_budget: (CACHE_BYTES, CACHE_TEXTURES),
+            filter_world: true,
             frame: 0,
             prepared: false,
             timestamp_query,
@@ -357,27 +430,57 @@ impl Compositor {
         zoom: u8,
         input: impl IntoIterator<Item = WorldDraw<'a>>,
     ) -> Result<Preparation, String> {
-        self.prepare_with_overlay(size, zoom, input, std::iter::empty())
+        self.prepare_with_overlay(
+            size,
+            Zoom::try_from(f64::from(zoom))?,
+            input,
+            std::iter::empty(),
+        )
     }
 
     /// The overlay is already laid out in physical pixels.
     pub fn prepare_with_overlay<'a>(
         &mut self,
         size: (u32, u32),
-        zoom: u8,
+        zoom: Zoom,
         input: impl IntoIterator<Item = WorldDraw<'a>>,
         overlay: impl IntoIterator<Item = OverlayDraw<'a>>,
     ) -> Result<Preparation, String> {
-        if !(1..=3).contains(&zoom) {
-            return Err("zoom must be 1, 2 or 3".into());
-        }
-        self.prepare_draws(size, f32::from(zoom), input, overlay)
+        self.prepare_draws(size, zoom.factor(), self.filter_world, input, overlay)
+    }
+
+    /// Allow matched offscreen comparisons with the original point sampler.
+    pub fn filter_world(&mut self, enabled: bool) {
+        self.filter_world = enabled;
+    }
+
+    fn allocate_terrain(&mut self) {
+        let texture = self.device.create_texture(&TextureDescriptor {
+            label: Some("Overview terrain"),
+            size: extent(SHEET),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bind = self.sprite_binding(&texture.create_view(&Default::default()));
+        self.terrain = Some(TerrainSheet {
+            texture,
+            bind,
+            tiles: Default::default(),
+            free: (0..TILE_GRID.0 * TILE_GRID.1).rev().collect(),
+        });
+        self.texture_budget.0 -= SHEET_BYTES;
+        self.texture_budget.1 -= 1;
     }
 
     fn prepare_draws<'a>(
         &mut self,
         size: (u32, u32),
         scale: f32,
+        filter: bool,
         input: impl IntoIterator<Item = WorldDraw<'a>>,
         overlay: impl IntoIterator<Item = OverlayDraw<'a>>,
     ) -> Result<Preparation, String> {
@@ -389,6 +492,9 @@ impl Compositor {
         self.draws.clear();
         self.columns.clear();
         let mut stats = Preparation::default();
+        if let Some(sheet) = &mut self.terrain {
+            sheet.retain_live();
+        }
         self.textures.retain(|_, texture| {
             if texture.asset.strong_count() != 0 {
                 true
@@ -425,8 +531,27 @@ impl Compositor {
             if self.draws.len() == MAX_DRAWS {
                 return Err("GPU frame exceeds the draw limit".into());
             }
-            let id = Arc::as_ptr(asset) as usize;
-            if let Some(entry) = self.textures.get_mut(&id) {
+            let mut id = Arc::as_ptr(asset) as usize;
+            let frame = &asset.decoded.frame;
+            let mut tile = None;
+            if world.is_some() && scale < 1. && (frame.width, frame.height) == (78, 40) {
+                sprite_bytes(asset, limit)?;
+                if self.terrain.is_none()
+                    && limit >= SHEET.0.max(SHEET.1)
+                    && self.texture_budget.0 > SHEET_BYTES
+                    && self.texture_budget.1 > 1
+                {
+                    self.allocate_terrain();
+                }
+                // Overflow falls back to the ordinary per-frame bindings.
+                tile = self
+                    .terrain
+                    .as_mut()
+                    .and_then(|sheet| sheet.tile(&self.queue, asset, &mut stats));
+            }
+            if tile.is_some() {
+                id = TERRAIN;
+            } else if let Some(entry) = self.textures.get_mut(&id) {
                 if entry.used != self.frame {
                     visible_bytes += entry.bytes;
                     stats.reused += 1;
@@ -435,7 +560,6 @@ impl Compositor {
             } else if let std::collections::btree_map::Entry::Vacant(entry) = missing.entry(id) {
                 let bytes = sprite_bytes(asset, limit)?;
                 visible_bytes += bytes;
-                stats.uploaded_bytes += bytes;
                 entry.insert(asset);
             }
             let data = if let Some(draw) = overlay {
@@ -452,7 +576,11 @@ impl Compositor {
                     ..InstanceData::zeroed()
                 }
             } else {
-                instance_data(&world.unwrap(), &mut self.columns)?
+                let mut instance = instance_data(&world.unwrap(), &mut self.columns)?;
+                if let Some(offset) = tile {
+                    instance.clip[2..].copy_from_slice(&offset);
+                }
+                instance
             };
 
             let index = self.draws.len() as u32;
@@ -466,15 +594,20 @@ impl Compositor {
                 _ => self.commands.push((id, blend, index..index + 1)),
             }
         }
-        stats.uploaded = missing.len();
         if visible_bytes > self.texture_budget.0
-            || stats.reused + stats.uploaded > self.texture_budget.1
+            || stats.reused + missing.len() > self.texture_budget.1
         {
             return Err("visible GPU textures exceed the cache budget".into());
         }
 
         // Protect every visible hit before making room for any misses.
-        stats.evicted = self.make_room(stats.uploaded, stats.uploaded_bytes);
+        let bytes = missing
+            .values()
+            .map(|asset| size_of_val(asset.decoded.frame.pixels.as_slice()))
+            .sum();
+        stats.evicted = self.make_room(missing.len(), bytes);
+        stats.uploaded += missing.len();
+        stats.uploaded_bytes += bytes;
         stats.commands = start.elapsed();
         let start = Instant::now();
         for (id, asset) in missing {
@@ -483,7 +616,7 @@ impl Compositor {
         self.queue.write_buffer(
             &self.viewport,
             0,
-            bytes_of(&[size.0 as f32, size.1 as f32, scale, 0.]),
+            bytes_of(&[size.0 as f32, size.1 as f32, scale, f32::from(filter)]),
         );
         if !self.draws.is_empty() {
             self.queue
@@ -494,8 +627,9 @@ impl Compositor {
                 .write_buffer(&self.column_buffer, 0, cast_slice(&self.columns));
         }
         stats.uploads = start.elapsed();
-        stats.texture_count = self.textures.len();
-        stats.texture_bytes = self.texture_bytes;
+        stats.texture_count = self.textures.len() + usize::from(self.terrain.is_some());
+        stats.texture_bytes =
+            self.texture_bytes + usize::from(self.terrain.is_some()) * SHEET_BYTES;
         stats.draws = self.draws.len();
         stats.draw_calls = self.commands.len();
         self.check_health()?;
@@ -560,6 +694,17 @@ impl Compositor {
         );
     }
 
+    fn sprite_binding(&self, view: &TextureView) -> BindGroup {
+        self.device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &self.texture_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(view),
+            }],
+        })
+    }
+
     fn retain_texture(
         &mut self,
         id: TextureId,
@@ -567,14 +712,7 @@ impl Compositor {
         view: &TextureView,
         bytes: usize,
     ) {
-        let bind = self.device.create_bind_group(&BindGroupDescriptor {
-            label: None,
-            layout: &self.texture_layout,
-            entries: &[BindGroupEntry {
-                binding: 0,
-                resource: BindingResource::TextureView(view),
-            }],
-        });
+        let bind = self.sprite_binding(view);
         self.textures.insert(
             id,
             SpriteTexture {
@@ -660,7 +798,7 @@ impl Compositor {
         {
             return Err("invalid Vulkan inset dimensions or scale".into());
         }
-        self.prepare_draws(size, scale, draws, std::iter::empty())?;
+        self.prepare_draws(size, scale, false, draws, std::iter::empty())?;
         let id = Arc::as_ptr(asset) as usize;
         let existing = self
             .textures
@@ -740,7 +878,12 @@ impl Compositor {
                     });
                     active = Some(*blend);
                 }
-                pass.set_bind_group(1, &self.textures[id].bind, &[]);
+                let bind = if *id == TERRAIN {
+                    &self.terrain.as_ref().unwrap().bind
+                } else {
+                    &self.textures[id].bind
+                };
+                pass.set_bind_group(1, bind, &[]);
                 pass.draw(0..6, range.clone());
             }
         }
@@ -796,11 +939,13 @@ fn instance_data(draw: &WorldDraw<'_>, columns: &mut Vec<u32>) -> Result<Instanc
     };
     let pack = |[r, g, b]: [u8; 3]| u32::from_le_bytes([r, g, b, 0]);
     match draw.modulation {
-        Modulation::Unlit | Modulation::Additive => {}
-        Modulation::Shadow(gray) => data.shade = [1, pack([gray; 3]), 0, 0],
-        Modulation::Uniform(rgb) | Modulation::AdditiveTint(rgb) => {
-            data.shade = [1, pack(rgb), 0, 0]
-        }
+        Modulation::Unlit => {}
+        Modulation::Uniform(rgb) => data.shade = [1, pack(rgb), 0, 0],
+        // Add and reverse-subtract use One instead of SrcAlpha. Apply
+        // fractional coverage in the shader for these indexed effects.
+        Modulation::Additive => data.shade = [6, 0xffffff, 0, 0],
+        Modulation::Shadow(gray) => data.shade = [6, pack([gray; 3]), 0, 0],
+        Modulation::AdditiveTint(rgb) => data.shade = [6, pack(rgb), 0, 0],
         Modulation::Floor(nodes) => {
             if (frame.width, frame.height) != (78, 40) {
                 return Err("floor modulation requires a 78 × 40 sprite".into());

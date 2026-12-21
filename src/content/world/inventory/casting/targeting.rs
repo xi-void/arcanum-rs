@@ -387,7 +387,8 @@ impl InventoryReader {
                     .cache
                     .structure(r.key)
                     .is_some_and(|s| s.eligible(&w.cache));
-                if distance(center, tile) > p.radius
+                if !w.cache.simulates(tile)
+                    || distance(center, tile) > p.radius
                     || !structural
                         && !matches!(
                             w.cache.target(r.key).map(|t| &t.action),
@@ -413,7 +414,7 @@ impl InventoryReader {
         if tile_area {
             let r = i32::try_from(p.radius).map_err(|_| "Area outside loaded world")?;
             // Intersect with loaded sector extents before enumerating possible tiles.
-            for id in &w.cache.active {
+            for id in w.cache.simulation_sectors() {
                 let Some(c) = Coordinates::from_id(*id) else {
                     continue;
                 };

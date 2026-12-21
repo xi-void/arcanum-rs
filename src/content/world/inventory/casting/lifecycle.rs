@@ -342,6 +342,7 @@ impl InventoryReader {
     fn advance_hazards(&mut self, w: &mut InteractiveWorld, now: u64) -> bool {
         let clock = now.saturating_mul(125);
         let mut hits = Vec::new();
+        let sectors = w.cache.simulation.as_ref().unwrap_or(&w.cache.active);
         for run in &mut w.cache.inventory.magick.active {
             if run.ending {
                 continue;
@@ -363,7 +364,7 @@ impl InventoryReader {
                     h.frame = (h.frame + tail as usize) % h.count;
                     if pulses > 0
                         && spawn.map == w.map
-                        && w.cache.active.contains(&tile_sector_id(spawn.tile))
+                        && sectors.contains(&tile_sector_id(spawn.tile))
                     {
                         hits.push((spawn.id, spawn.tile, h.fire, run.aptitude, pulses));
                     }
@@ -903,6 +904,9 @@ impl InteractiveWorld {
         let actors = &self.cache.inventory.magick.actors;
         let mut due = Vec::new();
         for (&key, &id) in &self.cache.active_actors {
+            if !self.cache.simulates((key.1.2, key.1.1)) {
+                continue;
+            }
             if actors.get(&id.key()).is_some_and(|d| {
                 d.dead
                     && (d.decay_at.is_some_and(|at| at <= self.game_second)

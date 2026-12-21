@@ -97,7 +97,7 @@ impl Stream {
                 .ok_or_else(|| format!("Missing Bink track ID {track_id}"))?
         };
         let header = parse_header(&mut input).map_err(|e| e.to_string())?;
-        if u64::from(header.width) * u64::from(header.height) > MAX_SURFACE_PIXELS as u64
+        if u64::from(header.width) * u64::from(header.height) > MAX_SURFACE_PIXELS
             || header.max_frame_size > 128 * 1024 * 1024
             || header.file_size > length
             || header
@@ -652,7 +652,7 @@ impl Viewer<'_> {
                         if size.width > 0 && size.height > 0 {
                             let size = (size.width, size.height);
                             if let Err(e) = view.renderer.redraw(
-                                (size, 1),
+                                (size, super::Zoom::One),
                                 [0; 3],
                                 std::iter::empty(),
                                 movie.draw(size),

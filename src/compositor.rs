@@ -3,6 +3,9 @@
 use crate::art::SpriteFrame;
 use std::fmt;
 
+/// Shared by the live viewport budget and the GPU instance buffer.
+pub(crate) const MAX_DRAWS: usize = 65_536;
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     DestinationLayout,

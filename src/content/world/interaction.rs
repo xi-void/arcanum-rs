@@ -1927,6 +1927,9 @@ impl SectorCache {
         raster: &Raster,
         elapsed: Duration,
     ) -> Option<(&'a Arc<LoadedFrame>, SpriteDraw<'a>)> {
+        if !raster.key.0 {
+            return None;
+        }
         if let Some(Action::Npc(id) | Action::Summon(id)) =
             self.target(raster.key).map(|t| &t.action)
             && let Some((frame, offset)) = self.inventory.combat.sprite(Some(*id), elapsed)
@@ -1993,12 +1996,20 @@ impl SectorCache {
         inspect: bool,
     ) -> impl Iterator<Item = WorldOrder> + '_ {
         let covered = self.roof_hit(point, reference);
-        self.ordered
+        // Terrain cannot own an interaction. Most scenery can also be
+        // rejected before querying roofs, door states or combat poses.
+        let first = self.ordered.partition_point(|r| !r.key.0);
+        self.ordered[first..]
             .iter()
             .rev()
             .take_while(move |_| !covered)
             .filter(move |raster| {
-                raster.key.0
+                let b = raster.bounds;
+                ((point.0 >= b.min.0 && point.0 < b.max.0 &&
+                  point.1 >= b.min.1 && point.1 < b.max.1)
+                    || raster.key.1.6.is_some()
+                    || self.active_actors.contains_key(&raster.key)
+                    || self.speaking_pose.as_ref().is_some_and(|(key,_)| *key == raster.key))
                     // CE sub_43D9F0 skips walls with OWAF_TRANS_LEFT or
                     // OWAF_TRANS_RIGHT during object hit testing.
                     && (inspect || self.pointer_enabled(raster))
@@ -2200,7 +2211,7 @@ impl SectorCache {
                 self.door_states
                     .pending
                     .iter()
-                    .filter(|(id, _)| self.active.contains(&id.0))
+                    .filter(|(id, _)| self.simulation_sectors().contains(&id.0))
                     .map(|(_, goal)| {
                         if goal.since.is_none() {
                             Duration::ZERO
@@ -2219,7 +2230,12 @@ impl InteractiveWorld {
         cache.door_states.last_tick = now;
         let mut due = Vec::new();
         for (&id, goal) in &mut cache.door_states.pending {
-            if cache.active.contains(&id.0) {
+            if cache
+                .simulation
+                .as_ref()
+                .unwrap_or(&cache.active)
+                .contains(&id.0)
+            {
                 goal.since.get_or_insert(now);
                 if goal.remaining(now).is_zero() {
                     due.push(id);

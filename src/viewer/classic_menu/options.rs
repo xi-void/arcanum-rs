@@ -141,12 +141,12 @@ impl Row {
             Self::Lighting => on(settings.lighting).to_owned(),
             Self::CombatText => on(settings.floating_combat_text).to_owned(),
             Self::Shadows => on(settings.shadows).to_owned(),
-            Self::Zoom => format!("{}x", settings.zoom),
+            Self::Zoom => format!("{}x", settings.zoom.factor()),
             _ => String::new(),
         }
     }
 
-    fn adjust(self, step: i8, settings: &mut menu::Settings) {
+    fn adjust(self, step: i8, settings: &mut menu::Settings, surface: (u32, u32)) {
         if let Some(volume) = self.volume(&mut settings.audio) {
             *volume = volume.saturating_add_signed(step).min(10);
             return;
@@ -166,9 +166,7 @@ impl Row {
             Self::Lighting => settings.lighting = !settings.lighting,
             Self::CombatText => settings.floating_combat_text = !settings.floating_combat_text,
             Self::Shadows => settings.shadows = !settings.shadows,
-            Self::Zoom => {
-                settings.zoom = ((settings.zoom as i8 - 1 + step).rem_euclid(3) + 1) as u8
-            }
+            Self::Zoom => settings.step_zoom(surface, step, true),
             _ => {}
         }
     }
@@ -531,7 +529,11 @@ impl Options {
         match down {
             Some(Control::Nav(index)) => (self.navigate(index), None),
             Some(Control::Arrow(index, side)) => {
-                self.category.rows()[index].adjust(if side == 0 { -1 } else { 1 }, settings);
+                self.category.rows()[index].adjust(
+                    if side == 0 { -1 } else { 1 },
+                    settings,
+                    size.into(),
+                );
                 (false, Some(3001))
             }
             Some(Control::Gauge(_)) => (false, Some(3001)),

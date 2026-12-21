@@ -885,42 +885,45 @@ impl InteractiveWorld {
         &self,
     ) -> impl Iterator<Item = Tile> + '_ {
         let magick = &self.cache.inventory.magick;
+        // A newly recruited original mobile need not have moved yet.
+        // Its map index remains authoritative until the first live offset.
+        let tile = |key: &str| match magick.offsets.get(key) {
+            Some(p) => (p.map == self.map).then_some(p.tile),
+            None => self.mobile_index.get()?.tile(parse_id(key).ok()?),
+        };
         let recruited = self
             .cache
             .scripts
             .followers
             .iter()
             .filter(|(_, m)| !m.waiting && !m.dead)
-            .filter_map(|(key, _)| magick.offsets.get(key));
-        let controlled = magick
-            .active
-            .iter()
-            .flat_map(|r| &r.bindings)
-            .filter_map(|b| match b.target {
-                Subject::Mobile(id) if b.spell & 0x08000000 != 0 => magick.offsets.get(&id.key()),
-                _ => None,
-            });
-        recruited
-            .chain(controlled)
-            .filter(|p| p.map == self.map)
-            .map(|p| p.tile)
-            .chain(
-                magick
-                    .active
-                    .iter()
-                    .filter(|r| !r.ending)
-                    .flat_map(|r| &r.summons)
-                    .filter(|s| {
-                        s.map == self.map
-                            && !s.hidden
-                            && !magick.down(s.id)
-                            && magick
-                                .art
-                                .get(&s.model_key(&self.cache.inventory.state))
-                                .is_some_and(|model| model.actor)
-                    })
-                    .map(|s| s.tile),
-            )
+            .filter_map(move |(key, _)| tile(key));
+        let controlled =
+            magick
+                .active
+                .iter()
+                .flat_map(|r| &r.bindings)
+                .filter_map(move |b| match b.target {
+                    Subject::Mobile(id) if b.spell & 0x08000000 != 0 => tile(&id.key()),
+                    _ => None,
+                });
+        recruited.chain(controlled).chain(
+            magick
+                .active
+                .iter()
+                .filter(|r| !r.ending)
+                .flat_map(|r| &r.summons)
+                .filter(|s| {
+                    s.map == self.map
+                        && !s.hidden
+                        && !magick.down(s.id)
+                        && magick
+                            .art
+                            .get(&s.model_key(&self.cache.inventory.state))
+                            .is_some_and(|model| model.actor)
+                })
+                .map(|s| s.tile),
+        )
     }
     pub(in crate::content::world::inventory) fn actor_origin(&self, id: OriginalId) -> &str {
         self.cache

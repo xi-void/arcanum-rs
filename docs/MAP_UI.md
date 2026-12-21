@@ -72,7 +72,8 @@ sector travel time.
   picking and removal. `sub_44EB40` checks up to 200 directions per leg.
   RS shares the ordinary path search and checks the exact endpoint.
   Missing collision sectors are requested from the streaming worker
-  within the resident budget. Requests do not move the camera or reveal fog.
+  with up to 12 extra reservations beyond the live scene. Requests do
+  not move the camera, activate distant actors or reveal fog.
   Routes exceeding that budget, missing data or failed paths are rejected.
 * CE queues `anim_goal_move_to_tile` then `sub_433A00`. RS keeps only
   outstanding destinations across ordinary step and door updates. The

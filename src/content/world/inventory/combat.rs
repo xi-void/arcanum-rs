@@ -811,6 +811,9 @@ impl InteractiveWorld {
     }
 
     fn attack_allowed(&self, key: WorldOrder, forced: bool) -> bool {
+        if !self.cache.simulates((key.1.2, key.1.1)) {
+            return false;
+        }
         let Some(row) = self.cache.raster_index(key).map(|i| &self.cache.ordered[i]) else {
             return false;
         };
@@ -1122,7 +1125,13 @@ impl InventoryReader {
         let invisible = player_spell & 1 != 0;
         let perception_range = (pc.attributes[5] / 2 + 5).max(10) as u32;
         let mut candidates = Vec::new();
-        let actors: Vec<_> = w.cache.active_actors.keys().copied().collect();
+        let actors: Vec<_> = w
+            .cache
+            .active_actors
+            .keys()
+            .filter(|key| w.cache.simulates((key.1.2, key.1.1)))
+            .copied()
+            .collect();
         for key in actors {
             let Some((r, tile)) = w.cache.npc(key) else {
                 continue;

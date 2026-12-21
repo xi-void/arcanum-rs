@@ -1,5 +1,129 @@
 # Performance baseline
 
+## M167 live world overview
+
+The maintainer [accepted the native presentation and zoom behaviour](SAVEGAMES.md#m167-live-world-overview)
+in Tarant by day and night at all six scales, at 1920×1080 with Classic UI
+at 175%. The timings below come from the separate offscreen Vulkan run.
+
+The [isolated checkpoints](SAVEGAMES.md#m167-live-world-overview) place the
+camera at (62182,65662) on Tarant's bridge at noon and 23:00. The test
+uses fixed animation time, the live sector worker, the Classic HUD with
+Readable Classic typography at 175%, and one 1920×1080 Vulkan RGBA8 target.
+The host is a ThinkPad X270 with an i5-6300U, 16 GiB and Intel HD Graphics
+520 (SKL GT2, Mesa 25.0.7). Other desktop applications were running.
+
+Run one optimized offscreen test with a fresh output directory from the
+repository root. The local milestone results are in `target/m167/profile.log`
+and `target/m167/captures/`. Capture writes use create-new semantics.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m167-playtest"
+out=$(mktemp -d "$PWD/target/m167/replay.XXXXXX")
+XDG_CONFIG_HOME="$play/readable-classic" XDG_DATA_HOME="$play" \
+  ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  ARCANUM_M167_FRAMES=40 ARCANUM_M167_CAPTURES="$out" \
+  cargo test --locked -j 2 --release --features windowed --bin arcanum-rs \
+  installed_m167_overview -- --ignored --nocapture --test-threads=1
+```
+
+Each `overview` JSON record reports microseconds. The first frame returns
+to the fixed centre. Then 40 stationary frames and 40 steps of 32 original
+pixels east exercise warm redraw and sector handoff. The extra daytime
+nearest series returns to the centre and discards that return frame.
+PNG readbacks and file writes occur outside the measurements.
+Elapsed time covers scheduling through GPU completion, including any wait
+for a ready view. CPU preparation runs from readiness through HUD layout,
+sprite preparation and render pass encoding. GPU timestamps measure the
+render pass. These serial timings exclude simulation ticks, desktop
+presentation and vsync. Live play keeps the last frame during worker loads
+and can overlap CPU and GPU work.
+
+The first implementation issued 20,631 calls for 22,678 instances at
+0.25× by day. Stationary frames averaged 101.1 ms, including 45.7 ms
+of CPU preparation and 53.6 ms on the GPU. Nearest sampling took 62.9 ms
+but visibly broke up fine bridge railings and introduced strong stippling
+in the river and paving. This motivated [batching terrain](GPU_RENDERER.md)
+and replacing the dynamic filter loops with fixed sample groups. The
+filtered path retains the original palette colours on transparent edges.
+
+### HD 520 results under desktop load
+
+The final capture run used one Arcanum-RS test process. A separate game
+was active on the same laptop, using roughly one CPU core. The two
+implementations ran under different loads, so the drop in draw calls is
+directly comparable but elapsed times cannot establish a speedup.
+The experimental 0.25× overview missed the 20–30 FPS goal in this run.
+Investigation of slower scrolling, quarter-scale rendering cost and
+occasional sector-streaming holds is deferred. When convenient, repeat
+the same stationary and moving views under lighter desktop contention.
+
+All times below are milliseconds. Each elapsed column gives mean / P95
+(nearest rank). CPU and GPU columns give stationary / moving means.
+Counts are stationary instances, including HUD sprites, and GPU calls.
+
+| Tarant | Zoom | Still | Pan | CPU | GPU | Instances / calls |
+|---|---:|---:|---:|---:|---:|---:|
+| Noon | 0.25× | 121.1 / 160.9 | 140.2 / 161.9 | 63.0 / 59.8 | 51.3 / 63.3 | 22,678 / 2,702 |
+| Noon | 0.5× | 33.8 / 42.3 | 41.1 / 51.5 | 20.4 / 22.7 | 9.9 / 10.6 | 5,614 / 268 |
+| Noon | 0.75× | 24.6 / 33.0 | 30.5 / 38.8 | 12.6 / 13.1 | 9.2 / 9.5 | 2,558 / 157 |
+| Noon | 1× | 24.2 / 33.6 | 30.9 / 33.6 | 16.5 / 18.0 | 4.7 / 4.9 | 1,470 / 1,358 |
+| Noon | 2× | 23.3 / 30.3 | 29.1 / 42.1 | 14.0 / 15.2 | 4.6 / 4.4 | 436 / 413 |
+| Noon | 3× | 20.6 / 27.6 | 25.4 / 30.3 | 10.0 / 12.6 | 5.7 / 4.1 | 224 / 212 |
+| Night | 0.25× | 120.1 / 150.1 | 150.3 / 155.6 | 59.4 / 63.0 | 55.4 / 65.2 | 22,754 / 2,816 |
+| Night | 0.5× | 39.0 / 58.0 | 41.0 / 65.5 | 23.4 / 21.0 | 12.1 / 12.4 | 5,644 / 316 |
+| Night | 0.75× | 29.7 / 38.8 | 33.1 / 42.2 | 14.4 / 13.5 | 11.4 / 10.0 | 2,579 / 189 |
+| Night | 1× | 27.7 / 36.7 | 35.3 / 45.1 | 18.3 / 20.0 | 7.0 / 6.5 | 1,488 / 1,385 |
+| Night | 2× | 22.0 / 30.5 | 24.0 / 29.1 | 13.0 / 11.8 | 6.2 / 5.2 | 445 / 428 |
+| Night | 3× | 18.3 / 24.9 | 23.7 / 29.9 | 10.3 / 11.3 | 5.7 / 5.1 | 230 / 222 |
+
+Nearest daytime still means were 77.5, 27.2 and 21.2 ms at 0.25×,
+0.5× and 0.75×. At quarter scale the 4×4 filter adds significant GPU
+cost. The matched captures show less river noise and more continuous
+rails. No large gaps or coloured fringes were apparent on the bridge.
+The six integer Tarant PNGs matched the pre-batching run byte for byte.
+
+The first request at each scale also returns from the previous pan.
+Cold means a new sector cache. The OS file cache was left alone.
+Times give worker request through scene readiness / completed GPU frame.
+
+| Scale in run order | Day ms | Night ms | Reads per scene | Active sectors |
+|---|---:|---:|---:|---:|
+| 1× cold | 3194.4 / 3421.2 | 2233.4 / 2352.9 | 6 | 6 |
+| 0.75× | 106.4 / 190.8 | 124.7 / 187.2 | 0 | 6 |
+| 0.5× | 527.4 / 567.2 | 389.8 / 423.9 | 3 | 12 |
+| 0.25× | 1116.2 / 1411.6 | 643.6 / 927.5 | 8 | 20 |
+| 2× | 74.1 / 85.8 | 148.9 / 167.2 | 0 | 6 |
+| 3× | 146.5 / 162.0 | 124.6 / 138.6 | 0 | 6 |
+
+At 0.25× each pan loaded five more sectors and uploaded 569 textures or
+sheet slots. Peak view holds were 457.9 ms by day and 601.4 ms by night.
+At the latter crossing (288,0) scene ordering took 137.9 ms and lighting
+381.0 ms on the presentation thread. There were 25 active and cached
+sectors, six in simulation. The whole frame took 726.9 ms. At rest
+all primary samples after the first frame had zero uploads and reads.
+
+Across all 1,165 frames, peak RSS was 400,064 KiB. Maximum reported
+allocations were 63.2 MiB of GPU textures (up to 2,392 bindings),
+72.2 MiB of worker ART and 56.3 MiB of raster descriptors. These are
+separate high-water marks. The peak draw list had 22,979 instances,
+below even the old 32,768 cap. The larger buffers leave room for
+denser scenes. There were 12,195 uploads, 6,259 expired texture entries,
+zero budget evictions and zero sector evictions on this short route.
+
+Control means in ms use three still and three pan frames each. They
+check coverage and rendering at smaller sizes and in other locations.
+
+| Scene | Surface and UI | 1× still / pan | 0.25× still / pan | Quarter instances / calls |
+|---|---|---:|---:|---:|
+| Caladon | 1920×1080 175% | 17.8 / 23.5 | 117.5 / 113.7 | 22,337 / 4,678 |
+| Shrouded Hills | 1920×1080 175% | 27.5 / 24.1 | 87.1 / 86.2 | 22,697 / 1,207 |
+| Schuyler basement | 1920×1080 175% | 15.2 / 20.1 | 40.8 / 49.0 | 20,923 / 179 |
+| Tarant | 1280×720 125% | 18.5 / 28.6 | 59.8 / 45.0 | 10,023 / 996 |
+| Tarant | 800×600 100% | 10.2 / 10.2 | 27.1 / 29.9 | 5,253 / 302 |
+
+## M24 portable benchmark
+
 Milestone 24 measured release builds on `audit/runtime-consolidation`. The only code added is a [portable benchmark target](../benches/baseline.rs). Production runtime, resource loading, and gameplay behavior remain unchanged.
 
 The primary runtime cost is **scanning every active grant to answer a single actor's stat query**. With four grants on the queried actor, three resistance reads took **6.05 µs** at 100 actors and **78.66 µs** at 1,000 actors. The activation handle lookup alone took **22.3 ns** and **67.7 ns**, respectively. Resource measurements showed a different pattern. Archive index loading and content decoding cost substantially more than a single virtual path lookup.

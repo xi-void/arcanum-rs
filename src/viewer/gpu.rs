@@ -184,8 +184,7 @@ impl WindowRenderer {
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
     ) -> Result<Vec<u8>, String> {
         let size = arcanum_rs::content::save::PREVIEW_SIZE;
-        self.compositor
-            .prepare_with_overlay(size, 1, draws, std::iter::empty())?;
+        self.compositor.prepare(size, draws)?;
         let device = &self.compositor.device;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Savegame world preview"),
@@ -213,9 +212,16 @@ impl WindowRenderer {
         Ok(rgb_pixels(&bytes, stride, size, self.config.format))
     }
 
+    pub fn supports_size(&self, size: (u32, u32)) -> bool {
+        let limit = self.compositor.device.limits().max_texture_dimension_2d;
+        (1..=limit).contains(&size.0)
+            && (1..=limit).contains(&size.1)
+            && u64::from(size.0) * u64::from(size.1) <= super::MAX_SURFACE_PIXELS
+    }
+
     pub fn redraw<'a>(
         &'a mut self,
-        (size, zoom): ((u32, u32), u8),
+        (size, zoom): ((u32, u32), super::Zoom),
         background: [u8; 3],
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
         hud: impl IntoIterator<Item = gpu::OverlayDraw<'a>>,
@@ -224,13 +230,7 @@ impl WindowRenderer {
     ) -> Result<(), String> {
         self.compositor.check_health()?;
         let start = Instant::now();
-        let limit = self.compositor.device.limits().max_texture_dimension_2d;
-        if size.0 == 0
-            || size.1 == 0
-            || size.0 > limit
-            || size.1 > limit
-            || u64::from(size.0) * u64::from(size.1) > super::MAX_SURFACE_PIXELS as u64
-        {
+        if !self.supports_size(size) {
             return Err(format!("invalid GPU surface dimensions {size:?}"));
         }
         if !self.configured || (self.config.width, self.config.height) != size {

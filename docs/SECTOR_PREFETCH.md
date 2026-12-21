@@ -29,7 +29,7 @@ thread neither waits for a resource read nor acquires a lock held during
 import. Wayland, window events, view ordering and composition stay on
 the presentation thread.
 
-The 12-entry sector cache evicts speculative entries first, then the
+The sector cache starts at 12 entries. It evicts speculative entries first, then the
 least recently used visited entry outside the required and active sets.
 An obsolete in-flight import may finish and leave reusable ART in the
 worker cache. Its scene is discarded when it no longer matches the
@@ -43,6 +43,45 @@ the new view once the full required set is ready. An unavailable
 sector remains a diagnosed empty part of the scene. The ordinary
 cleared background and original black void tiles stay distinguishable.
 A speculative completion updates the cache without submitting a buffer.
+
+### Live camera coverage
+
+The inverse projection rounds both logical half-dimensions up. Its margin
+is `ceil(width/2) + 2 × ceil(height/2) + 3 × 640` in units of 1/80
+tile, including 640 pixels of raster overhang on each screen axis. At
+1920×1080 and 0.25× this gives (3840 + 4320 + 3 × 640) / 80 = 126
+tiles on each side of the center in both tile axes. The enclosing box
+can touch five sectors per axis. The maxima at 0.5×, 0.75× and 1× are
+16, 9 and 9 sectors.
+
+The two inclusive endpoints can touch at most
+`1 + ceil(2 × margin / (80 × 64))` sectors on each axis. The square of
+this span bounds the entire pan, including a four-sector junction.
+Map clipping only reduces the count. At 1920×1200 a quarter-scale view
+centred on tile (352,352) needs 25 sectors, then 36 after a horizontal
+pan of 2560 world pixels. Choosing a scale from the starting position
+alone could therefore fail during scrolling.
+
+| Physical surface | Maximum at 0.25× | Widest available view |
+|---|---:|---:|
+| 1920×1080 | 25 | 0.25× |
+| 1920×1200 | 36 | 0.25× |
+| 2560×1440 | 36 | 0.25× |
+| 3440×1440 | 49 | 0.5× |
+| 3840×2160 | 81 | 0.5× |
+
+The worker loads the ordinary 1× footprint and player and party walking
+edges first. Extra overview sectors contribute geometry, light and picking.
+NPC registration, script vicinity, generator visibility and stock checks
+use the ordinary footprint. The prior scene stays pinned during a handoff.
+The cache ceiling rises from 96 to 128 sectors. Reserving 32 additional
+player and party sectors, 12 walking sectors and two predicted loads
+leaves 41 slots per view during a disjoint handoff. This admits a 6×6
+footprint, with room for both scenes, and excludes 7×7. The cache grows
+on demand and counts shared sectors once. A smaller subsequent plan can
+reuse warm entries. Live scenes can keep shared ART alive beyond the
+worker cache. The sector ceiling bounds residency by count, with memory
+depending on the contents of those sectors.
 
 ## Reading the trace
 

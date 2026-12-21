@@ -369,6 +369,9 @@ impl InventoryReader {
             actors.push(None);
         }
         for (&key, &id) in &w.cache.active_actors {
+            if !w.cache.simulates((key.1.2, key.1.1)) {
+                continue;
+            }
             if inv.magick.actor_fatigue_damage(id).unwrap_or_else(|| {
                 w.cache
                     .npc(key)

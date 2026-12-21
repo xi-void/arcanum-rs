@@ -1,11 +1,14 @@
 //! Settings shared by gameplay and the Classic menu, plus developer status text.
 
-use arcanum_rs::{art::SpriteFrame, content::art::LoadedFrame};
+use arcanum_rs::{
+    art::SpriteFrame,
+    content::{art::LoadedFrame, world::minimum_zoom},
+};
 use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Settings {
-    pub zoom: u8,
+    pub zoom: super::Zoom,
     pub follow: bool,
     pub edge_scroll: bool,
     pub keyboard_pan: bool,
@@ -24,7 +27,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            zoom: 1,
+            zoom: super::Zoom::One,
             follow: false,
             edge_scroll: true,
             keyboard_pan: true,
@@ -38,6 +41,27 @@ impl Default for Settings {
             difficulty: Default::default(),
             combat_mode: Default::default(),
             audio: Default::default(),
+        }
+    }
+}
+
+impl Settings {
+    // Keep the requested zoom in the persistent settings. Only the copy
+    // used for this physical surface is constrained by its footprint.
+    pub(super) fn for_surface(mut self, surface: (u32, u32)) -> Self {
+        if let Some(minimum) = minimum_zoom(surface) {
+            self.zoom = self.zoom.max(minimum);
+        }
+        self
+    }
+
+    pub(super) fn step_zoom(&mut self, surface: (u32, u32), delta: i8, wrap: bool) {
+        if let Some(minimum) = minimum_zoom(surface) {
+            let current = self.zoom.max(minimum);
+            let next = current.step_from(minimum, delta, wrap);
+            if next != current {
+                self.zoom = next;
+            }
         }
     }
 }
