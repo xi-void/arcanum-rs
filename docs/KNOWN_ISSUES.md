@@ -13,6 +13,27 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M168 Black Root inn
+
+**[Native acceptance granted for the tested route](SAVEGAMES.md#m168-black-root-playtest).**
+The maintainer accepted the observed Hallaway and Garret gameplay. The
+additional [player save](SAVEGAMES.md#m168-player-checkpoint) is available
+for future regression work. Its name alone establishes no defect.
+
+**P2 · Resolved in M168 · Quest giver reaction.** On M167, returning the box through D1726.145
+awarded XP and alignment but left Hallaway's reaction unchanged. The shared
+quest write now stages CE's acceptance floor and completion bonus through
+the existing speaker account. This also adds 10 to the two successful Gladys
+returns, on top of her explicit dialogue effects. See the [branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret).
+
+**Installed content and existing limits.** D1726.119/121 and D1727.7/10
+can offer a payment without a sufficient balance. RS rejects the whole
+transaction. The normal guarded offers hide below the price. Completion
+sound remains a separate [logbook issue](#m147-arbalah-checkpoint-and-native-checks).
+The second day of rest from these saves can also cross an existing
+Gilbert timer (S1037.11, minute 79166, quest 1013). This independent
+event leaves Hallaway's reward and permanent bed permission in place.
+
 ## M167 live world overview
 
 **[Native acceptance granted](SAVEGAMES.md#m167-live-world-overview).**
@@ -1072,7 +1093,7 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 - **Automated verification.** Installed-data regressions exercise Doc Roberts's quest, rumor 2146 from Joachim's note, and the blessing awarded by Arbalah's farewell. They cover reload before acknowledgment, silent rereading, and award effects across reload and rollback. Offscreen Vulkan checks the button at 800×600 in Original Classic and 1920×1080 in Readable Classic.
 - **Blessing coverage.** M119 implemented PC award membership, stat effects and the Logbook button notice. M147 connects those records to the yin-yang spread and the installed award feedback. [Arbalah checkpoint and native checks](#m147-arbalah-checkpoint-and-native-checks)
 - **Equipment prerequisite, P2.** The installed Jewel of Hebe uses wield scripts 30010 and 30011 to grant and remove blessing 54. The equipment-specific wield decoder still rejects this script pair before an award is recorded.
-- Completion awards original quest XP and alignment. Quest-specific NPC reaction changes, the completion sound and unbotching are pending.
+- Completion awards original quest XP and alignment. M168 added quest giver reactions. The completion sound and unbotching are pending.
   - **Quest-completion sound · P2 · Open.** The player finished quests in the technologist campaign without hearing the original completion cue. M119’s accepted level-up sound is a separate event (UI-011).
 - **Fresh native campaign, P2.** Accepting a quest produced no acceptance jingle. The original sound conditions for quest acceptance remain unverified.
 - The waterfront riddler uses floating lines and reputation changes. M86-R added those dialogue effects for Shrouded Hills. The riddler's wrong-answer and prize branches still need a separate recheck.

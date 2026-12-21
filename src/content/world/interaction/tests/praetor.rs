@@ -41,7 +41,7 @@ fn export(w: &InteractiveWorld, s: &mut save::State, label: &str) {
     }
 }
 
-fn variable(w: &InteractiveWorld, n: i32) -> i32 {
+pub(super) fn variable(w: &InteractiveWorld, n: i32) -> i32 {
     w.script_state()
         .read(
             &Attachment {
@@ -55,7 +55,7 @@ fn variable(w: &InteractiveWorld, n: i32) -> i32 {
         .unwrap()
 }
 
-fn offered(w: &InteractiveWorld, line: i32) -> bool {
+pub(super) fn offered(w: &InteractiveWorld, line: i32) -> bool {
     w.conversation()
         .unwrap()
         .turn
@@ -64,7 +64,7 @@ fn offered(w: &InteractiveWorld, line: i32) -> bool {
         .any(|r| r.id == Some(line) && r.available)
 }
 
-fn at(w: &mut InteractiveWorld, tile: Tile) {
+pub(super) fn at(w: &mut InteractiveWorld, tile: Tile) {
     w.cache.player.as_mut().unwrap().relocate(tile);
     let mut camera = w.region.camera(w.reference).unwrap();
     let size = (1280, 720);
@@ -105,7 +105,7 @@ fn named(
     id
 }
 
-fn replies(w: &mut InteractiveWorld, r: &mut InventoryReader, lines: &[i32]) {
+pub(super) fn replies(w: &mut InteractiveWorld, r: &mut InventoryReader, lines: &[i32]) {
     for &line in lines {
         reply(r, w, line)
     }
@@ -117,7 +117,7 @@ fn meet_dante(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     replies(w, r, &intro);
 }
 
-fn skill(w: &mut InteractiveWorld, id: usize, ranks: u32) {
+pub(super) fn skill(w: &mut InteractiveWorld, id: usize, ranks: u32) {
     w.cache
         .inventory
         .character
@@ -125,7 +125,7 @@ fn skill(w: &mut InteractiveWorld, id: usize, ranks: u32) {
         .unwrap();
 }
 
-fn status(w: &InteractiveWorld, id: i32, expected: Status) {
+pub(super) fn status(w: &InteractiveWorld, id: i32, expected: Status) {
     assert_eq!(
         w.script_state().quests.status(id, false),
         Some(expected),
@@ -477,6 +477,11 @@ fn installed_m163_statuette() {
 
 fn pick_chest(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     let key = chest_key(w);
+    pick_lock(w, r, key);
+    assert_eq!(w.ability.last.as_ref().unwrap()["notify_npc"], 6619);
+}
+
+pub(super) fn pick_lock(w: &mut InteractiveWorld, r: &mut InventoryReader, key: WorldOrder) {
     let tools = w
         .player_command(
             r.resources(),
@@ -491,7 +496,6 @@ fn pick_chest(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     w.ability.request = Some((abilities::Aim::Object(key), w.ability.selected.unwrap()));
     r.resolve_targeted_action(w, Duration::ZERO);
     assert_eq!(w.ability.last.as_ref().unwrap()["outcome"], "success");
-    assert_eq!(w.ability.last.as_ref().unwrap()["notify_npc"], 6619);
 }
 
 #[test]
@@ -509,7 +513,11 @@ fn installed_m163_witness() {
 }
 
 fn chest_key(w: &InteractiveWorld) -> WorldOrder {
-    let chest = inventory::parse_id(CHEST).unwrap();
+    container_key(w, CHEST)
+}
+
+pub(super) fn container_key(w: &InteractiveWorld, id: &str) -> WorldOrder {
+    let chest = inventory::parse_id(id).unwrap();
     w.cache
         .ordered
         .iter()
@@ -655,15 +663,19 @@ fn installed_m163_no_editorial_retry() {
 fn steal(w: &mut InteractiveWorld, r: &mut InventoryReader, script: i32, name: u32) -> String {
     let owner = actors(w, Event::Dialogue, script)[0].key();
     let id = named(w, r, script, 1, name);
+    steal_item(w, r, &owner, &id);
+    id
+}
+
+pub(super) fn steal_item(w: &mut InteractiveWorld, r: &mut InventoryReader, owner: &str, id: &str) {
     w.set_fate(Fate::PickPocket, true).unwrap();
     r.activate_skill(w, 5).unwrap();
-    w.select_party_actor(&owner, false);
+    w.select_party_actor(owner, false);
     assert!(r.resolve_targeted_action(w, Duration::ZERO));
     assert!(w.pick_pocket_open(), "{}", w.ability_message());
-    let take = r.transfer(w, &id, &owner, "player", None).unwrap();
+    let take = r.transfer(w, id, owner, "player", None).unwrap();
     assert_eq!(take["success"], true, "{take}");
     w.close_theft_inventory();
-    id
 }
 
 #[test]
@@ -789,7 +801,7 @@ fn installed_m163_guards() {
     finish(&mut w, &mut s, &taxes, true);
 }
 
-fn cast(
+pub(super) fn cast(
     w: &mut InteractiveWorld,
     r: &mut InventoryReader,
     key: WorldOrder,
@@ -1009,7 +1021,7 @@ fn dante_handover(w: &mut InteractiveWorld, r: &mut InventoryReader, bargain: bo
     assert!(!w.script_state().global_flag(1000));
 }
 
-fn rejected(w: &mut InteractiveWorld, r: &mut InventoryReader, line: i32, error: &str) {
+pub(super) fn rejected(w: &mut InteractiveWorld, r: &mut InventoryReader, line: i32, error: &str) {
     let index = w
         .conversation()
         .unwrap()
@@ -1117,6 +1129,15 @@ fn installed_m163_regicide() {
 }
 
 fn destroy(w: &mut InteractiveWorld, r: &mut InventoryReader, item: &str, quest: i32) {
+    destroy_item(w, r, item);
+    assert_eq!(
+        w.script_state().quests.status(quest, true),
+        Some(Status::Accepted)
+    );
+    status(w, quest, Status::Accepted);
+}
+
+pub(super) fn destroy_item(w: &mut InteractiveWorld, r: &mut InventoryReader, item: &str) {
     let tile = w.player_map_position().unwrap().0;
     let target = inventory::parse_id(item).unwrap();
     for _ in 0..2 {
@@ -1134,11 +1155,6 @@ fn destroy(w: &mut InteractiveWorld, r: &mut InventoryReader, item: &str, quest:
     }
     let report = w.inspect_item_owner(r.resources(), item).unwrap();
     assert_eq!(report["current"]["kind"], "consumed");
-    assert_eq!(
-        w.script_state().quests.status(quest, true),
-        Some(Status::Accepted)
-    );
-    status(w, quest, Status::Accepted);
     assert!(r.pickup(w, item).is_err());
 }
 

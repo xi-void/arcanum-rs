@@ -236,7 +236,8 @@ fn hand_in(w: &mut InteractiveWorld, r: &mut InventoryReader, peace: bool) {
     }
     assert_eq!(
         w.reaction_delta(GLADYS) - reaction,
-        if peace { 25 } else { 10 }
+        // CE completion bonus plus the explicit D1006.130 or .110 change.
+        10 + if peace { 25 } else { 10 }
     );
     assert_eq!(w.script_state().global_flag(1002), peace);
     assert_eq!(

@@ -779,6 +779,19 @@ impl State {
             .set_player(id, requested, self.game_minute, origin)?
         {
             self.logbook_notice.notify();
+            // CE quest_state_set_internal adjusts the quest giver only on
+            // a new personal state. Resolve global overrides first, and
+            // stage the change alongside the other speaker effects.
+            if let Some(facts) = self.interaction.as_mut()
+                && facts.reaction.is_some()
+            {
+                use crate::content::character::progression::Alignment;
+                match self.quests.status(id, false)? {
+                    Status::Accepted => facts.react(Alignment::AtLeast(41)).ok()?,
+                    Status::Completed => facts.react(Alignment::Add(10)).ok()?,
+                    _ => {}
+                }
+            }
         }
         if old < Status::Completed
             && requested == Status::Completed
@@ -4540,6 +4553,46 @@ pub(super) mod tests {
         );
         input.locations[1] = None;
         assert_eq!(run(&input).unwrap_err().statement, Some(0));
+    }
+
+    #[test]
+    fn quest_giver_reaction_follows_new_personal_transitions_only() {
+        let origin = || Origin {
+            resource: "dlg/fixture.dlg".into(),
+            mount: "fixture".into(),
+            line: 1,
+            object: "npc".into(),
+        };
+        let mut state = State {
+            interaction: Some(Interaction {
+                reaction: Some(30),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        for (next, expected) in [
+            (Status::Mentioned, 30),
+            (Status::Accepted, 41),
+            (Status::Achieved, 41),
+            (Status::Completed, 51),
+            (Status::Completed, 51),
+            (Status::Botched, 51),
+        ] {
+            state.set_player_quest(1000, next, origin).unwrap();
+            assert_eq!(state.interaction.as_ref().unwrap().reaction, Some(expected));
+        }
+        state
+            .set_player_quest(1001, Status::Accepted, origin)
+            .unwrap();
+        state.quests.set_global(1001, Status::Botched).unwrap();
+        state
+            .set_player_quest(1001, Status::Completed, origin)
+            .unwrap();
+        let facts = state.interaction.unwrap();
+        assert_eq!(
+            facts.operations,
+            [Transfer::Reaction(11), Transfer::Reaction(10)]
+        );
     }
 
     #[test]

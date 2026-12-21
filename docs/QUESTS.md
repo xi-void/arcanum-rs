@@ -42,6 +42,13 @@ CE references are `game/quest.c`, `game/dialog.c`, `game/script.c`,
 loads the original logbook ART, fonts, and tab and page geometry through
 the [theme system](UI_THEMES.md).
 
+**Quest giver reaction (M168).** CE `quest_state_set_internal` raises the
+speaker's reaction to at least 41 on acceptance and adds 10 on completion.
+Both effects go through the ordinary reaction modifiers. They apply once
+per new personal state after global overrides, in sequence with any explicit
+dialogue changes. Without a reacting NPC there is no recipient. Loading an
+older save keeps its existing reaction and never replays a past transition.
+
 ## M149 — Shrouded Hills teller
 
 **SH-006 resolved.** The player [accepted both robbery branches](KNOWN_ISSUES.md#m149-native-checks)
@@ -169,7 +176,7 @@ bounds. `world-scan` reports static quest message coverage and VFS provenance
 under `research.quest_resources`.
 
 The remaining logbook tabs, generated quest responses, unbotch operations,
-quest completion reaction and sound, and
+quest completion sound, and
 additional authored reward actions are deferred. In the randomized variant,
 the first riddler's wrong answers in `dlg/01034riddler1.dlg` combine a Botched
 write with `fl 33`, an unsupported floating line. Those choices stay disabled.

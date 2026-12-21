@@ -1,5 +1,15 @@
 # Campaign coverage and backlog triage
 
+## M168 Black Root inn and smithy
+
+**Closed · [Native acceptance granted for the tested route](SAVEGAMES.md#m168-black-root-playtest).**
+The maintainer accepted the Hallaway and Garret gameplay observed during
+the campaign playtest. The [automated branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
+records individual outcomes separately, including U05 and the quest giver reaction fix.
+
+The [regional roadmap](QUEST_COVERAGE.md#regional-testing-order) retains
+trainer coverage, Master quests and outstanding social skill comparisons.
+
 ## M167 — Live world overview and fractional camera zoom
 
 **Closed · [Native acceptance granted](SAVEGAMES.md#m167-live-world-overview).**
@@ -27,8 +37,7 @@ remain subject to the resident sector budget.
 
 The [map guide](MAP_UI.md) covers direct panel switching, pad navigation,
 local walking orders and the separate overland and spell controls.
-M166 supersedes the proposed Black Root strongbox milestone. Regional
-quest coverage remains postponed.
+The Black Root strongbox work postponed during M166 resumed in M168.
 
 ## M165 Classic inventory, attributes, poison and traps
 
