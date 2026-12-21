@@ -49,10 +49,20 @@ The default camera stays in place during movement. WASD, arrow keys and screen e
 
 Use a numeric multiplier such as `zoom = 0.75` under `[camera]`. The default,
 the **0** key and the HUD reset action all select 1×. The wheel stops at
-0.25× (experimental) and 3×. Classic Options cycles through the same list.
+the widest supported scale and 3×. Classic Options cycles through the
+same available levels and displays the effective scale.
 World zoom preserves the camera center. The HUD, interface scale keys and
 the atlas have independent transforms. The three wider views are Arcanum-RS
 extensions to the original isometric camera.
+
+The [sector budget](SECTOR_PREFETCH.md#live-camera-coverage) applies to the
+actual window in physical pixels, including fullscreen and display changes.
+All six scales work at 1920×1080, 1920×1200 and 2560×1440. At 3440×1440
+and 3840×2160 an experimental 0.25× request uses 0.5×. The engine selects
+the nearest higher magnification that fits even after a pan. A resize
+never writes this adjustment to TOML. Returning to a smaller window
+restores the requested scale unless you changed it. The same rule applies
+to startup preferences, `--zoom` overrides and loading another map.
 
 Set `keyboard_scroll_speed` and `edge_scroll_speed` independently in `[camera]` and restart. Both accept whole numbers from 1 to 2400 and default to 300 screen pixels per second. For example, 900 crosses a 900-pixel distance in one second of uninterrupted scrolling at any world zoom. Shift multiplies either speed by 3⅓, up to 4000 screen pixels per second. Opposite directions cancel. Diagonals and overlapping inputs stay within the faster active speed. Set `keyboard_pan` or `edge_scroll` to false to disable that input. Sector loading suspends panning. A delayed update advances at most 250 ms of movement.
 

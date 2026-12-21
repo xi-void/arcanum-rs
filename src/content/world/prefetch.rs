@@ -8,7 +8,6 @@ use std::{
 };
 
 const LOOKAHEAD_PIXELS: i32 = 320;
-const SPECULATIVE_LIMIT: usize = 2;
 
 fn walk_sector_span(a: Tile, b: Tile) -> impl Iterator<Item = u64> {
     let range = |a: u32, b: u32| (a.min(b) >> 6)..=(a.max(b) >> 6);
@@ -239,6 +238,8 @@ pub struct PrefetchStats {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ViewPreparation {
     pub ready: bool,
+    /// Effective scale for rendering and picking this view.
+    pub zoom: Zoom,
     pub ordering: Duration,
     pub shading: Duration,
     pub scheduling: Duration,
@@ -524,9 +525,14 @@ impl InteractiveWorld {
         &mut self,
         camera: &Camera,
         surface: (u32, u32),
-        zoom: crate::camera::Zoom,
+        zoom: Zoom,
         direction: (i32, i32),
     ) -> Result<ViewPreparation, String> {
+        let Some(minimum) = minimum_zoom(surface) else {
+            // A minimized or unrenderable surface cannot replace the last scene.
+            return Ok(ViewPreparation::default());
+        };
+        let zoom = zoom.max(minimum);
         let logical = zoom.logical(surface);
         let viewport = (logical.0.max(surface.0), logical.1.max(surface.1));
         let begin = Instant::now();
@@ -571,6 +577,7 @@ impl InteractiveWorld {
         if self.ready_plan.as_ref() == Some(&plan) {
             return Ok(ViewPreparation {
                 ready: true,
+                zoom,
                 scheduling: begin.elapsed(),
                 ..ViewPreparation::default()
             });
@@ -706,6 +713,7 @@ impl InteractiveWorld {
         self.ready_plan = ready.then_some(plan);
         Ok(ViewPreparation {
             ready,
+            zoom,
             ordering,
             shading,
             scheduling: begin.elapsed().saturating_sub(ordering + shading),
@@ -2077,6 +2085,79 @@ mod tests {
         assert!(world.prepare(&camera, VIEWPORT, (0, 0)).unwrap().ready);
         assert_eq!(world.stats().cache.cached_sectors, 1);
         assert!(world.cache.entries[&0].0.report.diagnostics[0].contains("maps/missing/0.sec"));
+    }
+
+    #[test]
+    fn overview_resize_replaces_pending_plans_without_replacing_the_presented_scene() {
+        let (wake, done) = mpsc::channel();
+        let region = SectorRegion {
+            first: Coordinates { x: 0, y: 0 },
+            last: Coordinates { x: 10, y: 10 },
+        };
+        let reference = (352, 352);
+        let mut camera = region.camera(reference).unwrap();
+        let mut world = WorldStream::new(
+            Vfs::new(crate::vfs::Policy::Ordered),
+            "missing".into(),
+            region,
+            reference,
+        )
+        .unwrap()
+        .into_interactive(
+            move || {
+                let _ = wake.send(());
+            },
+            false,
+        )
+        .unwrap();
+        let settle = |world: &mut InteractiveWorld, camera: &Camera, size| {
+            let previous = world.cache.active.clone();
+            loop {
+                let plan = world
+                    .prepare_view(camera, size, Zoom::Quarter, (0, 0))
+                    .unwrap();
+                if plan.ready {
+                    let expected = region
+                        .needed(reference, camera.position(), plan.zoom.logical(size))
+                        .unwrap();
+                    assert_eq!(world.cache.active.len(), expected.len);
+                    assert!(
+                        expected
+                            .as_slice()
+                            .iter()
+                            .all(|id| world.cache.active.contains(id))
+                    );
+                    let baseline = region.needed(reference, camera.position(), size).unwrap();
+                    assert_eq!(world.cache.simulation_sectors(), baseline.as_slice());
+                    return plan.zoom;
+                }
+                assert_eq!(world.cache.active, previous);
+                done.recv_timeout(TIMEOUT).unwrap();
+                world.receive();
+                assert!(world.cache.entries.len() <= MAX_RESIDENT_SECTORS);
+            }
+        };
+        assert_eq!(settle(&mut world, &camera, (1920, 1080)), Zoom::Quarter);
+        let presented = world.cache.active.clone();
+        for size in [(2560, 1440), (0, 0), (u32::MAX, 1)] {
+            assert!(
+                !world
+                    .prepare_view(&camera, size, Zoom::Quarter, (1, 0))
+                    .unwrap()
+                    .ready
+            );
+            assert_eq!(world.cache.active, presented);
+        }
+        camera.pan((2560, 0), (3840, 2160));
+        assert_eq!(settle(&mut world, &camera, (3840, 2160)), Zoom::Half);
+        assert_eq!(settle(&mut world, &camera, (2560, 1440)), Zoom::Quarter);
+        assert_eq!(world.cache.active.len(), 36);
+        camera.pan((-2560, 0), (1920, 1200));
+        assert_eq!(settle(&mut world, &camera, (1920, 1200)), Zoom::Quarter);
+        assert_eq!(world.cache.active.len(), 25);
+        camera.pan((2560, 0), (1920, 1200));
+        assert_eq!(settle(&mut world, &camera, (1920, 1200)), Zoom::Quarter);
+        assert_eq!(world.cache.active.len(), 36);
     }
 
     #[test]

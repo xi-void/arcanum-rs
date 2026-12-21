@@ -47,6 +47,16 @@ The renderer uses no CPU-composed frame
 as input. It neither duplicates nor changes world loading, light preparation
 or sprite order.
 
+The [live view budget](SECTOR_PREFETCH.md#live-camera-coverage) also
+estimates two ground diamonds per 80×40 cell, including partial cells
+at the edges. At 2560×1440 and 0.25× the 10240×5760 logical view budgets
+37,410 terrain instances. At least 40% of the instance buffer remains
+available for other draws. The compositor still checks actual instance,
+column and texture use and reports resource errors. The physical framebuffer
+stays at display resolution. A zero-sized window, an area over 16,777,216
+pixels, dimensions beyond the device limit or an unstreamable 1× baseline
+defer live redraw until a usable size returns.
+
 The offscreen additive fixture verifies original indexed-color behavior
 from TIG's `tig_color_add` and additive blits. Each nontransparent RGB
 channel adds to the destination with saturation. Transparent texels leave
@@ -70,3 +80,24 @@ The opt-in Vulkan suite covers palette colors, fixed lighting and blending,
 animation, cache lifetime, clipping, world navigation, and the render-to-texture
 map inset. [Earlier hardware measurements](GPU_WORLD_INTEGRATION.md) record the
 pre-consolidation baseline.
+
+The M167 resize control uses the [isolated Tarant daytime slot](SAVEGAMES.md#m167-live-world-overview)
+and a fixed 0.25× request. It resizes the offscreen target, pans from a
+sector centre to a junction and returns to 1080p.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m167-playtest"
+XDG_DATA_HOME="$play" XDG_CONFIG_HOME="$play/readable-classic" \
+  ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test" \
+  cargo test --locked -j2 --features windowed --bin arcanum-rs \
+  installed_m167_resize_and_pan -- --ignored --nocapture --test-threads=1
+```
+
+On Intel HD 520 Vulkan with Classic at 175%, the 1920×1200 pan went
+from 25 to 36 active sectors. The 2560×1440 view peaked at 40,329
+instances and 4,380 draw calls. Both 3440×1440 and 3840×2160 rendered
+at 0.5× and the return to 1920×1080 restored 0.25×. Across the sequence,
+sampled peaks were 42 cached sectors, 74.4 MiB of raster descriptors,
+72.2 MiB of cached ART pixels and 61.3 MiB of GPU textures. These
+individual counters exclude other process allocations. This debug run
+checked capacity and rendering, with no frame-rate target.

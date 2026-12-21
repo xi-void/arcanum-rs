@@ -2025,7 +2025,7 @@ fn streaming_world(
     } else {
         return Ok(None);
     };
-    if size.0 == 0 || size.1 == 0 || u64::from(size.0) * u64::from(size.1) > 16 * 1024 * 1024 {
+    if arcanum_rs::content::world::minimum_zoom(size).is_none() {
         return Err("invalid world viewport size".into());
     }
     let mut center_override = None;

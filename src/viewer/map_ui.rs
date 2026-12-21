@@ -1231,6 +1231,10 @@ impl MapUi {
         }
     }
 
+    pub(super) fn plot_pending(&self) -> bool {
+        self.pending_walk.is_some()
+    }
+
     pub(super) fn resolve_plot(&mut self, world: &mut InteractiveWorld) -> bool {
         let Some(point) = self.pending_walk.take() else {
             return false;

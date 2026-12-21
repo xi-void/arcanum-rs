@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 /// Live camera scales are exact multiples of 1/4. The atlas and UI have
 /// independent transforms. Config and RPC use the multiplier, not its index.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(try_from = "f64")]
 pub enum Zoom {
     Quarter,
@@ -40,24 +40,36 @@ impl Zoom {
     }
 
     pub fn step(self, delta: i8, wrap: bool) -> Self {
-        let next = self as i16 + i16::from(delta);
-        let count = Self::ALL.len() as i16;
-        Self::ALL[if wrap {
+        self.step_from(Self::Quarter, delta, wrap)
+    }
+
+    pub fn step_from(self, minimum: Self, delta: i8, wrap: bool) -> Self {
+        let first = minimum as i16;
+        let next = self.max(minimum) as i16 - first + i16::from(delta);
+        let count = Self::ALL.len() as i16 - first;
+        let index = if wrap {
             next.rem_euclid(count)
         } else {
             next.clamp(0, count - 1)
-        } as usize]
+        };
+        Self::ALL[(first + index) as usize]
     }
 
     pub fn logical(self, surface: (u32, u32)) -> (u32, u32) {
-        let span = |n: u32| n.saturating_mul(4).div_ceil(self.quarters());
+        let span = |n: u32| {
+            (u64::from(n) * 4)
+                .div_ceil(u64::from(self.quarters()))
+                .min(u64::from(u32::MAX)) as u32
+        };
         (span(surface.0), span(surface.1))
     }
 
     /// Match the fragment shader's surface pixel *center*, including at
     /// non-divisible sizes. At integer scales this is exactly x / zoom.
     pub fn pixel(self, point: (u32, u32)) -> (u32, u32) {
-        let sample = |n: u32| n.saturating_mul(4).saturating_add(2) / self.quarters();
+        let sample = |n: u32| {
+            ((u64::from(n) * 4 + 2) / u64::from(self.quarters())).min(u64::from(u32::MAX)) as u32
+        };
         (sample(point.0), sample(point.1))
     }
 

@@ -22,6 +22,15 @@ at 175%. Fractional zoom extends the live RS camera.
 CE's `location_xy` and `location_at` projection and ordinary interaction,
 collision, script and travel rules remain the reference.
 
+* **P2 · Large-window zoom and resize · Corrected and tested offscreen.**
+  [PR #175](https://github.com/xi-void/arcanum-rs/pull/175#discussion_r4999631318)
+  identified a fatal 25-sector limit. At 1920×1200 a pan could cross
+  that limit even after a successful zoom. The [coverage calculation](SECTOR_PREFETCH.md#live-camera-coverage)
+  now accounts for the worst camera alignment before streaming. Quarter
+  scale remains available through 2560×1440. A 3440×1440 or 3840×2160
+  window uses 0.5× for that request and keeps the original preference.
+  The [Vulkan resize control](GPU_RENDERER.md#validation) passed on
+  Intel HD 520. Native display transitions remain unverified.
 * **Resolved in automated checks.** The previous 12-sector footprint
   also limited collision preview. The [worker](SECTOR_PREFETCH.md#live-camera-coverage)
   now holds both views during handoff and reserves extra route sectors.

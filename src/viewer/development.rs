@@ -666,7 +666,8 @@ impl Viewer<'_> {
                 (size.width, size.height)
             })
             .unwrap_or_default();
-        let logical = self.settings.zoom.logical(viewport);
+        let zoom = self.settings.for_surface(viewport).zoom;
+        let logical = zoom.logical(viewport);
         let map = dev.atlas.catalog.find(&travel.map)?;
         let current_hour = self.clock.as_ref().map(|clock| clock.hour(game));
         let map_state =
@@ -781,10 +782,10 @@ impl Viewer<'_> {
                     "world":{"game_second":self.clock.as_ref().map(|clock|clock.game_second(game)),"rest":world.rest_report(),"hour":current_hour,"world_tile":mapped,"area":area,
                         "atlas_pixel":mapped.and_then(|tile|world_pixel(tile,map_ui.as_ref()?.world_width())),
                         "travel":map_ui.as_ref().map(|map|map.diagnostic())},
-                    "camera":{"projected":camera.position(),"viewport":viewport,"zoom":self.settings.zoom,"follow":self.settings.follow,
+                    "camera":{"projected":camera.position(),"viewport":viewport,"zoom":zoom,"requested_zoom":self.settings.zoom,"follow":self.settings.follow,
                         "keyboard_scroll_speed":self.settings.keyboard_scroll_speed,"edge_scroll_speed":self.settings.edge_scroll_speed,
                         "logical":logical,"presented_zoom":last_presented.as_ref().map(|v| v.zoom),
-                        "view_ready":last_presented.as_ref().is_some_and(|v| v.zoom == self.settings.zoom
+                        "view_ready":last_presented.as_ref().is_some_and(|v| v.zoom == zoom
                             && v.surface == viewport && v.camera.position() == camera.position()) && !*waiting},
                     "streaming":world.stats(),
                     "ui":{"hud_theme":hud_theme,"map_theme":map_theme,"console_theme":console_theme,

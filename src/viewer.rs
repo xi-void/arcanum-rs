@@ -28,8 +28,8 @@ use arcanum_rs::compositor::{Modulation, SpriteDraw};
 use arcanum_rs::content::{
     art::LoadedFrame,
     world::{
-        Destination, DoorStates, Encounter, InteractiveWorld, InventoryReader, SoundEvent,
-        WorldDraw, WorldStream,
+        Destination, DoorStates, Encounter, InteractiveWorld, InventoryReader, MAX_SURFACE_PIXELS,
+        SoundEvent, WorldDraw, WorldStream, minimum_zoom,
     },
 };
 use arcanum_rs::content::{feedback::Feedback, save, travel::Clock};
@@ -50,7 +50,6 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 const BACKGROUND: [u8; 3] = [32, 43, 58];
-const MAX_SURFACE_PIXELS: usize = 16 * 1024 * 1024;
 
 /// Completed gameplay requests that affect the current window or scene.
 struct InteractionUpdate {
@@ -848,7 +847,7 @@ impl Viewer<'_> {
         else {
             return Err("World transition is unavailable".into());
         };
-        let size = view.window.inner_size();
+        let size = view.live_viewport(last_presented.as_ref());
         let offset = match &mode {
             LocationMode::Save { state, .. } if !self.settings.follow => state.camera_offset,
             _ => None,
@@ -862,7 +861,7 @@ impl Viewer<'_> {
             world,
             target,
             facing,
-            size.into(),
+            size,
             hour,
             mode,
         )?;
@@ -946,7 +945,7 @@ impl Viewer<'_> {
         *camera = next_camera;
         world.follow_player(Duration::ZERO, camera);
         if let Some(delta) = offset.filter(|d| *d != (0, 0)) {
-            camera.pan(delta, size.into());
+            camera.pan(delta, size);
         }
         *last_presented = None;
         *waiting = false;
@@ -2267,6 +2266,8 @@ impl Viewer<'_> {
             world,
             camera,
             last_presented,
+            waiting,
+            wait_for_pointer,
             ..
         } = &mut self.content
         else {
@@ -2298,6 +2299,38 @@ impl Viewer<'_> {
                 let size = view.window.inner_size();
                 if size.width > 0 && size.height > 0 {
                     let viewport = (size.width, size.height);
+                    let camera = last_presented.as_ref().map_or(&*camera, |v| &v.camera);
+                    let settings = match last_presented.as_ref() {
+                        Some(v) if v.surface == viewport => Settings {
+                            zoom: v.zoom,
+                            ..settings
+                        },
+                        _ => settings.for_surface(viewport),
+                    };
+                    let zoom = settings.zoom;
+                    // A resize can change the required background while the
+                    // atlas is open. Keep its own pan and scale independent.
+                    let changed = last_presented
+                        .as_ref()
+                        .is_none_or(|v| v.surface != viewport);
+                    if changed {
+                        // A pending collision preview owns the worker until
+                        // resolve_plot requests a redraw.
+                        if map.plot_pending() {
+                            return true;
+                        }
+                        match world.prepare_view(camera, viewport, zoom, (0, 0)) {
+                            Ok(plan) if plan.ready => *waiting = false,
+                            Ok(_) => {
+                                *waiting = true;
+                                return true;
+                            }
+                            Err(error) => {
+                                self.fail(loop_, error);
+                                return true;
+                            }
+                        }
+                    }
                     let band = hud.as_deref_mut().map(|hud| {
                         if let Some(hours) = hours {
                             hud.set_game_time(hours);
@@ -2305,9 +2338,6 @@ impl Viewer<'_> {
                         hud.layout_with_panel(viewport, map.panel_size())
                     });
                     let map = map.prepare(viewport, self.cursor, band, hud.as_deref_mut());
-                    let (camera, zoom) = last_presented
-                        .as_ref()
-                        .map_or((&*camera, settings.zoom), |v| (&v.camera, v.zoom));
                     if let Some([w, h]) = map.lens_size()
                         && let Some((rect, _)) = map.bounds(hud::Binding::PlayerLens)
                     {
@@ -2349,6 +2379,14 @@ impl Viewer<'_> {
                         scene_draws(world, camera, logical_size(size, zoom), elapsed, settings);
                     if let Err(error) = view.redraw_map(size, zoom, scene, map, hud.as_deref()) {
                         self.fail(loop_, error);
+                    } else if changed {
+                        *wait_for_pointer = true;
+                        *last_presented = Some(PresentedView {
+                            camera: camera.clone(),
+                            surface: viewport,
+                            zoom,
+                            elapsed,
+                        });
                     }
                 }
                 return true;
@@ -2857,6 +2895,7 @@ impl ApplicationHandler for Viewer<'_> {
                 camera,
                 direction,
                 waiting,
+                last_presented,
                 hud,
                 inventory_reader,
                 travel,
@@ -2919,8 +2958,11 @@ impl ApplicationHandler for Viewer<'_> {
                             return self.observe_script_fade(event_loop, now);
                         }
                         redraw |= reader.present_script_speech(world);
-                        redraw |=
-                            reader.tick_heartbeats(world, elapsed, view.window.inner_size().into());
+                        redraw |= reader.tick_heartbeats(
+                            world,
+                            elapsed,
+                            view.live_viewport(last_presented.as_ref()),
+                        );
                         if world.script_fade_pending() {
                             return self.observe_script_fade(event_loop, now);
                         }
@@ -3043,7 +3085,13 @@ impl ApplicationHandler for Viewer<'_> {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, _: ()) {
         let paste = self.developer_paste();
-        if let ViewContent::Stream { world, map_ui, .. } = &mut self.content {
+        if let ViewContent::Stream {
+            world,
+            map_ui,
+            waiting,
+            ..
+        } = &mut self.content
+        {
             let received = world.receive();
             if received
                 && let Some(map) = map_ui
@@ -3064,7 +3112,7 @@ impl ApplicationHandler for Viewer<'_> {
                 );
             }
             if (received || paste)
-                && self.map_since.is_none()
+                && (self.map_since.is_none() || *waiting)
                 && let Some(view) = &self.view
             {
                 view.window.request_redraw();
@@ -3109,10 +3157,12 @@ impl ApplicationHandler for Viewer<'_> {
             && (world.playing() || *explore)
         {
             let before = self.navigation.deadline();
+            let size = view.window.inner_size();
             let modal = self.pause.is_some()
                 || world.conversation().is_some()
                 || view.occluded
                 || !view.window.has_focus()
+                || !view.supports_viewport(size.into())
                 || self.developer.as_ref().is_some_and(Developer::console_open)
                 || hud.as_ref().is_some_and(|h| {
                     h.inventory_open()
@@ -3130,13 +3180,12 @@ impl ApplicationHandler for Viewer<'_> {
             } else if self.settings.follow {
                 self.navigation = Navigation::default();
             } else {
-                let size = view.window.inner_size();
                 let cursor = self
                     .cursor
                     .filter(|_| world.playing() && self.settings.edge_scroll);
                 let velocity = self.navigation.pan_velocity(
                     Navigation::edges(cursor, size),
-                    self.settings,
+                    self.settings.for_surface(size.into()),
                     *shift,
                 );
                 let delta = self.navigation.advance(Instant::now(), velocity, *waiting);
@@ -3180,6 +3229,7 @@ impl ApplicationHandler for Viewer<'_> {
                 world,
                 camera,
                 inventory_reader: Some(reader),
+                last_presented,
                 ..
             } = &mut self.content
             && let Some(due) = world.next_stock_minute()
@@ -3189,7 +3239,7 @@ impl ApplicationHandler for Viewer<'_> {
                 if reader.update_merchant_stock(
                     world,
                     camera.position(),
-                    view.window.inner_size().into(),
+                    view.live_viewport(last_presented.as_ref()),
                 ) {
                     view.window.request_redraw();
                 }
@@ -3248,8 +3298,19 @@ impl ApplicationHandler for Viewer<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self.view.as_ref().is_none_or(|view| view.window.id() != id) {
+        let Some(view) = self.view.as_ref().filter(|view| view.window.id() == id) else {
             return;
+        };
+        if matches!(event, WindowEvent::RedrawRequested) {
+            let size = view.window.inner_size().into();
+            let supported = match self.content {
+                ViewContent::Stream { .. } => view.supports_viewport(size),
+                _ => view.renderer.supports_size(size),
+            };
+            if !supported {
+                // Keep the last frame until a usable resize or restore.
+                return;
+            }
         }
         if let WindowEvent::KeyboardInput { event: key, .. } = &event
             && self.dismiss_key == Some(key.physical_key)
@@ -4110,10 +4171,11 @@ impl Viewer<'_> {
                     MouseScrollDelta::PixelDelta(position) => position.y,
                 };
                 let previous = self.settings;
-                self.settings.zoom = self
-                    .settings
-                    .zoom
-                    .step(i8::from(y > 0.) - i8::from(y < 0.), false);
+                self.settings.step_zoom(
+                    view.window.inner_size().into(),
+                    i8::from(y > 0.) - i8::from(y < 0.),
+                    false,
+                );
                 view.window.request_redraw();
                 self.record_settings(previous);
             }
@@ -4377,6 +4439,7 @@ impl Viewer<'_> {
                         ..
                     } => {
                         let sampled = Instant::now();
+                        let settings = self.settings.for_surface(size.into());
                         let elapsed = animation_ms.map_or(play_elapsed, Duration::from_millis);
                         if let (Some(hud), Some(hours)) = (hud.as_mut(), clock_hours) {
                             hud.set_game_time(hours);
@@ -4395,7 +4458,7 @@ impl Viewer<'_> {
                                     scale,
                                     Settings {
                                         combat_mode: world.combat_mode(),
-                                        ..self.settings
+                                        ..settings
                                     },
                                 );
                                 if menu.message.is_none()
@@ -4428,7 +4491,7 @@ impl Viewer<'_> {
                         // mark a building just because the scenery scaled under it.
                         if last_presented
                             .as_ref()
-                            .is_some_and(|v| v.zoom != self.settings.zoom)
+                            .is_some_and(|v| v.zoom != settings.zoom)
                         {
                             *wait_for_pointer = true;
                         }
@@ -4440,7 +4503,7 @@ impl Viewer<'_> {
                             *trace,
                             FrameOptions {
                                 elapsed,
-                                settings: self.settings,
+                                settings,
                                 menu: menu.as_ref(),
                                 audio: self.audio.as_ref(),
                                 cursor: self.cursor,
@@ -4456,7 +4519,7 @@ impl Viewer<'_> {
                             if ready {
                                 *last_presented = Some(PresentedView {
                                     camera: camera.clone(), surface: size.into(),
-                                    zoom: self.settings.zoom, elapsed,
+                                    zoom: settings.zoom, elapsed,
                                 });
                                 if let (Some(map_ui), Some(travel), Some((tile, town))) = (
                                     map_ui.as_mut(),
@@ -4474,7 +4537,7 @@ impl Viewer<'_> {
                                     deadline = world
                                         .animation_delay(
                                             camera,
-                                            logical_size(size, self.settings.zoom),
+                                            logical_size(size, settings.zoom),
                                             elapsed,
                                         )
                                         .map(|delay| sampled + delay);
@@ -4605,6 +4668,21 @@ struct FrameOptions<'a> {
 }
 
 impl WindowSurface {
+    fn supports_viewport(&self, size: (u32, u32)) -> bool {
+        self.renderer.supports_size(size) && minimum_zoom(size).is_some()
+    }
+
+    // A save or map transition can arrive before a minimized window is
+    // restored. Keep the last playable simulation size in that interval.
+    fn live_viewport(&self, last: Option<&PresentedView>) -> (u32, u32) {
+        let size = self.window.inner_size().into();
+        if self.supports_viewport(size) {
+            size
+        } else {
+            last.map_or((1, 1), |v| v.surface)
+        }
+    }
+
     fn redraw_stream(
         &mut self,
         size: PhysicalSize<u32>,
@@ -4642,6 +4720,7 @@ impl WindowSurface {
             // the destination. The completion event drives the next redraw.
             return Ok(false);
         }
+        debug_assert_eq!(prepared.zoom, zoom);
         world.start_player()?;
         if let Some(reader) = inventory_reader.as_deref_mut() {
             reader.restore_corpse_poses(world, elapsed);
@@ -5071,6 +5150,53 @@ mod tests {
     fn playable_viewport_clears_to_black_and_diagnostics_keep_their_clear_color() {
         assert_eq!(stream_background(true), [0, 0, 0]);
         assert_eq!(stream_background(false), [32, 43, 58]);
+    }
+
+    #[test]
+    fn overview_zoom_recovers_after_resize_without_overwriting_cli_or_toml() {
+        let config: crate::app_config::Config = toml::from_str("[camera]\nzoom = 0.25").unwrap();
+        let large = (3840, 2160);
+        for requested in [config.camera.zoom, "0.25".parse().unwrap()] {
+            let mut settings = Settings {
+                zoom: requested,
+                ..Settings::default()
+            };
+            for size in [
+                (1920, 1080),
+                (2560, 1440),
+                large,
+                (0, 0),
+                large,
+                (1920, 1080),
+            ] {
+                if size != (0, 0) {
+                    let effective = settings.for_surface(size);
+                    assert_eq!(
+                        effective.zoom,
+                        if size == large {
+                            Zoom::Half
+                        } else {
+                            Zoom::Quarter
+                        }
+                    );
+                    assert_eq!(
+                        effective.zoom.logical(size).0,
+                        if size == (2560, 1440) { 10240 } else { 7680 }
+                    );
+                }
+                settings.step_zoom(size, -1, false);
+                assert_eq!(settings.zoom, requested);
+            }
+            settings.step_zoom(large, 1, false);
+            assert_eq!(settings.zoom, Zoom::ThreeQuarters);
+            settings.step_zoom(large, -1, true);
+            assert_eq!(settings.zoom, Zoom::Half);
+            settings.step_zoom(large, -1, true);
+            assert_eq!(settings.zoom, Zoom::Three);
+            settings.step_zoom(large, 1, true);
+            assert_eq!(settings.zoom, Zoom::Half);
+            assert_eq!(settings.for_surface((1920, 1080)).zoom, Zoom::Half);
+        }
     }
 
     #[test]

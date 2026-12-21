@@ -432,7 +432,7 @@ impl Viewer<'_> {
             unreachable!()
         };
         menu.prepare_slot(theme, inventory_reader.as_deref_mut(), map_ui.as_deref());
-        let mut frame = theme.render(menu, size, scale, self.settings);
+        let mut frame = theme.render(menu, size, scale, self.settings.for_surface(size.into()));
         // The gameplay lens in Options has no live camera before a game starts.
         frame.front_lens();
         if menu.message.is_none()

@@ -7,6 +7,16 @@ use wgpu::{TextureFormat, TextureUsages};
 #[test]
 #[ignore = "installed M167 slots and Vulkan hardware"]
 fn installed_m167_overview() {
+    overview(false);
+}
+
+#[test]
+#[ignore = "installed M167 Tarant slot and Vulkan hardware"]
+fn installed_m167_resize_and_pan() {
+    overview(true);
+}
+
+fn overview(resize: bool) {
     let adapter = hardware_adapter(&instance(), None).unwrap();
     let format = TextureFormat::Rgba8Unorm;
     let mut gpu = Compositor::new(&adapter, format, true).unwrap();
@@ -18,7 +28,7 @@ fn installed_m167_overview() {
     let mut reader = InventoryReader::new(resources());
     let maps = Catalog::load(reader.resources()).unwrap();
     let mut hud = Hud::load_user(&ThemeSource::hud(), reader.resources(), Some(175)).unwrap();
-    for (name, sizes) in [
+    let standard = [
         (
             "Tarant daytime",
             &[(1920, 1080), (1280, 720), (800, 600)][..],
@@ -27,7 +37,17 @@ fn installed_m167_overview() {
         ("Caladon", &[(1920, 1080)][..]),
         ("Shrouded Hills", &[(1920, 1080)][..]),
         ("Schuyler basement", &[(1920, 1080)][..]),
-    ] {
+    ];
+    let surfaces = [
+        (1920, 1080),
+        (1920, 1200),
+        (2560, 1440),
+        (3440, 1440),
+        (3840, 2160),
+        (1920, 1080),
+    ];
+    let resizing = [("Tarant daytime", &surfaces[..])];
+    for &(name, sizes) in if resize { &resizing[..] } else { &standard[..] } {
         let label = format!("M167 - {name}");
         let slot = slots
             .iter()
@@ -63,9 +83,9 @@ fn installed_m167_overview() {
         let location = name.to_lowercase().replace(' ', "-");
         for &size in sizes {
             let (width, height) = size;
-            let primary = name.starts_with("Tarant") && width == 1920;
+            let primary = !resize && name.starts_with("Tarant") && width == 1920;
             let scale = match width {
-                1920 => 175,
+                1920.. => 175,
                 1280 => 125,
                 _ => 100,
             };
@@ -85,7 +105,7 @@ fn installed_m167_overview() {
                 view_formats: &[],
             });
             let view = target.create_view(&Default::default());
-            for zoom in [
+            for requested in [
                 Zoom::One,
                 Zoom::ThreeQuarters,
                 Zoom::Half,
@@ -93,11 +113,44 @@ fn installed_m167_overview() {
                 Zoom::Two,
                 Zoom::Three,
             ] {
-                if !primary && !matches!(zoom, Zoom::One | Zoom::Quarter) {
+                if (resize && requested != Zoom::Quarter)
+                    || (!primary && !matches!(requested, Zoom::One | Zoom::Quarter))
+                {
                     continue;
                 }
-                let viewport = zoom.logical(size);
-                let frames = if primary { samples } else { samples.min(3) };
+                let settings = Settings {
+                    zoom: requested,
+                    ..Settings::default()
+                }
+                .for_surface(size);
+                let zoom = settings.zoom;
+                if resize {
+                    assert_eq!(
+                        zoom,
+                        if width > 2560 {
+                            Zoom::Half
+                        } else {
+                            Zoom::Quarter
+                        }
+                    );
+                    let active = world.stats().cache.active_sectors;
+                    for invalid in [(0, 0), (u32::MAX, 1)] {
+                        assert!(
+                            !world
+                                .prepare_view(&home, invalid, requested, (0, 0))
+                                .unwrap()
+                                .ready
+                        );
+                        assert_eq!(world.stats().cache.active_sectors, active);
+                    }
+                }
+                let frames = if resize {
+                    2
+                } else if primary {
+                    samples
+                } else {
+                    samples.min(3)
+                };
                 let mut camera = home.clone();
                 let mut previous = world.stats();
                 let z = zoom.factor();
@@ -118,17 +171,37 @@ fn installed_m167_overview() {
                     if capture {
                         camera = home.clone();
                     }
-                    let delta = if moving { (32, 0) } else { (0, 0) };
+                    let delta = if moving && resize {
+                        if i == frames + 1 {
+                            let middle = |n: u32| (n / 64) * 64 + 32;
+                            arcanum_rs::isometric::project_world_tile(
+                                (middle(state.tile.0), middle(state.tile.1)),
+                                state.tile,
+                            )
+                            .unwrap()
+                        } else {
+                            (2560, 0)
+                        }
+                    } else if moving {
+                        (32, 0)
+                    } else {
+                        (0, 0)
+                    };
                     if moving {
                         camera.pan(delta, size);
                     }
                     let start = Instant::now();
                     let preparation = loop {
                         while world.receive() {}
-                        let plan = world.prepare_view(&camera, size, zoom, delta).unwrap();
+                        let plan = world.prepare_view(&camera, size, requested, delta).unwrap();
+                        assert_eq!(plan.zoom, zoom);
                         if plan.ready {
                             break plan;
                         }
+                        assert_eq!(
+                            world.stats().cache.active_sectors,
+                            previous.cache.active_sectors
+                        );
                         ready.recv_timeout(Duration::from_secs(90)).unwrap();
                     };
                     let ready_us = start.elapsed().as_micros();
@@ -144,13 +217,13 @@ fn installed_m167_overview() {
                     let stats = gpu
                         .prepare_with_overlay(
                             size,
-                            zoom,
+                            preparation.zoom,
                             scene_draws(
                                 &world,
                                 &camera,
-                                viewport,
+                                preparation.zoom.logical(size),
                                 Duration::ZERO,
-                                Settings::default(),
+                                settings,
                             ),
                             hud.draws(false),
                         )
@@ -163,6 +236,9 @@ fn installed_m167_overview() {
                     let total = start.elapsed();
                     let current = world.stats();
                     let cache = current.cache;
+                    if resize && moving && size == (1920, 1200) {
+                        assert_eq!(cache.active_sectors, if i == frames + 1 { 25 } else { 36 });
+                    }
                     assert!(
                         cache.cached_sectors <= arcanum_rs::content::world::MAX_RESIDENT_SECTORS
                     );
@@ -185,7 +261,10 @@ fn installed_m167_overview() {
                         })
                     );
                     previous = current;
-                    if capture && let Some(dir) = &directory {
+                    if capture
+                        && !resize
+                        && let Some(dir) = &directory
+                    {
                         assert_eq!(camera.position(), (0, 0));
                         let mut encoder = gpu.device.create_command_encoder(&Default::default());
                         let (buffer, stride) = super::super::gpu::copy_pixels(

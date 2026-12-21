@@ -2,7 +2,7 @@
 
 use crate::{
     camera::Zoom,
-    compositor::{Modulation, scaled_sprite_rect, sprite_origin},
+    compositor::{MAX_DRAWS, Modulation, scaled_sprite_rect, sprite_origin},
     content::{art::LoadedFrame, world::WorldDraw},
 };
 use bytemuck::{Pod, Zeroable, bytes_of, cast_slice};
@@ -13,8 +13,6 @@ use std::{
 };
 use wgpu::*;
 
-// 7680 x 4320 covers ~21k diamonds before scenery, shadows and overlays.
-const MAX_DRAWS: usize = 65_536;
 const MAX_COLUMNS: usize = 1_048_576;
 const CACHE_BYTES: usize = 192 * 1024 * 1024;
 const CACHE_TEXTURES: usize = 8192;

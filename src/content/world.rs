@@ -18,8 +18,8 @@ use super::{
 };
 use crate::content::inventory::Tile;
 use crate::{
-    camera::{Camera, RasterBounds, Viewport},
-    compositor::{Modulation, SpriteDraw},
+    camera::{Camera, RasterBounds, Viewport, Zoom},
+    compositor::{MAX_DRAWS, Modulation, SpriteDraw},
     isometric::project_world_tile,
     sector::{Coordinates, SIDE},
     shadow,
@@ -62,13 +62,49 @@ pub use lighting::DynamicLightState;
 pub use prefetch::{DeveloperAction, InteractiveWorld, PrefetchStats, SoundEvent};
 
 const CACHE_FLOOR: usize = 12;
-// At 7680 x 4320 the half-diagonal plus overhang is 10080/80
-// tiles, spanning at most five 64-tile sectors on either axis.
-const MAX_VIEW_SECTORS: usize = 5 * 5;
+// Split the bounded cache between the last complete scene and its successor.
+// Pinned navigation sectors and lookahead must still fit for disjoint views.
+pub const MAX_RESIDENT_SECTORS: usize = 128;
+const PARTY_SECTORS: usize = 32;
 const WALK_SECTORS: usize = 12;
-// Allow two disjoint views during a handoff, plus party, path and lookahead.
-pub const MAX_RESIDENT_SECTORS: usize = 2 * MAX_VIEW_SECTORS + 32 + WALK_SECTORS + 2;
+const SPECULATIVE_LIMIT: usize = 2;
+const MAX_VIEW_SECTORS: usize =
+    (MAX_RESIDENT_SECTORS - PARTY_SECTORS - WALK_SECTORS - SPECULATIVE_LIMIT) / 2;
+pub const MAX_SURFACE_PIXELS: u64 = 16 * 1024 * 1024;
 const OVERHANG: i64 = 640;
+const SECTOR_UNITS: i64 = 80 * SIDE as i64;
+
+// Inverse projection in units of 1/80 tile. One overhang allowance
+// on each screen axis becomes three allowances on each diagonal.
+fn view_margin((width, height): (u32, u32)) -> i64 {
+    i64::from(width.div_ceil(2)) + 2 * i64::from(height.div_ceil(2)) + 3 * OVERHANG
+}
+
+fn worst_view_sectors(size: (u32, u32)) -> u64 {
+    // Both endpoints are inclusive. Starting immediately before a sector
+    // boundary maximizes the span. Clipping to a map can only reduce it.
+    let span = 1 + (2 * view_margin(size) as u64).div_ceil(SECTOR_UNITS as u64);
+    span * span
+}
+
+/// The widest safe live view at any camera position. The physical 1x
+/// simulation viewport is always resident, even at higher magnification.
+pub fn minimum_zoom(surface: (u32, u32)) -> Option<Zoom> {
+    let pixels = u64::from(surface.0) * u64::from(surface.1);
+    if !(1..=MAX_SURFACE_PIXELS).contains(&pixels)
+        || worst_view_sectors(surface) > MAX_VIEW_SECTORS as u64
+    {
+        return None;
+    }
+    Zoom::ALL.into_iter().find(|zoom| {
+        let size = zoom.logical(surface);
+        // Two terrain diamonds per 80x40 cell, plus partial edge cells.
+        // Reserve at least 40% of the instances for scenery, actors and UI.
+        let terrain =
+            2 * (u64::from(size.0.div_ceil(80)) + 1) * (u64::from(size.1.div_ceil(40)) + 1);
+        worst_view_sectors(size) <= MAX_VIEW_SECTORS as u64 && terrain <= MAX_DRAWS as u64 * 3 / 5
+    })
+}
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct SectorRegion {
@@ -97,16 +133,13 @@ impl SectorRegion {
         self,
         reference: (u32, u32),
         (x, y): (i32, i32),
-        (width, height): (u32, u32),
+        size: (u32, u32),
     ) -> Result<Required, String> {
-        // Inverse projection in units of 1/80 tile. One overhang allowance
-        // on each screen axis becomes three allowances on each diagonal.
-        let extent = i64::from(width.div_ceil(2)) + 2 * i64::from(height.div_ceil(2));
-        let margin = extent + 3 * OVERHANG;
+        let margin = view_margin(size);
         let (x, y) = (i64::from(x), i64::from(y));
         let coords = |tile, axis, first, last| {
             let center = 80 * i64::from(tile) + axis;
-            let sector = |q: i64| (q + 40).div_euclid(80 * SIDE as i64);
+            let sector = |q: i64| (q + 40).div_euclid(SECTOR_UNITS);
             let lower = sector(center - margin).max(i64::from(first));
             let upper = sector(center + margin).min(i64::from(last));
             lower..=upper
@@ -4041,6 +4074,101 @@ mod tests {
                 .needed((320, 320), (0, 0), (u32::MAX, u32::MAX))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn overview_larger_surfaces_and_unfavorable_alignment() {
+        use crate::camera::Zoom;
+        let region = SectorRegion {
+            first: Coordinates { x: 0, y: 0 },
+            last: Coordinates { x: 10, y: 10 },
+        };
+        let reference = (352, 352);
+        // Count one row at a time to measure the real projection even
+        // when the complete request exceeds the defensive limit.
+        let count = |surface, position| {
+            let size = Zoom::Quarter.logical(surface);
+            (0..=10)
+                .map(|y| {
+                    let row = SectorRegion {
+                        first: Coordinates { x: 0, y },
+                        last: Coordinates { x: 10, y },
+                    };
+                    row.needed(reference, position, size).unwrap().len
+                })
+                .sum::<usize>()
+        };
+        for (surface, maximum) in [
+            ((1920, 1080), 25),
+            ((1920, 1200), 36),
+            ((2560, 1440), 36),
+            ((3440, 1440), 49),
+            ((3840, 2160), 81),
+        ] {
+            let largest = (0..64).map(|x| count(surface, (80 * x, 0))).max().unwrap();
+            assert_eq!(largest, maximum, "{surface:?}");
+            assert_eq!(
+                worst_view_sectors(Zoom::Quarter.logical(surface)),
+                largest as u64
+            );
+        }
+        let surface = (1920, 1200);
+        let size = Zoom::Quarter.logical(surface);
+        assert_eq!(count(surface, (0, 0)), 25);
+        assert_eq!(count(surface, (2560, 0)), 36);
+        assert_eq!(region.needed(reference, (0, 0), size).unwrap().len, 25);
+        assert_eq!(region.needed(reference, (2560, 0), size).unwrap().len, 36);
+    }
+
+    #[test]
+    fn overview_budget_is_safe_across_camera_motion_and_map_edges() {
+        let region = SectorRegion {
+            first: Coordinates { x: 0, y: 0 },
+            last: Coordinates { x: 10, y: 10 },
+        };
+        for (surface, minimum) in [
+            ((800, 600), Zoom::Quarter),
+            ((1280, 720), Zoom::Quarter),
+            ((1920, 1080), Zoom::Quarter),
+            ((1920, 1200), Zoom::Quarter),
+            ((2560, 1440), Zoom::Quarter),
+            ((2561, 1441), Zoom::Half),
+            ((3440, 1440), Zoom::Half),
+            ((3840, 2160), Zoom::Half),
+            ((5120, 1440), Zoom::Half),
+            ((5121, 2881), Zoom::ThreeQuarters),
+            ((1, 1), Zoom::Quarter),
+            ((1, 10000), Zoom::One),
+        ] {
+            assert_eq!(minimum_zoom(surface), Some(minimum), "{surface:?}");
+            for requested in Zoom::ALL {
+                let viewport = requested.max(minimum).logical(surface);
+                for position in (0..64).map(|x| (80 * x, 0)).chain([
+                    (0, -14080),
+                    (0, 14040),
+                    (-28120, -20),
+                    (28120, -20),
+                ]) {
+                    let ids = region.needed((352, 352), position, viewport).unwrap();
+                    assert!(ids.len > 0 && ids.len as u64 <= worst_view_sectors(viewport));
+                }
+            }
+        }
+        for surface in [
+            (0, 1),
+            (1920, 0),
+            (1, 16384),
+            (8192, 8192),
+            (u32::MAX, u32::MAX),
+            (u32::MAX, 1),
+        ] {
+            assert_eq!(minimum_zoom(surface), None);
+        }
+        let huge = (u32::MAX, u32::MAX);
+        assert_eq!(Zoom::One.logical(huge), huge);
+        assert_eq!(Zoom::Two.logical(huge).0, u32::MAX.div_ceil(2));
+        assert_eq!(Zoom::Quarter.logical(huge), huge);
+        assert!(worst_view_sectors(huge) > MAX_VIEW_SECTORS as u64);
     }
 
     #[test]
