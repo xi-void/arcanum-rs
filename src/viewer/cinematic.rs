@@ -652,7 +652,7 @@ impl Viewer<'_> {
                         if size.width > 0 && size.height > 0 {
                             let size = (size.width, size.height);
                             if let Err(e) = view.renderer.redraw(
-                                (size, 1),
+                                (size, super::Zoom::One),
                                 [0; 3],
                                 std::iter::empty(),
                                 movie.draw(size),

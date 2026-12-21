@@ -29,7 +29,7 @@ thread neither waits for a resource read nor acquires a lock held during
 import. Wayland, window events, view ordering and composition stay on
 the presentation thread.
 
-The 12-entry sector cache evicts speculative entries first, then the
+The sector cache starts at 12 entries. It evicts speculative entries first, then the
 least recently used visited entry outside the required and active sets.
 An obsolete in-flight import may finish and leave reusable ART in the
 worker cache. Its scene is discarded when it no longer matches the
@@ -43,6 +43,24 @@ the new view once the full required set is ready. An unavailable
 sector remains a diagnosed empty part of the scene. The ordinary
 cleared background and original black void tiles stay distinguishable.
 A speculative completion updates the cache without submitting a buffer.
+
+### Live camera coverage
+
+The inverse projection uses half the logical width plus the logical
+height, with 640 pixels of raster overhang on each screen axis. At
+1920×1080 and 0.25× this gives (3840 + 4320 + 3 × 640) / 80 = 126
+tiles on each side of the center in both tile axes. The enclosing box
+can touch five sectors per axis. The maxima at 0.5×, 0.75× and 1× are
+16, 9 and 9 sectors. The same calculation clips to the map bounds.
+
+The worker loads the ordinary 1× footprint and player and party walking
+edges first. Extra overview sectors contribute geometry, light and picking.
+NPC registration, script vicinity, generator visibility and stock checks
+use the ordinary footprint. The prior scene stays pinned during a handoff.
+The cache allows up to two 25-sector views, 32 additional actor sectors,
+12 walking reservations and two predicted loads. These are bounds, with
+overlapping sectors counted once. A smaller subsequent plan can reuse warm
+entries. Obsolete work never activates a partial view.
 
 ## Reading the trace
 

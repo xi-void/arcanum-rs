@@ -246,6 +246,12 @@ fn installed_worldmap_teleport_keeps_the_party_through_arrival_and_reload() {
     let (mut world, mut reader) = campaign_at((92960, 82595), None);
     let virgil = actors(&world, Event::Dialogue, 1324)[0];
     recruit(&mut world, virgil);
+    let order = world.actor_order(virgil).unwrap();
+    assert!(
+        world
+            .party_navigation_tiles()
+            .any(|at| at == (order.1.2, order.1.1))
+    );
     let initial = reader.party_portraits(&world);
     assert_eq!(initial.len(), 1);
     let mut atlas = crate::content::map_atlas::Atlas::load(&mut reader.vfs).unwrap();
@@ -283,7 +289,32 @@ fn installed_worldmap_teleport_keeps_the_party_through_arrival_and_reload() {
         assert!(InventoryReader::subject_aim(world, &Subject::Mobile(virgil)).is_some());
     };
     check(&arrived, &mut reader);
-    let (reloaded, mut reader) = campaign_at(destination.tile, Some(&arrived));
+    let (mut reloaded, mut reader) = campaign_at(destination.tile, Some(&arrived));
+    check(&reloaded, &mut reader);
+    let mut camera = reloaded.region.camera(destination.tile).unwrap();
+    let hd = (1920, 1080);
+    camera.pan((8800, -4400), hd);
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !reloaded
+        .prepare_view(&camera, hd, crate::camera::Zoom::Quarter, (0, 0))
+        .unwrap()
+        .ready
+    {
+        assert!(std::time::Instant::now() < deadline);
+        if !reloaded.receive() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    assert!(reloaded.party_navigation_tiles().next().is_some());
+    assert_eq!(
+        reloaded
+            .cache
+            .active_actors
+            .values()
+            .filter(|&&id| id == virgil)
+            .count(),
+        1
+    );
     check(&reloaded, &mut reader);
 }
 

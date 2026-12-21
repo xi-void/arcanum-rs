@@ -360,10 +360,7 @@ impl Viewer<'_> {
         let Some(view) = &self.view else { return false };
         let ViewContent::Stream {
             world,
-            camera,
             last_presented,
-            last_viewport,
-            last_zoom,
             travel: Some(travel),
             hud,
             shift,
@@ -445,23 +442,17 @@ impl Viewer<'_> {
                 ..
             } => {
                 if let Some(point) = self.cursor
+                    && let Some(last) = last_presented
+                    && last.surface == (size.width, size.height)
                     && !dev
                         .console
                         .panel_contains(point, (size.width, size.height), scale)
                 {
-                    let zoom = u32::from(*last_zoom);
-                    let viewport = (
-                        last_viewport.0.div_ceil(zoom),
-                        last_viewport.1.div_ceil(zoom),
-                    );
-                    let elapsed = Instant::now()
-                        .saturating_duration_since(self.epoch)
-                        .saturating_sub(self.paused_for);
                     dev.selected = world.debug_pick(
-                        (point.0 / zoom, point.1 / zoom),
-                        viewport,
-                        last_presented.as_ref().unwrap_or(camera),
-                        elapsed,
+                        last.zoom.pixel(point),
+                        last.zoom.logical(last.surface),
+                        &last.camera,
+                        last.elapsed,
                     );
                     dev.console.notice(if dev.selected.is_some() {
                         "Object selected. Type inspect or unlock."
@@ -675,10 +666,7 @@ impl Viewer<'_> {
                 (size.width, size.height)
             })
             .unwrap_or_default();
-        let logical = (
-            viewport.0.div_ceil(u32::from(self.settings.zoom)),
-            viewport.1.div_ceil(u32::from(self.settings.zoom)),
-        );
+        let logical = self.settings.zoom.logical(viewport);
         let map = dev.atlas.catalog.find(&travel.map)?;
         let current_hour = self.clock.as_ref().map(|clock| clock.hour(game));
         let map_state =
@@ -759,7 +747,7 @@ impl Viewer<'_> {
                         "Use the independent camera in an active world",
                     ));
                 }
-                camera.pan(delta, logical);
+                camera.pan(delta, viewport);
                 json!({"projected":camera.position()})
             }
             Request::Position => {
@@ -795,7 +783,9 @@ impl Viewer<'_> {
                         "travel":map_ui.as_ref().map(|map|map.diagnostic())},
                     "camera":{"projected":camera.position(),"viewport":viewport,"zoom":self.settings.zoom,"follow":self.settings.follow,
                         "keyboard_scroll_speed":self.settings.keyboard_scroll_speed,"edge_scroll_speed":self.settings.edge_scroll_speed,
-                        "view_ready":last_presented.is_some() && !*waiting},
+                        "logical":logical,"presented_zoom":last_presented.as_ref().map(|v| v.zoom),
+                        "view_ready":last_presented.as_ref().is_some_and(|v| v.zoom == self.settings.zoom
+                            && v.surface == viewport && v.camera.position() == camera.position()) && !*waiting},
                     "streaming":world.stats(),
                     "ui":{"hud_theme":hud_theme,"map_theme":map_theme,"console_theme":console_theme,
                         "hud":hud.as_ref().map(|hud|hud.diagnostics()),"scale_percent":scale,"console_open":dev.console.open,

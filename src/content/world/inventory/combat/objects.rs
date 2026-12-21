@@ -766,6 +766,7 @@ impl InventoryReader {
             .cache
             .active_actors
             .keys()
+            .filter(|key| w.cache.simulates((key.1.2, key.1.1)))
             .filter_map(|&key| {
                 Guard::witness(w, key, s, tile, invisible, silent)
                     .filter(|guard| attacker != Subject::Mobile(guard.id))

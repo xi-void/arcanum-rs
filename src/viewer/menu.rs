@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Settings {
-    pub zoom: u8,
+    pub zoom: super::Zoom,
     pub follow: bool,
     pub edge_scroll: bool,
     pub keyboard_pan: bool,
@@ -24,7 +24,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            zoom: 1,
+            zoom: super::Zoom::One,
             follow: false,
             edge_scroll: true,
             keyboard_pan: true,

@@ -64,6 +64,12 @@ Choose **Single Player → New Game** to create a character, allocate the five s
 
 See the [configuration reference](docs/APPLICATION_CONFIG.md) for graphics, audio, controls, UI packages, mod selection, and developer settings. The game data is loaded from your installation and is not copied into the repository.
 
+Use the wheel over the live world to see more streets while walking.
+The Classic HUD stays at its configured scale. Open the map for
+independent atlas zoom, waypoints and world travel. See the
+[live overview checkpoints](docs/SAVEGAMES.md#m167-live-world-overview)
+and [Vulkan measurements](docs/PERFORMANCE_BASELINE.md#m167-live-world-overview).
+
 ### Controls at a glance
 
 | Input | Action |
@@ -71,7 +77,7 @@ See the [configuration reference](docs/APPLICATION_CONFIG.md) for graphics, audi
 | Left-click / Shift + left-click | Move / run; interact with a nearby object or NPC |
 | WASD, arrow keys, or screen edge | Pan the camera |
 | Home / F5 | Center camera / toggle player follow |
-| Mouse wheel / 0 | World zoom / reset zoom |
+| Mouse wheel / 0 | Step through 0.25× (experimental), 0.5×, 0.75×, 1×, 2× and 3× / restore 1× |
 | R | Enter or leave combat stance |
 | Space / E | Switch combat mode / end turn |
 | Ctrl + left-click in combat | Force an attack on an eligible world object |

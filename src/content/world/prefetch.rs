@@ -249,6 +249,7 @@ struct ViewPlan {
     actor_sectors: Vec<u64>,
     position: (i32, i32),
     viewport: (u32, u32),
+    simulation: (u32, u32),
     direction: (i32, i32),
 }
 
@@ -499,8 +500,14 @@ impl InteractiveWorld {
     }
 
     fn cache_capacity(&self) -> usize {
-        // Reserve the extra actor footprint only when it lies outside the visible sector budget.
-        MAX_SECTORS.max(self.required.len())
+        // Never evict the last presented scene before its replacement is complete.
+        let held = self
+            .cache
+            .active
+            .iter()
+            .filter(|id| !self.required.contains(id))
+            .count();
+        CACHE_FLOOR.max(self.required.len() + held + self.speculative.len())
     }
     pub fn prepare(
         &mut self,
@@ -508,8 +515,20 @@ impl InteractiveWorld {
         viewport: (u32, u32),
         direction: (i32, i32),
     ) -> Result<ViewPreparation, String> {
-        self.viewport = viewport;
-        self.view_center = camera.position();
+        self.prepare_view(camera, viewport, crate::camera::Zoom::One, direction)
+    }
+
+    /// Camera magnification affects visibility, never the size of the
+    /// gameplay viewport used by scripts, NPC schedules and generators.
+    pub fn prepare_view(
+        &mut self,
+        camera: &Camera,
+        surface: (u32, u32),
+        zoom: crate::camera::Zoom,
+        direction: (i32, i32),
+    ) -> Result<ViewPreparation, String> {
+        let logical = zoom.logical(surface);
+        let viewport = (logical.0.max(surface.0), logical.1.max(surface.1));
         let begin = Instant::now();
         if self
             .worker
@@ -546,6 +565,7 @@ impl InteractiveWorld {
             actor_sectors,
             position,
             viewport,
+            simulation: surface,
             direction,
         };
         if self.ready_plan.as_ref() == Some(&plan) {
@@ -555,19 +575,28 @@ impl InteractiveWorld {
                 ..ViewPreparation::default()
             });
         }
-        let needed = self.region.needed(self.reference, position, viewport)?;
-        let mut sectors = needed.as_slice().to_vec();
+        let baseline = self.region.needed(self.reference, position, surface)?;
+        let mut simulation = baseline.as_slice().to_vec();
         for &id in &plan.actor_sectors {
-            if !sectors.contains(&id)
+            if !simulation.contains(&id)
                 && let Some(c) = Coordinates::from_id(id)
                 && (self.region.first.x..=self.region.last.x).contains(&c.x)
                 && (self.region.first.y..=self.region.last.y).contains(&c.y)
             {
-                sectors.push(id);
+                simulation.push(id);
             }
         }
+        let mut sectors = simulation.clone();
+        if viewport != surface {
+            let needed = self.region.needed(self.reference, position, viewport)?;
+            sectors.extend(
+                needed
+                    .as_slice()
+                    .iter()
+                    .filter(|id| !simulation.contains(id)),
+            );
+        }
         let next = sectors.as_slice();
-        let capacity = MAX_SECTORS.max(next.len());
         for id in next.iter().filter(|id| !self.required.contains(id)) {
             if let Some((_, touched)) = self.cache.entries.get(id) {
                 self.cache.hits += 1;
@@ -589,13 +618,28 @@ impl InteractiveWorld {
             .iter()
             .filter(|id| !next.contains(id))
             .count();
-        if next.len() + active_elsewhere > capacity {
-            // The previous buffer remains on screen, but its scene is no longer
-            // needed when the two footprints cannot both fit.
-            self.cache.activate(&[]);
+        if next.len() + active_elsewhere + WALK_SECTORS + SPECULATIVE_LIMIT > MAX_RESIDENT_SECTORS {
+            return Err("view and party exceed the sector residency budget".into());
         }
         let start = Instant::now();
-        let shading = if ready && self.cache.active != next {
+        // The baseline can cross a sector edge inside an unchanged overview.
+        // A change in worker priority alone does not require re-sorting and
+        // re-lighting the entire scene.
+        let same_scene = active_elsewhere == 0 && self.cache.active.len() == next.len();
+        if ready {
+            self.viewport = surface;
+            self.view_center = position;
+            if same_scene && self.cache.simulation_sectors() != simulation {
+                self.cache.step += 1;
+            }
+            let active = if same_scene {
+                &self.cache.active[..]
+            } else {
+                next
+            };
+            self.cache.simulation = (simulation != active).then_some(simulation);
+        }
+        let shading = if ready && !same_scene {
             self.cache.activate(next)
         } else {
             Duration::ZERO
@@ -614,14 +658,7 @@ impl InteractiveWorld {
         } else if self.hold_started.is_none() {
             self.hold_started = Some(Instant::now());
         }
-        let mut free = capacity
-            - next.len()
-            - self
-                .cache
-                .active
-                .iter()
-                .filter(|id| !next.contains(id))
-                .count();
+        let mut free = WALK_SECTORS;
         // Keep already validated legs ahead of speculative camera loads.
         // Never activate their actors or displace the current view for them.
         if !self.walking.is_empty()
@@ -652,8 +689,8 @@ impl InteractiveWorld {
         );
         self.speculative
             .retain(|id| !self.cache.active.contains(id));
-        self.speculative.truncate(free);
-        let mut jobs = Vec::with_capacity(MAX_SECTORS);
+        self.speculative.retain(|id| !self.required.contains(id));
+        let mut jobs = Vec::with_capacity(next.len() + SPECULATIVE_LIMIT);
         jobs.extend(
             next.iter()
                 .filter(|id| !self.cache.entries.contains_key(id))
@@ -821,7 +858,7 @@ impl InteractiveWorld {
     }
 
     pub(super) fn in_script_vicinity(&self, at: (u32, u32), tile: (u32, u32)) -> bool {
-        super::heartbeat::in_vicinity(self.viewport, at, tile)
+        self.cache.simulates(tile) && super::heartbeat::in_vicinity(self.viewport, at, tile)
     }
     pub fn set_force_attack(&mut self, held: bool) {
         self.force_attack = held;
@@ -896,7 +933,11 @@ impl InteractiveWorld {
         }
         let ground = |reader: &mut InventoryReader| {
             crate::isometric::world_tile_at_pixel(point, self.reference)
-                .filter(|&tile| self.cache.active.contains(&tile_sector_id(tile)))
+                .filter(|&tile| {
+                    self.cache
+                        .simulation_sectors()
+                        .contains(&tile_sector_id(tile))
+                })
                 .map(Aim::Tile)
                 .filter(|&a| reader.accepts_aim(self, method, a))
                 .map(|a| (a, None))
@@ -920,7 +961,9 @@ impl InteractiveWorld {
                 }
                 player = None;
             }
-            if reader.accepts_aim(self, method, Aim::Object(key)) {
+            if self.cache.simulates((key.1.2, key.1.1))
+                && reader.accepts_aim(self, method, Aim::Object(key))
+            {
                 return Some((Aim::Object(key), Some(key)));
             }
         }
@@ -1141,6 +1184,9 @@ impl InteractiveWorld {
         };
         // Rebuild the footprint from the retained points. A rejected or
         // removed leg must not exhaust the cache budget for the next click.
+        if route.len() > Self::WALKING_LIMIT + 1 {
+            return Some(false);
+        }
         let mut sectors = self.cache.active.clone();
         for (&a, &b) in route.iter().zip(&route[1..]) {
             if a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) > 200 || self.region.camera(b).is_none() {
@@ -1158,7 +1204,7 @@ impl InteractiveWorld {
             .map(|&id| (id, Priority::Required))
             .collect();
         if !jobs.is_empty()
-            && (sectors.len() > MAX_SECTORS
+            && (sectors.len() > self.cache.active.len() + WALK_SECTORS
                 || self
                     .worker
                     .thread
@@ -1168,6 +1214,7 @@ impl InteractiveWorld {
             return Some(false);
         }
         self.ready_plan = None;
+        self.speculative.clear();
         self.required = sectors;
         self.worker.plan(&jobs, self.trace);
         jobs.is_empty().then(|| self.can_walk_segment(from, to))
@@ -1862,23 +1909,23 @@ mod tests {
         world.cancel_player_route();
         assert!(!world.player_moving());
         let now = Duration::ZERO;
-        let point = (-42..0)
-            .flat_map(|x| (-100..0).map(move |y| (x, y)))
-            .find(|&point| world.cache.pick(point, from, now) == Some(door))
-            .expect("the original door has an unobscured opaque texel");
-        for zoom in 1u32..=3 {
-            let viewport = (size.0.div_ceil(zoom), size.1.div_ceil(zoom));
-            let screen = (
-                (point.0 + i64::from(viewport.0 / 2)) as u32 * zoom,
-                (point.1 + i64::from(viewport.1 / 2)) as u32 * zoom,
-            );
-            assert!(world.update_hover(
-                Some((screen.0 / zoom, screen.1 / zoom)),
-                viewport,
-                &camera,
-                now,
-                None
-            ));
+        for zoom in crate::camera::Zoom::ALL {
+            let viewport = zoom.logical(size);
+            let sample = (-42..0)
+                .flat_map(|x| (-100..0).map(move |y| (x, y)))
+                .map(|(x, y)| {
+                    let (u, v) =
+                        zoom.anchor((x + (viewport.0 / 2) as i32, y + (viewport.1 / 2) as i32));
+                    zoom.pixel((u as u32, v as u32))
+                })
+                .find(|&p| {
+                    world
+                        .cache
+                        .pick(pointer_pixel(p, viewport, &camera).unwrap(), from, now)
+                        == Some(door)
+                })
+                .expect("the original door has an unobscured opaque texel");
+            assert!(world.update_hover(Some(sample), viewport, &camera, now, None));
             assert_eq!(world.cache.hover, Some(door));
             assert_eq!(
                 world

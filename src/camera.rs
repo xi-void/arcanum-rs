@@ -6,6 +6,94 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+/// Live camera scales are exact multiples of 1/4. The atlas and UI have
+/// independent transforms. Config and RPC use the multiplier, not its index.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "f64")]
+pub enum Zoom {
+    Quarter,
+    Half,
+    ThreeQuarters,
+    #[default]
+    One,
+    Two,
+    Three,
+}
+
+impl Zoom {
+    pub const ALL: [Self; 6] = [
+        Self::Quarter,
+        Self::Half,
+        Self::ThreeQuarters,
+        Self::One,
+        Self::Two,
+        Self::Three,
+    ];
+    pub const EXPECTED: &str = "camera zoom expects 0.25, 0.5, 0.75, 1, 2 or 3";
+
+    fn quarters(self) -> u32 {
+        [1, 2, 3, 4, 8, 12][self as usize]
+    }
+
+    pub fn factor(self) -> f32 {
+        self.quarters() as f32 * 0.25
+    }
+
+    pub fn step(self, delta: i8, wrap: bool) -> Self {
+        let next = self as i16 + i16::from(delta);
+        let count = Self::ALL.len() as i16;
+        Self::ALL[if wrap {
+            next.rem_euclid(count)
+        } else {
+            next.clamp(0, count - 1)
+        } as usize]
+    }
+
+    pub fn logical(self, surface: (u32, u32)) -> (u32, u32) {
+        let span = |n: u32| n.saturating_mul(4).div_ceil(self.quarters());
+        (span(surface.0), span(surface.1))
+    }
+
+    /// Match the fragment shader's surface pixel *center*, including at
+    /// non-divisible sizes. At integer scales this is exactly x / zoom.
+    pub fn pixel(self, point: (u32, u32)) -> (u32, u32) {
+        let sample = |n: u32| n.saturating_mul(4).saturating_add(2) / self.quarters();
+        (sample(point.0), sample(point.1))
+    }
+
+    pub fn anchor(self, point: (i32, i32)) -> (i32, i32) {
+        let project = |n: i32| (n * self.quarters() as i32).div_euclid(4);
+        (project(point.0), project(point.1))
+    }
+}
+
+impl TryFrom<f64> for Zoom {
+    type Error = &'static str;
+    fn try_from(value: f64) -> Result<Self, Self::Error> {
+        Self::ALL
+            .into_iter()
+            .find(|z| f64::from(z.factor()) == value)
+            .ok_or(Self::EXPECTED)
+    }
+}
+
+impl std::str::FromStr for Zoom {
+    type Err = &'static str;
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::try_from(text.parse::<f64>().map_err(|_| Self::EXPECTED)?)
+    }
+}
+
+impl serde::Serialize for Zoom {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.quarters() >= 4 {
+            serializer.serialize_u32(self.quarters() / 4)
+        } else {
+            serializer.serialize_f32(self.factor())
+        }
+    }
+}
+
 /// Pixel offset from the world tile used as the scene's reference center.
 #[derive(Debug, Clone)]
 pub struct Camera {
@@ -267,6 +355,37 @@ impl Viewport {
 mod tests {
     use super::*;
     use crate::compositor::blit_ordered;
+
+    #[test]
+    fn overview_steps_and_pixel_centers_cover_odd_and_full_hd_surfaces() {
+        assert_eq!(Zoom::default(), Zoom::One);
+        assert_eq!(
+            Zoom::ALL.map(|z| z.logical((1920, 1080))),
+            [
+                (7680, 4320),
+                (3840, 2160),
+                (2560, 1440),
+                (1920, 1080),
+                (960, 540),
+                (640, 360)
+            ]
+        );
+        let mut zoom = Zoom::Quarter;
+        for level in Zoom::ALL {
+            assert_eq!(zoom, level);
+            zoom = zoom.step(1, false);
+            for size in [(1919, 1079), (801, 601), (1280, 720)] {
+                for x in 0..size.0 {
+                    let (p, _) = level.pixel((x, 0));
+                    assert_eq!(p, ((x as f32 + 0.5) / level.factor()).floor() as u32);
+                    assert!(p < level.logical(size).0);
+                }
+            }
+        }
+        assert_eq!(zoom, Zoom::Three);
+        assert_eq!(zoom.step(1, true), Zoom::Quarter);
+        assert_eq!(Zoom::Quarter.step(-1, false), Zoom::Quarter);
+    }
 
     #[test]
     fn repeated_pan_and_resize_keep_viewport_inside_region() {

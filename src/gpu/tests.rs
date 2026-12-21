@@ -66,6 +66,34 @@ fn uploads_screen_column_tints_and_floor_nodes_in_byte_order() {
 
 #[test]
 #[ignore = "requires a hardware GPU adapter"]
+fn fractional_zoom_batches_adjacent_tiles_without_bleed_or_reordering() {
+    let adapter = hardware_adapter(&instance(), None).unwrap();
+    let mut gpu = Compositor::new(&adapter, TextureFormat::Rgba8Unorm, false).unwrap();
+    let a = fixture(78, 40, vec![[255, 0, 0, 255]; 78 * 40]);
+    let b = fixture(78, 40, vec![[0, 255, 0, 255]; 78 * 40]);
+    for pass in 0..2 {
+        let (p, stats) = read_frame_with_overlay(
+            &mut gpu,
+            (38, 10),
+            0.25,
+            [0; 3],
+            [
+                draw(&a, (1, 1), Modulation::Unlit),
+                draw(&b, (75, 1), Modulation::Uniform([255, 128, 255])),
+            ],
+            [],
+        );
+        assert_eq!(stats.draw_calls, 1);
+        assert_eq!(stats.uploaded, if pass == 0 { 2 } else { 0 });
+        for row in p.as_chunks::<38>().0 {
+            assert!(row[..18].iter().all(|&pixel| pixel == [255, 0, 0]));
+            assert!(row[18..].iter().all(|&pixel| pixel == [0, 128, 0]));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware GPU adapter"]
 fn roof_fade_leaves_the_background_transparent() {
     let instance = instance();
     let adapter = hardware_adapter(&instance, None).unwrap();
@@ -176,13 +204,13 @@ fn read_frame_zoom<'a>(
 fn read_frame_with_overlay<'a>(
     gpu: &mut Compositor,
     size: (u32, u32),
-    zoom: u8,
+    zoom: impl Into<f64>,
     bg: [u8; 3],
     draws: impl IntoIterator<Item = WorldDraw<'a>>,
     overlay: impl IntoIterator<Item = OverlayDraw<'a>>,
 ) -> (Vec<[u8; 3]>, Preparation) {
     let stats = gpu
-        .prepare_with_overlay(size, zoom, draws, overlay)
+        .prepare_with_overlay(size, Zoom::try_from(zoom.into()).unwrap(), draws, overlay)
         .unwrap();
     let target = read_target(gpu, size);
     let stride = (size.0 * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -230,6 +258,49 @@ fn read_frame_with_overlay<'a>(
 
 #[test]
 #[ignore = "requires a hardware GPU adapter"]
+fn fractional_zoom_averages_thin_art_without_transparent_color_bleed() {
+    let adapter = hardware_adapter(&instance(), None).unwrap();
+    let mut gpu = Compositor::new(&adapter, TextureFormat::Rgba8Unorm, false).unwrap();
+    let art = fixture(
+        8,
+        8,
+        (0..64)
+            .map(|p| {
+                if p % 8 == 0 {
+                    [255, 0, 0, 255]
+                } else {
+                    [0, 255, 255, 0]
+                }
+            })
+            .collect(),
+    );
+    let hud = fixture(1, 1, vec![[12, 34, 56, 255]]);
+    for (zoom, red) in [(0.25, 64_u8), (0.5, 128), (0.75, 213)] {
+        let render = |gpu: &mut Compositor| {
+            read_frame_with_overlay(
+                gpu,
+                (9, 7),
+                zoom,
+                [0; 3],
+                [draw(&art, (1, 1), Modulation::Unlit)],
+                [OverlayDraw::at(&hud, (9, 7))],
+            )
+            .0
+        };
+        gpu.filter_world(false);
+        let nearest = render(&mut gpu);
+        gpu.filter_world(true);
+        let pixels = render(&mut gpu);
+        assert!(pixels[0][0].abs_diff(red) <= 1, "{zoom} {:?}", pixels[0]);
+        assert_eq!(&pixels[0][1..], &[0, 0]);
+        assert_ne!(nearest[0], pixels[0]);
+        assert_eq!(pixels[62], [12, 34, 56]);
+        assert_eq!(nearest[62], pixels[62]);
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware GPU adapter"]
 fn screen_overlay_keeps_screen_coordinates_at_each_world_zoom() {
     let context = instance();
     let adapter = hardware_adapter(&context, None).unwrap();
@@ -238,7 +309,7 @@ fn screen_overlay_keeps_screen_coordinates_at_each_world_zoom() {
     let hud = fixture(2, 1, vec![[40, 80, 160, 255], [0; 4]]);
     let size = (8u32, 6u32);
     let bg = [10, 20, 30];
-    for zoom in [1, 2, 3] {
+    for zoom in [1_u8, 2, 3] {
         let (world, hud) = (
             draw(&world, (1, 1), Modulation::Unlit),
             draw(&hud, (3, 2), Modulation::Unlit),

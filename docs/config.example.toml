@@ -29,7 +29,7 @@ hud = "classic"  # "classic", "off", package directory or theme.toml.
 # scale = 100  # Shared requested scale, 50–300 percent. Omit for package default.
 
 [camera]
-zoom = 1  # 1, 2 or 3.
+zoom = 1  # 0.25 (experimental), 0.5, 0.75, 1, 2 or 3.
 follow = false  # Home centers once. F5 toggles persistent player following.
 edge_scroll = true
 keyboard_pan = true  # WASD and arrow keys.

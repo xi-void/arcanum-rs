@@ -13,6 +13,41 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M167 live world overview
+
+**[Native acceptance granted](SAVEGAMES.md#m167-live-world-overview).**
+The maintainer accepted the visual presentation and observed zoom behaviour
+in Tarant by day and night at all six scales, at 1920×1080 with Classic UI
+at 175%. Fractional zoom extends the live RS camera.
+CE's `location_xy` and `location_at` projection and ordinary interaction,
+collision, script and travel rules remain the reference.
+
+* **Resolved in automated checks.** The previous 12-sector footprint
+  also limited collision preview. The [worker](SECTOR_PREFETCH.md#live-camera-coverage)
+  now holds both views during handoff and reserves extra route sectors.
+  At fixed time, the Tarant comparison found identical script state,
+  heartbeat report and combat report at all six scales. The 1080p
+  script vicinity stays at 26 tiles and ordinary AI retains its 30-tile
+  range. Atlas discovery still observes the player's committed position.
+* **Local walking.** From (90236,84209), the installed regression plots
+  (90228,84211), (90230,84211), (90236,84209), (90237,84209),
+  (90238,84209), (90241,84209). Both 1× → 0.25× and the reverse
+  complete all six legs with an uncached final sector at 40 ms updates.
+  At 250 ms updates the inn door closes on the return approach and
+  ordinary collision stops the queue. The test checks both outcomes.
+* **Picking at fractional scales.** Filtering retains edge coverage.
+  Picking tests the original opaque sample at the display pixel centre.
+  A thin blended fringe alone is not a hit target.
+* **P3 · Deferred · Scrolling defaults.** Increase default keyboard and
+  edge scrolling speeds for modern resolutions. Preserve explicit
+  `keyboard_scroll_speed` and `edge_scroll_speed` settings.
+* **P2 · Deferred · Camera performance.** Investigate slower rendering
+  while scrolling, the cost of experimental 0.25× and occasional holds
+  during sector streaming. The last complete frame stays visible during
+  worker loads. Scene ordering and lighting can still stall the presentation
+  thread. Repeat the [offscreen measurements](PERFORMANCE_BASELINE.md#m167-live-world-overview)
+  under lighter desktop contention when convenient.
+
 ## M165 inventory, attributes, poison and traps
 
 **Implemented · [Native acceptance pending](SAVEGAMES.md#m165-combat-and-status-feedback).**

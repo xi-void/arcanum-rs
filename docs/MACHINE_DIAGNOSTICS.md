@@ -75,6 +75,11 @@ restore path. The ID is its filename without `.ars` in the active XDG save
 directory. A private copy of the slot and configuration can be used for paired
 benchmarks. The `pos` response includes full scene activations, active actors,
 and counts of ordered and object rasters in `result.streaming.cache`.
+The camera reports the requested numeric `zoom`, logical viewport
+(`logical`) and `presented_zoom` of the last complete world frame.
+`simulation_sectors` counts the ordinary footprint including actor pins,
+while `active_sectors` includes the additional overview geometry. Version 1
+snapshots retain integer multipliers and accept 0.25, 0.5 and 0.75.
 
 ## State and capture
 

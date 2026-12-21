@@ -504,7 +504,7 @@ impl Viewer<'_> {
             }
         }
         view.renderer.redraw(
-            ((size[0], size[1]), 1),
+            ((size[0], size[1]), super::Zoom::One),
             [0; 3],
             std::iter::empty(),
             panel_hud

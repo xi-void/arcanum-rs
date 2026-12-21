@@ -737,7 +737,7 @@ impl MapUi {
         let velocity = navigation.pan_velocity(
             0,
             Settings {
-                zoom: 1,
+                zoom: crate::viewer::Zoom::One,
                 ..settings
             },
             fast,
@@ -2225,8 +2225,7 @@ mod tests {
                 shift: false,
                 direction: (0, 0),
                 last_presented: None,
-                last_viewport: size,
-                last_zoom: 1,
+                wait_for_pointer: false,
                 waiting: false,
                 explore: false,
                 debug: false,
@@ -2624,7 +2623,7 @@ mod tests {
         let mut navigation = Navigation::default();
         let settings = Settings {
             keyboard_scroll_speed: 500,
-            zoom: 3,
+            zoom: crate::viewer::Zoom::Three,
             follow: true,
             ..Default::default()
         };

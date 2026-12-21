@@ -141,7 +141,7 @@ impl Row {
             Self::Lighting => on(settings.lighting).to_owned(),
             Self::CombatText => on(settings.floating_combat_text).to_owned(),
             Self::Shadows => on(settings.shadows).to_owned(),
-            Self::Zoom => format!("{}x", settings.zoom),
+            Self::Zoom => format!("{}x", settings.zoom.factor()),
             _ => String::new(),
         }
     }
@@ -166,9 +166,7 @@ impl Row {
             Self::Lighting => settings.lighting = !settings.lighting,
             Self::CombatText => settings.floating_combat_text = !settings.floating_combat_text,
             Self::Shadows => settings.shadows = !settings.shadows,
-            Self::Zoom => {
-                settings.zoom = ((settings.zoom as i8 - 1 + step).rem_euclid(3) + 1) as u8
-            }
+            Self::Zoom => settings.zoom = settings.zoom.step(step, true),
             _ => {}
         }
     }

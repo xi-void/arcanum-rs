@@ -111,13 +111,13 @@ impl Hud {
     pub(in crate::viewer) fn combat_captions(
         &mut self,
         labels: Vec<CombatLabel>,
-        zoom: u8,
+        zoom: crate::viewer::Zoom,
     ) -> Vec<CaptionDraw> {
         let Some(floats) = &mut self.combat_text else {
             return Vec::new();
         };
         let scale = if floats.outline.is_some() {
-            u32::from(zoom) * 100
+            (zoom.factor().max(1.) * 100.) as u32
         } else {
             100
         };
@@ -175,8 +175,8 @@ mod tests {
             opacity: 192,
             anchor: (40, 20),
         };
-        let first = hud.combat_captions(vec![line()], 1);
-        let second = hud.combat_captions(vec![line()], 2);
+        let first = hud.combat_captions(vec![line()], crate::viewer::Zoom::One);
+        let second = hud.combat_captions(vec![line()], crate::viewer::Zoom::Two);
         let (art, anchor, opacity) = &second[0];
         assert!(Arc::ptr_eq(&first[0].0, art));
         assert_eq!((*anchor, *opacity), ((40, 20), 192));

@@ -101,7 +101,13 @@ impl InteractiveWorld {
             .magick
             .fuses
             .iter()
-            .filter(|f| f.map == self.map && self.cache.active.contains(&tile_sector_id(f.tile)))
+            .filter(|f| {
+                f.map == self.map
+                    && self
+                        .cache
+                        .simulation_sectors()
+                        .contains(&tile_sector_id(f.tile))
+            })
             .map(|f| f.due)
             .min()
     }
@@ -306,7 +312,10 @@ impl InventoryReader {
         for fuse in std::mem::take(&mut w.cache.inventory.magick.fuses) {
             if fuse.map != w.map
                 || fuse.due > second
-                || !w.cache.active.contains(&tile_sector_id(fuse.tile))
+                || !w
+                    .cache
+                    .simulation_sectors()
+                    .contains(&tile_sector_id(fuse.tile))
             {
                 w.cache.inventory.magick.fuses.push(fuse);
                 continue;

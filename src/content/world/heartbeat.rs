@@ -153,7 +153,7 @@ impl InteractiveWorld {
             .keys()
             .filter_map(|&key| {
                 let (r, tile) = self.cache.npc(key)?;
-                inside(tile).then(|| {
+                (self.cache.simulates(tile) && inside(tile)).then(|| {
                     let flags = self.cache.inventory.magick.actor_spell_flags(r.id);
                     let name = (flags & 0x08000000 == 0).then(|| r.script_name()).flatten();
                     Actor::Npc(r.id, name)
@@ -237,10 +237,14 @@ impl InteractiveWorld {
             sectors.retain(|_, last| second.checked_sub(*last).is_some_and(|age| age < 3));
             !sectors.is_empty()
         });
-        history
-            .entry(self.map.clone())
-            .or_default()
-            .extend(self.cache.active.iter().map(|&id| (id, second)));
+        history.entry(self.map.clone()).or_default().extend(
+            self.cache
+                .simulation
+                .as_ref()
+                .unwrap_or(&self.cache.active)
+                .iter()
+                .map(|&id| (id, second)),
+        );
         self.heartbeats.recorded_second = Some(second);
     }
 
@@ -251,7 +255,7 @@ impl InteractiveWorld {
         let history = self.cache.scripts.recent_ai_sectors.get(&self.map);
         let settle: BTreeSet<_> = self
             .cache
-            .active
+            .simulation_sectors()
             .iter()
             .copied()
             .filter(|id| {
@@ -267,7 +271,7 @@ impl InteractiveWorld {
         // an actor moves, its live placement owns the callback on the new tile.
         let stationary = self
             .cache
-            .active
+            .simulation_sectors()
             .iter()
             .flat_map(|sector| &self.cache.entries[sector].0.interactions)
             .filter(|(_, target)| {
@@ -275,6 +279,9 @@ impl InteractiveWorld {
                 if self.cache.inventory.displaced_actor(id).is_none())
             });
         for (&key, target) in stationary.chain(&self.cache.dropped_targets) {
+            if !self.cache.simulates(target.tile) {
+                continue;
+            }
             let interaction::Action::Npc(id) = target.action else {
                 continue;
             };

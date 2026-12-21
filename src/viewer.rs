@@ -23,7 +23,7 @@ pub(super) use map_ui::MapUi;
 mod menu;
 mod theme_source;
 use crate::app_config::ConfigFile;
-use arcanum_rs::camera::{Camera, CameraScene};
+use arcanum_rs::camera::{Camera, CameraScene, Zoom};
 use arcanum_rs::compositor::{Modulation, SpriteDraw};
 use arcanum_rs::content::{
     art::LoadedFrame,
@@ -294,11 +294,13 @@ pub fn show_stream(
     } = options;
     let event_loop = make_loop()?;
     let proxy = event_loop.create_proxy();
-    let travel = travel.map(|(map, loader)| Travel {
-        map,
-        loader,
-        wake: proxy.clone(),
-        doors: std::collections::BTreeMap::new(),
+    let travel = travel.map(|(map, loader)| {
+        Box::new(Travel {
+            map,
+            loader,
+            wake: proxy.clone(),
+            doors: std::collections::BTreeMap::new(),
+        })
     });
     let mut world = world
         .into_interactive(
@@ -319,8 +321,7 @@ pub fn show_stream(
             shift: false,
             direction: (0, 0),
             last_presented: None,
-            last_viewport: (0, 0),
-            last_zoom: 1,
+            wait_for_pointer: false,
             waiting: false,
             explore,
             debug,
@@ -338,6 +339,13 @@ pub fn show_stream(
     )
 }
 
+struct PresentedView {
+    camera: Camera,
+    surface: (u32, u32),
+    zoom: Zoom,
+    elapsed: Duration,
+}
+
 enum ViewContent<'a> {
     Fixed(Vec<(Arc<LoadedFrame>, (i16, i16))>),
     Stream {
@@ -345,15 +353,14 @@ enum ViewContent<'a> {
         camera: Camera,
         shift: bool,
         direction: (i32, i32),
-        last_presented: Option<Camera>,
-        last_viewport: (u32, u32),
-        last_zoom: u8,
+        last_presented: Option<PresentedView>,
+        wait_for_pointer: bool,
         waiting: bool,
         explore: bool,
         debug: bool,
         trace: bool,
         animation_ms: Option<u64>,
-        travel: Option<Travel<'a>>,
+        travel: Option<Box<Travel<'a>>>,
         hud: Option<Box<Hud>>,
         inventory_reader: Option<Box<InventoryReader>>,
         map_ui: Option<Box<MapUi>>,
@@ -573,7 +580,7 @@ impl Navigation {
         }
         let boost = if fast { 10. / 3. } else { 1. };
         let pixels_per_second = (x.abs().max(y.abs()) * boost).min(4000.);
-        let scale = pixels_per_second / (length * f64::from(settings.zoom));
+        let scale = pixels_per_second / (length * f64::from(settings.zoom.factor()));
         (x * scale, y * scale)
     }
 
@@ -833,7 +840,6 @@ impl Viewer<'_> {
             direction,
             waiting,
             last_presented,
-            last_viewport,
             hud,
             inventory_reader,
             map_ui,
@@ -856,7 +862,7 @@ impl Viewer<'_> {
             world,
             target,
             facing,
-            logical_size(size, self.settings.zoom),
+            size.into(),
             hour,
             mode,
         )?;
@@ -940,10 +946,9 @@ impl Viewer<'_> {
         *camera = next_camera;
         world.follow_player(Duration::ZERO, camera);
         if let Some(delta) = offset.filter(|d| *d != (0, 0)) {
-            camera.pan(delta, logical_size(size, self.settings.zoom));
+            camera.pan(delta, size.into());
         }
         *last_presented = None;
-        *last_viewport = (0, 0);
         *waiting = false;
         *direction = (0, 0);
         self.navigation = Navigation::default();
@@ -1205,7 +1210,11 @@ impl Viewer<'_> {
                 preferences.set("camera", "follow", current.follow);
             }
             if current.zoom != previous.zoom {
-                preferences.set("camera", "zoom", i64::from(current.zoom));
+                preferences.set(
+                    "camera",
+                    "zoom",
+                    toml::Value::try_from(current.zoom).unwrap(),
+                );
             }
             if current.lighting != previous.lighting {
                 preferences.set("display", "lighting", current.lighting);
@@ -1506,7 +1515,7 @@ impl Viewer<'_> {
                 }
             }
             hud::Action::ToggleRun => self.settings.run = !self.settings.run,
-            hud::Action::ResetZoom => self.settings.zoom = 1,
+            hud::Action::ResetZoom => self.settings.zoom = Zoom::One,
             hud::Action::OpenMap if closing_map => {}
             hud::Action::OpenMap => self.show_map(false),
             hud::Action::ToggleCharacter
@@ -2296,7 +2305,9 @@ impl Viewer<'_> {
                         hud.layout_with_panel(viewport, map.panel_size())
                     });
                     let map = map.prepare(viewport, self.cursor, band, hud.as_deref_mut());
-                    let camera = last_presented.as_ref().unwrap_or(camera);
+                    let (camera, zoom) = last_presented
+                        .as_ref()
+                        .map_or((&*camera, settings.zoom), |v| (&v.camera, v.zoom));
                     if let Some([w, h]) = map.lens_size()
                         && let Some((rect, _)) = map.bounds(hud::Binding::PlayerLens)
                     {
@@ -2334,16 +2345,9 @@ impl Viewer<'_> {
                             Arc::clone(view.map_inset.as_ref().unwrap()),
                         );
                     }
-                    let scene = scene_draws(
-                        world,
-                        camera,
-                        logical_size(size, settings.zoom),
-                        elapsed,
-                        settings,
-                    );
-                    if let Err(error) =
-                        view.redraw_map(size, settings.zoom, scene, map, hud.as_deref())
-                    {
+                    let scene =
+                        scene_draws(world, camera, logical_size(size, zoom), elapsed, settings);
+                    if let Err(error) = view.redraw_map(size, zoom, scene, map, hud.as_deref()) {
                         self.fail(loop_, error);
                     }
                 }
@@ -2915,11 +2919,8 @@ impl ApplicationHandler for Viewer<'_> {
                             return self.observe_script_fade(event_loop, now);
                         }
                         redraw |= reader.present_script_speech(world);
-                        redraw |= reader.tick_heartbeats(
-                            world,
-                            elapsed,
-                            logical_size(view.window.inner_size(), self.settings.zoom),
-                        );
+                        redraw |=
+                            reader.tick_heartbeats(world, elapsed, view.window.inner_size().into());
                         if world.script_fade_pending() {
                             return self.observe_script_fade(event_loop, now);
                         }
@@ -3139,7 +3140,7 @@ impl ApplicationHandler for Viewer<'_> {
                     *shift,
                 );
                 let delta = self.navigation.advance(Instant::now(), velocity, *waiting);
-                if delta != (0, 0) && camera.pan(delta, logical_size(size, self.settings.zoom)) {
+                if delta != (0, 0) && camera.pan(delta, size.into()) {
                     *direction = delta;
                     view.window.request_redraw();
                 }
@@ -3188,7 +3189,7 @@ impl ApplicationHandler for Viewer<'_> {
                 if reader.update_merchant_stock(
                     world,
                     camera.position(),
-                    logical_size(view.window.inner_size(), self.settings.zoom),
+                    view.window.inner_size().into(),
                 ) {
                     view.window.request_redraw();
                 }
@@ -3773,9 +3774,10 @@ impl ApplicationHandler for Viewer<'_> {
                 }
             }
             if hud.inventory_open()
-                && (matches!(event, WindowEvent::MouseInput { .. })
-                    || (hud.dragging_inventory()
-                        && matches!(event, WindowEvent::MouseWheel { .. })))
+                && matches!(
+                    event,
+                    WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+                )
             {
                 return;
             }
@@ -3930,7 +3932,7 @@ impl Viewer<'_> {
                 view.window.request_redraw();
                 return true;
             }
-            return false;
+            return world.conversation().is_some() || world.farewell().is_some();
         }
         if world.conversation().is_none() {
             return false;
@@ -4042,17 +4044,21 @@ impl Viewer<'_> {
         match event {
             WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
                 if let ViewContent::Stream {
+                    wait_for_pointer, ..
+                } = &mut self.content
+                {
+                    *wait_for_pointer = false;
+                }
+                if let ViewContent::Stream {
                     world,
-                    last_presented: Some(camera),
-                    last_viewport,
-                    last_zoom,
+                    last_presented: Some(last),
                     hud,
                     inventory_reader,
                     ..
                 } = &mut self.content
                     && world.playing()
                     && self.pause.is_none()
-                    && *last_viewport
+                    && last.surface
                         == (
                             view.window.inner_size().width,
                             view.window.inner_size().height,
@@ -4067,10 +4073,10 @@ impl Viewer<'_> {
                                         && hud.hit(point) == hud::Hit::World
                                 })
                             })
-                            .map(|(x, y)| (x / u32::from(*last_zoom), y / u32::from(*last_zoom))),
-                        logical_size(view.window.inner_size(), *last_zoom),
-                        camera,
-                        play_elapsed,
+                            .map(|p| last.zoom.pixel(p)),
+                        last.zoom.logical(last.surface),
+                        &last.camera,
+                        last.elapsed,
                         inventory_reader.as_deref_mut(),
                     )
                 {
@@ -4104,9 +4110,10 @@ impl Viewer<'_> {
                     MouseScrollDelta::PixelDelta(position) => position.y,
                 };
                 let previous = self.settings;
-                self.settings.zoom = (i32::from(self.settings.zoom) + (y > 0.) as i32
-                    - (y < 0.) as i32)
-                    .clamp(1, 3) as u8;
+                self.settings.zoom = self
+                    .settings
+                    .zoom
+                    .step(i8::from(y > 0.) - i8::from(y < 0.), false);
                 view.window.request_redraw();
                 self.record_settings(previous);
             }
@@ -4131,9 +4138,7 @@ impl Viewer<'_> {
                     ViewContent::Stream {
                         world,
                         shift,
-                        last_presented: Some(camera),
-                        last_viewport,
-                        last_zoom,
+                        last_presented: Some(last),
                         inventory_reader,
                         ..
                     },
@@ -4141,21 +4146,20 @@ impl Viewer<'_> {
                     && world.playing()
                 {
                     let size = view.window.inner_size();
-                    if *last_viewport == (size.width, size.height) {
-                        let scale = u32::from(*last_zoom);
-                        let point = (cursor.0 / scale, cursor.1 / scale);
-                        let logical = logical_size(size, *last_zoom);
+                    if last.surface == (size.width, size.height) {
+                        let point = last.zoom.pixel(cursor);
+                        let logical = last.zoom.logical(last.surface);
                         if button == MouseButton::Middle {
-                            world.cycle_hovered_actor(point, logical, camera, play_elapsed);
+                            world.cycle_hovered_actor(point, logical, &last.camera, last.elapsed);
                             view.window.request_redraw();
                             return;
                         }
                         world.set_player_destination(
                             point,
                             logical,
-                            camera,
+                            &last.camera,
                             *shift ^ self.settings.run,
-                            play_elapsed,
+                            last.elapsed,
                             inventory_reader.as_deref_mut(),
                         );
                         self.player_deadline = Some(Instant::now());
@@ -4258,7 +4262,7 @@ impl Viewer<'_> {
                         self.record_settings(previous);
                     } else if matches!(&event.logical_key, Key::Character(key) if key == "0") {
                         let previous = self.settings;
-                        self.settings.zoom = 1;
+                        self.settings.zoom = Zoom::One;
                         view.window.request_redraw();
                         self.record_settings(previous);
                     } else if !self.settings.follow
@@ -4301,7 +4305,7 @@ impl Viewer<'_> {
                 if let Some((direction, last, waiting)) = navigation {
                     *direction = delta;
                     if waiting && let Some(last) = last {
-                        *camera = last.clone();
+                        *camera = last.camera.clone();
                     }
                 }
                 if delta == (0, 0) {
@@ -4362,8 +4366,7 @@ impl Viewer<'_> {
                         camera,
                         direction,
                         last_presented,
-                        last_viewport,
-                        last_zoom,
+                        wait_for_pointer,
                         waiting,
                         trace,
                         animation_ms,
@@ -4421,6 +4424,14 @@ impl Viewer<'_> {
                         {
                             hud.refresh_inventory(reader, world);
                         }
+                        // A stationary pointer must not run a new Examine SCR or
+                        // mark a building just because the scenery scaled under it.
+                        if last_presented
+                            .as_ref()
+                            .is_some_and(|v| v.zoom != self.settings.zoom)
+                        {
+                            *wait_for_pointer = true;
+                        }
                         view.redraw_stream(
                             size,
                             world,
@@ -4433,6 +4444,7 @@ impl Viewer<'_> {
                                 menu: menu.as_ref(),
                                 audio: self.audio.as_ref(),
                                 cursor: self.cursor,
+                                wait_for_pointer: *wait_for_pointer,
                                 hud: hud.as_deref_mut(),
                                 inventory_reader: inventory_reader.as_deref_mut(),
                                 map_ui: map_ui.as_deref_mut(),
@@ -4442,9 +4454,10 @@ impl Viewer<'_> {
                         .map(|ready| {
                             *waiting = !ready;
                             if ready {
-                                *last_presented = Some(camera.clone());
-                                *last_viewport = (size.width, size.height);
-                                *last_zoom = self.settings.zoom;
+                                *last_presented = Some(PresentedView {
+                                    camera: camera.clone(), surface: size.into(),
+                                    zoom: self.settings.zoom, elapsed,
+                                });
                                 if let (Some(map_ui), Some(travel), Some((tile, town))) = (
                                     map_ui.as_mut(),
                                     travel.as_ref(),
@@ -4532,9 +4545,8 @@ fn scene_draws<'a>(
         })
 }
 
-fn logical_size(size: PhysicalSize<u32>, zoom: u8) -> (u32, u32) {
-    let zoom = u32::from(zoom);
-    (size.width.div_ceil(zoom), size.height.div_ceil(zoom))
+fn logical_size(size: PhysicalSize<u32>, zoom: Zoom) -> (u32, u32) {
+    zoom.logical(size.into())
 }
 
 fn inventory_inset(width: u32, height: u32) -> Arc<LoadedFrame> {
@@ -4580,6 +4592,7 @@ fn adjust_hud_scale(hud: &mut Hud, preferences: &mut Option<ConfigFile>, key: &K
 }
 
 struct FrameOptions<'a> {
+    wait_for_pointer: bool,
     elapsed: Duration,
     settings: Settings,
     audio: Option<&'a Audio>,
@@ -4602,6 +4615,7 @@ impl WindowSurface {
         options: FrameOptions<'_>,
     ) -> Result<bool, String> {
         let FrameOptions {
+            wait_for_pointer,
             elapsed,
             settings,
             audio,
@@ -4621,8 +4635,8 @@ impl WindowSurface {
         if settings.follow {
             world.follow_player(elapsed, camera);
         }
-        camera.resize(viewport);
-        let prepared = world.prepare(camera, viewport, direction)?;
+        camera.resize(size.into());
+        let prepared = world.prepare_view(camera, size.into(), zoom, direction)?;
         if !prepared.ready {
             // Keep the last complete buffer visible while the worker prepares
             // the destination. The completion event drives the next redraw.
@@ -4640,15 +4654,17 @@ impl WindowSurface {
                     .is_some_and(|h| h.combat_font_height().is_some()),
         );
         let mut hud = hud.filter(|_| menu.is_none());
+        let world_anchor = |(x, y): (i32, i32)| {
+            let (cx, cy) = camera.position();
+            (
+                x - cx + (viewport.0 / 2) as i32,
+                y - cy + (viewport.1 / 2) as i32,
+            )
+        };
         if let Some(hud) = hud.as_deref_mut() {
-            let npc_at = world.dialogue_anchor().map(|(x, y)| {
-                let (cx, cy) = camera.position();
-                let zoom = i32::from(zoom);
-                (
-                    (x - cx) * zoom + size.width as i32 / 2,
-                    (y - cy) * zoom + size.height as i32 / 2,
-                )
-            });
+            let npc_at = world
+                .dialogue_anchor()
+                .map(|at| zoom.anchor(world_anchor(at)));
             hud.refresh_player_hud(world);
 
             if let Some(reader) = inventory_reader.as_deref_mut() {
@@ -4694,11 +4710,12 @@ impl WindowSurface {
             })
         });
         if world.playing() {
-            let scale = u32::from(zoom);
             world.update_hover(
                 cursor
-                    .filter(|_| menu.is_none() && world.conversation().is_none())
-                    .map(|(x, y)| (x / scale, y / scale)),
+                    .filter(|_| {
+                        !wait_for_pointer && menu.is_none() && world.conversation().is_none()
+                    })
+                    .map(|p| zoom.pixel(p)),
                 viewport,
                 camera,
                 elapsed,
@@ -4908,7 +4925,7 @@ impl WindowSurface {
         let captions = hud
             .as_deref_mut()
             .and_then(|hud| {
-                let labels = world.combat_labels(elapsed, hud.combat_font_height()?);
+                let labels = world.combat_labels_at_zoom(elapsed, hud.combat_font_height()?, zoom);
                 Some(hud.combat_captions(labels, zoom))
             })
             .unwrap_or_default();
@@ -4929,21 +4946,14 @@ impl WindowSurface {
             )
         });
         let developer = developer.as_deref();
-        let scalable_captions = hud.is_some_and(Hud::scalable_captions);
-        let caption_anchor = |(x, y): (i32, i32)| {
-            let (cx, cy) = camera.position();
-            (
-                x - cx + (viewport.0 / 2) as i32,
-                y - cy + (viewport.1 / 2) as i32,
-            )
-        };
+        let scalable_captions = zoom.factor() < 1. || hud.is_some_and(Hud::scalable_captions);
         let draws = scene_draws(world, camera, viewport, elapsed, settings)
             .chain(
                 captions
                     .iter()
                     .filter(|_| !scalable_captions)
                     .map(|(asset, at, alpha)| {
-                        let mut draw = unlit(asset, caption_anchor(*at));
+                        let mut draw = unlit(asset, world_anchor(*at));
                         draw.modulation = Modulation::Fade {
                             color: [255; 3],
                             corners: [*alpha; 4],
@@ -4975,9 +4985,7 @@ impl WindowSurface {
                 .iter()
                 .filter(|_| scalable_captions)
                 .map(|(asset, at, alpha)| {
-                    let (x, y) = caption_anchor(*at);
-                    let mut draw =
-                        OverlayDraw::at(asset, (x * i32::from(zoom), y * i32::from(zoom)));
+                    let mut draw = OverlayDraw::at(asset, zoom.anchor(world_anchor(*at)));
                     draw.opacity = *alpha;
                     draw
                 })
@@ -5024,7 +5032,7 @@ impl WindowSurface {
             return Ok(());
         }
         self.renderer.redraw(
-            ((size.width, size.height), 1),
+            ((size.width, size.height), Zoom::One),
             BACKGROUND,
             draws,
             std::iter::empty(),
@@ -5036,7 +5044,7 @@ impl WindowSurface {
     fn redraw_map<'a>(
         &'a mut self,
         size: PhysicalSize<u32>,
-        zoom: u8,
+        zoom: Zoom,
         scene: impl IntoIterator<Item = arcanum_rs::content::world::WorldDraw<'a>>,
         map: &'a Hud,
         hud: Option<&'a Hud>,
@@ -5069,13 +5077,13 @@ mod tests {
     fn zoom_maps_surface_pixels_to_original_tile_under_the_same_camera() {
         let size = PhysicalSize::new(1919, 1079);
         let reference = (104, 92);
-        for zoom in 1..=3 {
-            let z = u32::from(zoom);
+        for zoom in Zoom::ALL {
             let logical = logical_size(size, zoom);
-            let point = ((logical.0 / 2 + 40) * z, (logical.1 / 2 - 20) * z);
+            let point = zoom.anchor(((logical.0 / 2) as i32 + 40, (logical.1 / 2) as i32 - 20));
+            let point = zoom.pixel((point.0 as u32, point.1 as u32));
             let offset = (
-                i64::from(point.0 / z - logical.0 / 2),
-                i64::from(point.1 / z) - i64::from(logical.1 / 2),
+                i64::from(point.0 - logical.0 / 2),
+                i64::from(point.1) - i64::from(logical.1 / 2),
             );
             assert_eq!(
                 arcanum_rs::isometric::world_tile_at_pixel(offset, reference),
@@ -5087,7 +5095,7 @@ mod tests {
     #[test]
     fn pan_distance_is_independent_of_tick_spacing_and_zoom() {
         let start = Instant::now();
-        for zoom in 1..=3 {
+        for zoom in Zoom::ALL {
             for interval_ms in [16, 40, 200] {
                 let mut motion = Navigation::default();
                 motion.set_key(Navigation::key(&Key::Character("d".into())).unwrap(), true);
@@ -5102,7 +5110,9 @@ mod tests {
                     let delta = motion.advance(start + Duration::from_millis(ms), velocity, false);
                     position = (position.0 + delta.0, position.1 + delta.1);
                 }
-                assert!((f64::from(position.0) * f64::from(zoom) - 631. * 0.8).abs() <= 1.5);
+                assert!(
+                    (f64::from(position.0) * f64::from(zoom.factor()) - 631. * 0.8).abs() <= 1.5
+                );
                 assert_eq!(position.1, 0);
                 motion.advance(start + Duration::from_secs(4), velocity, true);
                 assert!(motion.deadline().is_none());
@@ -5111,7 +5121,7 @@ mod tests {
                     (0, 0)
                 );
                 let late = motion.advance(start + Duration::from_secs(10), velocity, false);
-                assert!((f64::from(late.0) * f64::from(zoom) - 631. * 0.25).abs() <= 3.);
+                assert!((f64::from(late.0) * f64::from(zoom.factor()) - 631. * 0.25).abs() <= 3.);
                 assert_eq!(late.1, 0);
             }
         }

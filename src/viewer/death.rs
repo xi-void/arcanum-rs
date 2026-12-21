@@ -360,7 +360,7 @@ impl Viewer<'_> {
                         opacity: 255,
                     };
                     if let Err(error) = view.renderer.redraw(
-                        ((size.width, size.height), 1),
+                        ((size.width, size.height), super::Zoom::One),
                         [0; 3],
                         std::iter::empty(),
                         [draw],

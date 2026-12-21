@@ -1314,7 +1314,7 @@ pub struct Snapshot {
     pub facing: u8,
     pub hour: u8,
     pub collision_bypass: bool,
-    pub zoom: u8,
+    pub zoom: crate::camera::Zoom,
     pub scale_percent: u16,
     pub lighting: bool,
     pub shadows: bool,
@@ -1337,9 +1337,8 @@ impl Snapshot {
         if snapshot.version != 1
             || snapshot.facing > 7
             || snapshot.hour > 23
-            || !(1..=3).contains(&snapshot.zoom)
             || !(50..=300).contains(&snapshot.scale_percent)
-            || snapshot.loaded_sectors.len() > 12
+            || snapshot.loaded_sectors.len() > crate::content::world::MAX_RESIDENT_SECTORS
             || snapshot.mods.len() > 128
         {
             return Err(Failure::new(
@@ -1384,7 +1383,7 @@ mod diagnostics_tests {
             facing: 6,
             hour: 23,
             collision_bypass: true,
-            zoom: 2,
+            zoom: crate::camera::Zoom::Two,
             scale_percent: 125,
             lighting: true,
             shadows: true,

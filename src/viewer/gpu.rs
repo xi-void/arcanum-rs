@@ -184,8 +184,7 @@ impl WindowRenderer {
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
     ) -> Result<Vec<u8>, String> {
         let size = arcanum_rs::content::save::PREVIEW_SIZE;
-        self.compositor
-            .prepare_with_overlay(size, 1, draws, std::iter::empty())?;
+        self.compositor.prepare(size, draws)?;
         let device = &self.compositor.device;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Savegame world preview"),
@@ -215,7 +214,7 @@ impl WindowRenderer {
 
     pub fn redraw<'a>(
         &'a mut self,
-        (size, zoom): ((u32, u32), u8),
+        (size, zoom): ((u32, u32), super::Zoom),
         background: [u8; 3],
         draws: impl IntoIterator<Item = WorldDraw<'a>>,
         hud: impl IntoIterator<Item = gpu::OverlayDraw<'a>>,

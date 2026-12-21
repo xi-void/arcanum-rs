@@ -2,8 +2,20 @@
 
 ## M167 — Live world overview and fractional camera zoom
 
-**Next planned milestone.** Add a live world overview with world camera
-zoom levels of **0.75×** and **0.5×**. Implementation has not started.
+**Closed · [Native acceptance granted](SAVEGAMES.md#m167-live-world-overview).**
+The maintainer accepted Tarant's day and night presentation and observed
+camera behaviour at all six zoom levels at 1920×1080 with Classic UI at
+175%. The 0.25× overview remains experimental and selectable. Classic HUD
+scale and the M166 atlas controls remain independent.
+
+**Deferred improvements**
+
+* Increase default keyboard and edge scrolling speeds for modern resolutions
+  while preserving explicitly configured speeds.
+* Investigate reduced performance during camera scrolling.
+* Investigate quarter-scale rendering cost and occasional sector-streaming holds.
+* Repeat the [HD 520 measurements](PERFORMANCE_BASELINE.md#m167-live-world-overview)
+  under lighter desktop contention when convenient.
 
 ## M166 Classic map navigation
 
