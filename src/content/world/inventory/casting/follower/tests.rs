@@ -1,7 +1,501 @@
 use super::*;
 use crate::content::script::{Event, party::Follower};
+use crate::content::world::npc::tests::reply;
 use crate::content::world::npc::tests::{actors, campaign_at, prepared_scene};
 use crate::content::{save, travel::Clock};
+
+const MAGNUS: &str = "000000000000000018f1c70fe6e8dd55000aeba700000000";
+const BEFORE: &str = "000000000000000018f1c9543525bf24000aff7900000005";
+const KREE: &str = "000000000000000018f1cbaff239b952000b1a9800000000";
+const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
+
+fn invite(w: &mut InteractiveWorld, r: &mut InventoryReader) -> String {
+    let id = actors(w, Event::Dialogue, 1046)[0].key();
+    r.talk_to_actor(w, &id).unwrap();
+    // Break off before the separate Virgil etiquette exchange.
+    for row in [7, 254, 258, 263, 20] {
+        reply(r, w, row);
+    }
+    r.talk_to_actor(w, &id).unwrap();
+    for row in [8, 40, 46, 50, 55, 62, 76, 122, 130, 135, 140, 155, 181, 194] {
+        reply(r, w, row);
+    }
+    id
+}
+
+#[test]
+#[ignore = "requires installed data and the two isolated Magnus saves"]
+fn installed_m170_refusal() {
+    for slot in [MAGNUS, BEFORE] {
+        let (mut w, mut r, _) = load_slot(slot);
+        let pc = w.character_statistics();
+        assert!(pc.alignment < 0);
+        let id = invite(&mut w, &mut r);
+        let turn = &w.conversation().unwrap().turn;
+        assert_eq!(turn.voice.as_deref(), Some("sound/speech/01868/v20_m.mp3"));
+        assert_eq!(turn.responses[0].text, "[continue]");
+        assert_eq!(
+            turn.text,
+            "No, you're just too damned evil for my tastes..."
+        );
+        assert_eq!((turn.speech_script, turn.speech_id), (Some(1868), Some(20)));
+        assert_eq!(turn.responses.len(), 1);
+        assert!(!w.cache.scripts.following(&id));
+        assert!(r.choose_dialogue_response(&mut w, 0));
+        assert_eq!(w.conversation().unwrap().turn.line, 201);
+        reply(&mut r, &mut w, 202);
+        assert!(w.conversation().is_none());
+        r.talk_to_actor(&mut w, &id).unwrap();
+        assert!(!w.cache.scripts.following(&id));
+    }
+}
+
+#[test]
+#[ignore = "requires installed data and the isolated Kree statue save"]
+fn installed_m170_sheet() {
+    let (mut w, mut r, _) = load_slot(KREE);
+    let stats = r.follower_statistics(&w, VIRGIL).unwrap();
+    let id = parse_id(VIRGIL).unwrap();
+    let gear = &w
+        .cache
+        .inventory
+        .equipment_change(Some(id), EquipmentSlot::Armor)
+        .unwrap()
+        .item;
+    assert_eq!(
+        (
+            stats.armor_class,
+            stats.reaction_adjustment,
+            stats.resistance
+        ),
+        (37, -10, [5, 2, 0, 20, 0])
+    );
+    assert_eq!(stats.next_level_xp, Some(179300));
+    assert_eq!(gear.id.key(), "65535:8f000000000000000000000000000000");
+    assert_eq!(w.follower_manual(VIRGIL), Some(false));
+    for _ in 0..2 {
+        r.talk_to_actor(&mut w, VIRGIL).unwrap();
+        reply(&mut r, &mut w, 388);
+        reply(&mut r, &mut w, 396);
+        assert!(w.conversation().is_none());
+        assert_eq!(w.take_follower_sheet_request().as_deref(), Some(VIRGIL));
+        assert!(w.take_follower_sheet_request().is_none());
+    }
+}
+
+fn export(w: &InteractiveWorld, slot: &str, name: &str) {
+    if std::env::var("ARCANUM_M170_EXPORT").as_deref() != Ok("1") {
+        return;
+    }
+    use crate::content::world::interaction::tests::{pit::write_playtest, save_at};
+    let store = save::Store::user().unwrap();
+    assert!(
+        store
+            .directory()
+            .ends_with("m170-playtest/arcanum-rs/saves")
+    );
+    let mut state = store.load(slot).unwrap();
+    state.camera_offset = None;
+    let tmp = save::Store::temporary();
+    save_at(w, &mut state, &tmp, name);
+    std::fs::remove_dir_all(tmp.directory()).unwrap();
+    let name = format!("M170 - {name}");
+    let old = store
+        .slots()
+        .unwrap()
+        .into_iter()
+        .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name));
+    write_playtest(&state, &name, old.as_ref().map(|s| s.id.as_str()));
+}
+
+fn gain_level(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+    let pc = w.character_statistics();
+    w.cache
+        .inventory
+        .gain_experience(pc.next_level_xp.unwrap() - pc.base[18]);
+    assert_eq!(w.character_statistics().level, pc.level + 1);
+    r.advance_followers(w);
+}
+
+#[test]
+#[ignore = "requires installed data and the isolated Magnus save"]
+fn installed_m170_advancement() {
+    let (mut w, _, _) = load_slot(MAGNUS);
+    w.cache.inventory.character.background = 0;
+    w.cache.inventory.character.base[19] = 500;
+    w.cache.inventory.character.base[7] = 12;
+    let (mut w, mut r) = campaign_at(w.player_map_position().unwrap().0, Some(&w));
+    assert_eq!(w.character_statistics().alignment, 500);
+    export(&w, MAGNUS, "Eligible");
+    let magnus = invite(&mut w, &mut r);
+    assert!(
+        w.cache.scripts.following(&magnus),
+        "{}",
+        w.dialogue_diagnostic()
+    );
+    reply(&mut r, &mut w, 199);
+    let companion = r.follower_statistics(&w, &magnus).unwrap();
+    assert_eq!((companion.level, companion.aptitude), (8, -22));
+    assert_eq!(companion.degrees, [0, 0, 0, 0, 0, 2, 2, 0]);
+    assert_eq!(w.follower_manual(&magnus), Some(false));
+    w.cache.inventory.character.base[18] = w.character_statistics().next_level_xp.unwrap() - 1;
+    export(&w, MAGNUS, "Automatic");
+    let before = r.follower_statistics(&w, VIRGIL).unwrap();
+    assert_eq!(before.base[21], 0);
+    let authored = w.advancement_scheme(Some(VIRGIL));
+    w.select_advancement_scheme(Some(VIRGIL), 0).unwrap();
+    for _ in 0..4 {
+        gain_level(&mut w, &mut r);
+    }
+    let manual = r.follower_statistics(&w, VIRGIL).unwrap();
+    let automatic = r.follower_statistics(&w, &magnus).unwrap();
+    assert_eq!((manual.level, manual.base[21]), (25, 5));
+    assert_eq!(automatic.level, companion.level + 4);
+    assert_eq!(automatic.base[21], 0);
+    export(&w, MAGNUS, "Manual");
+    let pc = w.character_statistics().base;
+    let funds = w.inventory_counters();
+    for purchase in [
+        Investment::Skill(0),
+        Investment::Attribute(0),
+        Investment::Health,
+        Investment::Fatigue,
+        Investment::Degree {
+            discipline: 0,
+            rank: 1,
+        },
+        Investment::Spell(55),
+    ] {
+        w.invest_follower(VIRGIL, purchase, false).unwrap();
+        assert!(w.invest_follower(&magnus, purchase, true).is_err());
+        w.invest_follower(VIRGIL, purchase, true).unwrap();
+        assert_eq!(r.follower_statistics(&w, VIRGIL).unwrap().base, manual.base);
+    }
+    assert!(
+        w.invest_follower(VIRGIL, Investment::Spell(46), false)
+            .is_err()
+    );
+    assert!(
+        w.invest_follower(VIRGIL, Investment::Spell(60), true)
+            .is_err()
+    );
+    w.invest_follower(VIRGIL, Investment::Spell(55), false)
+        .unwrap();
+    for _ in 0..2 {
+        w.select_advancement_scheme(Some(VIRGIL), authored).unwrap();
+        w.select_advancement_scheme(Some(VIRGIL), 0).unwrap();
+        let next = r.follower_statistics(&w, VIRGIL).unwrap();
+        assert_eq!((next.base[21], next.colleges[11]), (4, 1));
+        assert!(
+            w.invest_follower(VIRGIL, Investment::Spell(55), true)
+                .is_err()
+        );
+    }
+    assert_eq!(w.character_statistics().base, pc);
+    assert_eq!(w.inventory_counters(), funds);
+    assert_eq!(
+        r.follower_statistics(&w, &magnus).unwrap().base,
+        automatic.base
+    );
+}
+
+#[test]
+#[ignore = "requires installed data and the isolated Magnus save"]
+fn installed_m170_offense() {
+    let (base, _, clock) = load_slot(MAGNUS);
+    let tile = base.player_map_position().unwrap().0;
+    let virgil = parse_id(VIRGIL).unwrap();
+    let foe = actors(&base, Event::Dialogue, 1046)[0];
+    for (spell, turn_based) in [(None, true), (Some(55), true), (Some(46), false)] {
+        let (mut w, mut r) = campaign_at(tile, Some(&base));
+        w.update_ability_time(clock.game_second(Duration::ZERO));
+        w.set_combat_mode(combat::CombatMode {
+            turn_based,
+            fast_turn_based: false,
+        });
+        if spell.is_some() {
+            w.select_advancement_scheme(Some(VIRGIL), 0).unwrap();
+        }
+        for _ in 0..2 {
+            gain_level(&mut w, &mut r);
+        }
+        if let Some(spell) = spell {
+            if spell == 46 {
+                w.invest_follower(VIRGIL, Investment::Spell(45), false)
+                    .unwrap();
+            }
+            w.invest_follower(VIRGIL, Investment::Spell(spell), false)
+                .unwrap();
+            let p = w.cache.inventory.program(spell).unwrap();
+            assert!(action::supported(&p), "{p:?}");
+            assert_eq!(p.ai["ai_offensive"], 1);
+        }
+        w.cache.inventory.skill_random = serde_json::from_str("42").unwrap();
+        r.engage(&mut w, virgil, true, Some(virgil)).unwrap();
+        r.engage(&mut w, foe, false, Some(virgil)).unwrap();
+        let before = r.follower_statistics(&w, VIRGIL).unwrap();
+        let enemy = r.follower_statistics(&w, &foe.key()).unwrap();
+        assert!(before.colleges[12] > 0);
+        if let Some(id) = spell {
+            export(&w, MAGNUS, if id == 55 { "Harm" } else { "Weaken" });
+        } else {
+            assert_eq!((before.colleges[9], before.colleges[11]), (0, 0));
+        }
+        let start = w.combat_report()["ap"].as_i64().unwrap();
+        for ms in (0..=1800).step_by(100) {
+            tick(&mut w, &mut r, &clock, ms);
+            if !spells(&w).is_empty() {
+                break;
+            }
+        }
+        let history = spells(&w);
+        let Some(spell) = spell else {
+            assert!(history.is_empty());
+            continue;
+        };
+        assert_eq!(history.len(), 1, "{}", w.combat_report());
+        let cast = &history[0];
+        assert_eq!(cast["spell"], spell, "{cast}");
+        assert_eq!(cast["caster"], VIRGIL);
+        assert_eq!(cast["target"]["mobile"], json!(foe));
+        let paid = if spell == 55 { 5 } else { 15 };
+        assert_eq!(cast["fatigue_cost"], paid);
+        let after = r.follower_statistics(&w, VIRGIL).unwrap();
+        assert_eq!(before.current_fatigue - after.current_fatigue, paid);
+        assert_eq!(cast["ap_spent"], if turn_based { 4 } else { 0 });
+        if turn_based {
+            assert_eq!(w.combat_report()["ap"], start - 4);
+        }
+        let victim = r.follower_statistics(&w, &foe.key()).unwrap();
+        if spell == 55 {
+            assert!(victim.current_health < enemy.current_health, "{cast}");
+        } else {
+            assert!(victim.attributes[0] < enemy.attributes[0]);
+            assert!(victim.resistance[0] < enemy.resistance[0]);
+            let p = w.cache.inventory.program(spell).unwrap();
+            for aim in [
+                Aim::Player,
+                Aim::Object(w.actor_order(virgil).unwrap()),
+                Aim::Object(w.actor_order(foe).unwrap()),
+            ] {
+                let t = r.target(&w, aim).unwrap();
+                assert!(!action::accepts_offense(&w, virgil, &t, spell, &p, 12));
+            }
+            let (mut w, mut r) = campaign_at(tile, Some(&w));
+            let run = w
+                .cache
+                .inventory
+                .magick
+                .active
+                .iter()
+                .find(|r| r.spell == spell)
+                .unwrap();
+            assert_eq!(run.caster, Some(virgil));
+            assert_eq!(run.bindings[0].target, Subject::Mobile(foe));
+            let due = run.due.unwrap();
+            let energy = w.character_statistics().current_fatigue;
+            assert!(w.maintained_spells().next().is_none());
+            r.dismiss_spell(&mut w, 0, Duration::ZERO);
+            r.tick_magick(&mut w, due, Duration::from_secs(10));
+            let upkeep = r.follower_statistics(&w, VIRGIL).unwrap();
+            assert_eq!(upkeep.current_fatigue, after.current_fatigue - 2);
+            assert_eq!(w.character_statistics().current_fatigue, energy);
+            assert_eq!(
+                r.follower_statistics(&w, &foe.key()).unwrap().attributes,
+                victim.attributes
+            );
+            assert!(spells(&w).is_empty());
+            for id in [foe, virgil] {
+                let (mut copy, mut reader) = campaign_at(tile, Some(&w));
+                let mut actor = reader
+                    .target(&copy, Aim::Object(copy.actor_order(id).unwrap()))
+                    .unwrap();
+                copy.cache
+                    .inventory
+                    .damage_vital(&mut actor, Channel::Normal, 1000);
+                reader.tick_magick(&mut copy, due + 1, Duration::from_secs(11));
+                assert!(
+                    !copy
+                        .cache
+                        .inventory
+                        .magick
+                        .active
+                        .iter()
+                        .any(|r| r.spell == spell)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "installed M170 Manual checkpoint and original level tables"]
+fn installed_m170_schemes() {
+    let store = save::Store::user().unwrap();
+    let slots = store.slots().unwrap();
+    let manual = slots
+        .iter()
+        .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == "M170 - Manual"))
+        .unwrap();
+    let (mut w, mut r, _) = load_slot(&manual.id);
+    let magnus = actors(&w, Event::Dialogue, 1046)[0].key();
+    let rules = w.progression_rules();
+    assert_eq!(rules.scheme_names.len(), 60);
+    assert_eq!(rules.scheme_names[&0], "No Scheme");
+    assert_eq!(rules.scheme_names[&1], "User Test Scheme");
+    assert_eq!(rules.scheme_names[&91], rules.scheme_names[&101]);
+    let authored = w.authored_follower_scheme(VIRGIL).unwrap();
+    let other = w.advancement_scheme(Some(&magnus));
+    assert_eq!((authored, other), (91, 93));
+    assert_eq!(w.advancement_scheme(None), 0);
+    assert_eq!(w.advancement_scheme(Some(VIRGIL)), 0);
+    let initial = r.follower_statistics(&w, VIRGIL).unwrap();
+    assert_eq!((initial.base[21], initial.base[4]), (5, 12));
+    let pc = w.character_statistics().base;
+    let counters = w.inventory_counters();
+    for scheme in [1, 66, 101, authored, 0, 1] {
+        w.select_advancement_scheme(Some(VIRGIL), scheme).unwrap();
+        w.select_advancement_scheme(None, scheme).unwrap();
+        assert_eq!(w.advancement_scheme(Some(VIRGIL)), scheme);
+        assert_eq!(w.advancement_scheme(None), scheme);
+        assert_eq!(w.advancement_scheme(Some(&magnus)), other);
+        assert_eq!(w.character_statistics().base, pc);
+        assert_eq!(
+            r.follower_statistics(&w, VIRGIL).unwrap().base,
+            initial.base
+        );
+        assert_eq!(w.inventory_counters(), counters);
+        if scheme == authored {
+            assert_eq!(w.cache.inventory.magick.actors[VIRGIL].level_scheme, None);
+        }
+    }
+    for who in [None, Some(VIRGIL)] {
+        assert!(w.select_advancement_scheme(who, 49).is_err());
+        assert_eq!(w.advancement_scheme(who), 1);
+    }
+    w.select_advancement_scheme(None, 66).unwrap();
+    w.cache.inventory.character.base[18] = w.character_statistics().next_level_xp.unwrap() - 1;
+    export(&w, &manual.id, "Schemes");
+    let (mut w, mut r) = campaign_at(w.player_map_position().unwrap().0, Some(&w));
+    let verify = |w: &mut InteractiveWorld, r: &mut InventoryReader| {
+        assert_eq!(w.advancement_scheme(None), 66);
+        assert_eq!(w.advancement_scheme(Some(VIRGIL)), 1);
+        assert_eq!(w.advancement_scheme(Some(&magnus)), other);
+        assert_eq!(w.character_statistics().base[21], pc[21]);
+        assert_eq!(r.follower_statistics(w, VIRGIL).unwrap().base, initial.base);
+        w.select_advancement_scheme(Some(VIRGIL), 0).unwrap();
+        w.select_advancement_scheme(None, 0).unwrap();
+        assert_eq!(w.character_statistics().base[21], pc[21]);
+        assert_eq!(r.follower_statistics(w, VIRGIL).unwrap().base[21], 5);
+        w.select_advancement_scheme(Some(VIRGIL), 1).unwrap();
+        w.select_advancement_scheme(None, 66).unwrap();
+        gain_level(w, r);
+        let after = r.follower_statistics(w, VIRGIL).unwrap();
+        assert_eq!((after.level, after.base[4], after.base[21]), (26, 18, 0));
+        assert!(w.character_statistics().base[21] < pc[21] + 1);
+        let companion = r.follower_statistics(w, &magnus).unwrap();
+        assert_eq!((companion.level, companion.base[21]), (13, 0));
+    };
+    verify(&mut w, &mut r);
+    if let Some(slot) = slots.iter().find(|s| {
+        s.metadata
+            .as_ref()
+            .is_ok_and(|m| m.name == "M170 - Schemes")
+    }) {
+        let (mut saved, mut reader, _) = load_slot(&slot.id);
+        verify(&mut saved, &mut reader);
+    }
+}
+
+#[test]
+#[ignore = "reload M170 playtest checkpoints from disk in a separate process"]
+fn installed_m170_checkpoints() {
+    let slots = save::Store::user().unwrap().slots().unwrap();
+    let reload = |name: &str| {
+        let slot = slots
+            .iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+            .unwrap();
+        load_slot(&slot.id)
+    };
+    for (name, manual, balance) in [("M170 - Automatic", false, 0), ("M170 - Manual", true, 5)] {
+        let (mut w, mut r, _) = reload(name);
+        let companion = actors(&w, Event::Dialogue, 1046)[0].key();
+        assert_eq!(w.follower_manual(VIRGIL), Some(manual));
+        assert_eq!(w.follower_manual(&companion), Some(false));
+        let before = r.follower_statistics(&w, VIRGIL).unwrap();
+        assert_eq!(before.base[21], balance);
+        if !manual {
+            assert_eq!(w.character_statistics().base[18], 179299);
+            gain_level(&mut w, &mut r);
+            let after = r.follower_statistics(&w, VIRGIL).unwrap();
+            assert_eq!((after.level, after.base[21]), (before.level + 1, 0));
+        } else {
+            use crate::content::script::party::Order;
+            w.begin_follower_advancement(VIRGIL);
+            for flag in [0, 1, 2, 3] {
+                let member = w.cache.scripts.followers.get_mut(VIRGIL).unwrap();
+                member.dead = flag == 0;
+                member.waiting = flag == 1;
+                member.scripted = flag == 2;
+                member.forced = flag == 3;
+                assert_eq!(w.follower_manual(VIRGIL), None);
+                assert!(w.select_advancement_scheme(Some(VIRGIL), 1).is_err());
+                assert!(
+                    w.invest_follower(VIRGIL, Investment::Health, false)
+                        .is_err()
+                );
+            }
+            let mut original = w.cache.scripts.followers[VIRGIL].clone();
+            original.forced = false;
+            w.cache.scripts.order(VIRGIL, Order::Leave, false).unwrap();
+            assert_eq!(w.follower_manual(VIRGIL), None);
+            w.cache.scripts.followers.insert(VIRGIL.into(), original);
+            assert_eq!(w.follower_manual(VIRGIL), Some(true));
+            assert_eq!(r.follower_statistics(&w, VIRGIL).unwrap().base, before.base);
+        }
+    }
+    for (name, spell) in [("M170 - Harm", 55), ("M170 - Weaken", 46)] {
+        let (mut w, mut r, clock) = reload(name);
+        assert_eq!(w.follower_manual(VIRGIL), Some(true));
+        assert!(spells(&w).is_empty());
+        if spell == 55 {
+            // Same learned offensive spell, but a critically wounded ally
+            // must still receive the original healing action first.
+            let (mut injured, mut reader) =
+                campaign_at(w.player_map_position().unwrap().0, Some(&w));
+            injured.cache.inventory.character.health_damage =
+                injured.character_statistics().max_health as i32 - 5;
+            for ms in (0..=1800).step_by(100) {
+                tick(&mut injured, &mut reader, &clock, ms);
+                if !spells(&injured).is_empty() {
+                    break;
+                }
+            }
+            let heal = spells(&injured);
+            assert_eq!(heal.len(), 1);
+            // SpellList 4104 gives Major Healing medium priority 3.
+            // At 5 HP this precedes Minor Healing (light priority 1).
+            assert_eq!(heal[0]["spell"], 62);
+            assert_eq!(heal[0]["category"], "ai_healingmedium");
+            assert_eq!(heal[0]["fatigue_cost"], 20);
+            assert_eq!(heal[0]["target"], "player");
+            assert_eq!(heal[0]["caster"], VIRGIL);
+            assert!(injured.character_statistics().current_health > 5);
+        }
+        for ms in (0..=1800).step_by(100) {
+            tick(&mut w, &mut r, &clock, ms);
+            if !spells(&w).is_empty() {
+                break;
+            }
+        }
+        let history = spells(&w);
+        assert_eq!(history.len(), 1, "{name}: {}", w.combat_report());
+        assert_eq!(history[0]["caster"], VIRGIL);
+        assert_eq!(history[0]["spell"], spell);
+        assert_eq!(history[0]["resisted"], false);
+    }
+}
 
 fn tick(w: &mut InteractiveWorld, r: &mut InventoryReader, clock: &Clock, ms: u64) {
     let now = Duration::from_millis(ms);
@@ -310,6 +804,7 @@ fn recruit(w: &mut InteractiveWorld, id: OriginalId) {
     w.cache.scripts.followers.insert(
         id.key(),
         Follower {
+            scripted: false,
             leader_level: 1,
             name: 0,
             forced: true,

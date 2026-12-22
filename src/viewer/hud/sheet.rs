@@ -1,5 +1,6 @@
 //! Classic advancement pages use the same component layout, input and labels as the HUD.
 use super::*;
+mod schemes;
 use arcanum_rs::content::{
     character::{
         CharacterStatistics,
@@ -8,6 +9,7 @@ use arcanum_rs::content::{
     schematics::SchematicReport,
     world::{InventoryReader, SchematicComponent},
 };
+pub(super) use schemes::ThumbPart;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -16,6 +18,7 @@ pub(in crate::viewer) enum Page {
     Skills,
     Technology,
     Magick,
+    Schemes,
     Schematics,
 }
 
@@ -32,6 +35,12 @@ pub(in crate::viewer) enum Entry {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub(in crate::viewer) enum Control {
+    PreviousFollower,
+    NextFollower,
+    Scheme(usize),
+    SchemeUp,
+    SchemeDown,
+    SchemeTrack,
     Page(Page),
     Group(usize),
     College(usize),
@@ -48,6 +57,8 @@ pub(in crate::viewer) enum Control {
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Value {
+    CurrentScheme,
+    Scheme(usize),
     Name,
     Attribute(usize),
     Points,
@@ -90,6 +101,13 @@ pub(super) enum Image {
 
 #[derive(Deserialize)]
 pub(super) struct Style {
+    pub(super) scheme_row: Option<Element>,
+    #[serde(default)]
+    pub(super) authored_label: String,
+    #[serde(default)]
+    follower_labels: [String; 3],
+    #[serde(default)]
+    pub(super) follower_help: [String; 5],
     pub spell_icon_bases: [i32; 16],
     pub degree_icons: [i32; 8],
     next_spell_color: Option<Color>,
@@ -109,6 +127,8 @@ pub(super) struct Style {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Hint {
+    Scheme(i32, Option<i32>),
+    Follower(usize),
     General(usize),
     Skill(usize),
     College(usize),
@@ -129,7 +149,7 @@ impl Style {
         };
         match row.cmp(&(known as usize)) {
             std::cmp::Ordering::Less => None,
-            std::cmp::Ordering::Equal if sheet.follower.is_none() => next,
+            std::cmp::Ordering::Equal if sheet.editable() => next,
             _ => self.locked_color,
         }
     }
@@ -137,10 +157,14 @@ impl Style {
 
 #[derive(Default)]
 pub(super) struct Sheet {
+    schemes: schemes::List,
     pub(super) hint: Option<Hint>,
     pub(super) caster: (i32, Option<u32>),
     pub(super) investments: [u32; 16],
     follower: Option<String>,
+    manual: Option<bool>,
+    cycle: bool,
+    monstrous: bool,
     character_view: Option<Arc<()>>,
     pub(super) level_up_notice: bool,
     pub open: bool,
@@ -168,6 +192,14 @@ struct SchematicSelection {
     page: u32,
 }
 impl Sheet {
+    fn editable(&self) -> bool {
+        self.follower.is_none() || self.manual == Some(true)
+    }
+
+    fn mode_index(&self) -> usize {
+        self.manual.map_or(2, usize::from)
+    }
+
     fn schematic_control_sound(&self, control: Control) -> Option<UiSound> {
         match control {
             Control::Previous => self.can_page_back().then_some(UiSound::PageTurn),
@@ -242,15 +274,16 @@ impl Sheet {
         if c.sheet_page.is_some_and(|p| p != self.page || !self.open) {
             return false;
         }
-        if self.follower.is_some()
-            && matches!(
-                c.action,
-                Some(Action::Sheet(
-                    Control::Buy(_) | Control::Refund(_) | Control::Combine
-                ))
-            )
-        {
-            return false;
+        if let Some(Action::Sheet(control)) = c.action {
+            match control {
+                Control::PreviousFollower | Control::NextFollower => return self.cycle,
+                Control::Scheme(row) => return self.schemes.id(row).is_some(),
+                Control::Page(Page::Schematics) | Control::Combine if self.follower.is_some() => {
+                    return false;
+                }
+                Control::Buy(_) | Control::Refund(_) if !self.editable() => return false,
+                _ => {}
+            }
         }
         if matches!(c.action, Some(Action::Sheet(Control::Previous))) && !self.can_page_back() {
             return false;
@@ -320,6 +353,12 @@ impl Sheet {
         };
         let named = |id, value: String| format!("{}  {value}", label(id));
         match field {
+            Value::CurrentScheme => self.schemes.name(r, self.schemes.current),
+            Value::Scheme(row) => self
+                .schemes
+                .id(row)
+                .map(|id| self.schemes.name(r, id))
+                .unwrap_or_default(),
             Value::Name => s.name.clone(),
             Value::Attribute(i) => s
                 .attributes
@@ -332,6 +371,7 @@ impl Sheet {
                 s.next_level_xp
                     .map_or_else(|| "—".into(), |x| (x - s.base[18]).to_string()),
             ),
+            Value::Race | Value::Gender if self.monstrous => String::new(),
             Value::Race => named(4, stat(30 + s.race).into()),
             Value::Gender => named(5, stat(28 + s.gender).into()),
             Value::Age => named(6, s.age.to_string()),
@@ -451,11 +491,15 @@ impl Hud {
             }
             if let Some(Action::Sheet(action)) = c.action {
                 return match action {
+                    Control::Page(Page::Schemes) => Some(General(140)),
+                    Control::Scheme(row) => {
+                        Some(Scheme(sheet.schemes.id(row)?, sheet.schemes.authored))
+                    }
+                    Control::PreviousFollower => Some(Follower(3)),
+                    Control::NextFollower => Some(Follower(4)),
                     Control::Page(Page::Skills) => Some(General(132)),
                     Control::Page(Page::Technology) => Some(General(133)),
                     Control::Page(Page::Magick) => Some(General(134)),
-                    // This RS button opens Schematics. CE hint 140 describes
-                    // a different action (automatic level-up schemes).
                     Control::Page(Page::Schematics) => None,
                     Control::Group(n) if n < 4 => Some(General(135 + n)),
                     Control::College(n) if n < 16 => Some(College(n)),
@@ -475,6 +519,12 @@ impl Hud {
                 };
             }
             match (c.sheet_value, c.sheet_image) {
+                (Some(Value::CurrentScheme), _) => {
+                    return Some(Scheme(sheet.schemes.current, sheet.schemes.authored));
+                }
+                (Some(Value::Age), _) if sheet.follower.is_some() => {
+                    return Some(Follower(sheet.mode_index()));
+                }
                 (Some(Value::Level), _) => return Some(General(104)),
                 (Some(Value::Points), _) => return Some(General(103)),
                 (Some(Value::XpNext), _) => return Some(General(105)),
@@ -515,7 +565,7 @@ impl Hud {
             Page::Skills => row(&style.skill_rows).filter(|i| *i < 4).map(skill),
             Page::Magick => row(&style.spell_rows).filter(|i| *i < 5).map(spell),
             Page::Technology => row(&style.degree_rows).filter(|i| *i < 7).map(degree),
-            Page::Schematics => None,
+            Page::Schemes | Page::Schematics => None,
         }
         .or_else(|| {
             style.help_areas.iter().find_map(|&[id, x, y, w, h]| {
@@ -564,10 +614,17 @@ impl Hud {
         world: &mut InteractiveWorld,
         key: String,
     ) {
+        if !self.has_sheet() || world.conversation().is_some() {
+            return;
+        }
+        self.reset_panel_input();
+        self.close_party_menu();
         self.close_inventory();
         self.close_journal();
         self.sheet.open = true;
         self.sheet.page = Page::Skills;
+        world.begin_follower_advancement(&key);
+        self.sheet.manual = world.follower_manual(&key);
         self.sheet.follower = Some(key);
         self.sheet.character_view = Some(world.open_character_sheet(false));
         self.sheet.revision = None;
@@ -580,6 +637,10 @@ impl Hud {
             self.clear_message();
             self.sheet.character_view = None;
             self.sheet.follower = None;
+            self.sheet.manual = None;
+            self.sheet.cycle = false;
+            self.sheet.monstrous = false;
+            self.sheet.schemes = Default::default();
             self.sheet.open = false;
             self.sheet.revision = None;
             self.sheet.message.clear();
@@ -606,6 +667,22 @@ impl Hud {
                 UiSound::Button
             });
         }
+        if self.sheet.follower.is_some()
+            && matches!(
+                action,
+                Action::ToggleSchematics
+                    | Action::Sheet(
+                        Control::Page(Page::Schematics)
+                            | Control::Combine
+                            | Control::Found
+                            | Control::Learned
+                            | Control::Next
+                            | Control::Previous
+                    )
+            )
+        {
+            return None;
+        }
         let mut sound = if let Action::Sheet(control) = action
             && was_schematic
         {
@@ -630,8 +707,38 @@ impl Hud {
                 world.begin_advancement();
             }
             Action::Sheet(control) if self.sheet.open => match control {
+                Control::PreviousFollower | Control::NextFollower => {
+                    let key = self.sheet.follower.as_ref()?;
+                    let party = reader.party_portraits(world);
+                    let Some(index) = party.iter().position(|member| member.id == *key) else {
+                        self.close_sheet();
+                        return None;
+                    };
+                    let step = if control == Control::NextFollower {
+                        1
+                    } else {
+                        party.len() - 1
+                    };
+                    let next = &party[(index + step) % party.len()].id;
+                    if next == key {
+                        return None;
+                    }
+                    self.open_follower_sheet(world, next.clone());
+                }
+                Control::Scheme(row) if self.sheet.page == Page::Schemes => {
+                    let id = self.sheet.schemes.id(row)?;
+                    if let Err(e) =
+                        world.select_advancement_scheme(self.sheet.follower.as_deref(), id)
+                    {
+                        self.sheet.message = e;
+                    }
+                }
+                Control::SchemeUp | Control::SchemeDown if self.sheet.page == Page::Schemes => {
+                    self.move_schemes(if control == Control::SchemeUp { -1 } else { 1 });
+                }
                 Control::Page(page) => {
                     self.sheet.page = page;
+                    self.sheet.hint = None;
                 }
                 Control::Group(i) if i < 4 => self.sheet.group = i,
                 Control::College(i) if i < 16 => self.sheet.college = i,
@@ -641,12 +748,18 @@ impl Hud {
                     self.sheet.remember_selection();
                 }
                 Control::Buy(entry) | Control::Refund(entry) => {
-                    if self.sheet.follower.is_none()
+                    if self.sheet.editable()
                         && let Some(purchase) = self.sheet.investment(entry)
-                        && let Err(e) =
-                            world.invest(purchase, matches!(control, Control::Refund(_)))
                     {
-                        self.sheet.message = e;
+                        let undo = matches!(control, Control::Refund(_));
+                        let result = if let Some(key) = &self.sheet.follower {
+                            world.invest_follower(key, purchase, undo)
+                        } else {
+                            world.invest(purchase, undo)
+                        };
+                        if let Err(e) = result {
+                            self.sheet.message = e;
+                        }
                     }
                 }
                 Control::Previous => {
@@ -665,7 +778,7 @@ impl Hud {
                     self.sheet.next_page();
                     self.sheet.remember_selection();
                 }
-                Control::Combine => {
+                Control::Combine if was_schematic => {
                     let result = if self.sheet.found {
                         self.sheet
                             .found_ids
@@ -696,7 +809,7 @@ impl Hud {
         }
         self.sheet.revision = None;
         self.clear_layout();
-        if self.schematics_open() {
+        if self.schematics_open() || self.sheet.page == Page::Schemes {
             // Another press may arrive before redraw. Publish the new page bounds now.
             self.refresh_sheet(reader, world);
         }
@@ -711,10 +824,27 @@ impl Hud {
         reader: &mut InventoryReader,
         world: &InteractiveWorld,
     ) {
-        if !self.sheet.open || self.sheet.revision == Some(world.inventory_revision()) {
+        if !self.sheet.open {
+            return;
+        }
+        if self.sheet.follower.is_some() {
+            self.refresh_party(reader, world);
+            let Some(member) = self
+                .party
+                .iter()
+                .find(|p| Some(&p.id) == self.sheet.follower.as_ref())
+            else {
+                self.close_sheet();
+                return;
+            };
+            self.sheet.cycle = self.party.len() > 1;
+            self.sheet.monstrous = member.monstrous;
+        }
+        if self.sheet.revision == Some(world.inventory_revision()) {
             return;
         }
         let s = if let Some(key) = &self.sheet.follower {
+            self.sheet.manual = world.follower_manual(key);
             let Some(stats) = reader.follower_statistics(world, key) else {
                 self.close_sheet();
                 return;
@@ -724,16 +854,25 @@ impl Hud {
             world.character_statistics()
         };
         let r = world.progression_rules();
+        if self.sheet.page == Page::Schemes {
+            self.sheet
+                .schemes
+                .refresh(world, self.sheet.follower.as_deref());
+        }
         self.clear_message();
         self.sheet.caster = (s.race, s.mastery);
         self.sheet.investments = s.skills.map(|skill| skill.points);
         self.sheet.known = s.colleges[self.sheet.college];
         self.sheet.degree = s.degrees[self.sheet.discipline];
+        let refundable = |purchase| match &self.sheet.follower {
+            Some(key) => world.follower_refundable(key, purchase),
+            None => world.refundable(purchase),
+        };
         self.sheet.refund_spell = self.sheet.known > 0
-            && world.refundable(Investment::Spell(
+            && refundable(Investment::Spell(
                 self.sheet.college * 5 + self.sheet.known.saturating_sub(1) as usize,
             ));
-        self.sheet.refund_degree = world.refundable(Investment::Degree {
+        self.sheet.refund_degree = refundable(Investment::Degree {
             discipline: self.sheet.discipline,
             rank: self.sheet.degree,
         });
@@ -809,9 +948,13 @@ impl Hud {
                 continue;
             }
             if let Some(field) = c.sheet_value {
-                let text = self
-                    .sheet
-                    .text(field, &s, r, recipe.as_deref(), &components);
+                let text = if matches!(field, Value::Age) && self.sheet.follower.is_some() {
+                    self.sheet_style.as_ref().unwrap().follower_labels[self.sheet.mode_index()]
+                        .clone()
+                } else {
+                    self.sheet
+                        .text(field, &s, r, recipe.as_deref(), &components)
+                };
                 let color = self.sheet_style.as_ref().and_then(|style| match field {
                     Value::Attribute(index) => match s.attribute_changes.get(index)? {
                         1 => style.positive_color,
@@ -912,7 +1055,8 @@ impl Hud {
                 Some((&c.config.id, [r.x, r.y, r.w as i32, r.h as i32]))
             })
             .collect();
-        serde_json::json!({"open":self.sheet.open,"page":self.sheet.page,"group":self.sheet.group,"college":self.sheet.college,"discipline":self.sheet.discipline,"schematic_rank":self.sheet.rank,"schematic_intro":self.sheet.is_intro(),"feedback":self.sheet.message,"controls":controls})
+        serde_json::json!({"open":self.sheet.open,"page":self.sheet.page,"group":self.sheet.group,"college":self.sheet.college,"discipline":self.sheet.discipline,"schematic_rank":self.sheet.rank,"schematic_intro":self.sheet.is_intro(),"feedback":self.sheet.message,"controls":controls,
+            "schemes": (self.sheet.page == Page::Schemes).then(|| self.sheet.schemes.diagnostic())})
     }
 }
 
@@ -995,10 +1139,7 @@ mod tests {
             Some(Button)
         );
         assert_eq!(act(&mut hud, Sheet(Control::Discipline(1))), Some(Button));
-        assert_eq!(
-            act(&mut hud, Sheet(Control::Page(Page::Schematics))),
-            Some(BookOpen)
-        );
+        assert_eq!(act(&mut hud, ToggleSchematics), Some(BookOpen));
         assert_eq!(act(&mut hud, Sheet(Control::Discipline(0))), Some(PageTurn));
         assert!(hud.placed[next].is_some());
         assert_eq!(act(&mut hud, Sheet(Control::Discipline(1))), Some(PageTurn));

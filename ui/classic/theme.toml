@@ -2486,6 +2486,15 @@ size = [83, 47]
 image = "vfs:art/interface/gamble_box_off.art"
 
 [sheet]
+authored_label = "Original scheme"
+follower_labels = ["Automatic", "Manual", "View only"]
+follower_help = [
+  "A named scheme spends points on level gain. Choose No Scheme to spend points yourself.",
+  "You can spend this follower's points. Select a named scheme for automatic spending at the next level gain.",
+  "You can inspect this companion but cannot assign points.",
+  "Previous follower",
+  "Next follower",
+]
 positive_color = [0, 255, 0, 255]
 negative_color = [255, 0, 0, 255]
 # CE passive regions in sheet coordinates. Each help area begins with a
@@ -2505,6 +2514,24 @@ next_rank_color = [255, 255, 0, 255]
 locked_color = [128, 128, 128, 255]
 spell_icon_bases = [11, 44, 38, 92, 50, 86, 56, 98, 62, 68, 74, 104, 110, 80, 116, 122]
 degree_icons = [653, 649, 650, 651, 652, 654, 655, 656]
+
+[sheet.scheme_row]
+id = "scheme-row-"
+parent = "scheme-list"
+offset = [23, 66]
+size = [160, 16]
+font = "scheme-name"
+hover_text_color = [0, 0, 255, 255]
+
+[fonts.scheme-name]
+role = "character.body"
+source = "vfs:art/interface/flare12font.art"
+color = [255, 255, 255, 255]
+
+[fonts.scheme-current]
+role = "character.body"
+source = "vfs:art/interface/flare12font.art"
+color = [0, 0, 255, 255]
 
 [fonts.sheet-heading]
 role = "character.stats"
@@ -3201,16 +3228,103 @@ hover_frame = 2
 selected_frame = 1
 
 [[hud]]
-id = "sheet-schematics"
+id = "previous-follower"
+parent = "sheet"
+offset = [126, 44]
+size = [12, 19]
+image = "vfs:art/interface/followercycleleft.art"
+action = { sheet = "previous-follower" }
+pressed_frame = 1
+hover_frame = 2
+
+[[hud]]
+id = "next-follower"
+parent = "sheet"
+offset = [461, 44]
+size = [12, 19]
+image = "vfs:art/interface/followercycleright.art"
+action = { sheet = "next-follower" }
+pressed_frame = 1
+hover_frame = 2
+
+[[hud]]
+id = "tab-schemes"
 parent = "sheet"
 offset = [754, 21]
 image = "vfs:art/interface/char_schem_skills.art"
 size = [32, 32]
-action = { sheet = { page = "schematics" } }
-help_entry = 1003
+action = { sheet = { page = "schemes" } }
 pressed_frame = 1
 hover_frame = 2
 selected_frame = 1
+
+[[hud]]
+id = "scheme-list"
+parent = "sheet"
+offset = [503, 63]
+image = "vfs:art/interface/scheme_rot.art"
+size = [235, 325]
+sheet_page = "schemes"
+capture = true
+
+[[hud]]
+id = "scheme-current"
+parent = "scheme-list"
+offset = [15, 21]
+size = [204, 16]
+binding = "sheet-value"
+sheet_value = "current-scheme"
+font = "scheme-current"
+align = "center"
+
+[[hud]]
+id = "scheme-up"
+parent = "scheme-list"
+offset = [212, 60]
+size = [11, 15]
+image = "vfs:art/interface/scrllup.art"
+action = { sheet = "scheme-up" }
+pressed_frame = 1
+hover_frame = 2
+
+[[hud]]
+id = "scheme-down"
+parent = "scheme-list"
+offset = [212, 301]
+size = [11, 14]
+image = "vfs:art/interface/scrlldwn.art"
+action = { sheet = "scheme-down" }
+pressed_frame = 1
+hover_frame = 2
+
+[[hud]]
+id = "scheme-track"
+parent = "scheme-list"
+offset = [209, 75]
+size = [17, 226]
+action = { sheet = "scheme-track" }
+fill = [0, 0, 0, 0]
+
+[[hud]]
+id = "scheme-thumb-top"
+parent = "scheme-track"
+scheme_thumb = "top"
+image = "vfs:art/interface/scrllslidet.art"
+size = [11, 5]
+
+[[hud]]
+id = "scheme-thumb-middle"
+parent = "scheme-track"
+scheme_thumb = "middle"
+image = "vfs:art/interface/scrllslidem1.art"
+size = [11, 1]
+
+[[hud]]
+id = "scheme-thumb-bottom"
+parent = "scheme-track"
+scheme_thumb = "bottom"
+image = "vfs:art/interface/scrllslideb.art"
+size = [11, 7]
 
 [[hud]]
 id = "sheet-skills"

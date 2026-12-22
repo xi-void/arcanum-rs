@@ -2,7 +2,7 @@
 
 ## Proposed work after M169
 
-These are proposed packages in order, pending separate authorization.
+M170 is implemented pending native acceptance. M171 onward remain proposals.
 The [22 December native routes](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
 and [save index](SAVEGAMES.md#tarant-and-cumbria-playtest) define the
 starting evidence. Priority describes impact within a route. The P1
@@ -10,7 +10,7 @@ factory blocker leads M171 even though recruitment comes first.
 
 | Proposal | Scope and regression controls |
 |---|---|
-| **M170 · Follower character sheets and recruitment dialogue** | Restore [PARTY-005](#follower-equipment-and-character-sheets) through authored dialogue and supported portrait interactions. Present Magnus's [DLG-013 refusal](KNOWN_ISSUES.md#p-schuyler--sons) while preserving alignment restrictions. Investigate optional UAP-style manual allocation of follower points with original automatic advancement as the default. Check spell acquisition and appropriate use of newly learned Harm and Weaken. Preserve existing healing and the PARTY-006 controls. |
+| **M170 · Follower character sheets and recruitment dialogue** | [Native checkpoints](SAVEGAMES.md#m170-follower-checkpoints) cover PARTY-005, player and follower advancement scheme selection, optional per-follower manual spending, Harm, Weaken, PARTY-006 and DLG-013. |
 | **M171 · Bates factory and mansion** | Resolve [QUEST-032](KNOWN_ISSUES.md#bates-factory) through the midnight raid, reporting to the captain, quest completion and an audience with Bates alive. Keep guards neutral on authorized entry (QUEST-007) and retain Appleby's route. Compare DLG-008 at the entrance, [DLG-014 and NPC-015](KNOWN_ISSUES.md#bates-mansion-guards) inside, [LOCK-001](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies) on exit and [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale) seller activation and ownership after reload. |
 | **M172 · Tarant interaction and equipment corrections** | Check [TRADE-001 paid repair](KNOWN_ISSUES.md#trade-001--merchant-service-and-equipment-dependencies), measure [PERF-002 purchase latency](KNOWN_ISSUES.md#perf-002--magick-shoppe-purchase-latency), trace [WORLD-015 address signs](KNOWN_ISSUES.md#world-015--tarant-residential-addresses) and support [EQUIP-001 Shadow Shield](SCR_COVERAGE.md#tarant-script-diagnostics) wield and removal. Preserve Repair training, barter balances and M155 equipment behavior. |
 | **M173 · Remaining Cumbria succession and campaign coverage** | Compare [Lianna Pel Dar and Maximillian](SAVEGAMES.md#lianna-and-schuyler-checkpoints) in both encounter orders (1072/1164, f2750), Norian's separate 1070 delivery and outstanding regional quests. Test Praetor before and at story state 12 for Princess Aria (1001), then the Prince Auguste accusation and revenge route (1002) against the amulet return (U19). Keep slide selection separate. |
@@ -91,7 +91,7 @@ offensive consumables. General tactical AI and interface requests remain separat
 
 **Closed · [Native visual acceptance granted](SAVEGAMES.md#m164-classic-feedback).** The maintainer accepted the implemented Classic HUD, character sheet, save and load information, and world map coordinate corrections. Both intentional RS enhancements are accepted. The open spell selector shows a floating preview and the lower window retains a selected learned spell during targeting.
 
-The [M160 HUD follow-up](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips) and M79 missing name are resolved. Automatic advancement schemes versus Schematics navigation and [combat calculation limitations](KNOWN_ISSUES.md#combat-001--remaining-combat-compatibility) remain separate.
+The [M160 HUD follow-up](KNOWN_ISSUES.md#classic-hud-feedback-and-tooltips) and M79 missing name are resolved. M170 restores the scheme selector and keeps crafting on the bottom cogwheel. [Combat calculation limitations](KNOWN_ISSUES.md#combat-001--remaining-combat-compatibility) remain separate.
 
 ## M163 Praetor's taxes and Black Root
 
@@ -259,9 +259,9 @@ Each row names the evidence that makes a replay practical and the comparison sti
 
 ### Follower equipment and character sheets
 
-**Proposed M170 covers sheet access and recruitment.** Keep the wider PARTY-001, PARTY-003, PARTY-004, EQUIP-002 second Arcane Ring and COMBAT-001 automatic weapon switching investigations queued separately. M155 remains fully native-accepted.
+**M170 awaits native acceptance.** Keep the wider PARTY-001, PARTY-003, PARTY-004, EQUIP-002 second Arcane Ring and COMBAT-001 automatic weapon switching investigations queued separately. M155 remains fully native-accepted.
 
-- **[PARTY-005 · Dialogue access](KNOWN_ISSUES.md#party-005--virgils-dialogue-does-not-open-his-character-sheet).** The greyed-out response blocks native inspection of follower statistics. Compare dialogue and portrait access to the selected follower's effective attributes, skills, resistances and equipment bonuses. Verify the values against the simulation for two followers with different loadouts. Keep player-only progression controls inaccessible. Any manual allocation option must spend only that follower's points.
+- **[PARTY-005 · Dialogue access](KNOWN_ISSUES.md#party-005--virgils-dialogue-does-not-open-his-character-sheet).** Compare the restored dialogue route and portrait menu. Check Virgil and Magnus, including switching mode on only one companion.
 - **[PARTY-004 · Dread Armour](KNOWN_ISSUES.md#party-004--virgils-world-sprite-does-not-reflect-equipped-dread-armour).** Both the Wise Woman and Kree statue saves confirm Virgil wears prototype 8068. Use installed-data tests to verify its effects independently of the sprite. Trace torso ART and body substitution across race, gender, body type, animation and weapon variants. Compare the paperdoll, sheet and world sprite after equip, removal, barter, automatic changes, reload and sector re-entry.
 - **[PARTY-001 · Automatic weapon selection](KNOWN_ISSUES.md#party-001--follower-compatibility).** Trace CE's selection mechanism first. Rank suitable weapons by skills and proficiency, Strength requirements, expected damage per action point, ammunition, aptitude and technology compatibility, condition and harmful effects. Reevaluate after inventory changes, breakage and ammunition depletion. Respect deliberate choices and avoid needless switching.
 

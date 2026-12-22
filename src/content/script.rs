@@ -5313,6 +5313,7 @@ pub(super) mod tests {
             party::Follower {
                 name: 7,
                 leader_level: 1,
+                scripted: false,
                 forced: false,
                 waiting: false,
                 dead: false,
@@ -5668,6 +5669,7 @@ pub(super) mod tests {
                     party::Follower {
                         leader_level: 40,
                         name,
+                        scripted: false,
                         forced: false,
                         waiting: false,
                         orders: Default::default(),
@@ -5979,6 +5981,7 @@ pub(super) mod tests {
                 leader_level: 1,
                 name: 6408,
                 forced: false,
+                scripted: false,
                 waiting: false,
                 orders: Default::default(),
                 dead: false,

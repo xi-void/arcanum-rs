@@ -478,6 +478,8 @@ impl PoisonTimer {
 #[derive(Clone, Serialize, serde::Deserialize)]
 pub(crate) struct Character {
     #[serde(default)]
+    pub(crate) level_scheme: i32,
+    #[serde(default)]
     pub(crate) name: String,
     #[serde(default)]
     pub(crate) background_text: i32,
@@ -548,6 +550,7 @@ impl Default for Character {
         base[26] = 1;
         Self {
             base,
+            level_scheme: 0,
             fate_flags: 0,
             gambling_roll: None,
             name: String::new(),
@@ -717,7 +720,8 @@ impl SkillValue {
 
 impl Character {
     pub(crate) fn validate_progression(&self) -> Result<(), String> {
-        if self.health_damage < 0
+        if !(0..200).contains(&self.level_scheme)
+            || self.health_damage < 0
             || self.fate_flags & !0x7ff != 0
             || self
                 .gambling_roll

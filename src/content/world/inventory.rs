@@ -58,6 +58,10 @@ pub(super) struct Session {
     difficulty: crate::content::Difficulty,
     wielded: BTreeMap<OriginalId, crate::content::script::WieldEffect>,
     purchases: Vec<crate::content::character::progression::Investment>,
+    follower_purchases: Option<(
+        OriginalId,
+        Vec<crate::content::character::progression::Investment>,
+    )>,
     game_second: u64,
     skill_random: crate::random::Random,
     loot_random: crate::random::Random,

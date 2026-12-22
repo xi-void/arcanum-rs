@@ -235,6 +235,12 @@ pub struct Response {
 }
 
 impl Response {
+    pub(crate) fn opens_sheet(&self) -> bool {
+        self.effect
+            .split(',')
+            .any(|op| op.trim().eq_ignore_ascii_case("ce"))
+    }
+
     pub(crate) fn opens_identification(&self) -> bool {
         self.effect
             .split(',')
@@ -302,6 +308,7 @@ pub(super) struct PreparedReply {
 
 #[derive(Debug)]
 pub(crate) enum ResponseRejection {
+    Refusal(super::script::party::Refusal),
     Selection,
     Condition,
     Effect(String),
@@ -315,7 +322,7 @@ impl ResponseRejection {
         match self {
             Self::Selection => "selection",
             Self::Condition => "condition",
-            Self::Effect(_) => "effect",
+            Self::Effect(_) | Self::Refusal(_) => "effect",
             Self::InvalidContinuation | Self::Script(_) => "script_continuation",
             Self::Destination(_) => "destination",
         }
@@ -324,6 +331,7 @@ impl ResponseRejection {
     pub(super) fn reason(&self) -> String {
         match self {
             Self::Selection => "response unavailable".into(),
+            Self::Refusal(reason) => reason.message().1.into(),
             Self::Condition => "response conditions no longer pass".into(),
             Self::InvalidContinuation => "invalid script continuation".into(),
             Self::Script(fault) => fault.to_string(),
@@ -498,8 +506,12 @@ impl Conversation {
         let mut next = response.next;
         match effects(&response.effect) {
             Some(effects) => {
-                self.apply_effects(&effects, scripts, response.id.unwrap_or(self.turn.line))
-                    .map_err(ResponseRejection::Effect)?;
+                if let Some(reason) = self
+                    .apply_effects(&effects, scripts, response.id.unwrap_or(self.turn.line))
+                    .map_err(ResponseRejection::Effect)?
+                {
+                    return Err(ResponseRejection::Refusal(reason));
+                }
                 for effect in &effects {
                     if let Effect::Order(_, Some(success)) = effect {
                         next = *success;
@@ -555,7 +567,63 @@ impl Conversation {
             _ => None,
         };
         let mut destination = match selection {
-            Selection::Response(index) => self.select(index, stats, &mut staged)?,
+            Selection::Response(index) => match self.select(index, stats, &mut staged) {
+                Err(ResponseRejection::Refusal(reason)) => {
+                    // JO/UW keep the original *failure* link on the single
+                    // acknowledgement. Discard the attempted transaction.
+                    let row = &self.turn.responses[index];
+                    let (start, diagnostic) = reason.message();
+                    let spoken = self
+                        .generic_speech(vfs, stats, start)
+                        .ok_or_else(|| ResponseRejection::Effect(diagnostic.into()))?;
+                    let ack = self.generic(600).ok_or_else(|| {
+                        ResponseRejection::Effect("Missing recruitment acknowledgement".into())
+                    })?;
+                    let mut dependencies = spoken.dependencies;
+                    let id = row.id.unwrap_or(self.turn.line);
+                    let turn = Turn {
+                        line: start / 100 + 11999,
+                        floating: false,
+                        text: substitute(
+                            &spoken.text,
+                            &stats.name,
+                            &self.speaker,
+                            id,
+                            &mut dependencies,
+                        ),
+                        voice: spoken.voice,
+                        speech_script: spoken.script,
+                        speech_id: spoken.speech,
+                        responses: vec![Response {
+                            text: substitute(
+                                ack,
+                                &stats.name,
+                                &self.speaker,
+                                id,
+                                &mut dependencies,
+                            ),
+                            id: None,
+                            service: None,
+                            next: row.next,
+                            condition: String::new(),
+                            effect: String::new(),
+                            available: true,
+                            barter: false,
+                            world_map: false,
+                        }],
+                        dependencies,
+                        conditions: previous.clone(),
+                    };
+                    let reply = PreparedReply {
+                        turn: Some(turn),
+                        scripts: scripts.clone(),
+                        previous,
+                        continuation: None,
+                    };
+                    return self.commit_reply(reply, scripts, |s| finish(vfs, s));
+                }
+                other => other?,
+            },
             Selection::AfterBarter(line) => line,
         };
         let result = (|| {
@@ -719,7 +787,7 @@ impl Conversation {
         writes: &[Effect],
         scripts: &mut State,
         line: i32,
-    ) -> Result<(), String> {
+    ) -> Result<Option<super::script::party::Refusal>, String> {
         self.apply_line_effects(writes, scripts, line, &mut Vec::new())
     }
 
@@ -729,7 +797,7 @@ impl Conversation {
         scripts: &mut State,
         line: i32,
         path: &mut Vec<i32>,
-    ) -> Result<(), String> {
+    ) -> Result<Option<super::script::party::Refusal>, String> {
         if path.contains(&line) || path.len() >= 32 {
             return Err(format!(
                 "Floating dialogue cycle or nesting limit at line {line}"
@@ -740,7 +808,7 @@ impl Conversation {
         let source = &self.dialogue.source;
         for &effect in writes {
             let (slot, value) = match effect {
-                Effect::Identify => continue, // The selected response opens the service inventory.
+                Effect::Identify | Effect::Sheet => continue, // Handled on selection by the world.
                 Effect::Write(slot, value) => (slot, value),
                 Effect::Story(n) => {
                     scripts.story_state = scripts.story_state.max(n);
@@ -759,7 +827,9 @@ impl Conversation {
                     let actions = effects(&target.effect).ok_or_else(|| {
                         format!("Unsupported effect on floating dialogue line {id}")
                     })?;
-                    self.apply_line_effects(&actions, scripts, id, path)?;
+                    if let Some(reason) = self.apply_line_effects(&actions, scripts, id, path)? {
+                        return Err(reason.message().1.into());
+                    }
                     scripts.speeches.push(super::script::Speech {
                         owner: attachment.owner.clone(),
                         script: Some(attachment.script),
@@ -784,7 +854,9 @@ impl Conversation {
                     continue;
                 }
                 Effect::Order(order, _) => {
-                    scripts.order(&attachment.owner, order, false)?;
+                    if let Some(reason) = scripts.try_order(&attachment.owner, order, false)? {
+                        return Ok(Some(reason));
+                    }
                     continue;
                 }
                 Effect::Attack => {
@@ -876,7 +948,7 @@ impl Conversation {
             applied.ok_or("invalid dialogue state write")?;
         }
         path.pop();
-        Ok(())
+        Ok(None)
     }
 
     fn build_turn(
@@ -917,7 +989,9 @@ impl Conversation {
         let mut block_progression = false;
         let speaker_effects = effects(&line.effect);
         if let Some(effects) = &speaker_effects {
-            self.apply_effects(effects, scripts, id)?;
+            if let Some(reason) = self.apply_effects(effects, scripts, id)? {
+                return Err(reason.message().1.into());
+            }
             if let Some(f) = &scripts.interaction {
                 condition_state.reaction = f.reaction;
             }
@@ -1236,40 +1310,12 @@ impl Conversation {
             _ => return None,
         };
         // CE checks the NPC's SAP_DIALOG_OVERRIDE line before its generic table.
-        let override_line = if case == 0 {
-            start / 100 + 11999
-        } else {
-            start / 1000 + if start >= 8000 { 9999 } else { 10999 }
-        };
-        if self.override_script > 0
-            && let Ok(path) = super::script::path(vfs, self.override_script)
-            && let Some(stem) = path
-                .strip_prefix("scr/")
-                .and_then(|p| p.strip_suffix(".scr"))
-            && let Ok(table) = Dialogue::load(vfs, &format!("dlg/{stem}.dlg"))
-            && let Some(message) =
-                table.spoken(vfs, self.override_script, override_line, stats.gender)
-        {
-            return Some(message);
-        }
         if case == 0 {
-            let table = load_mes(
-                vfs,
-                &format!(
-                    "mes/gd_npc_{}2{}.mes",
-                    genders(self.npc_gender?),
-                    genders(stats.gender)
-                ),
-            )
-            .ok()?;
-            return table
-                .mes
-                .entries()
-                .find(|(id, text)| (1500..1600).contains(id) && !text.trim().is_empty())
-                .map(|(_, text)| SpokenLine {
-                    text: text.to_owned(),
-                    ..Default::default()
-                });
+            return self.generic_speech(vfs, stats, start);
+        }
+        let override_line = start / 1000 + if start >= 8000 { 9999 } else { 10999 };
+        if let Some(message) = self.override_message(vfs, stats, override_line) {
+            return Some(message);
         }
         if case == 9
             && let Some(id) = scripts.greeting_reputation(reaction)
@@ -1313,6 +1359,56 @@ impl Conversation {
                 text: text.to_owned(),
                 ..Default::default()
             })
+    }
+
+    fn override_message(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+        line: i32,
+    ) -> Option<SpokenLine> {
+        if self.override_script <= 0 {
+            return None;
+        }
+        let path = super::script::path(vfs, self.override_script).ok()?;
+        let stem = path.strip_prefix("scr/")?.strip_suffix(".scr")?;
+        Dialogue::load(vfs, &format!("dlg/{stem}.dlg"))
+            .ok()?
+            .spoken(vfs, self.override_script, line, stats.gender)
+    }
+
+    fn generic_speech(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+        start: i32,
+    ) -> Option<SpokenLine> {
+        if let Some(message) = self.override_message(vfs, stats, start / 100 + 11999) {
+            return Some(message);
+        }
+        let text = Self::npc_generic_message(vfs, 0, self.npc_gender, stats.gender, start).ok()?;
+        Some(SpokenLine {
+            text,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn order_acknowledgement(
+        &self,
+        vfs: &mut Vfs,
+        stats: &CharacterStatistics,
+    ) -> Option<(String, Option<String>)> {
+        let mut line = self.generic_speech(vfs, stats, 2100)?;
+        Some((
+            substitute(
+                &line.text,
+                &stats.name,
+                &self.speaker,
+                12020,
+                &mut line.dependencies,
+            ),
+            line.voice,
+        ))
     }
 
     fn generic(&self, start: i32) -> Option<&str> {
@@ -1506,6 +1602,7 @@ fn state_operands(code: &str, raw: &str) -> Option<(Slot, i32)> {
 
 #[derive(Clone, Copy)]
 enum Effect {
+    Sheet,
     Identify,
     Fate,
     Story(i32),
@@ -1532,6 +1629,7 @@ fn effects(raw: &str) -> Option<Vec<Effect>> {
             let effect = effect.trim();
             match effect.get(..2)?.to_ascii_lowercase().as_str() {
                 "ii" if effect.len() == 2 => Some(Effect::Identify),
+                "ce" if effect.len() == 2 => Some(Effect::Sheet),
                 "ss" => Some(Effect::Story(effect[2..].trim().parse().ok()?)),
                 "fl" => Some(Effect::Float(effect[2..].trim().parse().ok()?)),
                 "rp" => Some(Effect::Reputation(effect[2..].trim().parse().ok()?)),

@@ -287,6 +287,13 @@ impl Viewer<'_> {
             }
             let drag = hud.dragging_inventory();
             let handled = match &event {
+                WindowEvent::MouseWheel { delta, .. } if hud.sheet_open() => {
+                    let y = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => f64::from(*y),
+                        MouseScrollDelta::PixelDelta(point) => point.y,
+                    };
+                    y != 0. && hud.scroll_schemes(self.cursor, y > 0.)
+                }
                 WindowEvent::KeyboardInput { event: key, .. }
                     if key.state.is_pressed()
                         && adjust_hud_scale(hud, &mut self.preferences, &key.logical_key) =>

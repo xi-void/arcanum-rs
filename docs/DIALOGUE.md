@@ -1,5 +1,41 @@
 # NPC dialogue
 
+## Follower responses (M170)
+
+The original `ce` action was missing from the response parser. D1324.388
+leads to Virgil's row 395, with 396 or 413 according to intelligence.
+The normal condition checks still apply. The selected reply commits once,
+prepares the generic 2100 acknowledgement (override 12020), ends dialogue
+and requests the active speaker's sheet by persistent ID. This follows
+CE `dialog.c`, `dialog_ui.c` and the return to main mode in
+`charedit_ui.c`. Closing the sheet returns to play. Unrelated conversations
+still block the character editor.
+
+An ordinary `jo` or `uw` refusal uses the speaker's override at
+`11999 + range_start / 100`, including its voice, then the gender-specific
+NPC message table if absent. RS takes the first available generic line.
+The single PC acknowledgement uses 600–699 and follows the original
+failure link. A rejected attempt discards staged writes and never follows
+the join reward link. Missing interaction facts, malformed actions and
+other interpreter errors retain diagnostics.
+
+| Follow check | NPC range start |
+|---|---:|
+| Player too good or too evil | 1600 / 1700 |
+| Reaction at or below packet threshold | 1800 |
+| Existing leader with equal or higher Charisma | 2600 |
+| Party full or zero capacity | 2700 / 2800 |
+| Player level too low | 2900 |
+
+An unresolved original leader remains protected. Persuasion Master bypasses
+the checks. The NPC forced flag bypasses packet and capacity checks after
+the leader check. The dialogue force operand skips capacity. Scripted joins
+retain their own bypass.
+
+At D1046.194 Magnus uses `jo 0 198`. Evil Raethrys receives D1868.12016,
+speech 20 (`sound/speech/01868/v20_m.mp3`) and [continue] to 201. The
+eligible route reaches 198. See [checkpoints](SAVEGAMES.md#m170-follower-checkpoints).
+
 ## Trainer responses
 
 See [regional coverage](TRAINER_COVERAGE.md) for the speaker lists.

@@ -64,6 +64,8 @@ pub struct ProgressionRules {
     pub(in crate::content) reputations: std::sync::Arc<crate::content::reputation::Registry>,
     thresholds: Vec<i32>,
     schemes: BTreeMap<i32, String>,
+    /// CE enumerates names independently of the rules, in numeric order.
+    pub scheme_names: BTreeMap<i32, String>,
     pub(crate) ai_packets: BTreeMap<u32, [i32; 17]>,
     pub(in crate::content) quests: std::sync::Arc<BTreeMap<i32, crate::content::quest::Rule>>,
     pub(crate) worn_spells: BTreeMap<u32, Vec<std::sync::Arc<super::Adjustments>>>,
@@ -150,10 +152,23 @@ impl ProgressionRules {
                 }
             }
         }
-        for (path, range) in [
-            ("rules/userlevel.mes", 1..50),
-            ("rules/gamelevel.mes", 50..200),
+        for (path, names, range) in [
+            ("rules/userlevel.mes", "mes/userlevelname.mes", 1..50),
+            ("rules/gamelevel.mes", "mes/gamelevelname.mes", 50..200),
         ] {
+            if let Ok(table) = load(names) {
+                if range.start == 50
+                    && let Some(none) = table.get(0)
+                {
+                    rules.scheme_names.insert(0, none.to_owned());
+                }
+                rules.scheme_names.extend(
+                    table
+                        .entries()
+                        .filter(|(id, _)| range.contains(id))
+                        .map(|(id, name)| (id, name.to_owned())),
+                );
+            }
             if let Ok(table) = load(path) {
                 rules.schemes.extend(
                     table
@@ -383,7 +398,13 @@ impl ProgressionRules {
         };
         &self.reaction_names[index]
     }
-    pub(super) fn next_threshold(&self, level: i32) -> Option<i32> {
+    pub(crate) fn has_scheme(&self, scheme: i32) -> bool {
+        self.schemes
+            .get(&scheme)
+            .is_some_and(|rule| !rule.trim().is_empty())
+    }
+
+    pub(crate) fn next_threshold(&self, level: i32) -> Option<i32> {
         (level >= 1 && (level as usize) < self.thresholds.len().saturating_sub(1))
             .then(|| self.thresholds.get(level as usize).copied())
             .flatten()
@@ -472,6 +493,33 @@ impl Character {
         self.base[index] = value;
         Ok(())
     }
+    pub(crate) fn invest_in_session(
+        &mut self,
+        purchase: Investment,
+        rules: &ProgressionRules,
+        stats: &CharacterStatistics,
+        undo: bool,
+        purchases: &mut Vec<Investment>,
+    ) -> Result<(), String> {
+        let history = if undo {
+            Some(
+                purchases
+                    .iter()
+                    .rposition(|p| *p == purchase)
+                    .ok_or("Only purchases made during this visit can be refunded")?,
+            )
+        } else {
+            None
+        };
+        self.invest(purchase, rules, stats, undo)?;
+        if let Some(index) = history {
+            purchases.remove(index);
+        } else {
+            purchases.push(purchase);
+        }
+        Ok(())
+    }
+
     pub(crate) fn invest(
         &mut self,
         purchase: Investment,
@@ -652,6 +700,7 @@ impl Character {
             self.base[21] = self.base[21]
                 .saturating_add(1 + i32::from(self.base[17] % 5 == 0))
                 .min(56);
+            self.apply_scheme(self.level_scheme, rules, false);
         }
     }
 }
@@ -844,6 +893,28 @@ mod tests {
         assert_eq!(pc.base[18], 7000);
     }
     #[test]
+    fn player_scheme_spends_on_level_gain_without_the_npc_fallback() {
+        let mut rules = Rules::default();
+        rules.progression.thresholds = (0..=10).map(|n| n * 100).collect();
+        rules.progression.schemes.insert(1, "in 10".into());
+        rules.progression.schemes.insert(70, "st 18".into());
+        let mut pc = Character {
+            level_scheme: 1,
+            ..Default::default()
+        };
+        pc.gain_experience(99, &rules);
+        assert_eq!((pc.base[4], pc.base[21]), (8, 5));
+        pc.gain_experience(1, &rules);
+        assert_eq!((pc.base[0], pc.base[4], pc.base[21]), (8, 10, 4));
+        pc.level_scheme = 0;
+        pc.gain_experience(300, &rules);
+        assert_eq!((pc.base[17], pc.base[21]), (5, 8));
+        let mut npc = Character::default();
+        npc.advance_as_follower(1, 1, 2, &rules).unwrap();
+        assert_eq!((npc.base[0], npc.base[4], npc.base[21]), (12, 10, 0));
+    }
+
+    #[test]
     fn alignment_uses_base_for_choices_and_effect_limits_for_checks() {
         let rules = Rules {
             background: Some(
@@ -865,6 +936,37 @@ mod tests {
             assert_eq!(pc.rules_alignment(&rules), (after - 200).clamp(-1000, -200));
         }
     }
+    #[test]
+    fn follower_balance_and_refunds_belong_to_one_visit() {
+        let mut rules = Rules::default();
+        rules.progression.thresholds = vec![0; 10];
+        rules.progression.schemes.insert(50, "st 12".into());
+        let mut pc = Character::default();
+        pc.base[17] = 4;
+        pc.base[21] = 0;
+        pc.base[0] = 8;
+        let start = pc.advance_as_follower(0, 4, 5, &rules).unwrap();
+        assert_eq!((pc.base[0], pc.base[21]), (8, 2));
+        let mut automatic = Character::default();
+        start.apply(&mut automatic);
+        automatic.apply_scheme(50, &rules, true);
+        assert_eq!((automatic.base[0], automatic.base[21]), (10, 0));
+        let mut history = Vec::new();
+        let purchase = Investment::Attribute(0);
+        for undo in [false, true] {
+            let stats = pc.statistics(&rules, None, 0, [0; 5], false);
+            pc.invest_in_session(purchase, &rules.progression, &stats, undo, &mut history)
+                .unwrap();
+        }
+        let stats = pc.statistics(&rules, None, 0, [0; 5], false);
+        assert!(
+            pc.invest_in_session(purchase, &rules.progression, &stats, true, &mut history)
+                .is_err()
+        );
+        assert_eq!((pc.base[0], pc.base[21]), (8, 2));
+        assert_eq!((automatic.base[0], automatic.base[21]), (10, 0));
+    }
+
     #[test]
     fn advancement_rejection_preserves_points_and_prerequisite() {
         let mut rules = Rules::default();
@@ -954,13 +1056,29 @@ impl Character {
         }
         self.base[17] = level;
         self.base[21] = self.base[21].saturating_add(level - current + level / 5 - current / 5);
+        self.apply_scheme(scheme, rules, true);
+        Some(self.follower_profile())
+    }
+
+    /// CE auto_level_apply runs at a level gain, never at scheme selection.
+    /// Only NPCs continue with the standard rule after finishing their own.
+    fn apply_scheme(&mut self, scheme: i32, rules: &Rules, follower: bool) {
+        let level = self.base[17];
         if scheme != 0
             && let Some(rule) = rules.progression.schemes.get(&scheme)
         {
-            let fallback = rules.progression.schemes.get(&70).filter(|_| scheme != 70);
+            let fallback = rules
+                .progression
+                .schemes
+                .get(&70)
+                .filter(|_| follower && scheme != 70);
+            // A companion must not inherit the player's background and effects.
+            let actor_rules = Rules::default();
+            let stats_rules = if follower { &actor_rules } else { rules };
             for clause in std::iter::once(rule)
                 .chain(fallback)
                 .flat_map(|s| s.split(','))
+                .filter(|clause| !clause.trim().is_empty())
             {
                 let mut parts = clause.split_ascii_whitespace();
                 let (Some(key), Some(score)) = (
@@ -971,13 +1089,16 @@ impl Character {
                 };
                 let key = key.to_ascii_lowercase();
                 while self.base[21] > 0 {
-                    let stats = self.statistics(&Rules::default(), Some(0), 0, [0; 5], false);
+                    let stats = self.statistics(stats_rules, Some(0), 0, [0; 5], false);
                     let locate = |names: &[&str]| names.iter().position(|&s| s == key);
                     let (value, purchase, prereq) = if let Some(i) =
                         locate(&["st", "dx", "cn", "be", "in", "pe", "wp", "ch"])
                     {
                         (self.base[i], Investment::Attribute(i), None)
                     } else if let Some(i) = locate(&SKILL_KEYS) {
+                        if stats.skills[i].points >= 5 {
+                            break;
+                        }
                         (
                             stats.skills[i].level,
                             Investment::Skill(i),
@@ -1020,6 +1141,9 @@ impl Character {
                         "smithy",
                         "therapeutics",
                     ]) {
+                        if self.degrees[i] >= 7 {
+                            break;
+                        }
                         (
                             self.degrees[i] as i32,
                             Investment::Degree {
@@ -1033,7 +1157,7 @@ impl Character {
                     } else if key == "maxfatigue" {
                         (stats.max_fatigue as i32, Investment::Fatigue, None)
                     } else {
-                        break;
+                        return;
                     };
                     if value >= score {
                         break;
@@ -1054,15 +1178,18 @@ impl Character {
                 }
             }
         }
-        Some(NpcAdvancement {
+    }
+
+    pub(crate) fn follower_profile(&self) -> NpcAdvancement {
+        NpcAdvancement {
             attributes: self.base[..8].try_into().unwrap(),
-            level,
+            level: self.base[17],
             points: self.base[21..24].try_into().unwrap(),
             basic: self.basic_skills,
             technological: self.tech_skills,
             colleges: self.colleges,
             degrees: self.degrees,
             vital_points: [self.hp[0], self.fatigue[0]],
-        })
+        }
     }
 }

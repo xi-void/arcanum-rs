@@ -256,7 +256,7 @@ impl InventoryReader {
                             [pc.alignment, stats.alignment],
                         )
                     {
-                        departures.push((actor_key, reason));
+                        departures.push((actor_key, reason.message().1));
                         continue;
                     }
                 }

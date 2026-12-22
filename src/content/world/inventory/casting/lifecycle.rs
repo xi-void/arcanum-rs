@@ -325,6 +325,7 @@ impl InventoryReader {
             .filter(|(_, r)| {
                 !r.ending
                     && r.trap_origin.is_none()
+                    && r.caster.is_none()
                     && w.cache
                         .inventory
                         .program(r.spell)
@@ -504,6 +505,35 @@ impl InventoryReader {
                 }
             }
         }
+        // CE demaintains follower actions when combat ends. Release the
+        // binding before collecting upkeep if either participant has gone.
+        for index in (0..w.cache.inventory.magick.active.len()).rev() {
+            let inv = &w.cache.inventory;
+            let run = &inv.magick.active[index];
+            let Some(id) = run.caster else { continue };
+            if run.ending
+                || run.due.is_none()
+                || !inv.program(run.spell).is_ok_and(|p| p.maintain.is_some())
+            {
+                continue;
+            }
+            let valid_enemy = |binding: &Binding| match binding.target {
+                Subject::Mobile(enemy) => {
+                    !inv.magick.down(enemy)
+                        && inv.combat.opposing_player(enemy)
+                        && w.follower_orders(enemy).is_none()
+                }
+                _ => false,
+            };
+            if !inv.combat.active()
+                || inv.magick.down(id)
+                || w.follower_orders(id).is_none()
+                || !run.bindings.iter().all(valid_enemy)
+            {
+                self.end_spell(w, index, elapsed);
+                changed = true;
+            }
+        }
         // The reader can lose consciousness between two maintenance intervals.
         let inv = &w.cache.inventory;
         if inv
@@ -599,8 +629,15 @@ impl InventoryReader {
             }
             let mut keep = false;
             if let Some((cost, period)) = p.maintain {
+                let mut caster = run
+                    .caster
+                    .and_then(|id| w.actor_order(id))
+                    .and_then(|key| self.target(w, Aim::Object(key)).ok());
                 let inv = &mut w.cache.inventory;
-                let stats = inv.statistics();
+                let stats = caster
+                    .as_ref()
+                    .and_then(|t| t.stats.clone())
+                    .unwrap_or_else(|| inv.statistics());
                 let resistance = run.bindings.iter().map(|b| b.resistance).max().unwrap_or(0);
                 let cost = cost.saturating_add(if resistance > 0 {
                     (cost.saturating_mul(resistance) / 100).max(1)
@@ -609,7 +646,8 @@ impl InventoryReader {
                 });
                 if run.trap_origin.is_some() {
                     keep = true;
-                } else if stats.current_fatigue > 0
+                } else if (run.caster.is_none() || caster.is_some())
+                    && stats.current_fatigue > 0
                     && stats.current_health > 0
                     && (run.scroll.is_some()
                         || stats.attributes[4] >= 5
@@ -623,21 +661,36 @@ impl InventoryReader {
                                     .copied()
                                     .unwrap_or(i32::MAX))
                 {
-                    keep = inv
-                        .charge_spell(
-                            (run.spell / 5) as u32,
-                            cost,
+                    if let Some(caster) = &mut caster {
+                        let (check, charge) = caster.follower_spell_cost(run.spell, cost);
+                        if let Ok((energy, _)) = inv.charge_spell_stores(
+                            run.caster,
+                            check,
+                            charge,
                             stats.current_fatigue,
                             due,
                             true,
-                        )
-                        .is_ok_and(|(energy, _)| {
-                            if run.scroll.is_some() {
-                                i64::from(energy) < stats.current_fatigue
-                            } else {
-                                i64::from(energy) <= stats.current_fatigue
-                            }
-                        })
+                        ) {
+                            inv.change_vitals(caster, Channel::Fatigue, energy);
+                            keep = i64::from(energy) < stats.current_fatigue;
+                        }
+                    } else {
+                        keep = inv
+                            .charge_spell(
+                                (run.spell / 5) as u32,
+                                cost,
+                                stats.current_fatigue,
+                                due,
+                                true,
+                            )
+                            .is_ok_and(|(energy, _)| {
+                                if run.scroll.is_some() {
+                                    i64::from(energy) < stats.current_fatigue
+                                } else {
+                                    i64::from(energy) <= stats.current_fatigue
+                                }
+                            });
+                    }
                 }
                 if keep {
                     let r = &mut inv.magick.active[index];

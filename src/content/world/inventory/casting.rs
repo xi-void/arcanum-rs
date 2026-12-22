@@ -28,6 +28,13 @@ struct VitalChanges {
     cast_again: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     advancement: Option<crate::content::character::progression::NpcAdvancement>,
+    #[serde(
+        default,
+        alias = "manual_advancement",
+        deserialize_with = "follower::load_scheme",
+        skip_serializing_if = "Option::is_none"
+    )]
+    level_scheme: Option<i32>,
     #[serde(default)]
     dead: bool,
     #[serde(default)]
@@ -94,6 +101,15 @@ struct Binding {
     visuals: Vec<Attachment>,
 }
 impl Binding {
+    fn add_effect(&mut self, id: i32, count: i32, scaled: i32, aptitude: i32) {
+        self.effects.push((
+            id,
+            count
+                .saturating_add(scaled.saturating_mul(aptitude) / 100)
+                .max(0),
+        ));
+    }
+
     fn new(target: Subject) -> Self {
         Self {
             orders: Default::default(),
@@ -1184,6 +1200,7 @@ impl InventoryReader {
                 .filter(|r| {
                     !r.ending
                         && r.trap_origin.is_none()
+                        && r.caster.is_none()
                         && w.cache
                             .inventory
                             .program(r.spell)
@@ -1810,12 +1827,7 @@ impl InventoryReader {
                         count,
                         scaled,
                         add: true,
-                    } => binding.effects.push((
-                        *id,
-                        count
-                            .saturating_add(scaled.saturating_mul(stats.aptitude) / 100)
-                            .max(0),
-                    )),
+                    } => binding.add_effect(*id, *count, *scaled, stats.aptitude),
                     Operation::Form(n) if *n >= 0 => {
                         if t.subject == Subject::Player
                             && let Some(items) = equipment.take()
@@ -2310,6 +2322,7 @@ impl InteractiveWorld {
         self.cache.inventory.magick.active.iter().filter(|r| {
             !r.ending
                 && r.trap_origin.is_none()
+                && r.caster.is_none()
                 && self
                     .cache
                     .inventory

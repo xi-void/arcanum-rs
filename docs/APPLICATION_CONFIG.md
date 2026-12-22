@@ -1,5 +1,29 @@
 # Application configuration
 
+### Optional follower advancement
+
+Open the player sheet or right-click a companion portrait and choose
+**Character Sheet**. The upper-right button opens the original advancement
+scheme list. The blue heading shows the current scheme. Click an entry
+to select it. Use the arrows, mouse wheel, track or draggable thumb to
+scroll. The bottom HUD cogwheel opens Schematics separately.
+
+The player defaults to **No Scheme**. Followers default to their original
+named scheme. An eligible follower may use any installed scheme or choose
+**No Scheme** for manual allocation. Hover a row to compare its number
+with the follower's original scheme. Select that original entry to restore
+it. **View only** companions cannot change schemes or allocate points.
+These choices are per actor and per save. There is no global toggle or
+TOML change.
+
+Selecting a scheme preserves banked points. The next eligible level gain
+runs the selected rule against the accumulated balance. **No Scheme**
+retains it. Use ordinary sheet controls for manual purchases and refunds.
+Changing follower, changing the follower's scheme, reopening the sheet or
+reloading ends its refund session. Historical purchases and training ranks
+cannot be refunded. During character creation, selecting a scheme still
+requires you to spend the starting points before continuing.
+
 On Linux, the windowed build requires ALSA development headers (`libasound2-dev` on Debian and Ubuntu, `alsa-lib` on Arch). Build with `cargo build --locked --release --features windowed`. Copy the
 [example configuration](config.example.toml) to
 `$XDG_CONFIG_HOME/arcanum-rs/config.toml`, or to

@@ -1,5 +1,6 @@
 //! Select an NPC's learned, direct-action spells from the installed AI lists.
 use super::*;
+use crate::content::character::progression::Investment;
 
 mod action;
 #[cfg(test)]
@@ -7,6 +8,165 @@ mod tests;
 pub(in crate::content::world::inventory) use action::Cast;
 
 const MIND_CONTROLLED: u32 = 0x08000000;
+
+// Earlier M170 checkpoints only saved a boolean. Absence of an override
+// always follows the installed NPC record, including after a mod change.
+pub(super) fn load_scheme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Manual(bool),
+        Scheme(i32),
+    }
+    match Saved::deserialize(d)? {
+        Saved::Manual(manual) => Ok(manual.then_some(0)),
+        Saved::Scheme(id @ 0..=199) => Ok(Some(id)),
+        Saved::Scheme(_) => Err(serde::de::Error::custom(
+            "Invalid follower advancement scheme",
+        )),
+    }
+}
+
+impl InteractiveWorld {
+    pub fn authored_follower_scheme(&self, key: &str) -> Option<i32> {
+        let id = parse_id(key).ok()?;
+        let (resident, _) = self.cache.npc(self.actor_order(id)?)?;
+        if resident.id != id {
+            return None;
+        }
+        let d = &resident.prototype.as_ref()?.defaults;
+        Some(
+            resident
+                .instance()
+                .field(91)
+                .and_then(FieldValue::scalar)
+                .map_or(d.level_scheme, |n| n as i32),
+        )
+    }
+
+    pub fn advancement_scheme(&self, follower: Option<&str>) -> i32 {
+        let inv = &self.cache.inventory;
+        match follower {
+            None => inv.character.level_scheme,
+            Some(key) => inv
+                .magick
+                .actors
+                .get(key)
+                .and_then(|d| d.level_scheme)
+                .or_else(|| self.authored_follower_scheme(key))
+                .unwrap_or(0),
+        }
+    }
+
+    fn managed_follower(
+        &self,
+        key: &str,
+    ) -> Option<(OriginalId, Character, CharacterStatistics, i32)> {
+        let id = parse_id(key).ok()?;
+        let member = self.cache.scripts.followers.get(key)?;
+        let inv = &self.cache.inventory;
+        if member.forced || member.scripted || member.waiting || member.dead || inv.magick.down(id)
+        {
+            return None;
+        }
+        let (resident, _) = self.cache.npc(self.actor_order(id)?)?;
+        if resident.id != id {
+            return None;
+        }
+        let d = &resident.prototype.as_ref()?.defaults;
+        let obj = resident.instance();
+        let scheme = self.authored_follower_scheme(key)?;
+        let flags = obj
+            .field(128)
+            .and_then(FieldValue::scalar)
+            .or(d.npc_flags)
+            .unwrap_or_default();
+        if !self.progression_rules().has_scheme(scheme) || flags & (0x400 | 0x8000) != 0 {
+            return None;
+        }
+        let (pc, stats) = inv.npc_vitals(id, d, &obj);
+        (stats.current_health > 0
+            && pc.spell_flags & (MIND_CONTROLLED | 0x4000) == 0
+            && pc.critter_flags & 0x2000_800c == 0)
+            .then_some((id, pc, stats, scheme))
+    }
+
+    /// None denotes an inspection-only member. Authored scheme IDs never change.
+    pub fn follower_manual(&self, key: &str) -> Option<bool> {
+        self.managed_follower(key)?;
+        Some(self.advancement_scheme(Some(key)) == 0)
+    }
+
+    pub fn begin_follower_advancement(&mut self, key: &str) {
+        self.cache.inventory.follower_purchases = parse_id(key).ok().map(|id| (id, Vec::new()));
+    }
+
+    /// Like CE auto_level_scheme_set this changes the selection only.
+    pub fn select_advancement_scheme(
+        &mut self,
+        follower: Option<&str>,
+        scheme: i32,
+    ) -> Result<(), String> {
+        if !self.progression_rules().scheme_names.contains_key(&scheme) {
+            return Err("Unknown advancement scheme".into());
+        }
+        if let Some(key) = follower {
+            let (_, _, _, authored) = self
+                .managed_follower(key)
+                .ok_or("Cannot manage this follower")?;
+            if self.advancement_scheme(follower) == scheme {
+                return Ok(());
+            }
+            self.cache
+                .inventory
+                .magick
+                .actors
+                .entry(key.to_owned())
+                .or_default()
+                .level_scheme = (scheme != authored).then_some(scheme);
+            self.begin_follower_advancement(key);
+        } else {
+            self.cache.inventory.character.level_scheme = scheme;
+        }
+        self.cache.inventory.revision += 1;
+        Ok(())
+    }
+
+    pub fn follower_refundable(&self, key: &str, purchase: Investment) -> bool {
+        self.cache
+            .inventory
+            .follower_purchases
+            .as_ref()
+            .is_some_and(|(id, history)| id.key() == key && history.contains(&purchase))
+    }
+
+    pub fn invest_follower(
+        &mut self,
+        key: &str,
+        purchase: Investment,
+        undo: bool,
+    ) -> Result<(), String> {
+        let (id, mut pc, stats, _) = self
+            .managed_follower(key)
+            .ok_or("Cannot manage this follower")?;
+        let inv = &mut self.cache.inventory;
+        let actor = inv
+            .magick
+            .actors
+            .get_mut(key)
+            .filter(|d| d.level_scheme == Some(0))
+            .ok_or("Follower is advancing automatically")?;
+        let (_, history) = inv
+            .follower_purchases
+            .as_mut()
+            .filter(|(who, _)| *who == id)
+            .ok_or("Follower sheet changed")?;
+        pc.invest_in_session(purchase, &inv.rules.progression, &stats, undo, history)?;
+        actor.advancement = Some(pc.follower_profile());
+        inv.revision += 1;
+        Ok(())
+    }
+}
 
 impl State {
     pub(in crate::content::world) fn controlled_orders(
@@ -180,7 +340,12 @@ impl InventoryReader {
             })
             .filter_map(|(i, spell)| {
                 let p = spell.program.as_ref().ok()?;
-                // Select direct and delayed vital spells implemented by the shared actor executor.
+                // Keep unled NPCs on the bounded direct-action path.
+                if p.maintain.is_some() && (!party || p.components.iter().any(|c| {
+                    matches!(c.operation, Operation::Effect { id, .. } if !w.progression_rules().spell_effects.contains_key(&id))
+                })) {
+                    return None;
+                }
                 (stats
                     .colleges
                     .get(i / 5)
@@ -272,7 +437,8 @@ impl InventoryReader {
                 let spell = choices
                     .iter()
                     .filter(|(i, p)| {
-                        if !p.ai.contains_key(category) || !action::valid_target(p, &caster, &target) {
+                        if !p.ai.contains_key(category) || !action::valid_target(p, &caster, &target)
+                            || hostile && !action::accepts_offense(w, id, &target, *i, p, stats.attributes[4]) {
                             return false;
                         }
                         // CE permits White Necromancy on a patient at or below 30%
@@ -285,7 +451,9 @@ impl InventoryReader {
                             "max_hp":patient.max_health,"resistance":target.magick_resistance(p,false)}));
                         false
                     })
-                    .max_by_key(|(_, p)| p.ai[category]);
+                    // Resolve equal priorities in favour of an opening
+                    // debuff. No-stack excludes it from subsequent decisions.
+                    .max_by_key(|(_, p)| (p.ai[category], p.maintain.is_some()));
                 let Some((spell, _)) = spell else { continue };
                 let mut key = key;
                 if let Some(dir) = npc::facing(caster.tile, target.tile)
@@ -378,6 +546,12 @@ impl InventoryReader {
                     continue;
                 };
             inv.apply_actor_changes(id, &mut pc);
+            let scheme = inv
+                .magick
+                .actors
+                .get(&id.key())
+                .and_then(|d| d.level_scheme)
+                .unwrap_or(scheme);
             if let Some(profile) = pc.advance_as_follower(scheme, old, level, &inv.rules) {
                 w.cache
                     .inventory
@@ -395,6 +569,7 @@ impl InventoryReader {
 /// Public HUD data uses the same actor statistics as spell targeting and combat.
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct PartyPortrait {
+    pub monstrous: bool,
     pub id: String,
     pub portrait: i32,
     pub interface_icon: Option<i32>,
@@ -451,6 +626,7 @@ impl InventoryReader {
                 let stats = target.stats?;
                 let pct = |v: i64, max: i64| (100 * v.max(0) / max.max(1)).clamp(0, 100) as u32;
                 Some(PartyPortrait {
+                    monstrous: target.critter & 0x2000_800c != 0,
                     id: id.key(),
                     portrait,
                     interface_icon: (portrait == 0)
