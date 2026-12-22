@@ -1591,10 +1591,12 @@ fn legacy_reaction(raw: &str) -> bool {
 }
 
 fn skill_operands(args: &str) -> Option<(usize, i32)> {
-    let mut parts = args.split_ascii_whitespace();
-    let skill = parts.next()?.parse::<usize>().ok().filter(|&i| i < 16)?;
-    let value = parts.next()?.parse().ok()?;
-    parts.next().is_none().then_some((skill, value))
+    // CE sub_4167C0 skips the first run of digits, then reads a signed
+    // integer. In particular the second operand can abut the skill index.
+    let args = args.trim();
+    let end = args.find(|c: char| !c.is_ascii_digit())?;
+    let skill = args[..end].parse::<usize>().ok().filter(|&i| i < 16)?;
+    Some((skill, args[end..].trim_start().parse().ok()?))
 }
 
 fn conditions(
@@ -1779,6 +1781,15 @@ fn conditions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn m169_signed_skill_operands() {
+        assert_eq!(super::skill_operands("14-1"), Some((14, -1)));
+        assert_eq!(super::skill_operands(" 2 -2 "), Some((2, -2)));
+        assert_eq!(super::skill_operands("1 18"), Some((1, 18)));
+        for bad in ["12", "16-1", "2 -1 4", "-5"] {
+            assert_eq!(super::skill_operands(bad), None);
+        }
+    }
     use super::*;
     use crate::{
         content::character::{Character, Rules},

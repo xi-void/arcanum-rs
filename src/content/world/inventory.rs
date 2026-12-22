@@ -183,16 +183,37 @@ impl Session {
             .filter_map(|a| rules.blessing_effects.get(&a.id))
             .chain(
                 state
+                    .actor_effects
+                    .get("player")
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(id, _)| rules.spell_effects.get(id)),
+            )
+            .chain(
+                state
                     .curses
                     .iter()
                     .filter_map(|a| rules.curse_effects.get(&a.id)),
             )
             .cloned()
             .collect();
+        self.magick.script_effects = state
+            .actor_effects
+            .iter()
+            .filter_map(|(key, effects)| {
+                Some((
+                    parse_id(key).ok()?,
+                    effects.iter().map(|(id, _)| *id).collect(),
+                ))
+            })
+            .collect();
     }
 
     pub(super) fn update_awards(&mut self, next: &script::State, old: &script::State) -> bool {
-        if next.blessings == old.blessings && next.curses == old.curses {
+        if next.blessings == old.blessings
+            && next.curses == old.curses
+            && next.actor_effects == old.actor_effects
+        {
             return false;
         }
         let before = self.statistics();

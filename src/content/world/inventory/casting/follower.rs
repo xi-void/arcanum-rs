@@ -97,6 +97,17 @@ impl InventoryReader {
         enemy: Option<OriginalId>,
         now: Duration,
     ) -> bool {
+        self.npc_cast(w, id, enemy.map(Subject::Mobile), true, now)
+    }
+
+    pub(in crate::content::world::inventory) fn npc_cast(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        enemy: Option<Subject>,
+        party: bool,
+        now: Duration,
+    ) -> bool {
         if w.cache.inventory.combat.actor_busy_for_spell(id, now) {
             return false;
         }
@@ -131,8 +142,6 @@ impl InventoryReader {
         };
         if stats.current_health <= 0
             || stats.current_fatigue <= 0
-            || stats.attributes[4] < 5
-            || caster.spell & 0x11800 != 0
             || caster.critter & 0x70 != 0
             || w.cache
                 .inventory
@@ -148,11 +157,27 @@ impl InventoryReader {
         {
             return false;
         }
+        if !party {
+            // CE sub_4ABC70 / sub_4ABE20, unled combatants. The danger
+            // source can be the PC, a companion or another hostile actor.
+            let chance = if params[15] > 1 { 50 } else { 25 };
+            if w.cache.inventory.skill_random.below(100) >= chance {
+                return false;
+            }
+        }
+        let can_cast = stats.attributes[4] >= 5
+            && caster.spell & 0x11800 == 0
+            && (party || stats.current_fatigue * 5 >= stats.max_fatigue);
         let choices: Vec<_> = w
             .progression_rules()
             .spells
             .iter()
             .enumerate()
+            .take(if can_cast {
+                stats.colleges.len() * 5
+            } else {
+                0
+            })
             .filter_map(|(i, spell)| {
                 let p = spell.program.as_ref().ok()?;
                 // Select direct and delayed vital spells implemented by the shared actor executor.
@@ -170,25 +195,41 @@ impl InventoryReader {
                 .then(|| (i, p.clone()))
             })
             .collect();
+        // CE mt_ai_populate prefers learned actions above half fatigue.
+        // With no learned offensive action, even a fresh attacker can
+        // select a charged item.
+        if !party
+            && (stats.current_fatigue * 2 <= stats.max_fatigue
+                || !choices
+                    .iter()
+                    .any(|(_, p)| p.ai.contains_key("ai_offensive")))
+            && let Some(aim) = enemy.as_ref().and_then(|s| Self::subject_aim(w, s))
+            && let Ok(target) = self.target(w, aim)
+            && self.offensive_consumable(w, &caster, target, now)
+        {
+            return true;
+        }
         if choices.is_empty() {
             return false;
         }
         let combat = w.cache.inventory.combat.active();
-        let allow = !combat || (w.cache.inventory.skill_random.below(100) as i32) < params[14];
-        let mut patients = vec![Subject::Mobile(id), Subject::Player];
-        patients.extend(
-            w.cache
-                .scripts
-                .followers
-                .iter()
-                .filter(|(_, f)| !f.waiting)
-                .filter_map(|(k, _)| parse_id(k).ok())
-                .filter(|other| *other != id)
-                .map(Subject::Mobile),
-        );
-        if let Some(enemy) = enemy {
-            patients.push(Subject::Mobile(enemy));
+        let allow =
+            !combat || party && (w.cache.inventory.skill_random.below(100) as i32) < params[14];
+        let mut patients = Vec::new();
+        if party {
+            patients.extend([Subject::Mobile(id), Subject::Player]);
+            patients.extend(
+                w.cache
+                    .scripts
+                    .followers
+                    .iter()
+                    .filter(|(_, f)| !f.waiting)
+                    .filter_map(|(k, _)| parse_id(k).ok())
+                    .filter(|other| *other != id)
+                    .map(Subject::Mobile),
+            );
         }
+        patients.extend(enemy.iter().cloned());
         for subject in patients {
             let Some(aim) = Self::subject_aim(w, &subject) else {
                 continue;
@@ -203,7 +244,7 @@ impl InventoryReader {
                 continue;
             }
             let hp = 100 * patient.current_health / patient.max_health;
-            let hostile = matches!(subject,Subject::Mobile(other) if Some(other)==enemy);
+            let hostile = Some(&subject) == enemy.as_ref();
             if !hostile && !allow && hp > 30 {
                 continue;
             }

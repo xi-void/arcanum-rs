@@ -523,6 +523,14 @@ impl Session {
         pc: &Character,
         mut rules: Rules,
     ) -> CharacterStatistics {
+        if let Some(effects) = self.magick.script_effects.get(&id) {
+            rules.awards.extend(
+                effects
+                    .iter()
+                    .filter_map(|id| self.rules.progression.spell_effects.get(id))
+                    .cloned(),
+            );
+        }
         for c in self.state.changes.values() {
             let worn = matches!(c.place,Place::WornBy(_,who,_) if who==id);
             if worn && pc.spell_flags & 0x2003c == 0 {
@@ -925,6 +933,61 @@ impl InteractiveWorld {
                 .map(|s| s.tile),
         )
     }
+    /// Resolve only the saved actor, without activating its old sector.
+    /// An original which has never moved need not have an offset yet.
+    pub(in crate::content::world) fn departure_source(
+        &self,
+        vfs: &mut Vfs,
+        id: OriginalId,
+    ) -> Result<Option<(Tile, script::Attachment)>, String> {
+        let owner = id.key();
+        let inv = &self.cache.inventory;
+        if id.kind != 2
+            || inv.magick.down(id)
+            || inv.magick.decayed(&owner)
+            || inv.combat.contains_actor(id)
+        {
+            return Ok(None);
+        }
+        let resolve =
+            |tile, object: &objects::Instance<'_>, proto: &mobile::population::Prototype| {
+                let effective = Effective::new(object, Some(proto));
+                let flags = effective.flags.value()?;
+                if self.cache.scripts.actor_off(&owner, flags & 2 != 0)
+                    || flags & (UNAVAILABLE & !2) != 0
+                    || inv.npc_vitals(id, &proto.defaults, object).1.current_health <= 0
+                {
+                    return None;
+                }
+                let attachment = self.cache.scripts.heartbeat_attachment(
+                    owner.clone(),
+                    script::Event::Heartbeat,
+                    effective.appearance.heartbeat.unwrap_or_default()[1],
+                )?;
+                Some((tile, attachment))
+            };
+        if let Some(p) = inv.magick.offsets.get(&owner) {
+            return Ok(inv
+                .displaced_actor(id)
+                .filter(|_| p.map == self.map)
+                .and_then(|r| resolve(p.tile, &r.instance(), r.prototype.as_deref()?)));
+        }
+        let index = self
+            .mobile_index
+            .get_or_init(|| Index::load(vfs, &self.map));
+        let Some(tile) = index.tile(id).filter(|_| index.category(id) == Some(16)) else {
+            return Ok(None);
+        };
+        let mut records = self.records(vfs);
+        let (_, bytes) = records.read(id)?;
+        let object = objects::decode_instance(&bytes).map_err(|e| e.to_string())?;
+        let proto = records
+            .prototypes
+            .get(records.vfs, &object)
+            .map_err(|e| e.to_string())?;
+        Ok(resolve(tile, &object, &proto))
+    }
+
     pub(in crate::content::world::inventory) fn actor_origin(&self, id: OriginalId) -> &str {
         self.cache
             .inventory

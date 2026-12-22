@@ -213,6 +213,10 @@ pub struct State {
     /// SAT_TOGGLE_INVULNERABILITY changes the placed actor's original flag by parity.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     invulnerability_toggles: BTreeSet<String>,
+    /// SCR effects belong to a critter, independent of the attachment
+    /// which granted them. Keep individual (effect, cause) pairs in order.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) actor_effects: BTreeMap<String, Vec<(i32, i32)>>,
     #[serde(skip)]
     pub(super) heartbeat: Option<HeartbeatContext>,
     #[serde(skip)]
@@ -355,6 +359,8 @@ pub struct Fade {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct HeartbeatContext {
+    pub object_flags: u32,
+    pub scroll_distance: i32,
     pub player_in_dialogue: bool,
     pub create_near: Vec<(u32, (u32, u32))>,
     pub player_tile: Option<(u32, u32)>,
@@ -405,6 +411,7 @@ pub(super) enum EyeTarget {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ActorAction {
     Kill,
+    KnockDown,
     CallDialogue(usize),
 }
 
@@ -424,6 +431,7 @@ pub(super) struct Interaction {
     pub attachee_vitals: Option<[[i32; 2]; 2]>,
     pub triggerer_follows_pc: Option<bool>,
     pub dialogue_handler: Option<(i32, Local)>,
+    pub heartbeat_handler: Option<(i32, Local)>,
     pub player_tile: Option<(u32, u32)>,
     pub kill_owner: bool,
     pub follower_fatigue: BTreeMap<crate::sector::objects::OriginalId, [i32; 2]>,
@@ -451,6 +459,7 @@ pub(super) struct Interaction {
     pub reaction_modifiers: [crate::content::character::ModifierSum; 2],
     pub quest_rules: Option<Arc<BTreeMap<i32, quest::Rule>>>,
     pub skills: [crate::content::character::SkillRank; 16],
+    pub attachee_skills: Option<[crate::content::character::SkillRank; 16]>,
     pub stats: [Option<i32>; 28],
     pub vitals: [[i32; 2]; 2],
     pub spell_flags: Option<u32>,
@@ -515,6 +524,7 @@ pub(super) enum Transfer {
         id: String,
         from: u8,
         to: u8,
+        optional: bool,
     },
     DialogueGift {
         id: String,
@@ -593,15 +603,31 @@ impl Interaction {
     }
 
     pub fn give(&mut self, name: u32, from: u8, to: u8) -> Result<(), String> {
-        let entry = self
+        self.transfer(name, from, to, false)
+    }
+
+    // SAT_TRANSFER_ITEM continues on a missing object or failed insertion.
+    // Other operations, including DLG hand-ins, require the transfer.
+    fn transfer(&mut self, name: u32, from: u8, to: u8, optional: bool) -> Result<(), String> {
+        let Some(entry) = self
             .items
             .iter_mut()
             .find(|(side, n, _)| *side == from && *n == name)
-            .ok_or_else(|| format!("Source does not own item named {name}"))?;
+        else {
+            return if optional {
+                Ok(())
+            } else {
+                Err(format!("Source does not own item named {name}"))
+            };
+        };
+        if optional && from == to {
+            return Ok(());
+        }
         self.operations.push(Transfer::Item {
             id: entry.2.clone(),
             from: entry.0,
             to,
+            optional,
         });
         entry.0 = to;
         Ok(())
@@ -1210,6 +1236,114 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    /// Only a distance-gated, self-detaching departure may be caught up
+    /// at a scripted standpoint. Recognize the control flow, but leave the
+    /// distance calculation, writes and actual teleport to the interpreter.
+    pub(super) fn departure_to(
+        &self,
+        state: &State,
+        attachment: &Attachment,
+        goal: (u32, u32),
+    ) -> bool {
+        let rows = &self.statements[..];
+        let local_set = |s: &Statement| {
+            s.condition.opcode == 3
+                && s.condition
+                    .literal(0)
+                    .and_then(|i| state.read(attachment, Slot::LocalFlag(i)))
+                    == Some(1)
+        };
+        // A persistent local flag can skip an initializer. Never run
+        // that initializer or the dialogue-only entry points remotely.
+        let rows = match rows {
+            [start, ..] if local_set(start) && start.action.opcode == 3 => {
+                let Some(i) = start
+                    .action
+                    .literal(0)
+                    .and_then(|v| usize::try_from(v).ok())
+                else {
+                    return false;
+                };
+                let Some([gate, tail @ ..]) = rows.get(i..) else {
+                    return false;
+                };
+                if !local_set(gate) || gate.action.opcode != 0 || gate.otherwise.opcode != 2 {
+                    return false;
+                }
+                tail
+            }
+            _ => rows,
+        };
+        let [measure, rest @ ..] = rows else {
+            return false;
+        };
+        let Some(Operand::Temporary(distance)) = measure.action.operand(2) else {
+            return false;
+        };
+        if measure.condition.opcode != 0
+            || measure.action.opcode != 71
+            || measure.action.focus(0) != 1
+            || measure.action.focus(1) != 21
+        {
+            return false;
+        }
+        let temporary = |op: &Operation, i, expected| matches!(op.operand(i), Some(Operand::Temporary(n)) if n == expected);
+        let (jump, tail) = match rest {
+            [scroll, add, guard, jump, tail @ ..] if scroll.action.opcode == 90 => {
+                let Some(Operand::Temporary(limit)) = scroll.action.operand(0) else {
+                    return false;
+                };
+                if scroll.condition.opcode != 0
+                    || limit == distance
+                    || add.condition.opcode != 0
+                    || add.action.opcode != 11
+                    || !temporary(&add.action, 0, limit)
+                    || !temporary(&add.action, 1, limit)
+                    || !matches!(add.action.literal(2), Some(0..))
+                    || guard.condition.opcode != 5
+                    || !temporary(&guard.condition, 0, limit)
+                    || !temporary(&guard.condition, 1, distance)
+                    || guard.action.opcode != 0
+                    || guard.otherwise.opcode != 2
+                    || jump.condition.opcode != 0
+                {
+                    return false;
+                }
+                (jump, tail)
+            }
+            [jump, tail @ ..]
+                if jump.condition.opcode == 5
+                    && matches!(jump.condition.literal(0), Some(0..))
+                    && temporary(&jump.condition, 1, distance)
+                    && jump.otherwise.opcode == 2 =>
+            {
+                (jump, tail)
+            }
+            _ => return false,
+        };
+        if jump.action.opcode != 44
+            || jump.action.focus(0) != 1
+            || script_destination(|i| jump.action.literal(i), 1).is_none_or(|d| d.tile != goal)
+        {
+            return false;
+        }
+        let tail = match tail {
+            [count, rest @ ..]
+                if count.condition.opcode == 0
+                    && count.action.opcode == 12
+                    && count.action.focus(0) == 1
+                    && count.action.focus(1) == 1
+                    && count.action.values[0] == count.action.values[1]
+                    && count.action.literal(2) == Some(1) =>
+            {
+                rest
+            }
+            _ => tail,
+        };
+        matches!(tail, [detach, end, ..] if detach.condition.opcode == 0 && detach.action.opcode == 5
+            && end.condition.opcode == 0 && end.action.opcode == 2)
+    }
+
     /// An initial global choice either hides and detaches the placed
     /// actor or kills it. Neither arm consults the PC or nearby actors.
     pub(super) fn placement_choice(&self) -> bool {
@@ -1959,6 +2093,15 @@ impl Code {
                     .heartbeat
                     .as_ref()
                     .map(|h| view.state().actor_off(&attachment.owner, h.initially_off)),
+                30 if cond.focus(0) == 1 => view.state().heartbeat.as_ref().map(|h|
+                    view.state().actor_object_flags(&attachee,h.object_flags)&0x0040_0000 != 0),
+                20 if cond.focus(0) == 1 => actor_target(1).and_then(|id| {
+                    let name = match input.triggerer {
+                        Actor::Npc(who,name) if Some(who)==id => name,
+                        _ => view.state().interaction.as_ref()?.mobile.as_ref()?.name,
+                    };
+                    Some(name.is_some() && name==u32::try_from(value(cond,1)?).ok())
+                }),
                 28 if cond.focus(0)==1 && actor(cond.focus(1))==Some(0) => view.state().interaction.as_ref().and_then(|i|i.sees_player),
                 31 if cond.focus(0) == 1 => view
                     .state()
@@ -2413,6 +2556,17 @@ impl Code {
                     *state.item_written_start.as_mut().ok_or_else(unresolved)? = start;
                     None
                 }
+                90 if view.state().heartbeat.is_some() => {
+                    let distance = view.state().heartbeat.as_ref().unwrap().scroll_distance;
+                    view.assign(
+                        locals,
+                        action.operand(0).ok_or_else(unresolved)?,
+                        distance,
+                        &mut temporaries,
+                    )
+                    .ok_or_else(unresolved)?;
+                    None
+                }
                 71 | 95 => {
                     let location = |focus| match focus {
                         0 | 1 => input.location(focus),
@@ -2571,7 +2725,7 @@ impl Code {
                     None
                 }
                 44 if (action.focus(0) == 1
-                    && attachment.event == Event::Standalone
+                    && matches!(attachment.event, Event::Standalone | Event::Heartbeat)
                     && attachee != "player")
                     || (action.focus(0) == 0
                         && attachment.event == Event::Tile
@@ -2708,7 +2862,15 @@ impl Code {
                         .extra_art_number = Some(n);
                     None
                 }
-                99 if matches!(action.focus(0), 1 | 10) && value(action, 1) == Some(9) => {
+                99 if matches!(action.focus(0), 1 | 10)
+                    && matches!(value(action, 1), Some(9 | 19))
+                    && value(action, 2) != Some(0) =>
+                {
+                    let event = if value(action, 1) == Some(19) {
+                        Event::Heartbeat
+                    } else {
+                        Event::Dialogue
+                    };
                     let script = value(action, 2).filter(|n| *n > 0).ok_or_else(unresolved)?;
                     let owner = if action.focus(0) == 1 {
                         attachee.clone()
@@ -2724,9 +2886,9 @@ impl Code {
                         .replacements
                         .entry(owner.clone())
                         .or_default()
-                        .insert(Event::Dialogue, script);
+                        .insert(event, script);
                     if let Some(events) = state.detached.get_mut(&owner) {
-                        events.remove(&Event::Dialogue);
+                        events.remove(&event);
                     }
                     None
                 }
@@ -2868,6 +3030,51 @@ impl Code {
                     scenery.toggled.push(object.object.record);
                     None
                 }
+                77 | 78 => {
+                    let owner = actor_target(action.focus(0))
+                        .ok_or_else(unresolved)?
+                        .map_or_else(|| "player".to_owned(), |id| id.key());
+                    let effect = value(action, 1).ok_or_else(unresolved)?;
+                    let cause = if action.opcode == 77 {
+                        Some(value(action, 2).ok_or_else(unresolved)?)
+                    } else {
+                        None
+                    };
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if let Some(cause) = cause {
+                        state
+                            .actor_effects
+                            .entry(owner)
+                            .or_default()
+                            .push((effect, cause));
+                    } else if let Some(list) = state.actor_effects.get_mut(&owner)
+                        && let Some(i) = list.iter().position(|&(id, _)| id == effect)
+                    {
+                        list.remove(i);
+                        if list.is_empty() {
+                            state.actor_effects.remove(&owner);
+                        }
+                    }
+                    None
+                }
+                93 if action.focus(0) == 1 && view.state().heartbeat.is_some() => {
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    if state
+                        .heartbeat
+                        .as_mut()
+                        .unwrap()
+                        .action
+                        .replace(ActorAction::KnockDown)
+                        .is_some()
+                    {
+                        return Err(unresolved());
+                    }
+                    None
+                }
                 57 => {
                     let owner = actor_target(action.focus(0))
                         .ok_or_else(unresolved)?
@@ -2980,7 +3187,7 @@ impl Code {
                 }
                 81 if matches!(attachment.event, Event::Dialogue | Event::Dying)
                     && action.focus(0) == 1
-                    && value(action, 1) == Some(9)
+                    && matches!(value(action, 1), Some(9 | 19))
                     && matches!(action.focus(3), 0 | 21) =>
                 {
                     // CALL_SCRIPT_EX targets the object's attachment, which can differ
@@ -2994,7 +3201,12 @@ impl Code {
                     {
                         return Err(unresolved());
                     }
-                    let (original, initial) = facts.dialogue_handler.ok_or_else(unresolved)?;
+                    let (event, handler) = if value(action, 1) == Some(19) {
+                        (Event::Heartbeat, facts.heartbeat_handler)
+                    } else {
+                        (Event::Dialogue, facts.dialogue_handler)
+                    };
+                    let (original, initial) = handler.ok_or_else(unresolved)?;
                     let (triggerer, location) =
                         if action.focus(3) == 21 && input.triggerer != Actor::Player {
                             (Actor::Player, facts.player_tile)
@@ -3004,7 +3216,7 @@ impl Code {
                     let number = state
                         .replacements
                         .get(&attachee)
-                        .and_then(|m| m.get(&Event::Dialogue))
+                        .and_then(|m| m.get(&event))
                         .copied()
                         .unwrap_or(original);
                     let position = usize::try_from(value(action, 2).ok_or_else(unresolved)?)
@@ -3014,14 +3226,14 @@ impl Code {
                             .state()
                             .detached
                             .get(&attachee)
-                            .is_some_and(|events| events.contains(&Event::Dialogue))
+                            .is_some_and(|events| events.contains(&event))
                     {
                         let View::Writable(state) = &mut view else {
                             return Err(unresolved());
                         };
                         let nested = Attachment {
                             owner: attachee.clone(),
-                            event: Event::Dialogue,
+                            event,
                             script: number,
                             initial,
                         };
@@ -3511,6 +3723,15 @@ impl Code {
                         }
                         47 if actor(action.focus(1)) == Some(0) => value(action, 0)
                             .and_then(|i| facts.skills.get(i as usize).map(|s| s.level)),
+                        47 if action.focus(1) == 1 && attachee == attachment.owner => {
+                            value(action, 0).and_then(|i| {
+                                facts
+                                    .attachee_skills
+                                    .as_ref()?
+                                    .get(i as usize)
+                                    .map(|s| s.level)
+                            })
+                        }
                         33 if actor(action.focus(1)) == Some(0) => value(action, 0)
                             .and_then(|i| facts.stats.get(i as usize).copied().flatten()),
                         _ => None,
@@ -4056,11 +4277,9 @@ impl Code {
                     if action.opcode == 35 {
                         facts.adjust(side, i64::from(a))
                     } else {
-                        facts.give(
-                            u32::try_from(a).map_err(|_| unresolved())?,
-                            side,
-                            actor(action.focus(2)).ok_or_else(unresolved)?,
-                        )
+                        let name = u32::try_from(a).map_err(|_| unresolved())?;
+                        let to = actor(action.focus(2)).ok_or_else(unresolved)?;
+                        facts.transfer(name, side, to, true)
                     }
                     .map_err(fault)?;
                     None
@@ -4946,7 +5165,8 @@ pub(super) mod tests {
                 Transfer::Item {
                     id: "key".into(),
                     from: 1,
-                    to: 0
+                    to: 0,
+                    optional: true
                 },
                 Transfer::Gold {
                     actor: 0,
@@ -5261,6 +5481,60 @@ pub(super) mod tests {
             npc_flags: None,
             locations: [None; 2],
             met: None,
+        }
+    }
+
+    #[test]
+    fn m169_departure_requires_distance_self_teleport_and_detachment() {
+        // distance(self, PC) -> temporary 0. If 15 <= distance, move self
+        // to the assigned standpoint and detach. Otherwise return.
+        let mut p = fixture(
+            4,
+            &[
+                (108, 71),
+                (112, 0x021501),
+                (196, 5),
+                (200, 0x0203),
+                (208, 15),
+                (240, 44),
+                (244, 0x03030301),
+                (256, 5000),
+                (260, 41),
+                (264, 55),
+                (284, 2),
+                (372, 5),
+                (504, 2),
+            ],
+        );
+        let handler = attachment("npc", Event::Heartbeat);
+        let eligible = |p: &Script, goal| p.code.departure_to(&State::default(), &handler, goal);
+        let home = (41, 55);
+        assert!(eligible(&p, home));
+        assert!(!eligible(&p, (41, 56)));
+        let mut input = invocation(&handler);
+        input.locations[1] = Some((10, 20));
+        for distance in [14, 15] {
+            input.locations[0] = Some((10 + distance, 20));
+            let mut state = State {
+                heartbeat: Some(HeartbeatContext::default()),
+                ..State::default()
+            };
+            p.execute(&input, &mut state).unwrap();
+            assert_eq!(
+                state.npc_teleport.map(|d| d.tile),
+                (distance == 15).then_some(home)
+            );
+            assert_eq!(state.detached.contains_key("npc"), distance == 15);
+        }
+        p.code.statements[1].condition.values[1] = 1;
+        assert!(!eligible(&p, home));
+        p.code.statements[1].condition.values[1] = 0;
+        p.code.statements[1].action.types[0] = 0;
+        assert!(!eligible(&p, home));
+        p.code.statements[1].action.types[0] = 1;
+        for action in [0, 8, 77] {
+            p.code.statements[2].action.opcode = action;
+            assert!(!eligible(&p, home));
         }
     }
 
@@ -6349,7 +6623,8 @@ pub(super) mod tests {
             Transfer::Item {
                 id: "follower".into(),
                 from: 3,
-                to: 1
+                to: 1,
+                optional: false
             }
         );
     }

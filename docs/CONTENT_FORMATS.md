@@ -647,6 +647,53 @@ blast victims. The normal action resolver checks the live target again.
 See the [cave and weapon regressions](../src/content/world/interaction/tests/targeting.rs)
 and [native acceptance and checkpoints](KNOWN_ISSUES.md#m152-ability-targeting).
 
+## M169 training and actor actions
+
+The PC has twelve basic and four technological skill words. In each
+word bits 0–5 count purchases and bits 6–7 hold training. Buying a point
+keeps the training bits and checks the governing stat at 6, 9, 12, 15
+or 18. A purchase contributes four internal units. Race, background,
+items and active effects modify that value. Effective governing stats
+below 6, 9, 12, 15 and 18 cap the result at 3, 7, 11, 15 and 19
+respectively, otherwise at 20. The sheet, training labels and DLG must
+distinguish investment, effective value and tier. See [training](DIALOGUE.md#trainer-responses).
+
+CE weapon speed and critical checks correspond to
+[strike resolution](../src/content/world/inventory/combat/resolution.rs).
+Training adds five to the speed rating of a wielded weapon using the
+relevant skill. In the fixed speed 10 comparison this lowers AP from
+five to three. Natural attacks and bare hands have no such weapon.
+Melee Expert removes the lighting penalty described below. Master protects
+against the ordinary critical miss roll. Malfunction, Fate and the
+defender's critical dodge are independent. Dodge first needs an incoming
+hit and an able defender. Skill determines dodge effectiveness. On a
+critical dodge the additional chance to cause an attacker critical
+failure is 0%, 10%, 50% or 100% according to training. Those percentages
+are not the chance of avoiding a strike.
+
+The hostile combat path can use a learned direct offensive action or
+a charged, single-use poison. CE `ai.c` (sub_4ABC70 and sub_4ABE20)
+and `mt_ai.c` (mt_ai_populate and sub_4CC930) distinguish the decision
+to try a special action, the list order and the item's eligibility.
+The unled roll is 25% or 50% depending on the AI packet's minimum
+combat distance. Above half fatigue learned actions have priority.
+Visibility, range, target filters and failure estimates still matter.
+The bounded executor shares the actor, AP, resistance, poison and
+stun recovery paths. It does not implement the full CE tactical planner.
+
+* The placed Gyr Dolours have Mental 3. Their learned Stun (36)
+  has an instantaneous End component. In the installed test the usual
+  WP 21 character failed the AI suitability check. A disposable low-WP,
+  low-resistance target was stunned and recovered. This accounts for
+  incapacitation independently of ordinary natural attacks.
+* Stout carries loose prototype 10095 with the Strong Poison program.
+  The `Item_Used` offensive entry has priority 2 and range 2. It
+  applies a dose of 290 through the normal poison channel. The item
+  need not be equipped or selected on every turn. The installed test
+  calls the combat selector against the player and checks one consumed
+  identity, the resisted dose and no reuse. A native encounter may
+  finish without this action.
+
 ## M165 combat ratings and poison
 
 ### Inventory values

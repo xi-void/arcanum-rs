@@ -75,7 +75,8 @@ pub(super) fn supported(p: &Program) -> bool {
         && p.missile.is_none()
         && !p.ai.is_empty()
         && p.components.iter().all(|c| {
-            matches!(c.phase, Phase::Begin | Phase::Callback)
+            (matches!(c.phase, Phase::Begin | Phase::Callback)
+                || c.phase == Phase::End && c.stuns() && p.duration.is_none())
                 && c.apply.is_empty()
                 && matches!(
                     c.operation,
@@ -162,6 +163,87 @@ pub(super) fn ai_accepts_spell(
 }
 
 impl InventoryReader {
+    // mt_ai.c sub_4CC930 enumerates charged item spells independently
+    // of OIF_VALID_AI_ACTION. Restrict this path to single-use, direct
+    // offensive food. The item must still be in the caster's inventory.
+    pub(super) fn offensive_consumable(
+        &mut self,
+        w: &mut InteractiveWorld,
+        caster: &Target,
+        mut target: Target,
+        now: Duration,
+    ) -> bool {
+        let Some(id) = caster.mobile().filter(|id| id.kind == 2) else {
+            return false;
+        };
+        if !targeting::sees(w, caster.tile, target.tile, false) {
+            return false;
+        }
+        let owner = w.actor_owner(id);
+        let Ok(layout) = w
+            .records(&mut self.vfs)
+            .layout(&w.cache.inventory.state, &owner, None)
+        else {
+            return false;
+        };
+        for item in layout.items.into_values() {
+            if item.category != 9
+                || item.stats.spell_mana_store == 0
+                || item.effective.appearance.use_script.unwrap_or_default() != 0
+                || item.stats.complexity.unwrap_or_default() > 0
+                    && caster.aptitude <= 0
+                    && item.stats.effective_power(caster.aptitude) <= 0
+            {
+                continue;
+            }
+            let Some(spell) = item.stats.spells[0]
+                .filter(|&n| n != 10000)
+                .map(|n| n as usize)
+            else {
+                continue;
+            };
+            let Ok(p) = w.cache.inventory.program(spell) else {
+                continue;
+            };
+            if !p.item_used
+                || !p.aggressive
+                || !p.ai.contains_key("ai_offensive")
+                || p.duration.is_some()
+                || !supported(&p)
+                || !p.components.iter().any(|c| {
+                    matches!(
+                        c.operation,
+                        Operation::Vital {
+                            heal: false,
+                            channel: Channel::Poison,
+                            ..
+                        }
+                    )
+                })
+                || p.components.iter().any(|c| c.phase != Phase::Begin)
+                || !valid_target(&p, caster, &target)
+                || !ai_accepts_spell(&p, caster, &target, &mut w.cache.inventory.skill_random)
+            {
+                continue;
+            }
+            let cast = Cast::new(id, target.subject.clone(), spell, "ai_offensive");
+            let before = target.poison;
+            let key = item.id.key();
+            let inv = &mut w.cache.inventory;
+            let ap = inv.pay_combat_ap(Some(id), 4);
+            inv.state.put(item, Place::Consumed, None);
+            inv.revision += 1;
+            self.apply_follower_begin(w, &cast, &mut target, (&p, caster.aptitude, 0), now);
+            w.cache.inventory.combat.log(
+                json!({"event":"consumed","caster":id.key(),"item":key,"target":target.subject,
+                "spell":spell,"ap_spent":ap,"poison_before":before,"poison_after":target.poison}),
+            );
+            w.refresh_spell_state();
+            return true;
+        }
+        false
+    }
+
     pub(super) fn start_follower_cast(
         &mut self,
         w: &mut InteractiveWorld,
@@ -326,10 +408,14 @@ impl InventoryReader {
         binding.resistance = resistance;
         binding.maximum = target.maximum;
         let mut callback = None;
-        for c in p.components.iter().filter(|c| c.phase == Phase::Begin) {
+        for c in p
+            .components
+            .iter()
+            .filter(|c| c.phase == Phase::Begin || c.phase == Phase::End && c.stuns())
+        {
             match &c.operation {
                 Operation::Vital { .. } => {
-                    self.apply_actor_vital(
+                    let applied = self.apply_actor_vital(
                         w,
                         target,
                         c,
@@ -337,6 +423,13 @@ impl InventoryReader {
                         resistance,
                         Some(&Subject::Mobile(cast.caster)),
                     );
+                    if applied
+                        && c.stuns()
+                        && target.can_stun()
+                        && let Ok((art, clip)) = self.prepare_stun(w, target)
+                    {
+                        w.begin_stun(target, &mut binding, art, clip);
+                    }
                 }
                 Operation::Eye { index, play, .. } => {
                     let (effect, fx) = self.start_attachment(
@@ -363,7 +456,7 @@ impl InventoryReader {
                 _ => unreachable!("validated direct-action spell"),
             }
         }
-        if let Some((due, left)) = callback {
+        if callback.is_some() || binding.stun.is_some() {
             w.cache.inventory.magick.active.push(Active {
                 scroll: None,
                 trap_origin: None,
@@ -374,11 +467,12 @@ impl InventoryReader {
                 due: None,
                 ticks: None,
                 aptitude,
-                callback: Some(due),
-                callback_left: Some(left),
+                callback: callback.map(|v| v.0),
+                callback_left: callback.map(|v| v.1),
                 ending: false,
                 center: Some((w.map.clone(), target.tile)),
             });
+            w.refresh_spell_state();
         }
     }
 }

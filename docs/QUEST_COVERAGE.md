@@ -1,6 +1,6 @@
-# Campaign quest coverage · M159 census through M168 Black Root
+# Campaign quest coverage · M159 census through M169 regional training
 
-M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) for scope. Keep dedicated training and divine tests for later. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
+M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) and [trainer inventory](TRAINER_COVERAGE.md) for scope. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
 
 [Main routes](#1-main-campaign-and-alternative-progression) · [Regional jobs](#2-regional-side-quests-and-companions) · [Bessie's mine](#quest-031-mine-audit) · [Companions](#companion-jobs-recruitment-and-personal-events) · [Mastery](#3-skill-and-magickal-college-mastery) · [Ancient Gods](#4-ancient-gods-blessings-curses-and-altars)
 
@@ -370,15 +370,15 @@ Carter §03 supplies the roster and route leads. The DLG join survey also captur
 
 ### Skill training · §04
 
-Defer the actual mastery runs. Preserve camera 5607, access to the Boil and Caladon, both knights, and the pre-negotiation council. Treat 1098 and 1141 as regional playtest dependencies even if not seeking the title. They count once here. No matching journal entries found in the checkpoint sample for these 17 IDs. A nearby save only gives geography or an input. T is the training index. Typical DLG guards pair `tr N 2` and `tr N -2` for exactly Expert and `sk N 18` for base qualification. Verify specific thresholds, temporary bonuses, fees, insufficient skill, already trained, and persistence of rank 3 independently of journal completion. The earlier teacher in parentheses is one expert lead from Carter.
+Include ordinary training and relevant skill masteries in regional coverage. Preserve camera 5607, access to the Boil and Caladon, both knights, and the pre-negotiation council. Treat 1098 and 1141 as regional playtest dependencies even if not seeking the title. They count once here. The original census found no matching journal entries in its sample for these 17 IDs. T is the training index. Typical DLG guards pair `tr N 2` and `tr N -2` for exactly Expert and `sk N 18` for an effective skill of at least 18. Verify specific thresholds and persistence of rank 3 independently of journal completion. The earlier teacher in parentheses is one expert lead from Carter.
 
 | ID, skill and origin | Resources | Activation and branching | Writes and award | State and open checks |
 |---|---|---|---|---|
 | 1004 T0 Bow · Caladon | D1008 S2117 | Kietzel after relocation U06 (Dernholm elite captain). Ruins of Szabo torch shots, last right, bring Ecclesiastes 2001 vs keep it. | 246 · 800/0, R1012 | U. Test ranged scenery, prior possession and death. |
-| 1105 T1 Dodge · Stillwater | D1626,1672,1680 S1675–76 | Adkin Chambers (Herkemer). Vengeance against Stout. Ask before melee training, compare f2291, skill 18 vs 20, kill before promise and different proof paths. | 12346 · 8500/−100, R1013 | U. Compare 1116, 1114 and cure first. |
-| 1116 T1 Dodge · Stillwater | D1626,1672,1680 S1676 | Alternate explicit demand for eyes 5660. Return with vs without them. Compare resolving the dispute at skill <20, then returning at 20. | 1234 · 8500/−100, R1013 on training | U. Check death credit, corpse loot and double-award prevention. |
-| 1114 T2 Melee · Dernholm | D1672,1680,1626 S1674,1710 | Stout (Herkemer) asks for Lady Druella. Survive Gyr Dolours, secure consent by bargain vs coercion, bring her back or lose either NPC. | 12346 · 8500/−50, R1014, check R1074 and −300 branch | U DE. Preserve both knights before accepting. |
-| 1115 Druella · restore sight | D1680,1672,1626 S1675 | Obtain potion 3603, tell Chambers and restore sight vs betray or lose him. Check couple in Roseborough. | 12456 · 6400/+100, f2292, extra +100 F | U. Separate training result from compassionate outcome. |
+| 1105 T1 Dodge · Stillwater | D1626,1672,1680 S1675–76 | Chambers' revenge, opening dodge at E20. | 12346 · 8500/−100, R1013 | P a M169, both turn-in orders, missing proof and refusal. |
+| 1116 T1 Dodge · Stillwater | D1626,1672,1680 S1676 | Separate proof demand after the cure. D1626.263 accepts E18. | 1234 · 8500/−100, R1013 on training | P a M169, cure first while Stout lives. |
+| 1114 T2 Melee · Dernholm | D1672,1680,1626 S1674,1710 | Stout's commission opens at E18. Quest completion precedes training. | 12346 · 8500/−50, R1014 | P a M169, negotiated and coerced returns. |
+| 1115 Druella · restore sight | D1680,1672,1626 S1675 | Stout gives 3603 on a willing return. | 12456 · 6400/+100, f2292, extra +100 F | P a M169, before or after Dodge and Roseborough reload. |
 | 1097 T3 Throw · Black Root | D1497 S1501 | Clarissa Shalmo (Lianna). K'na Tha, thrown switches, return Azram's Star 2019 vs keep it and attack (179/181). | 12456 · 4600/0, R1015 on training | U RD. Test low INT and Clarissa's death. |
 | 1153 T3 practice · Black Root | D1497 | Clarissa's remedial branch. Improve to 18, return with 1000g or remain short. | 24 · 1700/0, −1000g R1015 | U. Check practice after obtaining Star. |
 | H01 T4 Backstab · Roseborough | D2853 | Dr Edmund Craig after Mr Black or Razzia. Skill 18, accept training vs refuse, survive subsequent attack. | rank, rumor 2166 | U. Check actual hostility and training retained. |
@@ -393,6 +393,88 @@ Defer the actual mastery runs. Preserve camera 5607, access to the Boil and Cala
 | 1113 T13 Firearms · Ashbury | D1655–56 S1658,1663,3090 | William Thorndop (Doc Roberts). Follow messenger. Save Mrs Rolland from gang before execution, compare seven kills v1031, hostage death and resurrection. Demand title vs compassion. | 1234 g6 u · 8500/+75, training −100 R1020 vs 2022 F and +100 branches | U. Check combat order, forced failure and restoration. |
 | 1112 T14 Pick Locks · Roseborough | D1665–66 S1670 | Mrs Morgan after Garret or Adam Maxwell. Smuggle tools through Caladon police prison, sneak vs kill guards. Train with J.T. before he dies. | 1246 · 8500/−40, f2277 R1021 | U. Compare 1102 and 1121 exclusions. |
 | 1099 T15 Disarm Traps · Caladon | D1510 S1517,2242,2249,2536 | McPherson after Thrayne Iron Heart. Enter house maze, survive traps, final door vs teleport, report back before trainer dies. | 12346 g3 · 4600/0, 2815 R1022 | U. Check PC/global progress separately. |
+
+#### M169 branch matrix
+
+The [trainer inventory](TRAINER_COVERAGE.md) and [save index](SAVEGAMES.md#m169-regional-training)
+give the prerequisites. These results use the mounted English campaign.
+Arcanum5 wins D1619, D1626, D1672 and D1680 over Arcanum3 and S2037
+over Arcanum2. In particular the winning training rows explicitly add
+R1013 or R1014. The death scripts and lair heartbeats are from Arcanum2.
+Loose `rules/effect.mes` supplies 177 and 178. Use the module journal,
+reward rules and PATCH1 overrides described above.
+
+| Fork | Installed execution and resulting state |
+|---|---|
+| Stout before Chambers | D1672.3/14 asks about melee at A or E. E17 leads to .82, E18 to .81. Refusing .156 leaves 1114 Mentioned. Return .15,155,176 to accept and discover area 41. Without the Lady, .16,181 keeps Accepted. |
+| Chambers before or after the commission | D1626.47 requires exactly E. His first attack uses .82 at 20 and .83 through 19. At 18, leave via .192 and return with 20. .127 leaves 1105 Mentioned, .143,135,130 accepts later. .152,159 leaves Accepted. The direct promise uses .125,135,130. |
+| Rescue | Area 41 is on map 5000. S1710 reveals actors on 1114 Accepted and puts the Lady prone. S2713 counts deaths in v1074. At six it calls S1680.36, releasing her protection. S2826 also checks above six. Process queued dialogue calls before the next heartbeat, as the viewer does. The run killed all eleven S2713 actors before talking. |
+| Refusal and death | D1680.196,213,225 leaves 1114 Accepted and botches the unknown 1115. No escort. Killing her runs S1674, sets f2290 and botches 1114. D1672.17 becomes available in place of delivery. |
+| Bargain | D1680.4,38 and the duel story lead to .181 if pledged, or .182,188 if unpledged. .194,202,227 gives 1114 Achieved and R1074. S1680.10 uses forced follow without a capacity test and adds 178 (+2 BE, +2 CH, +5 Persuasion). Virgil stays. The same Lady arrives in Dernholm after reload. |
+| Coercion | .196,215,455 costs 300 raw alignment. 1114 remains Accepted. D1672.18,192 takes the unwilling return, .239 completes and .241 leads to .244 Melee Master. Leaving via .245 keeps Stout alive and 1115 unknown. |
+| Willing delivery | D1672.19,191 reaches .195 for 1114 Completed, 8500 XP, −50, 1115 Mentioned and the existing 3603. .197 reaches .200 for Melee Master and R1014. The escort ends and 178 and R1074 are removed. .203 starts a fight. .201 leaves him alive. |
+| Death after the promise | S1676 sets f2291. For either Dodge quest at Mentioned or Accepted it tries to transfer the existing 5660, then sets Achieved. S3059 reveals the eyes on insertion. A full grid can leave hidden eyes on the body while the quest advances. Make room before the kill. |
+| Death before the promise | D1672.3,81,97 then combat. Stout dies before Melee training and the eyes stay with him. D1626.99,337,340,344 accepts your word. Dodge M, Melee E, 1105 Mentioned and 1116 Completed. These two journal entries can coexist. |
+| Both masters | After Stout dies D1680.374,382,387 accepts 1115. D1626.5,163,168 turns over 5660 for .170, 1105 Completed and Dodge Master. .173,199,204,207,212,221 delivers the cure. The two hand-ins give 8500 XP/−100 and 6400 XP/+200/+1 Fate respectively. 1116 stays unknown. |
+| Cure before revenge | With 1105 untouched and Stout alive, .4,201,213,401,354,253 completes 1115 and accepts 1116. Melee is M, Dodge still E. D1672.13,253 starts combat. After the kill .315,263,272,221 completes 1116 with Dodge Master, leaving 1105 unknown. |
+| Chambers killed first | S1675 sets f2286 and botches 1115 before it appears. D1672.153 reaches .208. At Persuasion 11 the response is .211, at 12 .210 proposes lying to Druella. .223,228,176 accepts 1114. The persuasive line is one way into the lie. D1680.39,121,143 sustain the deception through the bargain and 1114 Achieved. |
+| Lost potion | Dropping 3603 before speaking removes .4 while .5 remains. Pick it up, give it to Virgil and use .4,199,204,207,212,223,163,168,171 to cure first and finish 1105. Chambers now holds both original item identities. |
+| Full pack at delivery | With no other ground item, D1672.191 fails safely on .190. The hidden gift stays on Stout and no quest reward is paid. With an item at the PC's feet the junk pile receives the potion, S3059 reveals it and the handover succeeds. |
+| Sight | D1626.207 or .201 calls S1626.10 to remove effect 177 originally applied by S2037. DX/PE recover from 1/1 to 17/14. D1626.211 sets f2292, takes 3603, completes 1115 and explicitly adds 100 alignment and one Fate Point over the journal award. |
+| Reunion | Druella's departure is armed in Dernholm. Telling the cured Chambers she is waiting arms his own departure. Each script moves its owner independently. The [direct journey](#roseborough-reunion) tests both without a return to the barracks. |
+
+These are semantic world tests. Travel uses the existing map arrival
+helper and combat uses equipped weapon impacts with the death queue.
+They do not measure native journey timing, real-time combat difficulty,
+every countdown or the minimum kill count. Other Completed writes,
+all low-intelligence variants and every cross-product of the two Dodge
+ledgers remain outside this evidence.
+
+##### Roseborough reunion
+
+The two trips use ordinary Heartbeat slot 19. Neither has a timed
+reunion callback. Neither is awarded by changing a training rank.
+
+* **Druella.** D1680.387/388 accepts 1115 and transfers control to
+  S1680.38–40. The potion refusal .383/385 also goes to .38, with
+  Other Completed instead. These statements assign her day and night
+  standpoints and replace her heartbeat with S3072. It moves her to
+  (111957,96972) when the party is far enough away, then detaches.
+  It does not test the cure. The separate S3073 on the refused,
+  coerced and broken-pact controls does not order this trip.
+* **Chambers.** D1626.212/216 requires 1114 Completed, f2290 clear
+  (Druella alive) and f2291 set (Stout dead). S1626.19 and the .221
+  farewell through S1626.15 set his standpoints and call S2037.10 to
+  set heartbeat local 2. Once local 1 (blindness initialized) and
+  local 2 are set, a pulse at distance ≥15 moves him to
+  (111956,96974), subtracts one from v1062 and detaches. Their night
+  standpoints are (111946,96971) and (111946,96973) respectively.
+  S1680, S3072, S3073 and S1626 come from Arcanum2. The effective
+  S2037 and the three dialogues come from Arcanum5.
+
+**Native finding.** On the maintainer's first direct journey only
+Chambers was present. Approaching the barracks on a later trip let
+Druella depart. Earlier automated play moved the PC to (79052,105592)
+and advanced ten seconds in Dernholm before going to Stillwater.
+That gave S3072 a local pulse. Even the old **Claim Dodge** and
+**Both masters** checkpoints already contain the detached heartbeat.
+The [revised route](../src/content/world/interaction/tests/trainers.rs)
+leaves both departures pending until travel. [Native save replays](../src/content/world/interaction/tests/trainers/reunion.rs)
+also cover the route where 1105 and 1116 are both unknown.
+
+**Direct journey control.** The installed overland planner rejects
+a single straight waypoint from this Stillwater save. The replay uses
+Raethrys's learned Teleportation and previously discovered area 13.
+This tests a direct journey without inferring how the maintainer
+travelled. Matching the elapsed time between the two native saves
+in Stillwater did not move Druella. The spell's destination picker
+selected (112027,96883) from PATCH1's `mes/gamearea.mes`. Streaming
+the residence by camera from there left her departure pending.
+Positioning the PC at the residence activated it without loading the
+barracks. The separate source control walked into range after panning
+over Druella at all six zoom levels. See the
+[scheduling exception](SCR_COVERAGE.md#one-shot-departures) and
+[native retest](SAVEGAMES.md#m169-reunion-retest).
 
 ### Tulla trials · 10.30
 
@@ -549,12 +631,10 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 
 ## Regional testing order
 
-**Outstanding after M168.** Keep regional trainer interactions and the
-associated [Master quests](#3-skill-and-magickal-college-mastery) open.
-Reuse the [matched social saves](SAVEGAMES.md#m168-black-root-playtest)
-for remaining Persuasion and Haggle comparisons, including native checks
-of dialogue thresholds and merchant prices. Track effective skill,
-investment and training separately.
+**Regional scope.** Include ordinary trainers and associated skill
+masteries as each region is covered. [M169](TRAINER_COVERAGE.md)
+records the remaining service and mechanical checks. Keep the college
+trials and Ancient Gods separate.
 
 **Controls.** Use Raethrys for magick, spell-dependent shortcuts, evil alignment and the later campaign. Use Esquire for technology, firearms, crafting and the second route. Confirm the actual sheet in each slot. SH's tech run, LL and the first two BT saves are J.G. Landje controls. They cannot establish an Esquire replay. Record effective INT, CH, reaction, race, sex, aptitude, training, party, current hour and story state before a split. Keep unrelated variables fixed. No need to replay a whole campaign for each branch.
 

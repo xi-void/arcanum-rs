@@ -1,5 +1,24 @@
 # NPC dialogue
 
+## Trainer responses
+
+See [regional coverage](TRAINER_COVERAGE.md) for the speaker lists.
+CE `dialog.c` reads the first unsigned digit run and then a signed
+integer (`sub_4167C0`). Thus `tr14-1` accepts Pick Locks training
+through Apprentice. A negative threshold is an inclusive upper bound
+on the magnitude. A positive threshold is an inclusive lower bound.
+`tr` reads the tier and `sk` reads effective skill after modifiers
+and attribute limits. Neither reads character points spent.
+
+`T:` generates a menu and an unpaid quotation. Paying stages the
+rank and both balances. Already trained and unqualified characters
+get the corresponding generic reply. `et` checks Expert prerequisites
+and jumps to a speaker-specific offer, whose own DLG sets the price.
+For example D1727.18/20 use compact training guards and jump to
+216/193. D1619 uses explicit conditions and a separate Haggle route.
+
+## Starting and following a conversation
+
 With Classic active, hover an NPC to read their description in the bottom HUD.
 Left-click to approach and talk. Click a response to continue or leave.
 **Escape** is reserved for [recovery and debug play](#dialogue-exits).

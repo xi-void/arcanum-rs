@@ -6,7 +6,7 @@ const SCHUYLER: &str = "000000000000000018f299976febe91000002e9a00000006";
 const TARANT: &str = "000000000000000018f2e8f9af2f4f860001f1e400000001";
 const HD: (u32, u32) = (1920, 1080);
 
-fn settle_view(world: &mut InteractiveWorld, camera: &Camera, zoom: Zoom) {
+pub(super) fn settle_view(world: &mut InteractiveWorld, camera: &Camera, zoom: Zoom) {
     let deadline = Instant::now() + Duration::from_secs(120);
     while !world.prepare_view(camera, HD, zoom, (0, 0)).unwrap().ready {
         assert!(Instant::now() < deadline);
