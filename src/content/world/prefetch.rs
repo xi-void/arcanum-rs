@@ -312,6 +312,7 @@ pub struct InteractiveWorld {
     pub(super) dialogue: Option<super::super::dialogue::Conversation>,
     pub(super) farewell: Option<super::npc::Farewell>,
     pub(super) world_map_request: bool,
+    pub(super) follower_sheet_request: Option<String>,
     pub(super) heartbeats: super::heartbeat::Scheduler,
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
@@ -417,6 +418,7 @@ impl InteractiveWorld {
             dialogue: None,
             farewell: None,
             world_map_request: false,
+            follower_sheet_request: None,
             heartbeats: Default::default(),
             dialogue_status: None,
             follower_aim: None,
@@ -1096,6 +1098,7 @@ impl InteractiveWorld {
             Some(interaction::Action::Npc(_))
         ) {
             self.dialogue_status = None;
+            self.follower_sheet_request = None;
         }
         let steps = self.cache.approach(key, run);
         self.pending_use = steps.map(|_| key);

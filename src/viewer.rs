@@ -60,9 +60,14 @@ struct InteractionUpdate {
 
 fn update_interactions(
     world: &mut InteractiveWorld,
-    hud: Option<&mut Hud>,
+    mut hud: Option<&mut Hud>,
     reader: Option<&mut InventoryReader>,
 ) -> InteractionUpdate {
+    if let Some(key) = world.take_follower_sheet_request()
+        && let Some(hud) = hud.as_deref_mut()
+    {
+        hud.open_follower_sheet(world, key);
+    }
     let inventory = match (world.take_container_request(), hud, reader) {
         (Some(target), Some(hud), Some(reader)) => {
             Some(hud.open_inventory(reader, world, Some(target)))
@@ -3949,6 +3954,8 @@ impl Viewer<'_> {
                 };
                 if vertical != 0. && hud.journal_open() {
                     action = hud.journal_scroll_action(self.cursor, vertical > 0.);
+                } else if vertical != 0. {
+                    hud.scroll_schemes(self.cursor, vertical > 0.);
                 }
             }
             WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. } => return true,

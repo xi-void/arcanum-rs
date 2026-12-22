@@ -101,6 +101,7 @@ impl Session {
             character.critter_flags2 = defaults.appearance.critter_flags2.unwrap_or_default();
             character.critical_body = defaults.critical_body;
             character.name = defaults.player_name;
+            character.level_scheme = defaults.level_scheme;
             character.background_text = defaults.background_text;
             character.portrait = defaults.portrait;
             character.basic_skills = defaults.basic_skills;
@@ -1243,6 +1244,7 @@ impl InteractiveWorld {
             .collect::<Vec<_>>();
         json!({
             "statistics": stats, "skills": rules.skills, "colleges": rules.colleges,
+            "level_scheme": self.advancement_scheme(None), "scheme_names": rules.scheme_names,
             "reputations": self.reputation_entries().map(|(id, minute, description)| json!({ "id": id, "minute": minute, "description": description })).collect::<Vec<_>>(),
             "found_schematics": self.cache.inventory.character.found_schematics,
             "spells": spells, "degrees": degrees, "wield_effects": wield_effects, "sources": rules.sources
@@ -1260,25 +1262,13 @@ impl InteractiveWorld {
     ) -> Result<(), String> {
         let stats = self.character_statistics();
         let session = &mut self.cache.inventory;
-        let history = if undo {
-            Some(
-                session
-                    .purchases
-                    .iter()
-                    .rposition(|p| *p == purchase)
-                    .ok_or("Only purchases made during this visit can be refunded")?,
-            )
-        } else {
-            None
-        };
-        session
-            .character
-            .invest(purchase, &session.rules.progression, &stats, undo)?;
-        if let Some(index) = history {
-            session.purchases.remove(index);
-        } else {
-            session.purchases.push(purchase);
-        }
+        session.character.invest_in_session(
+            purchase,
+            &session.rules.progression,
+            &stats,
+            undo,
+            &mut session.purchases,
+        )?;
         session.revision += 1;
         self.cache.update_character_movement();
         Ok(())

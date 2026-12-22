@@ -162,6 +162,7 @@ pub(super) fn npc_character(
     pc.basic_skills = std::array::from_fn(|i| array(67, i, defaults.basic_skills[i] as i32) as u32);
     pc.tech_skills = std::array::from_fn(|i| array(68, i, defaults.tech_skills[i] as i32) as u32);
     pc.colleges = std::array::from_fn(|i| array(69, i, defaults.colleges[i] as i32) as u32);
+    pc.degrees = std::array::from_fn(|i| array(69, 17 + i, defaults.degrees[i] as i32) as u32);
     pc.mastery = instance
         .and_then(|o| o.field(69))
         .map_or(defaults.mastery, |field| {
@@ -558,7 +559,9 @@ impl Session {
         if pc.spell_flags & 0x2003c == 0 {
             Self::apply_wielded(&self.wielded, &self.state, Some(id), pc, &mut rules);
         }
-        self.equipment_statistics(pc, &rules, Some(id), 0)
+        let mut stats = self.equipment_statistics(pc, &rules, Some(id), 0);
+        stats.next_level_xp = self.rules.progression.next_threshold(stats.level);
+        stats
     }
     pub(in crate::content::world::inventory) fn damage_vital(
         &mut self,
@@ -1488,6 +1491,7 @@ mod tests {
                 w.cache.scripts.followers.insert(
                     id.key(),
                     script::party::Follower {
+                        scripted: false,
                         leader_level: 1,
                         name: 0,
                         forced: true,

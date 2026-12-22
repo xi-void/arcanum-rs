@@ -1,5 +1,105 @@
 # Native savegames
 
+## M170 follower checkpoints
+
+Native acceptance is pending. From the repository root, start with the
+isolated Kree save. Use Load Game for the remaining rows, or replace
+the slot ID in this command. Save experiments to new slots.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m170-playtest"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc --load-slot 000000000000000018f1cbaff239b952000b1a9800000000
+```
+
+| Load order | Slot ID | Check |
+|---|---|---|
+| 1 · Kree statue | `000000000000000018f1cbaff239b952000b1a9800000000` | Ask Virgil about himself. Close, repeat and compare right-click portrait → Character Sheet. Check Dread Armour, level 21 and Automatic. |
+| 2 · M170 - Automatic | `000000000000000018f38b1b59b88128000221e100000003` | One XP short of level 22. Cycle Virgil and Magnus, then gain XP and inspect spending. |
+| 3 · M170 - Manual | `000000000000000018f38b1b621e6fdb000221e100000005` | Virgil level 25 with five points, Magnus level 12 on Automatic. Buy Harm under Black Necromancy or Hardened Hands then Weaken under Morph. Undo in the same visit. Try navigation, reloading and the upper-right scheme button. |
+| 4 · M170 - Harm | `000000000000000018f38b49d1184f5c000223f300000001` | Turn-based encounter, Virgil acts first. Watch for direct damage. |
+| 5 · M170 - Weaken | `000000000000000018f38b4f52380bd1000223f300000003` | Real-time encounter. Check the opening debuff, fatigue and upkeep while the enemy lives. |
+| 6 · identify scroll test | `000000000000000018edb3b5e6a881620005995f00000001` | Stand still. Check the wounded PC receives each paid heal and Virgil stops near full HP. |
+| 7 · magnus | `000000000000000018f1c70fe6e8dd55000aeba700000000` | Evil Raethrys. Listen to the refusal, continue, end and talk again. |
+| 8 · M155 - Magnus before recruitment | `000000000000000018f1c9543525bf24000aff7900000005` | Second original refusal control. |
+| 9 · M170 - Eligible | `000000000000000018f38af962895e4800021fd300000001` | Repeat the same invitation. Magnus should join. |
+| 10 · M170 - Schemes | `000000000000000018f394d57bfa219700026ad200000001` | One XP before level 26. Player Warrior (66), Virgil User Test Scheme (1) with five banked points, Magnus on his original scheme (93). |
+
+### Scheme selection replay
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m170-playtest"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc --load-slot 000000000000000018f394d57bfa219700026ad200000001
+```
+
+1. Open the player sheet. Press the upper-right button. Check the blue
+   Warrior heading. Select No Scheme, User Test Scheme and Warrior again.
+   The balance should hold. Switch tabs and use the bottom cogwheel to
+   check learned and found schematics.
+2. Right-click Virgil's portrait and choose Character Sheet. Open the same
+   list. Try the arrows, wheel, trough and thumb. Select No Scheme and
+   check that all five points are available. Choose Virgil **91** to
+   restore his original behavior. Hover to distinguish the other Virgil
+   entry, **101**. Choose User Test Scheme again. Confirm Magnus retains
+   his own scheme. Save to a new slot, restart and verify the selections.
+3. Gain XP from ordinary play. With the checkpoint selections, Virgil
+   reaches level 26 and spends six points raising IN from 12 to 18.
+   Magnus advances independently to level 13. The player runs Warrior.
+   Reload the checkpoint, choose No Scheme and compare the retained points.
+
+Slot 10 derives from the unchanged Manual checkpoint. Scheme choices
+use ordinary selection operations. Only PC experience was moved to one
+below the next threshold. Verify that slot separately with
+`(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SCHEMES.sha256)`.
+
+### Recruitment replay and original M170 fixture preparation
+
+For Magnus, ask what the problem is, reconcile, ask his name and excuse
+yourself. Reopen, ask his name and why he protects it. Thank him for the
+lesson. Ask about the establishment, his reason for loitering, the ring
+and what the Schuylers are concealing. Offer to work together. This avoids
+the separate etiquette exchange. D1046 response IDs for reproduction are
+`7 254 258 263 20`, then `8 40 46 50 55 62 76 122 130 135 140 155 181 194`.
+The refusal continues to 201. The eligible route reaches 198.
+
+**Fixture preparation.** Rows 1 and 6–8 are unchanged copies. The first five generated
+M170 slots derive from Raethrys's `magnus` save. Eligible uses background
+0, alignment +500 and base CH 12. Automatic follows the actual join and
+sets PC XP to 179299. Manual switches only Virgil and awards enough XP
+for four level gains through progression. Both combat slots branch from
+the original evil save, switch Virgil to manual and award two level gains.
+They buy the named spell and its prerequisites, seed the skill RNG at 42
+and start combat with unrecruited Magnus as a disposable enemy. No spell
+has been selected or paid for at save time. These encounters are isolated
+from the recruitment checks. Equipment was left intact. Generated slots
+clear the camera offset and have no thumbnail.
+
+To check the initial nine copies before playing, use
+`(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)`.
+The optional installed-test export is restricted to this store and
+replaces its named M170 slots. Normal tests leave the store unchanged.
+
+**Verification before native acceptance.** After restoring the selector,
+the default and windowed portable suites passed (388 and 440). Eleven
+installed gameplay and eight installed windowed checks passed. A fresh
+process loaded the saved selections and verified point balances before
+and after a level gain. With the Harm-trained Virgil and the PC reduced
+to 5 HP in memory, the first action was Major Healing (62, 20 fatigue).
+Minor Healing remained the correct spell in the high-resistance M110
+control. The M156 learning, found pages and crafting checks also passed.
+
+Offscreen Vulkan on Intel HD 520 covered both Classic type profiles
+at 800×600/100%, 1280×720/125% and 1920×1080/175%. The 12 selector
+captures are under `target/m170/schemes/{player,virgil}-schemes-{original,readable}-{800,1280,1920}.png`.
+The checks cover rendered HUD layers, hit regions, scrolling, dialogue
+text and speech selection. Physical controls, live presentation and
+audible playback still require the maintainer's replay.
+
+## Campaign save index
+
 [Tarant and Cumbria](#tarant-and-cumbria-playtest) · [M169 reunion retest](#m169-reunion-retest) · [M169 regional training](#m169-regional-training) · [M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
 
 Final character confirmation starts a new campaign at the original Crash Site. Press **Escape** or click the HUD menu
@@ -75,7 +175,7 @@ stream unchanged. Earlier version 1 files without the quest field retain
 their script flags and initialize quests to their new-game defaults. Active
 conversations and interpreter temporaries are transient.
 
-Recruitment and waiting belong to the session's `scripts.followers` table, keyed by the original NPC identity. Formation, active orders and the last leader level are saved with the relationship. An older save without this table starts with no recruited followers. Items keep their original owner identity across maps. Actor deltas retain damage, fatigue and automatic advancement. Spell-created followers keep their identities, orders and caster relationship inside the active spell. Ending a control spell releases its orders with the binding.
+Recruitment and waiting belong to the session's `scripts.followers` table, keyed by the original NPC identity. Formation, active orders, scripted recruitment and the last leader level are saved with the relationship. An older save without this table starts with no recruited followers. Items keep their original owner identity across maps. Actor deltas retain damage, fatigue, purchased statistics, unspent points and any advancement scheme override. Missing selections default to No Scheme for the player and the original scheme for NPCs. Earlier manual followers load with No Scheme. Purchase undo histories end on reload. Spell-created followers keep their identities, orders and caster relationship inside the active spell. Ending a control spell releases its orders with the binding.
 
 Writes sync a complete temporary file in the save directory before publishing
 it atomically. Loads validate the header, checksum and saved state, rebuild

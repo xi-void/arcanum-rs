@@ -1,5 +1,37 @@
 # Gameplay HUD themes
 
+## Follower sheets
+
+Classic maps `previous-follower` and `next-follower` to interface ART
+827/828. The arrows cycle active portraits by stable actor ID when
+there is more than one. The upper-right button opens the `schemes` page
+for players and companions. The bottom HUD `toggle-schematics` button
+opens crafting. Passive views hide purchases. The NPC
+age field carries the current mode. Packages can translate the three
+mode labels and the five contextual descriptions with `follower_labels`
+and `follower_help` under `[sheet]`. See [Classic](../ui/classic/theme.toml)
+for the order and [mode behavior](APPLICATION_CONFIG.md#optional-follower-advancement).
+
+### Advancement scheme panel
+
+The installed loose `art/interface/interface.mes` maps ART 568 to
+`char_Schem_Skills.ART` and 567 to `Scheme_Rot.ART`. Both images resolve
+to `Arcanum1.dat`. The button is at (754, 21) on the sheet. The
+235×325 panel at (503, 63) matches CE screen position (503, 104).
+ART 229 supplies Flare12 for the original profile. Readable Classic uses
+the character body role. The current name is centered in blue. Hover
+turns a white list entry blue. The button uses `charedit.mes` hint 140.
+
+The `[sheet.scheme_row]` template expands into 15 press targets of
+160×16 starting at (23, 66) within the panel. Arrow ART 317/318 moves
+one entry, wheel movement scrolls three and track presses scroll five.
+The thumb uses ART 238/787/240 with a 12-pixel minimum before scaling.
+The list clamps at the last full page. RS also identifies the original
+scheme in the hover text using `authored_label` and numeric IDs, since
+localized names may repeat.
+
+## Packages
+
 The playable alpha loads one HUD package at startup. Classic and Field Notes
 are both TOML packages. They use the same component types, actions, asset
 loader and hit testing. The Escape menu is a separate modal interface and
@@ -553,8 +585,8 @@ Controls with a `help_entry` read their labels from the package's `help_messages
 The optional `[messages]` table addresses interface numbers through the winning
 `art/interface/interface.mes`. Artwork is decoded at package load. Each message
 reuses the existing `feedback-panel` and `feedback-icon` bindings. Packages
-without this table keep the text bindings. The 512-element limit counts authored
-components before the fixed Fate and combat rows expand. A message package gets another
+without this table keep the text bindings. The 544-element limit counts authored
+components before the fixed Fate, combat and scheme rows expand. A message package gets another
 256 Ki logical pixels for alternate labels above the usual 4 Mi pixel budget.
 
 * M165 adds optional `ratings` (Attack, Defense) and `rating_cell`. The latter

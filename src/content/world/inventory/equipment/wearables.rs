@@ -451,6 +451,7 @@ pub(super) fn virgil() -> (InteractiveWorld, InventoryReader, OriginalId) {
     w.cache.scripts.followers.insert(
         npc.clone(),
         Follower {
+            scripted: false,
             leader_level: 1,
             name: 0,
             forced: true,

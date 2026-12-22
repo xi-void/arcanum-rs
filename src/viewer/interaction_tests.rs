@@ -263,6 +263,32 @@ fn installed_pit_classic_reputations() {
 }
 
 #[test]
+#[ignore = "requires the isolated Kree statue save and installed Classic data"]
+fn installed_m170_dialogue_sheet() {
+    let s = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f1cbaff239b952000b1a9800000000")
+        .unwrap();
+    let mut world = scene(s.tile, Some(&s));
+    let mut r = InventoryReader::new(resources());
+    let mut hud = Hud::load(&ThemeSource::hud(), r.resources(), Some(100)).unwrap();
+    for _ in 0..2 {
+        r.talk_to_actor(&mut world, VIRGIL).unwrap();
+        reply(&mut world, &mut r, &mut hud, 388);
+        assert!(
+            hud.sheet_action(hud::Action::ToggleCharacter, &mut world, &mut r)
+                .is_none()
+        );
+        reply(&mut world, &mut r, &mut hud, 396);
+        hud.refresh_sheet(&mut r, &world);
+        assert!(hud.sheet_open() && world.conversation().is_none());
+        hud.sheet_action(hud.close_sheet_action(), &mut world, &mut r);
+        update_interactions(&mut world, Some(&mut hud), Some(&mut r)).assert_idle();
+        assert!(!hud.sheet_open());
+    }
+}
+
+#[test]
 #[ignore = "requires installed data and ARCANUM_TARANT_SLOT with Virgil at the docks"]
 fn installed_stationary_dialogue_virgil_opens_inventory_once() {
     let s = campaign();

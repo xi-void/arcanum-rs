@@ -336,6 +336,7 @@ impl Hud {
         };
         let window = self.messages.as_mut().unwrap();
         let mut title = "";
+        let follower_help;
         let mut text = "";
         let mut detail = "";
         let mut description = "";
@@ -381,6 +382,24 @@ impl Hud {
             let rules = world.progression_rules();
             let mut icon = window.style.script_icons[2];
             match hint {
+                Hint::Scheme(id, authored) => {
+                    let name = |id| rules.scheme_names.get(&id).map_or("", String::as_str);
+                    let label = &self.sheet_style.as_ref().unwrap().authored_label;
+                    follower_help = if let Some(original) = authored.filter(|&n| n != 0) {
+                        format!(
+                            "{} ({id})\n{label} {} ({original})",
+                            name(id),
+                            name(original)
+                        )
+                    } else {
+                        format!("{} ({id})", name(id))
+                    };
+                    text = &follower_help;
+                }
+                Hint::Follower(index) => {
+                    follower_help = self.sheet_style.as_ref().unwrap().follower_help[index].clone();
+                    text = &follower_help;
+                }
                 Hint::General(id) => {
                     let entry = id
                         .checked_sub(100)
@@ -989,6 +1008,226 @@ mod tests {
             if let Some(text) = c.text.as_ref().filter(|t| t.scalable()) {
                 let [width, height] = c.config.size;
                 assert!(text.height(width, true, 100) <= height, "{id} {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "requires installed data, M170 checkpoints and hardware Vulkan"]
+    fn installed_m170_classic_followers() {
+        use crate::viewer::interaction_tests::reply;
+        use sheet::{Control, Entry, Page};
+        const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
+        const MAGNUS: &str = "2:799f51fcb9f0d31194190048543afaa6";
+        let store = arcanum_rs::content::save::Store::user().unwrap();
+        let slot = store
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == "M170 - Manual"))
+            .unwrap();
+        let (mut w, mut r, original, _) = inventory::tests::saved_hud(&slot.id);
+        let (mut evil, mut reader, mut dialogue, _) =
+            inventory::tests::saved_hud("000000000000000018f1c70fe6e8dd55000aeba700000000");
+        reader.talk_to_actor(&mut evil, MAGNUS).unwrap();
+        for id in [7, 254, 258, 263, 20] {
+            reply(&mut evil, &mut reader, &mut dialogue, id);
+        }
+        reader.talk_to_actor(&mut evil, MAGNUS).unwrap();
+        for id in [8, 40, 46, 50, 55, 62, 76, 122, 130, 135, 140, 155, 181, 194] {
+            reply(&mut evil, &mut reader, &mut dialogue, id);
+        }
+        let turn = evil.conversation().unwrap();
+        assert_eq!(turn.turn.line, 12016);
+        let label = |hud: &Hud, id: &str| {
+            hud.components[field(hud, id)]
+                .label
+                .as_ref()
+                .unwrap()
+                .value
+                .clone()
+        };
+        let player = w.character_statistics().base;
+        let virgil = r.follower_statistics(&w, VIRGIL).unwrap();
+        assert_eq!(virgil.base[21], 5);
+        assert_eq!(w.follower_manual(VIRGIL), Some(true));
+        for (profile, mut hud) in [
+            ("original", original),
+            ("readable", readable_hud(r.resources())),
+        ] {
+            hud.refresh_player_hud(&w);
+            hud.refresh_party(&mut r, &w);
+            for (size, scale) in [((800, 600), 100), ((1280, 720), 125), ((1920, 1080), 175)] {
+                hud.set_scale(scale);
+                hud.set_dialogue(Some(turn), None, Some((size.0 as i32 / 2, 120)), size);
+                assert_eq!(value(&hud, Binding::DialogueText), turn.turn.text);
+                let d = hud.dialogue_layout.diagnostics();
+                assert_eq!(d["responses"]["limit"], 0);
+                assert_eq!(d["speech"]["limit"], 0);
+                capture_panel(&format!("refusal-{profile}"), size, render_hud(&hud, size));
+                hud.set_dialogue(None, None, None, size);
+                let index = hud.party.iter().position(|m| m.id == VIRGIL).unwrap();
+                let slot = Action::PartySlot(index);
+                assert_eq!(hud.hit(point(&hud, slot)), Hit::Button(slot));
+                hud.party_slot_menu(index);
+                hud.layout(size);
+                assert_eq!(label(&hud, "party-command-7"), "Character Sheet");
+                let command = Action::PartyCommand(7);
+                assert_eq!(hud.hit(point(&hud, command)), Hit::Button(command));
+                let selected = hud.close_party_menu().unwrap();
+                assert_eq!(selected, VIRGIL);
+                hud.open_follower_sheet(&mut w, selected);
+                hud.refresh_sheet(&mut r, &w);
+                hud.layout(size);
+                assert_eq!(label(&hud, "sheet-name"), virgil.name);
+                assert_eq!(label(&hud, "sheet-age"), "Manual");
+                assert!(label(&hud, "sheet-points").ends_with('5'));
+                assert!(hud.placed[field(&hud, "buy-attribute-0")].is_some());
+                hint(&mut hud, &w, "tab-schemes", sheet::Hint::General(140));
+                capture_panel(&format!("manual-{profile}"), size, render_hud(&hud, size));
+                let press =
+                    |hud: &mut Hud, w: &mut InteractiveWorld, r: &mut InventoryReader, control| {
+                        let action = Action::Sheet(control);
+                        let p = point(hud, action);
+                        assert_eq!(hud.hit(p), Hit::Button(action));
+                        assert_eq!(hud.press_book_button(p), Some(action));
+                        hud.sheet_action(action, w, r);
+                        hud.refresh_sheet(r, w);
+                        hud.layout(size);
+                        assert_eq!(hud.release_book_button(p), None);
+                        assert!(!hud.schematics_open());
+                    };
+                let launch = Control::Page(Page::Schemes);
+                press(&mut hud, &mut w, &mut r, launch);
+                assert_eq!(label(&hud, "scheme-current"), "No Scheme");
+                assert_eq!(label(&hud, "scheme-row-1"), "User Test Scheme");
+                let list = point(&hud, Action::Sheet(Control::Scheme(4)));
+                assert!(hud.scroll_schemes(Some(list), false));
+                hud.refresh_sheet(&mut r, &w);
+                hud.layout(size);
+                assert_eq!(label(&hud, "scheme-row-0"), "Gun Technologist");
+                press(&mut hud, &mut w, &mut r, Control::SchemeUp);
+                assert_eq!(label(&hud, "scheme-row-0"), "Necromancer");
+                press(&mut hud, &mut w, &mut r, Control::SchemeDown);
+                let track = point(&hud, Action::Sheet(Control::SchemeTrack));
+                assert_eq!(hud.press_book_button(track), None);
+                hud.refresh_sheet(&mut r, &w);
+                hud.layout(size);
+                assert_eq!(hud.release_book_button(track), None);
+                assert_eq!(label(&hud, "scheme-row-0"), "Guard");
+                let drag = |hud: &mut Hud, w: &InteractiveWorld, r: &mut InventoryReader, y| {
+                    let thumb = hud.placed[field(hud, "scheme-thumb-top")]
+                        .as_ref()
+                        .unwrap()
+                        .rect;
+                    let p = (track.0, thumb.y as u32 + 1);
+                    assert_eq!(hud.press_book_button(p), None);
+                    hud.hover(Some((track.0, y)));
+                    hud.refresh_sheet(r, w);
+                    hud.layout(size);
+                    assert_eq!(hud.release_book_button((track.0, y)), None);
+                };
+                drag(&mut hud, &w, &mut r, size.1 - 1);
+                assert_eq!(label(&hud, "scheme-row-14"), "Weldo Rubin");
+                press(&mut hud, &mut w, &mut r, Control::SchemeUp);
+                press(&mut hud, &mut w, &mut r, Control::SchemeUp);
+                assert_eq!(label(&hud, "scheme-row-0"), "Virgil");
+                press(&mut hud, &mut w, &mut r, Control::Scheme(10));
+                assert_eq!(w.advancement_scheme(Some(VIRGIL)), 101);
+                press(&mut hud, &mut w, &mut r, Control::Scheme(0));
+                assert_eq!(w.advancement_scheme(Some(VIRGIL)), 91);
+                assert!(label(&hud, "sheet-points").ends_with('5'));
+                hint(
+                    &mut hud,
+                    &w,
+                    "scheme-row-10",
+                    sheet::Hint::Scheme(101, Some(91)),
+                );
+                capture_panel(
+                    &format!("virgil-schemes-{profile}"),
+                    size,
+                    render_hud(&hud, size),
+                );
+                drag(&mut hud, &w, &mut r, 0);
+                press(&mut hud, &mut w, &mut r, Control::Scheme(0));
+                assert_eq!(w.follower_manual(VIRGIL), Some(true));
+                for control in [Control::NextFollower, Control::PreviousFollower] {
+                    let action = Action::Sheet(control);
+                    assert_eq!(hud.hit(point(&hud, action)), Hit::Button(action));
+                    hud.sheet_action(action, &mut w, &mut r);
+                    hud.refresh_sheet(&mut r, &w);
+                    hud.layout(size);
+                    if control == Control::NextFollower {
+                        assert_eq!(label(&hud, "sheet-name"), "Magnus");
+                        assert_eq!(label(&hud, "sheet-age"), "Automatic");
+                        assert!(hud.placed[field(&hud, "buy-attribute-0")].is_none());
+                        capture_panel(
+                            &format!("automatic-{profile}"),
+                            size,
+                            render_hud(&hud, size),
+                        );
+                        press(&mut hud, &mut w, &mut r, launch);
+                        assert_eq!(label(&hud, "scheme-current"), "Magnus");
+                        press(&mut hud, &mut w, &mut r, Control::Scheme(0));
+                        assert_eq!(w.follower_manual(MAGNUS), Some(true));
+                        drag(&mut hud, &w, &mut r, size.1 - 1);
+                        press(&mut hud, &mut w, &mut r, Control::Scheme(0));
+                        assert_eq!(w.advancement_scheme(Some(MAGNUS)), 93);
+                        assert_eq!(w.follower_manual(VIRGIL), Some(true));
+                        for c in [
+                            Control::Page(Page::Schematics),
+                            Control::Combine,
+                            Control::Buy(Entry::Health),
+                        ] {
+                            hud.sheet_action(Action::Sheet(c), &mut w, &mut r);
+                            assert!(!hud.schematics_open());
+                        }
+                        hud.refresh_sheet(&mut r, &w);
+                        hud.layout(size);
+                    }
+                }
+                assert_eq!(label(&hud, "sheet-name"), "Virgil");
+                for control in [
+                    Control::Page(Page::Magick),
+                    Control::College(11),
+                    Control::Buy(Entry::Spell(0)),
+                    Control::Refund(Entry::Spell(0)),
+                ] {
+                    hud.sheet_action(Action::Sheet(control), &mut w, &mut r);
+                    hud.refresh_sheet(&mut r, &w);
+                    hud.layout(size);
+                    if control == Control::Buy(Entry::Spell(0)) {
+                        assert_eq!(r.follower_statistics(&w, VIRGIL).unwrap().colleges[11], 1);
+                    }
+                }
+                assert_eq!(r.follower_statistics(&w, VIRGIL).unwrap().base, virgil.base);
+                assert_eq!(w.character_statistics().base, player);
+                hud.sheet_action(Action::ToggleCharacter, &mut w, &mut r);
+                assert!(!hud.sheet_open());
+                let counters = w.inventory_counters();
+                hud.sheet_action(Action::ToggleCharacter, &mut w, &mut r);
+                hud.refresh_sheet(&mut r, &w);
+                hud.layout(size);
+                press(&mut hud, &mut w, &mut r, launch);
+                assert_eq!(label(&hud, "scheme-current"), "No Scheme");
+                press(&mut hud, &mut w, &mut r, Control::Scheme(1));
+                assert_eq!(label(&hud, "scheme-current"), "User Test Scheme");
+                hint(&mut hud, &w, "scheme-row-2", sheet::Hint::Scheme(50, None));
+                capture_panel(
+                    &format!("player-schemes-{profile}"),
+                    size,
+                    render_hud(&hud, size),
+                );
+                press(&mut hud, &mut w, &mut r, Control::Scheme(0));
+                assert_eq!(w.advancement_scheme(None), 0);
+                assert_eq!(w.character_statistics().base, player);
+                assert_eq!(w.inventory_counters(), counters);
+                let craft = Action::ToggleSchematics;
+                assert_eq!(hud.hit(point(&hud, craft)), Hit::Button(craft));
+                hud.sheet_action(craft, &mut w, &mut r);
+                assert!(hud.schematics_open());
+                hud.sheet_action(craft, &mut w, &mut r);
+                assert!(!hud.sheet_open());
             }
         }
     }

@@ -865,6 +865,7 @@ impl super::inventory::InventoryReader {
         let pending_speech = staged.speeches.len();
         let npc = session.target.clone();
         let balance = world.inventory_counters()[0];
+        let mut sheet = None;
         let result = world
             .dialogue_inventory(&mut self.vfs, &npc, session.reaction())
             .map_err(ResponseRejection::Effect)
@@ -872,6 +873,21 @@ impl super::inventory::InventoryReader {
                 staged.interaction = Some(facts);
                 let selection = if let Some(next) = after_barter {
                     Selection::AfterBarter(next)
+                } else if session
+                    .turn
+                    .responses
+                    .get(index)
+                    .is_some_and(|r| r.opens_sheet())
+                {
+                    session.select(index, &stats, &mut staged)?;
+                    if !staged.following(&npc) {
+                        return Err(ResponseRejection::Condition);
+                    }
+                    sheet = Some(session.order_acknowledgement(&mut self.vfs, &stats));
+                    world
+                        .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
+                        .map_err(ResponseRejection::Effect)?;
+                    return Ok(false);
                 } else if session
                     .turn
                     .responses
@@ -952,6 +968,13 @@ impl super::inventory::InventoryReader {
         match result {
             Ok(open) => {
                 self.publish_dialogue(world, session, staged, balance, pending_speech, open);
+                // charedit_open pops dialog mode before entering the editor.
+                if let Some(ack) = sheet {
+                    if let Some((text, voice)) = ack {
+                        world.present_farewell(npc.clone(), 12020, text, voice);
+                    }
+                    world.follower_sheet_request = Some(npc);
+                }
                 true
             }
             Err(error) => {
@@ -1020,6 +1043,12 @@ impl super::inventory::InventoryReader {
 }
 
 impl InteractiveWorld {
+    pub fn take_follower_sheet_request(&mut self) -> Option<String> {
+        self.follower_sheet_request
+            .take()
+            .filter(|key| self.cache.scripts.following(key))
+    }
+
     pub fn take_world_map_request(&mut self) -> bool {
         std::mem::take(&mut self.world_map_request)
     }

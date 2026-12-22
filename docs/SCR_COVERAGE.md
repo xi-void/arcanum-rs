@@ -38,6 +38,16 @@ what starts the raid before attributing it to scheduling. For [U10](KNOWN_ISSUES
 trace D2890 and S1037 separately from the gate. A pending S1037.10
 alone does not establish a seller creation or visibility trigger.
 
+## M170 follower relationships
+
+SCR action 21 still performs a forced scripted join. Actions 22 and 67
+remove or park the relationship. New scripted memberships retain that
+origin across waiting and resume, so the follower sheet cannot unlock
+manual spending for a scripted escort. Normal dialogue recruitment
+uses the same party state with the [original follow checks](DIALOGUE.md#follower-responses-m170).
+The `ce` sheet request and the refusal acknowledgement belong to DLG.
+No new SCR opcodes were required.
+
 ## M169 actor scripts
 
 The historical counts below describe their original audit. The regional

@@ -492,6 +492,7 @@ struct Element {
     sheet_panel: bool,
     sheet_page: Option<sheet::Page>,
     sheet_value: Option<sheet::Value>,
+    scheme_thumb: Option<sheet::ThumbPart>,
     sheet_image: Option<sheet::Image>,
     aptitude_travel: Option<i32>,
     skill_gauge: Option<usize>,
@@ -1895,7 +1896,7 @@ impl Hud {
         reader: &mut arcanum_rs::content::world::InventoryReader,
         world: &InteractiveWorld,
     ) {
-        if self.party_messages.is_none() {
+        if self.party_messages.is_none() && !self.sheet.open {
             return;
         }
         let next = reader.party_portraits(world);
@@ -2337,7 +2338,11 @@ impl Hud {
                 {
                     return None;
                 }
-                let mut rect = layout_rect(&component.config, parent, scale);
+                let mut rect = if let Some(part) = component.config.scheme_thumb {
+                    self.sheet.thumb_part(part, parent, scale)?
+                } else {
+                    layout_rect(&component.config, parent, scale)
+                };
                 if let Some(travel) = component.config.aptitude_travel {
                     rect.y -=
                         (i64::from(self.sheet.aptitude) * i64::from(travel) * i64::from(scale)
@@ -3189,6 +3194,9 @@ impl Hud {
     }
     pub fn hover(&mut self, point: Option<(u32, u32)>) -> bool {
         let moved = std::mem::replace(&mut self.hotkeys.pointer, point) != point;
+        if moved && point.is_some_and(|p| self.drag_scheme_thumb(p)) {
+            return true;
+        }
         let hover = point.and_then(|point| self.select(point)).filter(|&index| {
             self.available_action(index).is_some()
                 || self.components[index].config.action.is_none()
@@ -3226,6 +3234,12 @@ impl Hud {
     /// Other modal controls stay armed until a matching release.
     pub(super) fn press_book_button(&mut self, point: (u32, u32)) -> Option<Action> {
         self.press(point);
+        if let Some(index) = self.pressed
+            && self.available_action(index) == Some(Action::Sheet(sheet::Control::SchemeTrack))
+        {
+            self.press_scheme_track(point, index);
+            return None;
+        }
         self.available_action(self.pressed?)
             .filter(|&a| self.book_action_on_press(a))
     }
@@ -3238,6 +3252,13 @@ impl Hud {
     fn book_action_on_press(&self, action: Action) -> bool {
         use sheet::Control;
         match action {
+            Action::Sheet(
+                Control::Page(sheet::Page::Schemes)
+                | Control::Scheme(_)
+                | Control::SchemeUp
+                | Control::SchemeDown
+                | Control::SchemeTrack,
+            ) => true,
             Action::Sheet(
                 Control::Previous
                 | Control::Next
@@ -3256,6 +3277,7 @@ impl Hud {
     }
 
     pub(super) fn release(&mut self, point: (u32, u32)) -> Option<Action> {
+        self.sheet.cancel_scheme_drag();
         let action = self.armed_action(point);
         self.pressed = None;
         action
@@ -3269,6 +3291,7 @@ impl Hud {
     }
 
     pub(super) fn cancel_press(&mut self) -> bool {
+        self.sheet.cancel_scheme_drag();
         self.pressed.take().is_some()
     }
 
@@ -3314,6 +3337,7 @@ impl Hud {
         let config = &self.components[index].config;
         config.action.filter(|action| {
             !config.disabled
+                && self.sheet.scheme_enabled(*action)
                 && (self.external_panel.is_none() || action.over_map())
                 && (*action != Action::EndTurn
                     || matches!(self.combat, Some(CombatHud::PlayerTurn(_))))
@@ -3716,10 +3740,11 @@ fn parse(source: &str) -> Result<Theme, Box<dyn Error>> {
         return Err("theme exceeds 128 KiB".into());
     }
     let mut theme: Theme = toml::from_str(source)?;
-    // Bound authored elements before expanding the fixed Fate and rating rows.
-    if theme.hud.len() > 512 {
-        return Err("theme exceeds 512 components".into());
+    // Bound authored elements before expanding the fixed list rows.
+    if theme.hud.len() > 544 {
+        return Err("theme exceeds 544 components".into());
     }
+    sheet::Sheet::expand_schemes(&mut theme);
     if let Some(cell) = theme.messages.as_ref().and_then(|m| m.rating_cell.as_ref()) {
         for i in 0..6 {
             let mut field = cell.clone();

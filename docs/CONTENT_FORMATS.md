@@ -647,6 +647,96 @@ blast victims. The normal action resolver checks the live target again.
 See the [cave and weapon regressions](../src/content/world/interaction/tests/targeting.rs)
 and [native acceptance and checkpoints](KNOWN_ISSUES.md#m152-ability-targeting).
 
+## M170 follower progression and casting
+
+CE `level.c` advances following actors with leader level gains. A lower
+level companion keeps the gap, a higher one waits for the leader to
+overtake them. The award is the level gain plus one for each multiple
+of five crossed. NPC XP stays independent. Classic displays the next
+level threshold less the actor's own XP. Field 69 contains colleges
+0–15, mastery at 16 and degrees 17–24. The NPC decoder had omitted the
+degrees. Effective skills, ranks, attributes, defenses and vitals use
+the combat actor's statistics, including equipment and temporary effects.
+
+CE `auto_level_scheme_set` writes field 91. Selection never runs the rule.
+After awarding points, the PC runs the selected rule at each level gained.
+Followers run theirs after the follower level update. Both use the banked
+balance plus the award. Only NPCs continue with the standard NPC rule (70)
+after completing their own rule. Zero means manual spending.
+
+The player saves `level_scheme` with the character, defaulting to zero.
+An NPC saves only a `level_scheme` override alongside `NpcAdvancement`.
+Absence means the original instance or prototype scheme. Selecting the
+original entry clears the override. Earlier M170 `manual_advancement`
+values load as zero when true and as the original scheme when false.
+CE's passive editor hides the row buttons. RS deliberately enables them
+for eligible followers and allows manual investments with scheme zero.
+Only the current actor and sheet visit have a refund history. It is never saved.
+The same investment checks apply to skills, attributes, HP, fatigue,
+spells and degrees. Training still requires the separate training rules.
+
+Management requires a living, present, ordinary recruited NPC with an
+installed, nonempty advancement scheme. Waiting, forced, scripted,
+monstrous, familiar, summoned and controlled actors are excluded. New
+scripted relationships carry a provenance flag. Earlier saves lack
+this flag, so only their surviving relationship and actor flags can
+identify special recruits. Dismissal removes the relationship while
+preserving the keyed actor delta.
+
+### Installed advancement schemes
+
+The 22 December installation has **60 entries**. CE looks up names by
+ID from 0 through 199, skipping absent names. The game name file supplies
+zero and IDs 50–199. User names and rules supply 1–49. There is no rule
+for zero. The normal VFS resolves each file independently, so replacements
+can supply more user entries. The default winners here are
+`Arcanum5.dat` for `mes/gamelevelname.mes` and `rules/gamelevel.mes`,
+and `Arcanum3.dat` for `mes/userlevelname.mes` and `rules/userlevel.mes`.
+User Test Scheme targets IN 20 then ST 20. Both entries named Virgil
+remain distinct. The campaign recruit in the M170 saves uses 91.
+
+| ID | Name | ID | Name | ID | Name |
+|---:|---|---:|---|---:|---|
+| 0 | No Scheme | 68 | Warrior Mage Evil | 88 | Ruffian |
+| 1 | User Test Scheme | 69 | Pure Melee-Dodge | 89 | Bowman |
+| 50 | Necromancer | 70 | Standard NPC Scheme | 90 | Constable |
+| 51 | Gun Technologist | 71 | Lower Class NPC | 91 | Virgil |
+| 52 | Air Elementalist | 72 | Middle Class NPC | 92 | Herbalist |
+| 53 | Earth Elementalist | 73 | Upper Class NPC | 93 | Magnus |
+| 54 | Fire Elementalist | 74 | Basic Thief | 94 | Franklin |
+| 55 | Water Elementalist | 75 | Melee Heal Guns | 95 | Jayna Stiles |
+| 56 | Guard | 76 | Merwin Tumblebrook | 96 | Vollinger |
+| 57 | Shopkeeper | 77 | Godfrey Castleburger | 97 | Sebastian |
+| 58 | Priest | 78 | Horace McGinley | 98 | Perriman Smythe |
+| 59 | Druid | 79 | Muck Evil Eye | 99 | Waromon |
+| 60 | Summoner | 80 | D'ren L'elor | 100 | Joachim |
+| 61 | Force Mage | 81 | Solomon Doone | 101 | Virgil |
+| 62 | Conveyance Mage | 82 | Merik Luggerton | 102 | Priscilla Penn |
+| 63 | Temporal Thaumaturgist | 83 | Lugard Bloodstone | 103 | Raven |
+| 64 | Morph Mage | 84 | Victoria Warrington | 104 | Tollo Underhill |
+| 65 | Gunfighter-Doctor | 85 | B'elan T'Seraa | 105 | Z'an Al'urin |
+| 66 | Warrior | 86 | Clarisse Vorak | 106 | Geoffrey Tarrelond-Ashe |
+| 67 | Warrior Mage Good | 87 | Ker'ee Melange | 107 | Weldo Rubin |
+
+### Follower spell actions
+
+Harm (55) already used the direct vital action. Weaken (46, following
+Hardened Hands) requires a maintained single-target no-stack program.
+Its paired modifier operations apply effects 154 and 326 through the
+shared binding and saving throw code. Both have offensive AI priority 1.
+RS prefers an eligible opening debuff on ties and skips a bound target.
+This deterministic tie break differs from CE's variable search order.
+The follower selector checks learned rank, willpower, range, sight, target
+restrictions, available energy, resistance and concentration slots.
+Hostiles retain the M169 action subset.
+
+The action spends four AP in turn-based mode and charges fatigue at Begin.
+The installed base costs are 5 for Harm and 15 for Weaken. Weaken charges
+its caster 2 per 80 game seconds before adjustments. The saved run retains
+its own caster, binding and deadline and occupies no PC slot. It ends on
+combat exit, loss of a participant or failed upkeep. The player cannot
+cancel it through their own spell list.
+
 ## M169 training and actor actions
 
 The PC has twelve basic and four technological skill words. In each

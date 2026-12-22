@@ -11,6 +11,8 @@ pub(in crate::content::world::inventory) struct Cast {
     duration: Duration,
     age: Duration,
     committed: bool,
+    #[serde(default)]
+    party: bool,
     ap_spent: i32,
     #[serde(skip)]
     last: Option<Duration>,
@@ -27,6 +29,7 @@ impl Cast {
             duration: Duration::ZERO,
             age: Duration::ZERO,
             committed: false,
+            party: false,
             ap_spent: 0,
             last: None,
         }
@@ -71,8 +74,46 @@ impl Cast {
 }
 
 pub(super) fn supported(p: &Program) -> bool {
-    p.maintain.is_none()
-        && p.missile.is_none()
+    if p.maintain.is_some() {
+        // Only single-target, reversible modifier programs. End removes
+        // the run's bindings and the authored EyeCandy attachments.
+        let paired = |effect, adding| {
+            p.components.iter().any(|c| {
+            matches!(c.operation, Operation::Effect { id, add, .. } if id == effect && add != adding)
+        })
+        };
+        let phase = |adding| if adding { Phase::Begin } else { Phase::End };
+        let modifier = p
+            .components
+            .iter()
+            .any(|c| matches!(c.operation, Operation::Effect { add: true, .. }));
+        return modifier
+            && p.aggressive
+            && p.no_stack
+            && p.ai.contains_key("ai_offensive")
+            && p.missile.is_none()
+            && p.radius == 0
+            && p.duration.is_none()
+            && p.maintain_targets.is_empty()
+            && p.cancels == 0
+            && p.components.iter().all(|c| {
+                if !c.apply.is_empty() || c.spell_flags != 0 {
+                    return false;
+                }
+                match &c.operation {
+                    Operation::Effect { id, add, .. } => {
+                        c.phase == phase(*add) && paired(*id, *add)
+                    }
+                    Operation::Eye { add, play, .. } => {
+                        c.phase == phase(*add)
+                            && !has(play, "callback")
+                            && !has(play, "end_callback")
+                    }
+                    _ => false,
+                }
+            });
+    }
+    p.missile.is_none()
         && !p.ai.is_empty()
         && p.components.iter().all(|c| {
             (matches!(c.phase, Phase::Begin | Phase::Callback)
@@ -85,10 +126,56 @@ pub(super) fn supported(p: &Program) -> bool {
         })
 }
 
+pub(super) fn accepts_offense(
+    w: &InteractiveWorld,
+    caster: OriginalId,
+    target: &Target,
+    spell: usize,
+    p: &Program,
+    intelligence: i32,
+) -> bool {
+    let inv = &w.cache.inventory;
+    if target.hp >= target.maximum
+        || target.protected_from_damage(false)
+        || target.incompatible(inv, spell, p)
+        || target.reflects(p, &Subject::Mobile(caster))
+    {
+        return false;
+    }
+    if w.follower_orders(caster).is_some()
+        && (!inv.combat.active()
+            || target.party
+            || target.spell & 0x0800_4000 != 0
+            || !target.mobile().is_some_and(|id| {
+                inv.combat.opposing_player(id) && w.follower_orders(id).is_none()
+            }))
+    {
+        return false;
+    }
+    p.maintain.is_none()
+        || inv
+            .magick
+            .active
+            .iter()
+            .filter(|run| {
+                run.caster == Some(caster)
+                    && !run.ending
+                    && inv
+                        .program(run.spell)
+                        .is_ok_and(|program| program.maintain.is_some())
+            })
+            .count()
+            < (intelligence.max(0) / 4) as usize
+}
+
 impl Target {
     // spell_cast_cost is the AI preflight. Begin rounds mastery and applies
     // fatigue limiting before drawing on the caster's worn mana stores.
-    pub(super) fn follower_spell_cost(&self, spell: usize, base: i32) -> (i32, i32) {
+    pub(in crate::content::world::inventory::casting) fn follower_spell_cost(
+        &self,
+        spell: usize,
+        base: i32,
+    ) -> (i32, i32) {
         use crate::content::magick::{Costs, racial_cost};
         let race = self.stats.as_ref().map_or(0, |s| s.race);
         let mastered = self.mastery == Some((spell / 5) as u32);
@@ -253,6 +340,7 @@ impl InventoryReader {
     ) {
         let entry = cast.spell as i32 * 10;
         let (marker, fx) = self.spell_eye(w, entry, Some(key), now, Cue::Forward);
+        cast.party = w.follower_orders(cast.caster).is_some();
         cast.marker = marker;
         cast.duration = w
             .cache
@@ -329,11 +417,23 @@ impl InventoryReader {
         if cast.committed || cast.age < cast.marker {
             return Ok(false);
         }
+        if cast.party && w.follower_orders(cast.caster).is_none() {
+            return Err("Caster left the party".into());
+        }
 
         let aim = Self::subject_aim(w, &cast.target).ok_or("Patient left the active map")?;
         let mut target = self.target(w, aim)?;
         let p = w.cache.inventory.program(cast.spell)?;
         if !valid_target(&p, &caster, &target)
+            || cast.category == "ai_offensive"
+                && !accepts_offense(
+                    w,
+                    cast.caster,
+                    &target,
+                    cast.spell,
+                    &p,
+                    caster.attributes[4],
+                )
             || !targeting::sees(w, caster.tile, target.tile, false)
         {
             return Err("Target no longer qualifies or is out of sight or range".into());
@@ -343,6 +443,10 @@ impl InventoryReader {
             .as_ref()
             .ok_or("Caster statistics unavailable")?;
         if stats.attributes[4] < 5
+            || stats
+                .colleges
+                .get(cast.spell / 5)
+                .is_none_or(|rank| *rank as usize <= cast.spell % 5)
             || w.progression_rules()
                 .spells
                 .get(cast.spell)
@@ -414,6 +518,14 @@ impl InventoryReader {
             .filter(|c| c.phase == Phase::Begin || c.phase == Phase::End && c.stuns())
         {
             match &c.operation {
+                Operation::Effect {
+                    id,
+                    count,
+                    scaled,
+                    add: true,
+                } => {
+                    binding.add_effect(*id, *count, *scaled, aptitude);
+                }
                 Operation::Vital { .. } => {
                     let applied = self.apply_actor_vital(
                         w,
@@ -456,7 +568,7 @@ impl InventoryReader {
                 _ => unreachable!("validated direct-action spell"),
             }
         }
-        if callback.is_some() || binding.stun.is_some() {
+        if callback.is_some() || binding.stun.is_some() || p.maintain.is_some() {
             w.cache.inventory.magick.active.push(Active {
                 scroll: None,
                 trap_origin: None,
@@ -464,8 +576,10 @@ impl InventoryReader {
                 spell: cast.spell,
                 bindings: vec![binding],
                 summons: vec![],
-                due: None,
-                ticks: None,
+                due: p
+                    .maintain
+                    .map(|(_, period)| w.game_second.saturating_add(period)),
+                ticks: p.triggers,
                 aptitude,
                 callback: callback.map(|v| v.0),
                 callback_left: callback.map(|v| v.1),

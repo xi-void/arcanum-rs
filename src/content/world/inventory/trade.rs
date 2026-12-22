@@ -1063,7 +1063,20 @@ impl InteractiveWorld {
                     other_leader: obj
                         .field(129)
                         .map_or(d.npc_leader, FieldValue::reference)
-                        .is_some(),
+                        .is_some_and(|leader| {
+                            // ai_check_follow allows a more charismatic PC to
+                            // displace the current leader. Keep an unresolved
+                            // relationship intact outside the loaded sectors.
+                            self.actor_order(leader)
+                                .and_then(|key| self.cache.npc(key))
+                                .and_then(|(r, _)| {
+                                    let d = &r.prototype.as_ref()?.defaults;
+                                    let (_, old) =
+                                        self.cache.inventory.npc_vitals(leader, d, &r.instance());
+                                    Some(old.attributes[7])
+                                })
+                                .is_none_or(|ch| stats.attributes[7] <= ch)
+                        }),
                 })
             }),
             alignment_base: stats.base[19],
