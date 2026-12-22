@@ -32,7 +32,7 @@ fn export(w: &InteractiveWorld, s: &mut save::State, label: &str) {
 }
 
 // Compare choices against exactly the same inventory, accounts and script locals.
-fn alternative(w: &mut InteractiveWorld, run: impl FnOnce(&mut InteractiveWorld)) {
+pub(super) fn alternative(w: &mut InteractiveWorld, run: impl FnOnce(&mut InteractiveWorld)) {
     let result: Result<(), String> = w.exchange(|w| {
         run(w);
         w.close_dialogue("cancelled");
@@ -141,12 +141,12 @@ fn sleep(
     assert!(w.rest_deadline().is_none());
 }
 
-fn cash(w: &mut InteractiveWorld, r: &mut InventoryReader, gold: i64) {
+pub(super) fn cash(w: &mut InteractiveWorld, r: &mut InventoryReader, gold: i64) {
     let delta = gold - w.inventory_counters()[0] as i64;
     w.adjust_player_gold(r.resources(), delta).unwrap();
 }
 
-fn rejected(w: &mut InteractiveWorld, r: &mut InventoryReader, line: i32) {
+pub(super) fn rejected(w: &mut InteractiveWorld, r: &mut InventoryReader, line: i32) {
     let before = serde_json::to_value(w.save_objects()).unwrap();
     let scripts = serde_json::to_value(w.script_state()).unwrap();
     praetor::rejected(w, r, line, "Insufficient gold or currency limit exceeded");
@@ -155,8 +155,17 @@ fn rejected(w: &mut InteractiveWorld, r: &mut InventoryReader, line: i32) {
 }
 
 fn reaction(w: &mut InteractiveWorld, r: &mut InventoryReader, score: i32) {
+    set_reaction(w, r, HALLAWAY, score)
+}
+
+pub(super) fn set_reaction(
+    w: &mut InteractiveWorld,
+    r: &mut InventoryReader,
+    speaker: &str,
+    score: i32,
+) {
     let mut facts = w
-        .dialogue_inventory(r.resources(), HALLAWAY, w.npc_reaction(HALLAWAY))
+        .dialogue_inventory(r.resources(), speaker, w.npc_reaction(speaker))
         .unwrap();
     facts
         .react(crate::content::character::progression::Alignment::Set(
@@ -165,9 +174,9 @@ fn reaction(w: &mut InteractiveWorld, r: &mut InventoryReader, score: i32) {
         .unwrap();
     let mut staged = w.script_state().clone();
     staged.interaction = Some(facts);
-    w.commit_script_inventory(r.resources(), HALLAWAY, &mut staged)
+    w.commit_script_inventory(r.resources(), speaker, &mut staged)
         .unwrap();
-    assert_eq!(w.npc_reaction(HALLAWAY), Some(score));
+    assert_eq!(w.npc_reaction(speaker), Some(score));
 }
 
 #[test]
@@ -273,6 +282,30 @@ fn ask(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     replies(w, r, lines);
 }
 
+// Start from the speaker's own introductory or returning greeting. Keep
+// the comparison independent of the quest branch's locals and purse.
+fn smith_services(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+    alternative(w, |w| {
+        talk(w, r, 1727, &[]);
+        assert!(offered(w, 18) && offered(w, 20));
+        if offered(w, 4) {
+            replies(w, r, &[4, 24]);
+        } else if offered(w, 2) {
+            replies(w, r, &[2, 24]);
+        } else if offered(w, 3) {
+            reply(r, w, 3);
+        } else {
+            reply(r, w, 5);
+        }
+        let (training, trade) = if offered(w, 28) { (28, 31) } else { (34, 36) };
+        assert!(offered(w, training));
+        reply(r, w, trade);
+        assert_eq!(w.trade_target(), Some(ALMSTEAD));
+        assert!(!r.contents(w, Some(ALMSTEAD)).unwrap().entries.is_empty());
+        w.close_dialogue("completed");
+    });
+}
+
 fn sympathy(w: &mut InteractiveWorld, r: &mut InventoryReader, full: bool) {
     let before = w.inspect_item_owner(r.resources(), GLOVES).unwrap();
     assert_eq!(before["current"]["id"], ALMSTEAD);
@@ -305,6 +338,7 @@ fn sympathy(w: &mut InteractiveWorld, r: &mut InventoryReader, full: bool) {
     assert_eq!(offered(w, 47), assignment);
     replies(w, r, &[54, 44]);
     assert_eq!(w.inspect_item_owner(r.resources(), GLOVES).unwrap(), after);
+    smith_services(w, r);
 }
 
 #[test]
@@ -333,6 +367,7 @@ fn installed_m168_loss() {
             }
             assert_eq!(w.reaction_delta(ALMSTEAD), delta);
             assert_eq!(named(w, &mut r, ALMSTEAD, 2824), GLOVES);
+            smith_services(w, &mut r);
             ask(w, &mut r);
             assert!(!offered(w, 49));
             status(w, 1083, Status::Unknown);
@@ -381,7 +416,7 @@ fn installed_m168_half_orc() {
     sympathy(&mut w, &mut r, false);
 }
 
-fn take_box(w: &mut InteractiveWorld, r: &mut InventoryReader) {
+pub(super) fn take_box(w: &mut InteractiveWorld, r: &mut InventoryReader) {
     r.use_container(w, inventory::parse_id(TRUNK).unwrap())
         .unwrap();
     let before = w.inspect_item_owner(r.resources(), STRONGBOX).unwrap();
@@ -541,6 +576,7 @@ fn installed_m168_social() {
     assert_eq!(w.inventory_counters()[0], 39756);
     assert_eq!(w.npc_reaction(ALMSTEAD), Some(32));
     let mut prices = Vec::new();
+    let mut sales = Vec::new();
     for (p, h) in [(0, 0), (5, 0), (0, 5), (5, 5)] {
         social(&mut w, p, h);
         assert_eq!(w.trade_diagnostic().unwrap(), trade);
@@ -558,15 +594,90 @@ fn installed_m168_social() {
             let purchase = r.transfer(w, &item.id, ALMSTEAD, "player", None).unwrap();
             assert_eq!(purchase["total"], cost);
             assert_eq!(w.inventory_counters()[0], gold - u64::from(cost));
+            let quote = r
+                .contents(w, None)
+                .unwrap()
+                .entries
+                .into_iter()
+                .find(|e| e.id == item.id)
+                .unwrap()
+                .price
+                .unwrap();
+            let sale = r.transfer(w, &item.id, "player", ALMSTEAD, None).unwrap();
+            assert_eq!(sale["total"], quote);
+            assert_eq!(
+                w.inventory_counters()[0],
+                gold - u64::from(cost) + u64::from(quote)
+            );
+            sales.push(quote);
             Err("restore stock".into())
         });
         assert_eq!(result.unwrap_err(), "restore stock");
         prices.push(cost);
     }
-    eprintln!("{} {} prices {prices:?}", item.name, item.id);
+    eprintln!(
+        "{} {} prices {prices:?} sales {sales:?}",
+        item.name, item.id
+    );
+    assert_eq!(sales[0], sales[1]);
+    assert_eq!(sales[2], sales[3]);
+    assert!(sales[2] > sales[0]);
     assert_eq!(prices[0], prices[1]);
     assert_eq!(prices[2], prices[3]);
     assert!(prices[2] < prices[0]);
+    // Same stock and skills, vary only the merchant's reaction.
+    let before = prices[3];
+    w.close_dialogue("completed");
+    w.open_trade(
+        r.resources(),
+        ALMSTEAD,
+        "Garret Almstead".into(),
+        75,
+        (0, 0),
+    )
+    .unwrap();
+    let cost = r
+        .contents(&w, Some(ALMSTEAD))
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|e| e.id == item.id)
+        .unwrap()
+        .price
+        .unwrap();
+    assert!(cost < before);
+    let purse = w.trade_diagnostic().unwrap()["gold"].as_i64().unwrap();
+    let gold = w.inventory_counters()[0];
+    let purchase = r
+        .transfer(&mut w, &item.id, ALMSTEAD, "player", None)
+        .unwrap();
+    assert_eq!(purchase["total"], cost);
+    let quote = |w: &InteractiveWorld, r: &mut InventoryReader| {
+        r.contents(w, None)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|e| e.id == item.id)
+            .unwrap()
+            .price
+    };
+    assert_eq!(quote(&w, &mut r), Some(sales[3]));
+    let mut facts = w
+        .dialogue_inventory(r.resources(), ALMSTEAD, w.npc_reaction(ALMSTEAD))
+        .unwrap();
+    facts.adjust(1, 17 - purse - i64::from(cost)).unwrap();
+    let mut staged = w.script_state().clone();
+    staged.interaction = Some(facts);
+    w.commit_script_inventory(r.resources(), ALMSTEAD, &mut staged)
+        .unwrap();
+    assert_eq!(quote(&w, &mut r), Some(17));
+    let sale = r
+        .transfer(&mut w, &item.id, "player", ALMSTEAD, None)
+        .unwrap();
+    assert_eq!(sale["total"], 17);
+    assert_eq!(w.inventory_counters()[0], gold - u64::from(cost) + 17);
+    assert_eq!(w.trade_diagnostic().unwrap()["gold"], 0);
+    eprintln!("Higher reaction {cost}, capped sale 17");
 }
 
 #[test]
@@ -754,6 +865,7 @@ fn installed_m168_greetings() {
 #[ignore = "requires installed UAP and isolated Black Root saves"]
 fn installed_m168_return() {
     let (mut s, mut w, mut r) = start(GARRET);
+    smith_services(&mut w, &mut r);
     let original = w.inspect_item_owner(r.resources(), STRONGBOX).unwrap();
     assert_eq!(original["prototype"], 15085);
     assert_eq!(original["item_statistics"]["carry_scripts"][0][0], 2109);
@@ -765,6 +877,7 @@ fn installed_m168_return() {
     );
     status(&w, 1083, Status::Achieved);
     check_record(&w, 190);
+    smith_services(&mut w, &mut r);
     alternative(&mut w, |w| sympathy(w, &mut r, false));
     at(&mut w, BESIDE_TRUNK);
     export(&w, &mut s, "Trunk");
@@ -861,6 +974,7 @@ fn installed_m168_return() {
     assert_eq!(bed(&mut w, &mut r, false), Ok(RestMode::Bed));
     sleep(&mut w, &mut r, &mut s, 4, 24);
     at(&mut w, SMITH);
+    smith_services(&mut w, &mut r);
     sympathy(&mut w, &mut r, false);
     export(&w, &mut s, "After both");
     assert_eq!(w.script_state().quests, ledger);

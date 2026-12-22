@@ -2465,6 +2465,7 @@ pub(super) mod tests {
     mod targeting;
     mod temple;
     mod tickets;
+    mod trainers;
     mod tsen_ang;
     pub(in crate::content::world) mod tulla;
     mod tulla_runes;

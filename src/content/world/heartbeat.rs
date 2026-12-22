@@ -12,6 +12,40 @@ use serde_json::{Value, json};
 // together (sub_4AD420). An awakened NPC must be able to walk its standpoint.
 pub(super) const AI_RANGE: u32 = 30;
 
+fn nearby(a: Tile, b: Tile) -> bool {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1)) <= AI_RANGE
+}
+
+impl State {
+    pub(super) fn heartbeat_attachment(
+        &self,
+        owner: String,
+        event: Event,
+        (authored, initial): (i32, Local),
+    ) -> Option<Attachment> {
+        let script = self
+            .replacements
+            .get(&owner)
+            .and_then(|events| events.get(&event))
+            .copied()
+            .unwrap_or(authored);
+        if script <= 0
+            || self
+                .detached
+                .get(&owner)
+                .is_some_and(|s| s.contains(&event))
+        {
+            return None;
+        }
+        Some(Attachment {
+            owner,
+            event,
+            script,
+            initial,
+        })
+    }
+}
+
 #[cfg(test)]
 mod replay;
 
@@ -181,6 +215,7 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Scheduler {
     generation: Option<u64>,
+    last_player: Option<Tile>,
     recorded_second: Option<u64>,
     random: crate::random::Random,
     activated: BTreeSet<OriginalId>,
@@ -218,10 +253,21 @@ impl InteractiveWorld {
         json!({"scheduled":self.heartbeats.pending.len(),"recent":self.heartbeats.history})
     }
     pub fn heartbeat_wait(&self, now: Duration) -> Option<Duration> {
-        if self.cache.player.is_none() || self.cache.inventory.combat.timed() {
+        let pc = self.cache.player.as_ref()?.tile();
+        if self.cache.inventory.combat.timed() {
             return None;
         }
-        if self.heartbeats.generation != Some(self.cache.step) {
+        let last = self.heartbeats.last_player;
+        if self.heartbeats.generation != Some(self.cache.step)
+            || (last != Some(pc)
+                && self
+                    .cache
+                    .scripts
+                    .standpoints
+                    .values()
+                    .filter_map(|pair| pair[0])
+                    .any(|goal| nearby(pc, goal) != last.is_some_and(|at| nearby(at, goal))))
+        {
             return Some(Duration::ZERO);
         }
         self.heartbeats
@@ -656,6 +702,99 @@ impl InventoryReader {
             .record(json!({"event":"speech","speech":speech,"result":result}));
         true
     }
+    // CE can miss the opportunity for a one-shot departure if
+    // travel skips the owner's ordinary AI pulse. On entering the new
+    // standpoint's vicinity, finish only that departure. Never schedule
+    // the old sector, run its AI, or use camera/zoom as the trigger.
+    fn finish_departures(&mut self, w: &mut InteractiveWorld, pc: Tile, now: Duration) -> bool {
+        let last = w.heartbeats.last_player.replace(pc);
+        if last == Some(pc) {
+            return false;
+        }
+        let candidates: Vec<_> = w
+            .cache
+            .scripts
+            .standpoints
+            .iter()
+            .filter_map(|(owner, pair)| {
+                let goal = pair[0]?;
+                let state = &w.cache.scripts;
+                (nearby(pc, goal)
+                    && !last.is_some_and(|at| nearby(at, goal))
+                    && !state.followers.contains_key(owner)
+                    && !state.walk_targets.contains_key(owner)
+                    && !state
+                        .detached
+                        .get(owner)
+                        .is_some_and(|s| s.contains(&Event::Heartbeat)))
+                .then_some(())?;
+                Some((inventory::parse_id(owner).ok()?, goal))
+            })
+            .collect();
+        let mut changed = false;
+        for (id, goal) in candidates {
+            match self.finish_departure(w, pc, id, goal, now) {
+                Ok(None) => continue,
+                Ok(Some(script)) => {
+                    changed = true;
+                    w.heartbeats.record(
+                        json!({"actor":id.key(),"event":"departure","script":script,"goal":goal}),
+                    );
+                }
+                Err(reason) => w
+                    .heartbeats
+                    .record(json!({"actor":id.key(),"event":"departure","error":reason})),
+            }
+        }
+        changed
+    }
+
+    fn finish_departure(
+        &mut self,
+        w: &mut InteractiveWorld,
+        pc: Tile,
+        id: OriginalId,
+        goal: Tile,
+        now: Duration,
+    ) -> Result<Option<i32>, String> {
+        let Some((tile, attachment)) = w.departure_source(&mut self.vfs, id)? else {
+            return Ok(None);
+        };
+        if nearby(pc, tile) {
+            return Ok(None);
+        }
+        let script = attachment.script;
+        let program = w
+            .heartbeats
+            .programs
+            .entry(script)
+            .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
+            .clone()?;
+        if !program
+            .code()
+            .departure_to(&w.cache.scripts, &attachment, goal)
+        {
+            return Ok(None);
+        }
+        let mut staged = w.cache.scripts.clone();
+        staged.heartbeat = Some(HeartbeatContext {
+            player_tile: Some(pc),
+            ..Default::default()
+        });
+        let input = Invocation {
+            attachment: &attachment,
+            triggerer: Actor::Npc(id, None),
+            position: 0,
+            hour: w.cache.hour,
+            follows_player: Some(false),
+            npc_flags: None,
+            locations: [Some(tile), Some(tile)],
+            met: Some(staged.met_npcs.contains(&attachment.owner)),
+        };
+        let (_, moved) = self.dispatch_heartbeat(w, &program, input, staged, now, Some(goal))?;
+        Ok(moved.then_some(script))
+    }
+
     pub fn tick_heartbeats(
         &mut self,
         w: &mut InteractiveWorld,
@@ -670,8 +809,9 @@ impl InventoryReader {
         if w.heartbeat_wait(now) != Some(Duration::ZERO) {
             return false;
         }
-        let settle = w.register_heartbeats(now);
         let pc = w.cache.player.as_ref().unwrap().tile();
+        let mut changed = self.finish_departures(w, pc, now);
+        let settle = w.register_heartbeats(now);
         let due: Vec<_> = w
             .heartbeats
             .pending
@@ -679,7 +819,6 @@ impl InventoryReader {
             .filter(|(_, p)| p.due <= now)
             .map(|(&id, _)| id)
             .collect();
-        let mut changed = false;
         for id in due {
             let p = w.heartbeats.pending.get_mut(&id).unwrap();
             let mut key = p.key;
@@ -727,32 +866,17 @@ impl InventoryReader {
                 .into_iter()
                 .enumerate()
             {
-                let (authored, initial) = scripts[index];
-                let script = w
-                    .cache
-                    .scripts
-                    .replacements
-                    .get(&id.key())
-                    .and_then(|events| events.get(&event))
-                    .copied()
-                    .unwrap_or(authored);
-                if script <= 0
-                    || (index == 0 && !first)
-                    || (index == 1 && dist > AI_RANGE && !first)
-                    || w.cache
-                        .scripts
-                        .detached
-                        .get(&id.key())
-                        .is_some_and(|s| s.contains(&event))
-                {
+                if !first && (index == 0 || dist > AI_RANGE) {
                     continue;
                 }
-                let attachment = Attachment {
-                    owner: id.key(),
-                    event,
-                    script,
-                    initial,
+                let Some(attachment) =
+                    w.cache
+                        .scripts
+                        .heartbeat_attachment(id.key(), event, scripts[index])
+                else {
+                    continue;
                 };
+                let script = attachment.script;
                 let program = w
                     .heartbeats
                     .programs
@@ -873,42 +997,25 @@ impl InventoryReader {
         let Some((r, _)) = w.cache.npc(key) else {
             return true;
         };
-        let (authored, initial) =
-            mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
-                .appearance
-                .heartbeat
-                .unwrap_or_default()[1];
+        let original = mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
+            .appearance
+            .heartbeat
+            .unwrap_or_default()[1];
         let event = Event::Heartbeat;
-        let owner = id.key();
-        let script = w
+        let Some(attachment) = w
             .cache
             .scripts
-            .replacements
-            .get(&owner)
-            .and_then(|s| s.get(&event))
-            .copied()
-            .unwrap_or(authored);
-        if script <= 0
-            || w.cache
-                .scripts
-                .detached
-                .get(&owner)
-                .is_some_and(|s| s.contains(&event))
-        {
+            .heartbeat_attachment(id.key(), event, original)
+        else {
             return true;
-        }
+        };
+        let script = attachment.script;
         let program = w
             .heartbeats
             .programs
             .entry(script)
             .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
             .clone();
-        let attachment = Attachment {
-            owner,
-            event,
-            script,
-            initial,
-        };
         let result =
             program.and_then(|p| self.run_heartbeat(w, key, &p, &attachment, now, w.viewport));
         w.heartbeats
@@ -943,6 +1050,12 @@ impl InventoryReader {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
         }
         staged.heartbeat = Some(HeartbeatContext {
+            object_flags: mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
+                .flags
+                .value()
+                .unwrap_or_default(),
+            // CE scroll_distance_get returns zero for unrestricted scrolling.
+            scroll_distance: 0,
             player_in_dialogue: w.dialogue.is_some(),
             player_tile: w.cache.player.as_ref().map(Player::tile),
             attachee_in_combat: Some(w.cache.inventory.combat.contains_actor(id)),
@@ -966,6 +1079,21 @@ impl InventoryReader {
             locations: [Some(tile), Some(tile)],
             met: Some(w.cache.scripts.met_npcs.contains(&id.key())),
         };
+        self.dispatch_heartbeat(w, program, input, staged, now, None)
+    }
+
+    fn dispatch_heartbeat(
+        &mut self,
+        w: &mut InteractiveWorld,
+        program: &Script,
+        input: Invocation<'_>,
+        mut staged: State,
+        now: Duration,
+        departure: Option<Tile>,
+    ) -> Result<(bool, bool), String> {
+        let Actor::Npc(id, _) = input.triggerer else {
+            return Err("Missing NPC callback owner".into());
+        };
         let execution = program
             .execute_in(&mut self.vfs, &input, &mut staged)
             .map_err(|e| e.to_string())?;
@@ -973,6 +1101,36 @@ impl InventoryReader {
             return Err("Unexpected NPC callback outcome".into());
         };
         let heartbeat = staged.heartbeat.take().unwrap();
+        if let Some(goal) = departure {
+            // Discard the whole invocation if the actual guard failed or
+            // the result isn't a one-shot move to this map and standpoint.
+            let Some(dst) = staged.npc_teleport else {
+                return Ok((false, false));
+            };
+            if dst.tile != goal
+                || !staged
+                    .detached
+                    .get(&input.attachment.owner)
+                    .is_some_and(|s| s.contains(&Event::Heartbeat))
+                || dst.resolve_map(&mut self.vfs)? != w.map
+            {
+                return Ok((false, false));
+            }
+        }
+        let teleport = staged
+            .npc_teleport
+            .take()
+            .map(|dst| {
+                w.cache.inventory.prepare_actor_teleport(
+                    &mut self.vfs,
+                    &mut self.frames,
+                    &w.map,
+                    Some(&w.mobile_index),
+                    &id.key(),
+                    dst,
+                )
+            })
+            .transpose()?;
         let spawn = self.prepare_script_spawns(w, &heartbeat.create_near)?;
         let effects = w.cache.inventory.prepare_object_effects(
             &mut self.vfs,
@@ -994,6 +1152,9 @@ impl InventoryReader {
                 }
                 if matches!(action, Some(ActorAction::Kill)) {
                     self.script_kill(w, current, now)?;
+                }
+                if matches!(action, Some(ActorAction::KnockDown)) {
+                    self.script_knock_down(w, current, now);
                 }
                 if let Some(victim) = heartbeat.kill_target {
                     self.script_kill(w, victim, now)?;
@@ -1019,7 +1180,11 @@ impl InventoryReader {
                 w.cache.activate(&w.cache.active.clone());
             }
         }
-        let redraw = effects.redraw;
+        let redraw = effects.redraw || teleport.is_some();
+        if let Some(relocate) = teleport {
+            relocate(&mut w.cache.inventory);
+            w.cache.activate(&w.cache.active.clone());
+        }
         spawn(w);
         effects.apply(w);
         Ok((

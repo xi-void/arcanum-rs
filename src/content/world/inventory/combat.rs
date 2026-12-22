@@ -998,6 +998,15 @@ impl InteractiveWorld {
 }
 
 impl InventoryReader {
+    pub(in crate::content::world) fn script_knock_down(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        now: Duration,
+    ) {
+        self.start_fall(w, Some(id), now, false, presentation::FallStart::New);
+    }
+
     pub(in crate::content::world) fn script_kill(
         &mut self,
         w: &mut InteractiveWorld,
@@ -1049,11 +1058,14 @@ impl InventoryReader {
     ) -> Value {
         let mut pc = self.fighter(w, None).unwrap();
         let mut target = self.fighter(w, Some(actor)).unwrap();
-        let weapon = w.cache.inventory.weapon(None, &pc);
+        let mut weapon = w.cache.inventory.weapon(None, &pc);
         assert!(
             weapon.ammo.is_none(),
             "This fixture requires a melee weapon"
         );
+        w.cache
+            .inventory
+            .commit_attack_fate(&mut weapon, &pc.subject, &target.subject);
         self.resolve_strike(w, &mut pc, &mut target, &weapon, 0)
             .unwrap()
     }
@@ -1825,8 +1837,14 @@ impl InventoryReader {
             return Ok(());
         }
         if let Some(id) = source
-            && w.cache.scripts.following(&id.key())
-            && self.follower_cast(w, id, victim, now)
+            && object.is_none()
+            && self.npc_cast(
+                w,
+                id,
+                Some(victim.map_or(Subject::Player, Subject::Mobile)),
+                w.follower_orders(id).is_some(),
+                now,
+            )
         {
             self.delay(w, source, 800);
             return Ok(());

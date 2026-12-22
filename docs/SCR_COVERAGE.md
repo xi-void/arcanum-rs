@@ -1,5 +1,69 @@
 # Original SCR interpreter coverage
 
+## M169 actor scripts
+
+The historical counts below describe their original audit. The regional
+tests exercise self-name and invulnerability checks, heartbeat knockdown,
+changing a heartbeat attachment, calling the owner's heartbeat at a
+specific statement from dialogue, reading unrestricted scroll distance
+and teleporting the original mobile after the party leaves its vicinity.
+Actor effects (77/78) store effect and cause on the affected identity.
+Player and NPC statistics resolve their modifiers through the mounted
+effect rules. Older saves default to an empty list.
+
+CE action 41 continues on a missing named item. When the receiving PC
+cannot fit an item, the original owner retains it and subsequent
+statements run. Compare S1676 with a full pack and the dialogue gift
+fallback in M144. In the latter case the object can be dropped on the
+ground. Only the script opcode stages an optional transfer. A required
+transfer that cannot fit still rejects the entire staged transaction.
+
+### One-shot departures
+
+CE's `ai_timeevent_process` in `game/ai.c` processes the first AI
+event for a living actor separately. It can settle an unled actor's
+waypoints or standpoint and runs FirstHeartbeat before the ordinary
+heartbeat gate. `sub_4AD420` excludes dead actors, turn-based combat
+and distances above 30. `object_dist` uses the larger absolute tile
+delta. A distant non-follower in an unloaded sector can stop receiving
+events altogether. The next pulse otherwise takes 250–5000 ms, plus
+up to 5000 ms of initial jitter. CE can also snap an eligible actor to
+its current shift on **source** reactivation in `ai_standpoints_process`.
+RS normally settles a shift only if the goal sector is simulated.
+
+The [two knights](QUEST_COVERAGE.md#roseborough-reunion) expose a gap
+between AI scheduling and the authored trip. Druella has no applicable
+FirstHeartbeat. S3072 measures self to PC (71), gets the scroll limit
+(90), adds 10 and tests limit ≤ distance. Unrestricted scrolling gives
+zero, as in RS. CE's restricted mode uses PE/2 + 3. Thus an ordinary
+RS pulse has a departure window of **10 through 30**. Fast travel can
+skip it entirely. The script has no elapsed-time test. CE source and
+the installed data establish the risk. The reported missing actor and
+walk back to the barracks were reproduced in RS. Vanilla timing was
+not measured.
+
+**Intentional compatibility deviation.** On load or entry within 30
+tiles of a saved scripted day standpoint, the [scheduler](../src/content/world/heartbeat.rs)
+checks for an outstanding departure there. The PC position drives
+this check independently of zoom, camera and the source sector. The
+owner must be an available living original on this map beyond normal
+AI range, without follower, combat or scripted walking duties. The
+lookup uses the authoritative displacement or the original mobile
+index. It does not activate the source sector.
+
+The [SCR check](../src/content/script.rs) accepts only a distance
+test against the PC, a literal self-teleport to the assigned day tile,
+an optional single counter decrement, detachment and return. A local
+flag guard can bypass an already completed initializer only when the
+departure flag is also set. The normal interpreter evaluates the
+actual distance and runs that path on staged state. Only a matching
+same-map teleport with detachment commits through the existing actor
+transaction. The normal schedule can then handle the night shift.
+Other scripts, nearby actors and FirstHeartbeat keep their ordinary
+dispatch. No remote AI loop or new saved queue is involved.
+
+## M105 census
+
 M105 baseline against master `095ea5a` and Arcanum-CE `fb721982`, using CE's `src/game/script.h` enums and `script_execute_condition`, `script_execute_action` and `script_resolve_focus_obj` in `src/game/script.c`. The installed stock campaign with UAP resolves 2,426 SCR paths comprising 24,376 statements. The census decoded every winning direct `scr/*.scr` resource using the production VFS and SCR decoder.
 
 Of 142 CE actions on master, 21 have ordinary handlers, 61 have restricted handlers and 60 lack general dispatch. Of 53 conditions, the corresponding counts are 9, 21 and 23. Missing handlers account for 1,224 action sites and 292 condition sites. A restricted operation can block a script even when every opcode in it has a handler.

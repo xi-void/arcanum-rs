@@ -13,6 +13,43 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M169 regional trainers and mastery
+
+* **P1 · Roseborough reunion · Resolved in installed replays, native retest pending.** On the direct
+  journey after curing Chambers, Druella could remain at the barracks
+  indefinitely. Her departure needs an ordinary pulse while the PC is
+  at least ten tiles away but still within AI range. The old campaign
+  test supplied that pulse before leaving Dernholm. Loading the first
+  native Roseborough save reproduced the omission. RS now allows a
+  [bounded departure at the destination](SCR_COVERAGE.md#one-shot-departures).
+  The direct Teleportation test and all three reported saves passed.
+  The main route and the five negative checkpoints kept their authored
+  outcomes. This intentionally protects against a missed local pulse
+  even where CE scheduling permits one. See the [isolated retest](SAVEGAMES.md#m169-reunion-retest).
+* **Resolved on the tested route.** Compact
+  signed training checks blocked some Expert offers. NPC skill reads,
+  scripted stat effects, callback and relocation support were missing
+  from the linked encounters. [Training](TRAINER_COVERAGE.md) and
+  [the quest branches](QUEST_COVERAGE.md#m169-branch-matrix) now include
+  the two Master titles and sight recovery. The maintainer verified
+  the rescue, escort, ranks, Stout's death and items, the cure and
+  hostile Stun. The [native index](SAVEGAMES.md#m169-regional-training)
+  separates the main route from the negative controls.
+* **P2 · Inventory space.** Leave 2×2 free before killing Stout.
+  S1676 advances the proof quest even on a failed transfer. Without
+  insertion, S3059 never reveals the eyes for normal looting. This
+  matches the script and CE transfer paths. In the full pack potion
+  control an empty tile would strand a hidden object. RS retains the
+  M144 safeguard and rejects that response. Make room and retry.
+  Inserting into a junk pile exposes the potion normally.
+* **P2 · Remaining comparisons.** The installed combat tests cover
+  learned direct Stun and an eligible single-use offensive poison.
+  They do not establish parity for the complete CE action planner,
+  target priorities or animation timing. Check hostile turns, recovery,
+  the escort crossing maps and the two final departures in native play.
+  The trainer inventory identifies unplayed speakers and noncombat
+  effects still needing independent comparisons.
+
 ## M168 Black Root inn
 
 **[Native acceptance granted for the tested route](SAVEGAMES.md#m168-black-root-playtest).**

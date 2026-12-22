@@ -34,6 +34,86 @@ fn load_slot(slot: &str) -> (InteractiveWorld, InventoryReader, Clock) {
     (w, r, clock)
 }
 
+#[test]
+#[ignore = "isolated M169 lair and Stout saves"]
+fn installed_m169_hostile_actions() {
+    let (mut w, mut r, _) = load_slot("000000000000000018f35692e910226d0001130600000007");
+    let foes = actors(&w, Event::Dying, 2713);
+    let stats = w.character_statistics();
+    assert!(stats.attributes[6] >= 20);
+    // The regular specialist has an automatic WP save. Expose a susceptible
+    // recipient to the same learned-spell selector on a disposable reload.
+    let p = w.cache.inventory.program(36).unwrap();
+    assert!(action::supported(&p));
+    let pc = r.target(&w, Aim::Player).unwrap();
+    let caster = r
+        .target(
+            &w,
+            InventoryReader::subject_aim(&w, &Subject::Mobile(foes[0])).unwrap(),
+        )
+        .unwrap();
+    assert!(!action::ai_accepts_spell(
+        &p,
+        &caster,
+        &pc,
+        &mut w.cache.inventory.skill_random
+    ));
+    w.cache.inventory.character.set_base_stat(6, 4).unwrap();
+    w.cache.inventory.character.base_resistance[4] -= pc.resistance[4] + 35;
+    assert_eq!(
+        r.target(&w, Aim::Player)
+            .unwrap()
+            .magick_resistance(&p, false),
+        0
+    );
+    let mut cast = false;
+    for id in foes.iter().cycle().take(80) {
+        if r.npc_cast(&mut w, *id, Some(Subject::Player), false, Duration::ZERO) {
+            cast = true;
+            break;
+        }
+    }
+    assert!(
+        cast,
+        "{:?} {}",
+        caster.stats.as_ref().unwrap().colleges,
+        w.combat_report()["history"]
+    );
+    r.advance_follower_casts(&mut w, Duration::from_secs(8));
+    assert_eq!(spells(&w).last().unwrap()["spell"], 36);
+    assert!(
+        r.target(&w, Aim::Player).unwrap().stunned(),
+        "{}",
+        w.combat_report()["history"]
+    );
+    r.tick_magick(&mut w, 10, Duration::from_secs(10));
+    r.tick_magick(&mut w, 70, Duration::from_secs(70));
+    assert!(!r.target(&w, Aim::Player).unwrap().stunned());
+
+    let (mut w, mut r, _) = load_slot("000000000000000018f356f83729d70c0001172800000005");
+    let stout = actors(&w, Event::Dialogue, 1672)[0];
+    let before = r.target(&w, Aim::Player).unwrap();
+    let mut uses = 0;
+    for _ in 0..50 {
+        uses +=
+            usize::from(r.npc_cast(&mut w, stout, Some(Subject::Player), false, Duration::ZERO));
+    }
+    assert_eq!(uses, 1, "{}", w.combat_report()["history"]);
+    let after = r.target(&w, Aim::Player).unwrap();
+    assert_eq!(
+        after.poison - before.poison,
+        Channel::Poison.after_resistance(290, &before.resistance)
+    );
+    assert!(
+        w.cache
+            .inventory
+            .state
+            .changes
+            .values()
+            .any(|c| c.item.prototype == 10095 && c.place == Place::Consumed)
+    );
+}
+
 fn arrive(w: &mut InteractiveWorld, map: &str, tile: Tile) -> (InteractiveWorld, InventoryReader) {
     let (mut arrived, camera, r) = prepared_scene(map, Some(tile), None);
     arrived.start_placed_player().unwrap();

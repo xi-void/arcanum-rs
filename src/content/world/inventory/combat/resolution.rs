@@ -1373,6 +1373,109 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires isolated M169 training checkpoints"]
+    fn installed_reload_m169_combat_ranks() {
+        use crate::content::{save, world::interaction::tests::tulla};
+        let store = save::Store::user().unwrap();
+        let slots = store.slots().unwrap();
+        let mut costs = Vec::new();
+        for (tier, (label, points, gold)) in [
+            ("Journey", 2, 39756),
+            ("Skill 8", 2, 39556),
+            ("Specialist", 5, 38556),
+            ("Roseborough", 5, 38556),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let name = format!("M169 - {label}");
+            let slot = slots
+                .iter()
+                .find(|s| s.metadata.as_ref().is_ok_and(|m| m.name == name))
+                .unwrap();
+            let (w, mut r) = tulla::restore(&store.load(&slot.id).unwrap());
+            let pc = r.fighter(&w, None).unwrap();
+            let stats = pc.stats.as_ref().unwrap();
+            for rank in &stats.skills[1..3] {
+                assert_eq!(
+                    (rank.training, rank.points, rank.level),
+                    (tier as u32, points, 4 * points as i32)
+                );
+                assert_eq!(
+                    w.progression_rules().training[rank.training as usize],
+                    ["", "Apprentice", "Expert", "Master"][tier]
+                );
+            }
+            assert_eq!(w.inventory_counters()[0], gold);
+            let inv = &w.cache.inventory;
+            let weapon = inv.weapon(None, &pc);
+            assert_eq!(weapon.skill, 2);
+            let item = inv.wielded_weapon(None, &pc).unwrap();
+            assert_eq!(
+                weapon.cost,
+                attack_cost(item.stats.wield_speed(stats.aptitude, tier > 0))
+            );
+            costs.push(weapon.cost);
+            let mut defender = Target::new(
+                Subject::Player,
+                (pc.tile.0 + 1, pc.tile.1),
+                None,
+                Kind::Actor,
+            );
+            defender.actor(&inv.character, stats);
+            let (_, _, hint) = inv.attack_rating(&pc, &defender, &weapon, Some([0; 3]));
+            assert_eq!(hint.light, tier < 2);
+        }
+        assert!(
+            costs[0] > costs[1] && costs[1..].windows(2).all(|p| p[0] == p[1]),
+            "{costs:?}"
+        );
+    }
+
+    #[test]
+    fn m169_training_changes_weapon_cost_and_distinct_fumble_rolls() {
+        let mut inv = Session::default();
+        let mut pc = Target::new(Subject::Player, (10, 10), None, Kind::Actor);
+        let id = OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut foe = Target::new(Subject::Mobile(id), (11, 10), None, Kind::Actor);
+        pc.maximum = 200;
+        foe.maximum = 200;
+        pc.stats = Some(inv.statistics());
+        foe.stats = pc.stats.clone();
+        foe.stats.as_mut().unwrap().skills[1].level = 20;
+        let mut weapon = inv.weapon(None, &pc);
+        assert_eq!(weapon.skill, 2);
+        for tier in 0..=3 {
+            pc.stats.as_mut().unwrap().skills[2].training = tier;
+            assert_eq!(inv.weapon(None, &pc).cost, 5);
+            assert_eq!(
+                attack_cost(ItemStats::default().wield_speed(0, tier != 0)),
+                if tier == 0 { 5 } else { 3 }
+            );
+            weapon.hit = -1000;
+            weapon.critical[1] = 100;
+            let miss = inv.roll_strike(&pc, &foe, &weapon, None);
+            assert!(!miss.hit);
+            assert_eq!(miss.critical, tier != 3);
+            // Same successful attack and critical dodge, with the final
+            // attacker-fumble roll fixed at 5, 20 and 93 respectively.
+            weapon.hit = 1000;
+            foe.stats.as_mut().unwrap().skills[1].training = tier;
+            for (seed, min) in [("771", 1), ("29", 2), ("20", 3)] {
+                inv.skill_random = serde_json::from_str(seed).unwrap();
+                let result = inv.roll_strike(&pc, &foe, &weapon, None);
+                assert!(result.dodge && !result.hit);
+                assert_eq!(result.critical, tier >= min);
+            }
+        }
+        foe.hp = foe.maximum;
+        assert!(!inv.roll_strike(&pc, &foe, &weapon, None).dodge);
+    }
+
+    #[test]
     fn fate_overrides_the_final_attack_and_preserves_the_other_direction() {
         let mut inv = Session::default();
         let mut pc = Target::new(Subject::Player, (10, 10), None, Kind::Actor);

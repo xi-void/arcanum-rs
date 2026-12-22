@@ -1,5 +1,19 @@
 # Campaign coverage and backlog triage
 
+## M169 regional trainers and the two knights
+
+The maintainer verified the training and mastery route through the cure
+and both titles. The remaining [native retest](SAVEGAMES.md#m169-reunion-retest)
+covers the first direct visit to Roseborough and recovery of older saves
+without returning to Dernholm.
+
+See the [regional trainer inventory](TRAINER_COVERAGE.md), the
+[linked quests](QUEST_COVERAGE.md#skill-training--04) and
+[native checkpoints](SAVEGAMES.md#m169-regional-training).
+Carry ordinary services and associated skill masteries into each regional
+pass. Track mechanical verification separately from acquiring a rank.
+Magickal college trials and the Ancient Gods sequence remain separate.
+
 ## M168 Black Root inn and smithy
 
 **Closed · [Native acceptance granted for the tested route](SAVEGAMES.md#m168-black-root-playtest).**
@@ -47,8 +61,8 @@ Schuyler and Vendigroth traps and the M150 Entangle control. The Expert
 melee copy adds both combat bullseye layouts and the vial counter check.
 See the [evidence and limits](KNOWN_ISSUES.md#m165-inventory-attributes-poison-and-traps).
 The installed inventory check distinguishes Grunwalde's sword from Stout's
-Strong Poison and Chambers's equipment. General hostile NPC item selection,
-mastery quests and unrelated interface requests remain separate.
+Strong Poison and Chambers's equipment. M169 follows up the knights and
+offensive consumables. General tactical AI and interface requests remain separate.
 
 ## M164 Classic HUD feedback
 
@@ -100,7 +114,7 @@ Keep the [authored dead ends](KNOWN_ISSUES.md#m162-gladyss-family-ring) separate
 
 ## M159 systematic campaign coverage
 
-The [quest inventory](QUEST_COVERAGE.md) is the research baseline for review. The [regional playtesting order](QUEST_COVERAGE.md#regional-testing-order) is the active queue. Start with the Crash Site and nearby encounters, then Shrouded Hills, Cumbria and Tarant. Carry companion checks along each route. Keep skill training, college trials and the Ancient Gods sequence for dedicated passes. Ordinary local jobs with blessings or altar repairs stay in the regional pass.
+The [quest inventory](QUEST_COVERAGE.md) is the research baseline for review. The [regional playtesting order](QUEST_COVERAGE.md#regional-testing-order) is the active queue. Start with the Crash Site and nearby encounters, then Shrouded Hills, Cumbria and Tarant. Carry companion checks, ordinary training and relevant skill mastery quests along each route. Keep college trials and the Ancient Gods sequence for dedicated passes. Ordinary local jobs with blessings or altar repairs stay in the regional pass.
 
 The [coverage totals](QUEST_COVERAGE.md#coverage-totals) identify 153 formal journal candidates across the campaign. The regional and companion queue contains 185 records including unlogged encounters and rumor assignments. The scopes overlap.
 

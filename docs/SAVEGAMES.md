@@ -1,6 +1,6 @@
 # Native savegames
 
-[M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
+[M169 reunion retest](#m169-reunion-retest) · [M169 regional training](#m169-regional-training) · [M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
 
 Final character confirmation starts a new campaign at the original Crash Site. Press **Escape** or click the HUD menu
 button to open the Classic pause menu. Choose **Save Game**, select **New**,
@@ -993,6 +993,281 @@ sha256sum --quiet -c "$replay/originals.sha256"
 (cd "$replay/arcanum-rs/saves" && sha256sum --quiet -c ../../inputs.sha256)
 (cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)
 (cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
+```
+
+## M169 regional training
+
+The maintainer verified regional training through Expert, Druella's
+rescue and escort, Melee Master, Stout's death and quest items, the
+cure, Dodge Master and a hostile Gyr Dolour stunning Virgil. The
+[direct reunion](#m169-reunion-retest) still needs native acceptance.
+
+Start at Herkemer in Black Root with
+both knights alive, the four quests untouched and both skills at
+Apprentice 12. From the repository root run
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m169-playtest"
+XDG_DATA_HOME="$play" XDG_CONFIG_HOME="$play/config" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc \
+  --load-slot 000000000000000018f3583ba244c3550001293800000009
+```
+
+Use **Escape → Load Game** to change checkpoints. Use **New** to keep
+the originals. Generated slots have no preview. Names in the tables have
+the exact prefix `M169 - ` unless the full name is given.
+
+1. **Expert route** starts after the war stories. Discuss training with
+   Herkemer. Buy Melee and Dodge for 500 gold each. Put two more points
+   in each skill for 20. Save before meeting either knight.
+2. Visit Adkin Chambers in Stillwater. Ask his name, deny that anyone
+   sent you, recognize the Dodge Master and dodge the blow. Promise
+   revenge. Go to Sir Garrick Stout in Dernholm. Discuss his prowess
+   and listen to his account of the duel. Accept the rescue.
+3. Visit the newly marked lair. Clear the Gyr Dolours. Tell Druella
+   Adkin lives, explain the cure and the price, then agree to kill
+   Stout. Keep her with you and take her straight back to Dernholm.
+4. **Return to Stout** is before delivery and training. Say she
+   consents, receive the potion, ask for training and confront him.
+   **Keep a free 2×2 space for the eyes before killing him.** With
+   no room, load **Fight** to try again. Talk to Druella afterwards
+   and agree to take Chambers the cure.
+5. In Stillwater offer the eyes, ask for training, then offer the
+   gift and tell him where she is. Go directly to **Roseborough** to check
+   the couple. See [the branch matrix](QUEST_COVERAGE.md#m169-branch-matrix)
+   for dialogue IDs, rewards, alternative orders and known gaps.
+
+### M169 reunion retest
+
+The new isolated store contains byte copies of all 78 slots from
+`m169-playtest` at investigation time, including the four native
+checkpoints below. Use **New** for any further saves. Run from the
+repository root to start at the residence with Druella still missing
+in the serialized state.
+
+```sh
+reunion="$HOME/.local/share/arcanum-rs/regression-fixtures/m169-reunion"
+XDG_DATA_HOME="$reunion" XDG_CONFIG_HOME="$reunion/config" \
+  ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc \
+  --load-slot 000000000000000018f35eefdf1d00f600016f3800000000
+```
+
+1. Let play resume. Both actors should be at the residence without a
+   detour, dialogue or camera movement. Check their greetings and
+   save in a new slot. Reload it.
+2. **Escape → Load Game → good master in dodge and melee** starts in
+   Stillwater after the cure with both departures pending. Let fatigue
+   recover if needed, cast Teleportation, select Roseborough and approach
+   the residence. Check for the same pair.
+   Visiting Stillwater and Dernholm afterwards should reveal no copies.
+3. Optional controls are **druellaindernholm** (go straight back to
+   Roseborough or approach her normally) and **druellaaftergoingtodernholm**
+   (already together). For a longer replay start at **M169 - Fight**.
+   The older **Claim Dodge** and **Both masters** already moved Druella.
+
+**Before simulation.** The following values come from the original
+save payloads. Clocks show whole game hours and the remaining phase
+in milliseconds (450000 per hour). Sector counts are recent AI history,
+not a serialized render cache. The manifest `$reunion/inputs.sha256`
+checks the untouched source files.
+
+| Embedded name and slot | Clock · PC tile · last sector (recent count) | SHA-256 |
+|---|---|---|
+| good master in dodge and melee · `000000000000000018f35e9a33c06da100016d5d00000000` | 1280,342890 · 76161,48146 · 50465866918 (6) | `0f929151337b7bd6bb139f8c76d9c8d6c6c9737a7ab2cfb29a2f3bab7c70fe96` |
+| adkinroseboroughnodruella · `000000000000000018f35eefdf1d00f600016f3800000000` | 1281,131252 · 111957,96976 · 101669930709 (9) | `70d5e17ccc50aa4332d44181b368f2a81ae389f7093728e97905d245846fef6b` |
+| druellaindernholm · `000000000000000018f35f284c253283000171c800000000` | 1281,149346 · 79159,105616 · 110729626836 (6) | `587e05b95e0805357f126b47bd049a84fd9f240f8b985a834d9e6db54c4d31fc` |
+| druellaaftergoingtodernholm · `000000000000000018f35f0474cd245e00016f3800000001` | 1281,207794 · 111959,96974 · 101669930709 (6) | `a114614b923dce435ff447eb91b758d80d2869ab5108b163560d72f098d46878` |
+
+* **Druella** `2:57e7742e13b8bb4aa04db7f61503080a` originates
+  at (75643,101203). Her original OFF state is toggled on. Sequence
+  724 is still at (79070,105593) with S1710 replaced by S3072 until
+  the last save. Only the Dernholm save includes her barracks sector
+  110662517971, with the PC 89 tiles away. The final save moves that
+  same placement to (111957,96972) and records Heartbeat detached.
+* **Chambers** `2:19aa84c534b34a4b9e23ed26a12fd1dc` starts at
+  (76151,48129) with S2037 locals 1 and 2 set and no effect 177.
+  In all three reported saves he occupies (111956,96974), sequence
+  733, with that heartbeat detached. v1062 fell from 24 to 23 once.
+  Both actors are alive, enabled and outside the party on map 5000.
+* **Raethrys Telvanni** has Virgil, both skills at Master 20,
+  275904 XP, −170 raw alignment and three Fate Points. Both reputation
+  awards are present. 1114 and 1115 are Completed. Neither 1105 nor
+  1116 appears in either ledger on this route. f2290 is clear,
+  f2291 and f2292 are set and v1074 is 7. The three reported saves
+  agree on quests, global flags and variables, reputations, followers
+  and scheduled calls. Their only timer is unrelated S1037.10 at
+  game second 4749974 in Bates' mansion.
+
+### Reading the slots
+
+All use **Raethrys Telvanni**, level 25 elf with Virgil, from GG via
+M168 Inn unless specified. The DE saves are earlier in the campaign.
+GG keeps the same actor identities, equipment, background and story 5
+for the comparisons. ST/DX/CN/BE/IN/PE/WP/CH are 14/19/7/9/8/7/21/8
+before changes. Quest 1000 remains Accepted. 1083 and the four mastery
+quests are unknown unless listed. The initial ledger is 257,281 XP,
+−315 raw alignment, two Fate Points and two available character points.
+Prepared locations use sector positioning and the original map arrival
+helper. Native movement and travel are for the maintainer to verify.
+
+U/A/E/M mean untrained, Apprentice, Expert and Master. The number
+is effective skill. U8 means two purchases, A12 three, E20 or M20
+five. All unspecified skills are U0 with no purchases. The quest
+column gives states in order **1105 / 1114 / 1115 / 1116**. A dash
+is unknown, 1 Mentioned, 2 Accepted, 3 Achieved, 4 Completed and
+6 Botched. A star means botched while still unknown.
+
+### Starting points and combined route
+
+The route leaves original inventory objects on the ground at the inn
+to make room. The earlier guard group dropped prototypes 6115 and
+6131, the new start also dropped 6181. Stillwater and Roseborough were marked for convenience on
+the new start and Expert route. The lair is discovered by Stout.
+Four extra unspent points were prepared for the full progression.
+The tests buy the investments and acquire every tier through dialogue.
+
+Use **Fight** for the normal confrontation. **Duel** and **Eyes on
+corpse** are older controls for inventory space and poison. During
+their setup the death callbacks ran later than in the live viewer.
+Druella still has her protection in those two slots. Use **Awake**
+to check her vulnerability or branch from **Escort** for delivery.
+
+| Name after prefix | Slot ID | Dodge and Melee | Gold | Quests | Use |
+|---|---|---|---:|---|---|
+| Journey | `000000000000000018f3589d18baab2b0001302500000002` | U8 | 39756 | ---- | Full route with six points. Ask a guard for both lessons, then spend one point on each. |
+| Start | `000000000000000018f3583b3c69c18e0001293800000008` | U8 | 39756 | ---- | Two natural points. Buy both lessons from a guard. |
+| Guard | `000000000000000018f35685394d1e810001130600000000` | U8 | 39756 | ---- | Earlier inventory control. Ask for training. |
+| Broke | `000000000000000018f3576793e4899600011e9e00000004` | U8 | 0 | ---- | Gold removed. Decline or try to pay. Throwing has no investment. |
+| Skill 8 | `000000000000000018f3568599b2651e0001130600000001` | A8 | 39556 | ---- | Hear the war stories. Spend one point in each skill. |
+| Herkemer | `000000000000000018f35685c15dfff20001130600000002` | A12 | 39556 | ---- | Zero points left. Buy E, compare to the next slot. |
+| Expert route | `000000000000000018f3583ba244c3550001293800000009` | A12 | 39556 | ---- | Recommended start with four points left. |
+| Specialist | `000000000000000018f35685dab9d4420001130600000003` | E20 | 38556 | ---- | Both knights alive. No points left. Ask for master leads. |
+| Visit Chambers | `000000000000000018f3589f937e74030001302500000003` | E20 | 38556 | ---- | Clean first meeting, with both towns marked. |
+| Stout | `000000000000000018f3568ddac52d640001130600000005` | E20 | 38556 | 2--- | First meeting after accepting revenge. |
+| Lair marked | `000000000000000018f3568e06b2ea4b0001130600000006` | E20 | 38556 | 22-- | Before travelling. Ask again empty-handed. |
+| Gyr Dolours | `000000000000000018f35692e910226d0001130600000007` | E20 | 38556 | 22-- | Eleven enemies at the outdoor rescue. |
+| Awake | `000000000000000018f358e4a3da05150001342100000001` | E20 | 38556 | 22-- | Level 26, 263068 XP, one point. Negotiate or refuse. |
+| Escort | `000000000000000018f359038702d336000135e900000005` | E20 | 38556 | 23-- | Forced follower, BE 11, CH 10 and untrained Persuasion 5. |
+| Return to Stout | `000000000000000018f35905e1fcfc9e000135e900000006` | E20 | 38556 | 23-- | Same escort bonuses. Request the cure and Melee training. |
+| Duel | `000000000000000018f356f83729d70c0001172800000005` | E20 / M20 | 38556 | 241- | 271214 XP, −365. Negative control without room for the eyes. |
+| Fight | `000000000000000018f359060b6e639e000135e900000007` | E20 / M20 | 38556 | 241- | 271568 XP, −365. Confrontation with space. Kill Stout and talk to Druella. |
+| Eyes on corpse | `000000000000000018f357caf5529106000124fa00000006` | E20 / M20 | 38556 | 341- | Full grid left the invisible item on Stout. |
+| Claim Dodge | `000000000000000018f3590822c0fe4e000135e90000000a` | E20 / M20 | 38556 | 342- | Offer either proof or cure first. 271745 XP. |
+| Dropped cure | `000000000000000018f359323e25c54c0001388d00000004` | E20 / M20 | 38556 | 342- | The potion is at your feet. Look for the missing gift response and pick it back up. |
+| Virgil has cure | `000000000000000018f359325201c19a0001388d00000005` | E20 / M20 | 38556 | 342- | The gift response works with the potion on an active follower. |
+| Sight then Dodge | `000000000000000018f3593263c64a280001388d00000006` | M20 | 38556 | 444- | Both items delivered in reverse order. |
+| Both masters | `000000000000000018f359083ba23f92000135e90000000b` | M20 | 38556 | 444- | Leave Chambers' house after both hand-ins. |
+| Roseborough | `000000000000000018f35908d6717ade000135e90000000c` | M20 | 38556 | 444- | Revisit the couple. Level 27, 286645 XP, −265, three Fate Points and two spare points. |
+
+### Alternate decisions
+
+All have 38,556 gold and five purchases each. The persuasion controls
+use three purchases and base CH 11 or 12. Killing Chambers sets f2286.
+
+| Name after prefix | Slot ID | Dodge / Melee | Quests | Use |
+|---|---|---|---|---|
+| Stout first | `000000000000000018f35760675b62f800011e9e00000001` | E20 / E20 | ---- | First approach before Chambers. |
+| Early kill | `000000000000000018f358b447692d65000130250000000a` | E20 / E20 | ---- | Stout killed before meeting Chambers. Two Fate Points spent. |
+| No proof | `000000000000000018f358b45e644709000130250000000b` | M20 / E20 | 1--4 | Chambers accepted your word and granted Dodge Master. |
+| Declined Stout | `000000000000000018f3576092d5b95800011e9e00000002` | E20 / E20 | -1-- | Reconsider his offer. |
+| Commission | `000000000000000018f35760a73e9fab00011e9e00000003` | E20 / E20 | -2-- | Go to the lair before meeting Chambers. |
+| Declined revenge | `000000000000000018f3592c5025b12f0001388d00000003` | E20 / E20 | 12-- | Return to Chambers and accept. |
+| Lair first | `000000000000000018f35827f5f11d010001293800000000` | E20 / E20 | -2-- | Before rescuing without revenge. |
+| No promise | `000000000000000018f358fdd41195da000135e900000000` | E20 / E20 | -2-- | Tell her you owe him no loyalty. |
+| Wedding | `000000000000000018f359004952fe48000135e900000001` | E20 / E20 | -3-- | Escort bonuses. Obtain the potion and leave him alive. |
+| Pact broken | `000000000000000018f3590058160a21000135e900000002` | E20 / M20 | -41- | Stout alive. Leave or change your mind. |
+| Bring the cure | `000000000000000018f3590272deab28000135e900000003` | E20 / M20 | -41- | Give Chambers the potion first. |
+| Other demand | `000000000000000018f359027fc496c8000135e900000004` | E20 / M20 | -442 | Return with Chambers' message. |
+| Second demand | `000000000000000018f35907333bf11f000135e900000008` | E20 / M20 | -443 | Give Chambers the eyes under 1116. |
+| Other masters | `000000000000000018f359073f3b4b2e000135e900000009` | M20 / M20 | -444 | 286645 XP, −277, three Fate Points. |
+| Rescue declined | `000000000000000018f358e8d4c554710001342100000002` | E20 / E20 | 22*- | Druella refused the bargain. No escort. |
+| Lost Lady | `000000000000000018f358eb5c8ba8130001342100000003` | E20 / E20 | 26*- | After Druella's death. Confront Stout with the news. |
+| No potion space | `000000000000000018f3592525807c660001388d00000001` | E20 / E20 | 23-- | Escort bonuses. Added one-cell inventory fillers for the rejected gift control. |
+| Coerced | `000000000000000018f35924c2df16c80001388d00000000` | E20 / E20 | 22-- | Forced escort, −615. Admit she is unwilling. |
+| Stout lives | `000000000000000018f35927538c25380001388d00000002` | E20 / M20 | 24-- | No potion or sight quest, −665. |
+| Persuasion 11 | `000000000000000018f35786ee237c560001218600000000` | E20 / E20 | --*- | U11. Tell him Chambers died. |
+| Persuasion 12 | `000000000000000018f357870adb45be0001218600000001` | E20 / E20 | -1*- | U12. Return to the offer and propose lying. |
+| Deception | `000000000000000018f357871e1f52450001218600000002` | E20 / E20 | -2*- | U12. Take the commission after Chambers' death. |
+| Lie to Lady | `000000000000000018f359124743ff69000135e90000000d` | E20 / E20 | -2*- | U12. Use the three lies at D1680.39,121,143. |
+| False promise | `000000000000000018f35912620a88ef000135e90000000e` | E20 / E20 | -3*- | Escort after lying about Chambers. |
+
+### Training and price controls
+
+These start before the linked quests. **Threshold** controls use
+the +1 effects 258 and 260 as prepared actor effects, once each
+per extra skill unit. They do not add items or grant training.
+**Archery** sets base PE and CH to 18 and puts three points each in
+Bow, Throwing, Backstab, Pick Pocket, Prowling and Spot Trap.
+**Technology** sets base IN and PE to 18 and three points each in
+Dodge, Melee, Spot Trap and all four technological skills.
+**Social** sets base IN, PE and CH to 18 and three points each in
+Throwing, Pick Pocket, Gambling, Haggle, Heal, Persuasion and Repair.
+The raised stats give IN 18, PE 17 or CH 18 as applicable. Three
+points give 12. Skills start untrained except where the table records
+an earlier purchase. Dodge and Melee remain U8 in Archery and Social.
+
+| Group and name after prefix | Slot ID | Gold | Earlier training and suggested check |
+|---|---|---:|---|
+| Threshold · Zero skill | `000000000000000018f358a28a1774ac0001302500000004` | 39756 | Both U0. Guard rejection. |
+| Threshold · Skill 1 | `000000000000000018f358a298049a0e0001302500000005` | 39756 | Both U1 with no purchases. Ask the guard again. |
+| Threshold · Skill 9 | `000000000000000018f358a2f8bc92ec0001302500000006` | 39556 | Both A9 with two purchases. Check Herkemer's offers. |
+| Threshold · Skill 17 | `000000000000000018f358b461ed24a1000130250000000c` | 38556 | Both E17 with four purchases. Ask Stout for training. |
+| Threshold · Skill 18 | `000000000000000018f358b46ad72e48000130250000000d` | 38556 | Both E18 with four purchases. Stout will offer the job. Chambers' first dodge still fails. |
+| Archery · Bow guard | `000000000000000018f356b70f31029d0001141f00000001` | 39656 | Throwing A. Ask the Elite Bow Guard about training. |
+| Archery · Bow captain | `000000000000000018f356b787722efb0001141f00000002` | 39456 | Add A Bow and Prowling. Buy both E lessons. |
+| Archery · Lianna | `000000000000000018f356b7f82486270001141f00000003` | 38456 | Bow and Prowling E, Throwing A. Ask about Throwing. |
+| Archery · Vollinger | `000000000000000018f356eb610514aa0001172800000003` | 37956 | All three E. Virgil ordered to wait. Ask about his trade before recruiting him. |
+| Technology · Garret | `000000000000000018f356aca256b6b70001141f00000000` | 39756 | No training yet. Compare questions, trade and Expert requests. |
+| Technology · Smith trained | `000000000000000018f356e147a30eca0001172800000000` | 38348 | E Repair and Pick Locks, A Disarm Traps. The trunk belongs to Garret. |
+| Technology · Inventor | `000000000000000018f356e17842e42d0001172800000001` | 38348 | Same as Smith trained. Ask for Firearms. |
+| Technology · War stories | `000000000000000018f356e21fc8ceca0001172800000002` | 37948 | Add A Firearms, Spot Trap, Melee and Dodge. Hear out Herkemer. |
+| Technology · Short of gold | `000000000000000018f35729583b174700011a1800000000` | 499 | Same four A after the stories, purse reduced. Check inability to pay. |
+| Technology · Four experts | `000000000000000018f357529b4701e600011e9e00000000` | 36748 | Four A upgraded to E for 300 each using prepared Haggle U12. Ask about masters. |
+| Social · Tailor | `000000000000000018f35794a195cb260001218600000003` | 39756 | No training. Ask for Haggle and Persuasion. |
+| Social · Herbalist | `000000000000000018f357e04f421a17000124fa00000008` | 39456 | Haggle, Persuasion and Heal A. Buy Heal E. |
+| Social · Pub | `000000000000000018f357e0d4219057000124fa00000009` | 38320 | Haggle and Persuasion A, Heal and Repair E. Ask patrons for news. |
+| Social · Bartender | `000000000000000018f358c14e173814000130250000000f` | 38214 | Also Gambling A. Ask the bartender for E. |
+| Social · Social experts | `000000000000000018f358c160afd8f10001302500000010` | 37214 | Gambling, Haggle, Heal and Repair E, Persuasion A. |
+
+The following copies retain their original names, 39,756 gold, U8
+Melee and Dodge and no training. Only Inn starts before 1083. The other
+five have 1083 Accepted. Use Garret's trade response before discussing
+his personal life. Free room to buy and resell one Dread Armour.
+
+| Embedded name | Slot ID | CH, Persuasion, Haggle |
+|---|---|---|
+| M168 - Inn | `000000000000000018f34b1bc5e431010000bb2f00000008` | 8, 0, 0 |
+| strongbox quest, full inventory | `000000000000000018f12f6202b2b97900077bb700000001` | 8, 0, 0 |
+| M168 - Charisma | `000000000000000018f34b23818a38e50000bb2f0000000b` | 18, 0, 0 |
+| M168 - Persuasion | `000000000000000018f34b239e8e54bb0000bb2f0000000c` | 18, 20, 0 |
+| M168 - Haggle | `000000000000000018f34b23beafeeb90000bb2f0000000d` | 18, 0, 20 |
+| M168 - Social | `000000000000000018f34b23e9fcf6850000bb2f0000000e` | 18, 20, 20 |
+
+### Replaying the installed tests
+
+The 74 original playtest slots are indexed in `$play/SHA256SUMS`
+with manifest SHA-256
+`b36a1d5f0f47212b06ed93381f23bd429009ad1c5bec1d509fe0c678efa31576`.
+Check them with
+`(cd "$play/arcanum-rs/saves" && sha256sum --quiet -c ../../SHA256SUMS)`.
+New saves made in separate slots leave these checks unchanged.
+
+The prepared store contains the M168 inputs as well as the derived
+checkpoints. Run the tests without exporting new slots. The second
+invocation reads the saved results in a separate process. These tests
+use the campaign resources directly and do not start a viewer.
+
+```sh
+export ARCANUM_GAME_DIR="$HOME/Work/arcanum-ce-test"
+export XDG_DATA_HOME="$HOME/.local/share/arcanum-rs/regression-fixtures/m169-reunion"
+export XDG_CONFIG_HOME="$XDG_DATA_HOME/config"
+unset ARCANUM_M169_EXPORT
+cargo test --locked -j2 --lib -- --ignored --test-threads=2 installed_m169_ installed_after_m169_
+cargo test --locked -j2 --lib -- --ignored --test-threads=2 installed_reload_m169_
 ```
 
 ## M168 Black Root playtest

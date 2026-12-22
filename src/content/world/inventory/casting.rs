@@ -169,6 +169,9 @@ struct Active {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(in crate::content::world) struct State {
+    // Rebuilt alongside player awards from the committed SCR state.
+    #[serde(skip)]
+    pub(super) script_effects: BTreeMap<OriginalId, Vec<i32>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     generators: BTreeMap<String, generators::Progress>,
     #[serde(default)]

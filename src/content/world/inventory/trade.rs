@@ -1020,6 +1020,7 @@ impl InteractiveWorld {
                             ),
                     )
                 }),
+            heartbeat_handler: appearance.and_then(|a| a.heartbeat.map(|h| h[1])),
             dialogue_handler: appearance.map(|a| {
                 (
                     a.dialog_script.unwrap_or_default(),
@@ -1079,6 +1080,7 @@ impl InteractiveWorld {
             .map(|p| p.map(|n| n.clamp(i32::MIN.into(), i32::MAX.into()) as i32)),
             stats: values,
             skills: stats.skills,
+            attachee_skills: vitals.as_ref().map(|(_, stats)| stats.skills),
             reaction,
             reputation_context: Some((
                 self.progression_rules().reputations.clone(),
@@ -1315,14 +1317,23 @@ impl InteractiveWorld {
                     Transfer::DialogueGift { id, from } => {
                         world.deliver_dialogue_gift(vfs, &id, owner(from)?)?;
                     }
-                    Transfer::Item { id, from, to } => {
-                        world.move_item(
-                            vfs,
-                            &id,
-                            Move::Transfer(owner(from)?, owner(to)?, None, Access::Script),
-                            world.cache.hour,
-                            None,
-                        )?;
+                    Transfer::Item {
+                        id,
+                        from,
+                        to,
+                        optional,
+                    } => {
+                        // SAT_TRANSFER_ITEM ignores item_transfer's false return.
+                        // A full pack leaves the original item on its owner and
+                        // the rest of the script (including Dying) still runs.
+                        let item = world.movable_item(vfs, &id)?;
+                        let movement =
+                            Move::Transfer(owner(from)?, owner(to)?, None, Access::Script);
+                        match world.place_item(vfs, item, movement, world.cache.hour, None) {
+                            Ok(_) => {}
+                            Err(PlacementError::CannotInsert(_)) if optional => {}
+                            Err(error) => return Err(error.into()),
+                        }
                     }
                 }
             }
