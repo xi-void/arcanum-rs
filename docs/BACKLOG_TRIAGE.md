@@ -1,11 +1,34 @@
 # Campaign coverage and backlog triage
 
+## Proposed work after M169
+
+These are proposed packages in order, pending separate authorization.
+The [22 December native routes](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
+and [save index](SAVEGAMES.md#tarant-and-cumbria-playtest) define the
+starting evidence. Priority describes impact within a route. The P1
+factory blocker leads M171 even though recruitment comes first.
+
+| Proposal | Scope and regression controls |
+|---|---|
+| **M170 · Follower character sheets and recruitment dialogue** | Restore [PARTY-005](#follower-equipment-and-character-sheets) through authored dialogue and supported portrait interactions. Present Magnus's [DLG-013 refusal](KNOWN_ISSUES.md#p-schuyler--sons) while preserving alignment restrictions. Investigate optional UAP-style manual allocation of follower points with original automatic advancement as the default. Check spell acquisition and appropriate use of newly learned Harm and Weaken. Preserve existing healing and the PARTY-006 controls. |
+| **M171 · Bates factory and mansion** | Resolve [QUEST-032](KNOWN_ISSUES.md#bates-factory) through the midnight raid, reporting to the captain, quest completion and an audience with Bates alive. Keep guards neutral on authorized entry (QUEST-007) and retain Appleby's route. Compare DLG-008 at the entrance, [DLG-014 and NPC-015](KNOWN_ISSUES.md#bates-mansion-guards) inside, [LOCK-001](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies) on exit and [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale) seller activation and ownership after reload. |
+| **M172 · Tarant interaction and equipment corrections** | Check [TRADE-001 paid repair](KNOWN_ISSUES.md#trade-001--merchant-service-and-equipment-dependencies), measure [PERF-002 purchase latency](KNOWN_ISSUES.md#perf-002--magick-shoppe-purchase-latency), trace [WORLD-015 address signs](KNOWN_ISSUES.md#world-015--tarant-residential-addresses) and support [EQUIP-001 Shadow Shield](SCR_COVERAGE.md#tarant-script-diagnostics) wield and removal. Preserve Repair training, barter balances and M155 equipment behavior. |
+| **M173 · Remaining Cumbria succession and campaign coverage** | Compare [Lianna Pel Dar and Maximillian](SAVEGAMES.md#lianna-and-schuyler-checkpoints) in both encounter orders (1072/1164, f2750), Norian's separate 1070 delivery and outstanding regional quests. Test Praetor before and at story state 12 for Princess Aria (1001), then the Prince Auguste accusation and revenge route (1002) against the amulet return (U19). Keep slide selection separate. |
+| **M174 · Remaining Black Root campaign coverage** | Compare Riddlers outcomes (1009), Liam's Workshop (1119) and the summoning portal (1120), including journal order, Lydia's report, destruction and creature cleanup. Retain the M163 and M168 controls. |
+| **M175 · Bow mastery campaign coverage** | Follow Kietzel's relocation (U06) and 1004 through the Ruins of Szabo. Compare returning and keeping Ecclesiastes, training and reputation. |
+| **M176 · Throwing mastery campaign coverage** | Compare Clarissa's practice branch (1153) and mastery quest (1097), the K'na Tha switches and returning or retaining Azram's Star. Verify rank independently of journal completion. |
+
+Keep the [regional inventory](QUEST_COVERAGE.md#regional-testing-order),
+technical debt and deferred mechanics below. The M142 classification and
+M143–M158 sequence retain their historical scope.
+
 ## M169 regional trainers and the two knights
 
-The maintainer verified the training and mastery route through the cure
-and both titles. The remaining [native retest](SAVEGAMES.md#m169-reunion-retest)
-covers the first direct visit to Roseborough and recovery of older saves
-without returning to Dernholm.
+**Closed · Native acceptance passed.** The maintainer verified the cure,
+Melee and Dodge mastery and the corrected [Roseborough reunion](SAVEGAMES.md#m169-reunion-retest)
+of Druella and Adkin Chambers. The [bounded departure](SCR_COVERAGE.md#one-shot-departures)
+deliberately covers a missed pulse possible under CE scheduling. Vanilla
+timing remains unverified.
 
 See the [regional trainer inventory](TRAINER_COVERAGE.md), the
 [linked quests](QUEST_COVERAGE.md#skill-training--04) and
@@ -223,8 +246,9 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | NPC-009 · Crash Site assassin · Resolved | Hostile handoff accepted. Walking past without dialogue is confirmed original behavior. | Preserve timed proximity. SH-002 and DLG-003/004 remain independent. |
 | SAVE-001 / NPC-006 · Returning passengers and Preston’s body | Both accepted. Merik's S1787 runs once. The old fixture used a zero clock, and the renderer briefly picked standing ART after load. Vanilla confirms eventual decay. | Keep the [adjacent checkpoint](SAVEGAMES.md#m160-merik-lifecycle) for regression testing. Leave normal decay enabled. |
 | NPC-007 · Torian Kel starts hostile · U/P1 | Recruitment can fail at first contact. The placed skeleton overrides prototype KOS/mute. M129 restored Will KOS for Alexander, but Torian lacks that attachment. Test faction protection separately from direct aggression on map 5065. | Compare a quiet room and a nearby engaged undead actor. Identify who starts combat and whether DLG 1653 opens. |
-| DLG-008 · Bates Mansion entrance guard · U/P1 | The first campaign lost access to an audience. The technologist later spoke to a guard and reached Bates. Captain SCR 1060 and house-guard SCR 1160 have different eligibility checks. M105’s Bates regression starts at Bates himself. | Identify the guard and entry conditions in the failing campaign before assigning an interpreter fix. |
-| QUEST-007 / COMBAT-010 · Bates factory guards / Repeater Rifle · U/P1 each | Same fight, separate questions about lawful entry and damage. Copies of `bates?` and `killing bates` exist. Establish timing first. The factory investigation is optional for the main route. | Record quest, entrance and first aggressor. Separately record one shot, ammo, hit result, resistance and HP delta. |
+| DLG-008 · Bates Mansion entrance guard · U/P1 | The first campaign lost access to an audience. The technologist later spoke to a guard and reached Bates. M105’s Bates regression starts at Bates himself. The new S1160 interior report is DLG-014. | Identify the original guard and conditions. Compare the captain S1060 separately. |
+| [QUEST-032 · Missing raid](KNOWN_ISSUES.md#bates-factory) · C/P1 | Quest 1040 stayed Accepted with no midnight saboteurs. The [two saves](SAVEGAMES.md#factory-and-mansion-checkpoints) bracket midnight. This blocks the defense despite alternate routes through the main story. | Compare natural rollover, Wait, arrival and reload, then completion and one payout. |
+| QUEST-007 / COMBAT-010 · Bates factory guards / Repeater Rifle · Historical U/P1 each | Entry hostility did not recur on 22 December. Copies of `bates?` and `killing bates` preserve the earlier campaign. Establish their timing first. | Retain neutral authorized entry as a control. If combat recurs, identify the first aggressor and record one shot, ammo, hit result, resistance and HP delta separately. |
 | [Station reservations](KNOWN_ISSUES.md#tarant-vermillion-station) · I/P1 | The destination script needed the current group member's invisibility bit. Purchases and refunds pass on both campaigns. | [Native checklist](SAVEGAMES.md#m157-native-checkpoints). Conductor restrictions, rail Use and travel remain open. |
 | DLG-005 / DLG-006 · Opening voice and closing speech · R/P2 in M158 | M158 retains the override's recording identity and the final line's world speaker after panel closure. | The player confirmed opening voice and overhead closing speech. [Magnus checkpoint](SAVEGAMES.md#m158-native-checkpoints) |
 | [DLG-011 · Long NPC speech cut off](KNOWN_ISSUES.md#dlg-011--long-npc-speech-ends-mid-sentence) · R/P2 in M158 | M158 adapts the speech rectangle to measured text and the world viewport, with scrolling on overflow. | Native acceptance covered full dialogue visibility, overflow scrolling and camera input isolation. |
@@ -235,9 +259,9 @@ Each row names the evidence that makes a replay practical and the comparison sti
 
 ### Follower equipment and character sheets
 
-**Dedicated future milestone · Unscheduled.** Group PARTY-001, PARTY-003, PARTY-004 and PARTY-005 with EQUIP-002's second Arcane Ring and the automatic weapon switching tracked under COMBAT-001. M155 remains fully native-accepted.
+**Proposed M170 covers sheet access and recruitment.** Keep the wider PARTY-001, PARTY-003, PARTY-004, EQUIP-002 second Arcane Ring and COMBAT-001 automatic weapon switching investigations queued separately. M155 remains fully native-accepted.
 
-- **[PARTY-005 · Dialogue access](KNOWN_ISSUES.md#party-005--virgils-dialogue-does-not-open-his-character-sheet).** The greyed-out response blocks native inspection of follower statistics. Restore the original dialogue path to the selected follower's effective attributes, skills, resistances and equipment bonuses. Verify the values against the simulation for two followers with different loadouts. Keep player-only progression controls inaccessible.
+- **[PARTY-005 · Dialogue access](KNOWN_ISSUES.md#party-005--virgils-dialogue-does-not-open-his-character-sheet).** The greyed-out response blocks native inspection of follower statistics. Compare dialogue and portrait access to the selected follower's effective attributes, skills, resistances and equipment bonuses. Verify the values against the simulation for two followers with different loadouts. Keep player-only progression controls inaccessible. Any manual allocation option must spend only that follower's points.
 - **[PARTY-004 · Dread Armour](KNOWN_ISSUES.md#party-004--virgils-world-sprite-does-not-reflect-equipped-dread-armour).** Both the Wise Woman and Kree statue saves confirm Virgil wears prototype 8068. Use installed-data tests to verify its effects independently of the sprite. Trace torso ART and body substitution across race, gender, body type, animation and weapon variants. Compare the paperdoll, sheet and world sprite after equip, removal, barter, automatic changes, reload and sector re-entry.
 - **[PARTY-001 · Automatic weapon selection](KNOWN_ISSUES.md#party-001--follower-compatibility).** Trace CE's selection mechanism first. Rank suitable weapons by skills and proficiency, Strength requirements, expected damage per action point, ammunition, aptitude and technology compatibility, condition and harmful effects. Reevaluate after inventory changes, breakage and ammunition depletion. Respect deliberate choices and avoid needless switching.
 
@@ -249,6 +273,8 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | [PROG-004 · Point purchases below maximum](KNOWN_ISSUES.md#prog-004--buying-hp-or-fatigue-below-maximum) · U/P2 | Possible incorrect increase or wasted point. No failed purchase observed. The investment counters are independent of damage. | Buy each stat separately at full and reduced values without modifiers. Check one point spent, +4 maximum, unchanged deficit, refund and reload. |
 
 ## C. Proposed milestones
+
+This is the historical M143–M158 plan. See [proposed work after M169](#proposed-work-after-m169) for the current ordering.
 
 The order favors isolated engine changes that can be tested through ordinary actions. Each row gives the original reference, regression boundary and player check. “Replay first” means stop with evidence if the exact scenario already works. Independent milestones can move earlier when the corresponding save or player comparison becomes available.
 

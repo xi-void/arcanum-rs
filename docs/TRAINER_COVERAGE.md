@@ -2,13 +2,15 @@
 
 M169 covers Dernholm (DE), Black Root (BR) and the two connected knights.
 Use [the quest census](QUEST_COVERAGE.md#skill-training--04) for journal
-states and other mastery leads. [The local trainer guide](trainers.txt)
+states and other mastery leads. The local trainer guide `trainers.txt`
 is a discovery aid. The installed English UAP campaign decides which
-services exist. The maintainer confirmed regional training through
-Expert and both Master ranks on the negotiated rescue and cure route.
-Individual service permutations retain their automated evidence.
-The [direct reunion](SAVEGAMES.md#m169-reunion-retest) awaits native
-retesting.
+services exist. **M169 passed native acceptance.** The maintainer confirmed
+regional training through Expert, Melee and Dodge mastery on the negotiated
+rescue and cure route, and the corrected [reunion of Druella and Adkin
+Chambers in Roseborough](SAVEGAMES.md#m169-reunion-retest). Individual
+service permutations and alternative quest orders retain their automated
+evidence. The [departure exception](SCR_COVERAGE.md#one-shot-departures)
+is intentional. Independent vanilla timing remains unverified.
 
 ## How to read the inventory
 
@@ -134,7 +136,7 @@ middle column are leads from the guides, including out-of-region masters.
 | 9 Haggle | J. M. Morant, Tarant | Effective skill changes buy and sell prices. Expert buy-list control in barter tests. |
 | 10 Heal | Fawn, Qintarra | A/E acquisition and M156 Gaylin A control. Treatment comparison open. |
 | 11 Persuasion | Edward Willoughsby, Caladon | A acquisition. Stout and M162 Gladys check skill separately. |
-| 12 Repair | Hieronymous Maxim | A/E acquisition. Repair comparison open. |
+| 12 Repair | Hieronymous Maxim | A/E acquisition. Repair comparison open. The [Tarant dealer's paid service](KNOWN_ISSUES.md#trade-001--merchant-service-and-equipment-dependencies) is independent of skill training. |
 | 13 Firearms | William Thorndop, Ashbury | Distinct M165 lighting behavior. |
 | 14 Pick Locks | J.T. Morgan, Caladon | A/E acquisition. A Fate success does not measure a change in chance. |
 | 15 Disarm Traps | Daniel McPherson, Caladon | A acquisition. Disarm comparison open. |
@@ -168,8 +170,7 @@ movement and shifts, heartbeat dispatch, teleportation, party and
 merchant persistence, streaming and M167 camera isolation. Both
 portable suites passed (385 default, 437 windowed), as did formatting,
 strict Clippy, both optimized Linux builds and the protected-file
-checks. All 78 original slots and their isolated copies matched. The
-maintainer retains native acceptance of the correction.
+checks. All 78 original slots and their isolated copies matched.
 
 **Code audit, independent comparisons outstanding.** In RS, weapon
 speed uses training in the weapon's skill. The explosive throwing

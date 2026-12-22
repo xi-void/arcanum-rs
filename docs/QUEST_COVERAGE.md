@@ -4,6 +4,38 @@ M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix
 
 [Main routes](#1-main-campaign-and-alternative-progression) · [Regional jobs](#2-regional-side-quests-and-companions) · [Bessie's mine](#quest-031-mine-audit) · [Companions](#companion-jobs-recruitment-and-personal-events) · [Mastery](#3-skill-and-magickal-college-mastery) · [Ancient Gods](#4-ancient-gods-blessings-curses-and-altars)
 
+## Tarant and Cumbria native routes
+
+**22 December 2026.** The maintainer verified the following in ordinary
+Arcanum-RS gameplay after [M169](#m169-branch-matrix). The [saved states](SAVEGAMES.md#tarant-and-cumbria-playtest)
+provide checkpoints for comparison. No new automated replay is claimed.
+
+* **U30 · P. Schuyler & Sons.** Both resolutions were playable. On the
+  negotiated route the necromancers lived and their father's conjured
+  spirit supplied the Bates information. D1054.50 is the saved origin of
+  1011 Completed and 1012 Accepted in the factory pair. Keep other access
+  methods, the seated corpse, undead emergence, Magnus's recruitment
+  and his later intervention independent.
+* **1040 · Factory defense.** The guards allowed authorized entry
+  (QUEST-007 did not recur). The midnight saboteurs never appeared,
+  even after waiting until 00:30. [QUEST-032](KNOWN_ISSUES.md#bates-factory)
+  blocks combat, the captain's report and admission by this route.
+  The Bates-death and journal bypass cannot verify these steps.
+* **M01 and U10 · Bates Mansion.** After the entrance deaths, interior
+  guards were neutral at first, failed dialogue at S1160 and attacked
+  on approach. After Bates died, the player destroyed the unusable
+  entrance door to leave. The Human Noble appeared at close range.
+  Paying 100,000 gold awarded **Owner of the Bates Mansion**. Compare
+  activation distance, refusal, key, repeat access and the intact gate
+  separately. [Estate evidence](SAVEGAMES.md#factory-and-mansion-checkpoints)
+* **Lianna Pel Dar and Maximillian.** The maintainer spoke with
+  Maximillian, returned to Lianna in Dernholm and completed the quest.
+  [`liana`](SAVEGAMES.md#lianna-and-schuyler-checkpoints) precedes her
+  first conversation. The later `liana2` has f2750 set and 1164 Accepted
+  at D1349.201. The hand-in is native testimony. Neither save records
+  completion. Keep 1072, the other encounter order, journal variants,
+  Norian's 1070 delivery and succession slides open.
+
 ## What the evidence means
 
 Steven W. Carter's local walkthrough of 18 June 2004 supplies discovery leads, especially §§03, 04, 06–08 and 10.01–32. Section numbers below refer to that copy. It describes 1.0.7.4, mostly good play. An approach from the guide is a test case, not an RS result. Names below are short descriptions of objectives. Installed IDs take precedence over names and spelling.
@@ -32,9 +64,9 @@ Keep the ring, Bates access, route-specific leads and final allegiances distinct
 | 1011 Shrouded Hills · ring maker | D1040,1054 S1241,1120 | Ristezze bargain 1037 or receipt, then Schuylers or records. Both investigations can close together. | 24 · 1000/0 | P s RI, BT. Check receipt-only route. |
 | 1012 Tarant · question Bates | D1054,1047 S1120,1038 | Commission identifies Bates. Interview him or obtain his journal. Split 1013/14. | 24 · 1200/0 | P s BT, BM. Compare living audience and dead owner. |
 | 1039 Tarant · Appleby's evidence | D1056,1060,1305 S1056,1255,1690 | Accept theft before siding with Bates, infiltrate, surrender journal 5202. Check sponsor hostility and death. | 1246 · 800/−100, 25/50/500/700g, R1011 F | U BT is adjacent only. Retain journal vs sell. |
-| 1040 Tarant · protect prototype | D1060,1056 S1169,1186,1253,1988–89,1692 | Captain's timed factory defense, kill saboteurs and report for admission. Taking sides can botch 1041 or this job. | 1246 · 800/+100 | P n BT acceptance only. DLG-008, Q07, COMBAT-010. Check guard, shift and first aggressor. |
-| 1041 Tarant · sabotage prototype | D1056,1060 S1194,2021,1255,1690 | Destroy controller/engine for Appleby access. Captain's offer can preclude job. | 1246 · 800/−50 | P s BT botch only. Need actual sabotage and entry. |
-| M01 Tarant · mansion bypass | D1060,1160 S1157,1261–62,1266–67,2302,2833 | Distinguish day, clothing and group checks from tunnel infiltration. Traverse tunnel toward mansion for F. | access, trespass or combat | P n doors and guard, a greeting, BT. DLG-008. Test tunnel F once. |
+| 1040 Tarant · protect prototype | D1060,1056 S1169,1186,1253,1988–89,1692 | Captain's timed factory defense, kill saboteurs and report for admission. Taking sides can botch 1041 or this job. | 1246 · 800/+100 | B n [Q32 missing raid](#tarant-and-cumbria-native-routes). Entry allowed. Keep BT, Q07 and COMBAT-010 as separate controls. |
+| 1041 Tarant · sabotage prototype | D1056,1060 S1194,2021,1255,1690 | Destroy controller/engine for Appleby access. Captain's offer can preclude job. | 1246 · 800/−50 | P s BT and D1060.48 botch only. Need actual sabotage and entry. |
+| M01 Tarant · mansion bypass | D1060,1160 S1151,1157,1261–62,1266–67,2302,2833 | Distinguish day, clothing and group checks from tunnel infiltration. Traverse tunnel toward mansion for F. | access, trespass or combat | P n BT, DLG-008 entrance, DLG-014 interior, NPC-015 approach and LOCK-001 exit. a greeting. Test tunnel F once. |
 | 1013 Tarant · report on Black Mountain | D1047,1065,1168 S1037–38 | Living Bates sends PC to mines. Read Pillar, return for Isle lead. Bates death can abort, F on death script. | 1246 · 2500/0 | P s IS botch, a M122 Pillar. Need living report and expenses. |
 | 1014 Tarant · independent mine search | S1037–38 D1065,1168 | Death/journal route without patron. Gudmund before/after Pillar, story 5 and 1015 mention. | 24 · 2500/0 | P n/a M122 Q08 BM. Check order and skipping Gudmund. |
 | 1015 Mines/Tarant · Isle exile | D1168,1047,1061,1066 S2646 | Lead from Pillar or Bates. Reach Thorvald by pit, Ogdin or bypass. Talk or use journal, reveal Wheel and arm road scene. | 124 · 2800/0 | P a M122–125, s IS/WH. Journal and patron variants open. |
@@ -178,7 +210,7 @@ Bates jobs and wrong-side entry are in §1. The Boil, fences and party scenes ha
 | 1144 Wheeler · kill Throgg | D2028–29,2026,2060 S2040,2051,2138 | After strike, obtain entry, kill leader and report vs rival deals. | 1246 · 10900/−150, S2051 has two F sites | U. Check killer and award count. |
 | 1145 Wheeler · surrender | D2028,2026,2060 S2048,2051,2138 | Persuade Donn to emerge, distinguish betrayal, fighting and inciting attack. | 1246 · 10900/0, riot alternative R1043 F | U. Guard orders and actual survival. |
 | 1146 Babcock · escape | D2029,2026,2060 S2040,2048,2139,2927 | Use councillor's key, agree on night escape instead of turning over Donn. Refusal or sponsor death can botch. | 246 · 10900/+100, cooperation F | U. Verify departure, faction and slide. |
-| U10 Bates estate | D2890 S1037 | After owner's death check sale eligibility, pay vs decline, revisit ownership and guards. | key 4423, f2676, R1069 | U BM downstream candidate. |
+| U10 Bates estate | D2890 S1037 | After owner's death check sale eligibility, pay vs decline, revisit ownership and guards. | key 4423, f2676, R1069 | P n [close approach, purchase and reputation](#tarant-and-cumbria-native-routes). s f2676 and R1069. NPC-011 distance open. BM downstream candidate. |
 | U11 Vermillion reservations | D1751,1750,2233,1752–54,2237–39 | Buy for eligible group, cancel or refund, compare aptitude, invisibility, fares, conductors and destination transfer. | reservation ledger, gold, roster, travel | P n/a M157 TR purchase/refund only. Rail Use and travel open. |
 | 1104 Jenks · assassinate King Farad | D1602,1563,1515,1640 S1516,1642,2172,2952 | After Willoughsby, accept vs decline. D1602.164–166 leads 2143/44/42. Bullors' dock crate vs Vernon's key 4425. Kill king and return. Can wreck diplomacy 1098. | 1246 · 10900/−350, R1055, 5000/20000g F on report | U. Fork before agreement and death. |
 
@@ -243,8 +275,8 @@ Save **before introductions at Malloy's pub**. The halfling points to Tears, the
 | 1071 Enclave guard · Sorcerous Beast | D1363 S2125 | Ask about tracks outside camp, kill crusher at lair, report vs enter without hunt. | 1246 · 1200/+20, necklace 2810 | P s IS accepted. Check pre-kill and guard death. |
 | 1073 Jones · Shades Beach | D1350 S1351,2160 | Collect wreck salvage, offer watch, glass, gears or filament vs schematics. Keep unused pieces. | 1246 · 1500/0, weapon 5692 | P s IS/WH accepted. Check each eligible trade. |
 | 1070 Norian · moonshine | D1348–49 S2158 | Accept jug 3602, reach Maximillian, deliver and report for own jug. Separate lost cargo from full bag. | 1246 · 1200/+20, area 31 and moonshine | P a M144 IS INV-007 handoff, s WH. No full delivery proof. |
-| 1072 Maximillian · contact Pel Dar | D1349,1907 S2159,2950,2923,2925 | Learn identity, f2750 clear, return news to Lianna at D1907.127. Compare father named in log vs actual recipient. | 1246 · 1500/+50, succession slide inputs | U. Split before meeting Lianna. |
-| 1164 Maximillian · Lianna known | D1349,1907 | Meet Lianna first, set f2750. Alternate offer 200–202, report at 160. | 124 · 1500/+50, no dumb entry | U. Check both jobs cannot pay together and inspect slides separately. |
+| 1072 Maximillian · contact Pel Dar | D1349,1907 S2159,2950,2923,2925 | Learn identity, f2750 clear, return news to Lianna at D1907.127. Compare father named in log vs actual recipient. | 1246 · 1500/+50, succession slide inputs | U. Split from `liana` before meeting her. |
+| 1164 Maximillian · Lianna known | D1349,1907 | Meet Lianna first, set f2750. Alternate offer 200–202, report at 160. | 124 · 1500/+50, no dumb entry | P s `liana2` Accepted. n [return and completion](#tarant-and-cumbria-native-routes) on the played route. Check exclusive payout and slides separately. |
 | 1074 Cynthia Boggs · escape | D1352–53,1356 S1360,1496,2126,2953 | Male scarf vs female camp access. Lorria offers pistol. Send Cynthia alone, escort by gate/window, camp or mainland. Protect from guards/party. | 1246 · 1500/+60, locket, −25 or F +75 at 275 depending on branch | P n Q11 failed handoff, s WH line 262 already completed before escort end. Check S1353.12 and no second credit. |
 | 1044 Ogdin · The Hand | D1069 | Seek access to Thorvald. Bring book 5251 vs pit qualification, theft or force. | 124 · 800/+10, entrance | U IS. Test possession before request. |
 | U13 Gorrin · pit champion | D1243,1069 [pit tests](../src/content/world/interaction/tests/pit.rs) | Have followers wait. Kill Borag f1038 or accept surrender f1059 for admission, continue five bouts or stop. | key 29 via Ogdin, f1036, R1042 | N n/a/rpc M124 IS/PT. Both first-bout outcomes covered by tests. |
@@ -320,7 +352,7 @@ Save **before introductions at Malloy's pub**. The halfling points to Tears, the
 | U27 Tavern · Game of Wits | D1952,2017 S99 D1957,3100 | Accept 500g wager vs decline. Branch at each question, lose or finish, try again. | ±500g, local 17 | U. Distinguish from gambling 1108. |
 | U28 Overland · orc bandits | D3007 S3006 | Start flag 2627, world encounter tables 50604–07/50803–06, level bands. Compare race, pay 200g vs resist. | avoidance, cost or combat | P a MAP-004 M104-R WM payment and reload. Check fight, group size, native resume. |
 | U29 Overland · Bates bounty | D3009 S3008 | D1056 sets f2094 on 1039 payout. Tables 50008–09/50203–04. Persuasion 9 vs bluff failure including low INT. | evade vs fight hunters | U. Compare patron route and repeat spawns. |
-| U30 Tarant · Schuyler family | D1059,1049,1054–55,1046 S1120 | Bluff James Kingsford for key vs rob or kill him. Confront Winston and Pelonious, silence or expose the necromancers, compare Magnus present and dead speakers. | rumors 2036–37, undead, 1011 lead, C11 | P a NPC-003 population only, MG. Test actual bargain and betrayal. |
+| U30 Tarant · Schuyler family | D1059,1049,1054–55,1046 S1120 | Bluff James Kingsford for key vs rob or kill him. Confront Winston and Pelonious, silence or expose the necromancers, compare Magnus present and dead speakers. | rumors 2036–37, undead, 1011 lead, C11 | P n [both resolutions and spirit lead](#tarant-and-cumbria-native-routes). a NPC-003 population. Magnus betrayal open, MG. |
 | U31 Overland · Molochean Hand | D3011 S3010 | D1324 f2626, tables 50002–07/50608–13 by level. Check Persuasion 9, f2030 recognition, f1085, amulets and Gideon truce. | escape vs assassin combat | P a MAP-004 M104-R WM persuasion and reload. Check hostility, post-TS eligibility and native travel resume. |
 
 For U28, U29 and U31 use `rules/wmap_rnd.mes` and prototype attachment, e.g. basic 17307 → serialized 17327. [Travel regression](../src/content/world/inventory/casting/encounters.rs) also passed the dialogue/restart case in M125 and M137 logs. The [screenshots](MAP_UI.md#native-encounter-acceptance) described in MAP-004 concern vanilla. Treat the 2% Vorpal Bunny (50400) and generic fights as spawn checks. Keep Stillwater's particular transformation U16 separate.
@@ -343,7 +375,7 @@ Carter §03 supplies the roster and route leads. The DLG join survey also captur
 | C08 Dernholm · Vollinger | D1650–51,1905,2956,2273 S2106 | Inn, accept vs leave. Carry through area 47, meet Gideon with party vs alone. Test exposure, defection and truce. | P n join, a ammunition PARTY-001 DE/TS. Betrayal open. |
 | C09 Black Root · Dante | D1013,1000 S1013,1015,1000 | Recruitment, eligibility and return to Praetor. | A M163 taxation encounter only. D2461 is resurrection dialogue. |
 | C10 Tarant · Franklin Payne | D1677,1857,1855 S1167,2202 | Compare club before and after T'sen-Ang, accompany explorer vs decline, check story-specific newspaper and return. | U TS upstream. |
-| C11 Tarant · Magnus | D1046,1828,1866–67,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat only. DLG-009, U30 and 1156 open. |
+| C11 Tarant · Magnus | D1046,1828,1866–67,1868,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat. DLG-013 refusal presentation, DLG-009 etiquette, U30 intervention and 1156 open. |
 | C12 Tarant · Gar | D1605,1079,1837 | Discuss tea, confront Parnell (Persuasion 8, race 7 branches). Free or abandon, compare actual join after f2270. F and +100 on release path. | P a meeting only MY. Verify reward and departure. |
 | C13 Tarant · Chukka | D1058,1166,2395 | Compare CH17 and lower, living Bates' sponsorship after assignment vs betrayal. Recruit before loss of patron. | U BT. |
 | C14 Tarant · Perriman Smythe | D1646,1506,1558,2265 | Return after Qintarra, compare Geoffrey present (party checks 6577/6591), choose whom to retain. | U FA upstream. |
@@ -377,8 +409,8 @@ Include ordinary training and relevant skill masteries in regional coverage. Pre
 | 1004 T0 Bow · Caladon | D1008 S2117 | Kietzel after relocation U06 (Dernholm elite captain). Ruins of Szabo torch shots, last right, bring Ecclesiastes 2001 vs keep it. | 246 · 800/0, R1012 | U. Test ranged scenery, prior possession and death. |
 | 1105 T1 Dodge · Stillwater | D1626,1672,1680 S1675–76 | Chambers' revenge, opening dodge at E20. | 12346 · 8500/−100, R1013 | P a M169, both turn-in orders, missing proof and refusal. |
 | 1116 T1 Dodge · Stillwater | D1626,1672,1680 S1676 | Separate proof demand after the cure. D1626.263 accepts E18. | 1234 · 8500/−100, R1013 on training | P a M169, cure first while Stout lives. |
-| 1114 T2 Melee · Dernholm | D1672,1680,1626 S1674,1710 | Stout's commission opens at E18. Quest completion precedes training. | 12346 · 8500/−50, R1014 | P a M169, negotiated and coerced returns. |
-| 1115 Druella · restore sight | D1680,1672,1626 S1675 | Stout gives 3603 on a willing return. | 12456 · 6400/+100, f2292, extra +100 F | P a M169, before or after Dodge and Roseborough reload. |
+| 1114 T2 Melee · Dernholm | D1672,1680,1626 S1674,1710 | Stout's commission opens at E18. Quest completion precedes training. | 12346 · 8500/−50, R1014 | P n M169 negotiated return and mastery. a negotiated and coerced returns. |
+| 1115 Druella · restore sight | D1680,1672,1626 S1675 | Stout gives 3603 on a willing return. | 12456 · 6400/+100, f2292, extra +100 F | P n M169 cure and reunion. a before or after Dodge and Roseborough reload. |
 | 1097 T3 Throw · Black Root | D1497 S1501 | Clarissa Shalmo (Lianna). K'na Tha, thrown switches, return Azram's Star 2019 vs keep it and attack (179/181). | 12456 · 4600/0, R1015 on training | U RD. Test low INT and Clarissa's death. |
 | 1153 T3 practice · Black Root | D1497 | Clarissa's remedial branch. Improve to 18, return with 1000g or remain short. | 24 · 1700/0, −1000g R1015 | U. Check practice after obtaining Star. |
 | H01 T4 Backstab · Roseborough | D2853 | Dr Edmund Craig after Mr Black or Razzia. Skill 18, accept training vs refuse, survive subsequent attack. | rank, rumor 2166 | U. Check actual hostility and training retained. |
@@ -395,6 +427,12 @@ Include ordinary training and relevant skill masteries in regional coverage. Pre
 | 1099 T15 Disarm Traps · Caladon | D1510 S1517,2242,2249,2536 | McPherson after Thrayne Iron Heart. Enter house maze, survive traps, final door vs teleport, report back before trainer dies. | 12346 g3 · 4600/0, 2815 R1022 | U. Check PC/global progress separately. |
 
 #### M169 branch matrix
+
+**Native acceptance passed.** The maintainer confirmed Melee and Dodge
+mastery, the rescue and cure, and the corrected Roseborough reunion.
+The [native saves](SAVEGAMES.md#m169-reunion-retest) have 1114 and 1115
+Completed with both Dodge jobs absent. Keep the 1105/1116 journal paths,
+alternative hand-in orders and negative controls below as installed evidence.
 
 The [trainer inventory](TRAINER_COVERAGE.md) and [save index](SAVEGAMES.md#m169-regional-training)
 give the prerequisites. These results use the mounted English campaign.
@@ -452,7 +490,7 @@ reunion callback. Neither is awarded by changing a training rank.
   S1680, S3072, S3073 and S1626 come from Arcanum2. The effective
   S2037 and the three dialogues come from Arcanum5.
 
-**Native finding.** On the maintainer's first direct journey only
+**Original native finding.** On the maintainer's first direct journey only
 Chambers was present. Approaching the barracks on a later trip let
 Druella depart. Earlier automated play moved the PC to (79052,105592)
 and advanced ten seconds in Dernholm before going to Stillwater.
@@ -472,9 +510,11 @@ selected (112027,96883) from PATCH1's `mes/gamearea.mes`. Streaming
 the residence by camera from there left her departure pending.
 Positioning the PC at the residence activated it without loading the
 barracks. The separate source control walked into range after panning
-over Druella at all six zoom levels. See the
-[scheduling exception](SCR_COVERAGE.md#one-shot-departures) and
-[native retest](SAVEGAMES.md#m169-reunion-retest).
+over Druella at all six zoom levels. The maintainer [accepted the corrected
+reunion](SAVEGAMES.md#m169-reunion-retest). The [scheduling exception](SCR_COVERAGE.md#one-shot-departures)
+is an intentional RS compatibility deviation. CE source and the scripts
+show how a local pulse could be missed. Vanilla timing was not independently
+verified.
 
 ### Tulla trials · 10.30
 
@@ -553,29 +593,37 @@ These are **M159 audit units**, counted once by the first column of the tables. 
 
 **M168 recount.** [1083 and U05](#m168-hallaway-and-garret) moved to A from P and U respectively. [1000](#m163-praetors-taxes) moved from P to A on installed tests and then to N on player acceptance of the taxation chain and its alternative resolutions. The player reported results for the chain as a whole. Separate records for 1005–07 and C09 retain A based on their individual automated checks.
 
+**M169 and 22 December.** The four [knight records](#m169-branch-matrix)
+1105, 1116, 1114 and 1115 move from U to P. The [playtest](#tarant-and-cumbria-native-routes)
+moves U10 and 1164 from U to P and 1040 from P to B. U30 remains P with
+both resolutions played and companion variants still open.
+
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 4 | 5 | 0 | 29 | 1 | 114 |
+| Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 35 | 1 | 8 |
+| Regional side quests including Underground | 101 | 52 | 153 | 4 | 5 | 0 | 31 | 1 | 112 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
-| Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 0 | 0 | 19 |
+| Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **74** | **17** | **164** |
+| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **79** | **18** | **158** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 6 | 49 | 0 | 98 |
-| All non-journal records | 113 | 5 | 25 | 17 | 66 |
-| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 25 | 1 | 63 |
-| Same, excluding the 21 rumor assignments | 73 | 5 | 25 | 1 | 42 |
-| **Active regional and companion queue** | **185** | **10** | **38** | **1** | **136** |
+| Formal journal candidates | 153 | 6 | 53 | 1 | 93 |
+| All non-journal records | 113 | 5 | 26 | 17 | 65 |
+| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 26 | 1 | 62 |
+| Same, excluding the 21 rumor assignments | 73 | 5 | 26 | 1 | 41 |
+| **Active regional and companion queue** | **185** | **10** | **40** | **1** | **134** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moves 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B now comprises 17 missing code paths, including 16 manifestations of the same college problem.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B covers the 16 college trials, U26 and the observed 1040 blocker. The raid's cause is still unknown.
 
 ## Checkpoint key
+
+The historical sample below predates the [22 December slots](SAVEGAMES.md#tarant-and-cumbria-playtest).
+That supplement gives full IDs, including two candidates whose names differ from the report.
 
 Read-only review of 74 ordinary slot files and 451 fixture copies yielded 226 additional distinct archived slot IDs after deduplication. Use the embedded display names and IDs below, **prefixing each suffix with `0000000000000000`** for the complete 48-character slot. For example GH's mine save is `000000000000000018f1d25d8ea70edf000b5fe300000001`. Names can repeat or describe a later state. Prefer the preserved fixture for historical reproductions. Check character, quest, flags, time, inventory, followers and position first. No copies were imported or written. [Save locations, migration and fixture details](SAVEGAMES.md) · [M144 variants](KNOWN_ISSUES.md#m144-playtest-checkpoints)
 
@@ -631,6 +679,9 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 
 ## Regional testing order
 
+This is the regional inventory. The [proposed M170–M176 order](BACKLOG_TRIAGE.md#proposed-work-after-m169)
+groups the next comparisons by dependency and preserves the later regions below.
+
 **Regional scope.** Include ordinary trainers and associated skill
 masteries as each region is covered. [M169](TRAINER_COVERAGE.md)
 records the remaining service and mechanical checks. Keep the college
@@ -650,7 +701,7 @@ trials and Ancient Gods separate.
 | 3a · Cumbria, Dernholm | DE and incoming SH. Esquire for Jayna, Raethrys for Vollinger | Before Praetor, Gladys, Sarah and first Lianna conversation. Split 1072/1164 here. Keep later story ≥12 return. | Taxes, Dolan, deed, family ring, party cap, alignment, prior visits. Preserve living Auguste and the pre-pit route. |
 | 3b · Black Root, Wolf Cave, Liam's Workshop | RD/GG, DE. Technologist, persuasive and half-orc comparison | Before Mayor, Dante, paying at inn, each riddle, portal destruction and journal reading. Compare newspaper before accepting. | All three dagger trades, pressure for taxes, hand-in space INV-007, XRiddlers, summoning cleanup, teacher moves. |
 | 4a · Tarant, sewers, Elven Ruins | MG, VT, RV clerk, TR. Both, female/male, persuasive good PC and stealth | Before Schuylers, reading sealed mail, painting or crystal handoff, Lil's first offer, skull delivery and Wright interview. Keep corpses available. | DLG-009, NPC-003, Q05, MOVE-004. Check party obstruction, ghost speech, Gar's release, inventory space, telegram and note predicates. Revisit after Qintarra and T'sen-Ang. |
-| 4b · Bates, factory, Black Mountain Mines and second Tarant | BT/BM, both, solo vs party, lawful technological entry | Before audience, offer and factory clock. Compare before, during and after assigned hours. Split captain/Appleby, journal, death, prototype and tunnel. Later split Wheeler/Babcock and night departure. | Q07/DLG-008 and COMBAT-010 separately. Verify property permission before aggression, Pillar paths, bounty, estate, Throgg outcomes and F. Leave diplomacy and assassination forks. |
+| 4b · Bates, factory, Black Mountain Mines and second Tarant | BT/BM, [raid and estate saves](SAVEGAMES.md#factory-and-mansion-checkpoints), both, solo vs party, lawful technological entry | Before audience, offer and factory clock. Compare before, during and after assigned hours. Split captain/Appleby, journal, death, prototype and tunnel. Later split Wheeler/Babcock and night departure. | Q32 raid, Q07, DLG-008 and COMBAT-010 separately. Verify property permission before aggression, Pillar paths, bounty, estate, Throgg outcomes and F. Leave diplomacy and assassination forks. |
 | 4c · Underground, Kree and return to Caladon | LU before bridge lead, KK before violence, PA vicinity. Stealth/locks, nonmember control | Before R1001, finding plans, each clue, first Kree kill and fourth fence job in each city. Keep quest items before selling. | Check 1067/1107, perception and guards, rumor ranges/caps, item name collisions, stolen property and exactly one payment. Seek 1121/24 offers separately. |
 | 4d · Boil | New pre-Malloy split from Tarant, both aptitudes | Save before joining either faction, liquor pickup, ambush and first boss death. Return after Willoughsby with neither, one or both bosses dead. | Muggs → Maug vs Tears → Pollock, rival access, clothing/weapon rewards, faction R1002–04, Sebastian 1161/62 independently. |
 | 5 · Ashbury and docks | IS dock approach, TR if eligible. Both, evil and INT10 orator | Save **outside Dog's approach**, before cemetery gem, Theo's pigs, evening monument meeting and ship departure. Preserve hostage for later training. | Dog rescue on time vs delayed, Geoffrey, undead recurrence, crowd scripts, salvage and passage with party. Check generated stock and display names separately. |
@@ -670,6 +721,10 @@ trials and Ancient Gods separate.
 
 ### Priorities for the active queue
 
+**Current P1 · [QUEST-032](KNOWN_ISSUES.md#bates-factory).** Compare
+midnight rollover and Wait with 1040 Accepted. Keep the
+historical comparisons below as regression controls.
+
 | Priority and evidence | Scope of confirmed obstruction | Next discriminating check |
 |---|---|---|
 | 1 · P1 [QUEST-031](#quest-031-mine-audit) | Interaction and both mine returns accepted. | Check constant-alpha color under the pointer. |
@@ -678,7 +733,7 @@ trials and Ancient Gods separate.
 | 4 · P2 branch reports | Magnus DLG-009 failed at action 99 statement 42. Cynthia Q11 failed at S1353.12 action 81. Later generic handlers and successful greetings do not settle either path. | Reproduce exact etiquette reply and Lorria handoff with NPC identity and current attachment. Check Cynthia's destination even when 1074 already reads 4. |
 | 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
 
-**Reproduce before scheduling a correction.** P1 NPC-007 (M107), QUEST-007, DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+**Reproduce before scheduling a correction.** P1 NPC-007 (M107), DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. QUEST-007 did not recur on authorized entry. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
 
 ### M168 Hallaway and Garret
 

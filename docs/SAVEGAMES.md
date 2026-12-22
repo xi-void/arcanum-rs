@@ -1,6 +1,6 @@
 # Native savegames
 
-[M169 reunion retest](#m169-reunion-retest) · [M169 regional training](#m169-regional-training) · [M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
+[Tarant and Cumbria](#tarant-and-cumbria-playtest) · [M169 reunion retest](#m169-reunion-retest) · [M169 regional training](#m169-regional-training) · [M168 Black Root playtest](#m168-black-root-playtest) · [Branch matrix](QUEST_COVERAGE.md#m168-hallaway-and-garret)
 
 Final character confirmation starts a new campaign at the original Crash Site. Press **Escape** or click the HUD menu
 button to open the Classic pause menu. Choose **Save Game**, select **New**,
@@ -995,12 +995,91 @@ sha256sum --quiet -c "$replay/originals.sha256"
 (cd "$game" && sha256sum --quiet -c "$replay/resources.sha256")
 ```
 
+## Tarant and Cumbria playtest
+
+**22 December 2026 · Raethrys Telvanni.** Read-only inspection of the
+ordinary and isolated stores found nine exact report titles, each unique
+in `~/.local/share/arcanum-rs/saves/`. Two reported titles have **no exact
+match**. The first-floor and shield rows below are candidates with different
+embedded names. Additional controls from the same ordinary store are
+identified separately. All listed files passed the version 1 payload CRC
+check. No slots were replayed. For future checks, verify SHA-256 on copies
+in an isolated store, branch from the indicated state and save to **New**.
+
+Each ID is the full filename without `.ars`. Positions use the saved PC
+tile. Times use [the game clock](../src/content/travel.rs) with 450,000 ms
+per hour. Map 5000 is `arcanum1-024-fixed`. The two interiors below use
+the map directory in the state even where the display location says Tarant.
+
+### Factory and mansion checkpoints
+
+| Embedded title and slot | Map · tile · time | Saved state and next check |
+|---|---|---|
+| `batesfactory` · `000000000000000018f3845a9eefb1a60001f3ba00000003` | 5000 · (61979,65709) · 17:31:06 | Story 2. Start the authorized factory route here and observe the guards and the midnight rollover. |
+| `banditsnotspawning` · `000000000000000018f38466c23653b40001f3ba00000004` | 5000 · (61943,65704) · 07:36:49 | Story 2. Compare the next morning with the earlier state before advancing either clock. |
+| `guards 1stfloorbatesnothostile` · `000000000000000018f38572f92c7ae70001f96c00000000` | 5012 · (99,91) · 17:36:14 | Candidate for reported `guards 1stflooratesnothostile`. Saved map is `bates mansion lev 2`. 1012 Accepted, f1024 clear. Try dialogue before approaching the room, then approach without talking on a fresh copy. |
+| `batesmansiondoordoesntopen` · `000000000000000018f385a7a1f241780001f96c00000001` | 5000 · (61997,65660) · 18:00:17 | No busted gate record. Try the intact exit from inside, then re-entry and reload. |
+| `batesmansiondoordestroyed` · `000000000000000018f386487ea2b7d50001f96c00000004` | 5000 · (61997,65660) · 18:00:48 | Gate record (68786586568,646) busted, damage 114. Pre-sale. Approach the seller on foot versus panning alone. |
+| `housemerchantspawned` · `000000000000000018f385d3ce96d0b60001f96c00000003` | 5000 · (61997,65599) · 18:05:21 | Same busted record, still pre-sale. Compare seller visibility, dialogue and refusal versus purchase. |
+| `ownerofthebatesmansion` · `000000000000000018f3865d0a527ee30001f96c00000005` | 5000 · (61998,65598) · 18:10:22 | Additional post-sale control. Gate still busted, f2676 set and R1069 present. Check ownership and access on reload. |
+
+**Factory.** Both snapshots have 1011 Completed and 1012 Accepted from
+D1054.50. D1060.48 accepted 1040 and botched 1041 (PC state Unknown
+with the botched bit set, global Botched). Neither captures the reported
+00:30:00 wait. The later file adds two dialogue attachment records.
+Replacements, detached events and the three switched-off identities
+match. The only pending call in the first is S1500.0 at game second
+1618320. The second has no pending calls and records that call failing
+with `Arcanum2.dat`, unresolved condition 31 at statement 1. No link to
+the raid is established. Resolve placed and hidden actors against the
+installed map before drawing conclusions from these deltas. See
+[QUEST-032 and the timing controls](KNOWN_ISSUES.md#bates-factory).
+
+**Mansion.** From the guard snapshot onward in this table, S1692.0
+has botched 1040 and 1041 remains botched. The gate and sale saves have
+story 4, 1012 Completed, f1024 set and S1037.10 pending at second
+1792171. Both pre-sale controls lack f2676 and R1069. Neither establishes
+when the Human Noble first became visible. They hold 91,589 gold, below
+the reported 100,000 price. The owner slot holds 1,588. These snapshots
+cannot measure the payment. Use a funded copy to check a single debit,
+key 4423, the reputation and later access with both gate states.
+[Guard and gate scripts](SCR_COVERAGE.md#tarant-script-diagnostics) ·
+[NPC-011](KNOWN_ISSUES.md#bates-mansion-sale)
+
+### Tarant interaction checkpoints
+
+All four have 1012 Completed and 1040/1041 botched. The sign save
+precedes ownership. The last three have f2676 and R1069.
+
+| Embedded title and slot | Map · tile · time | Future check |
+|---|---|---|
+| `housesign` · `000000000000000018f385bf7afac7c90001f96c00000002` | 5000 · (61995,65604) · 18:04:42 | Hover the residential sign and compare its address with the M92 shop sign control. |
+| `laggymerchant` · `000000000000000018f3866c81f403a90001f96c00000006` | 5000 · (62035,65632) · 18:18:32 | Time repeated Magick Shoppe right-click purchases through the first updated frame. |
+| `shadowshieldequipdoesnotwork` · `000000000000000018f3868cd2b4dbd90001f96c00000007` | 5000 · (62031,65623) · 18:29:55 | Candidate for reported `shadowshielddoesnotwork`. The player carries identified Shadow Shield prototype 8216. Try equipping, replacing, removing and reloading. |
+| `norepairmerchant` · `000000000000000018f38702cd2c3b110001f96c00000008` | 5000 · (62148,65689) · 07:36:52 | At the docks inspect the junk dealer's paid repair response and disabled reason with a damaged item. |
+
+### Lianna and Schuyler checkpoints
+
+Only `liana` was named in the report. The remaining rows are additional
+controls for the [native campaign observations](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes).
+
+| Embedded title and slot | Map · tile · time | Saved state and next check |
+|---|---|---|
+| `liana` · `000000000000000018f383dfb991b1110001f3ba00000000` | 5000 · (79122,105587) · 15:29:15 | Dernholm before speaking with Lianna. f2750 clear, 1070/1072/1164 absent. Fork before the first conversation to compare encounter orders. |
+| `schulyerroads` · `000000000000000018f38435ab6a160c0001f3ba00000002` | 5004 · (95,90) · 17:10:38 | `pschuylers lev 3-fixed`, 1011 Accepted, 1012 absent. Compare both family resolutions and the Bates lead. |
+| `norianprequest` · `000000000000000018f38729c3080ff40001f96c00000009` | 5000 · (20709,55972) · 02:38:12 | Isle of Despair, f2750 set, 1070/1072/1164 absent. Check Norian's offer independently. |
+| `maximilian` · `000000000000000018f38730ee73a1560001f96c0000000a` | 5000 · (20515,53538) · 17:41:49 | f2750 set, 1070 Accepted, 1072/1164 absent. Speak with Maximillian and inspect the new journal entry. |
+| `liana2` · `000000000000000018f38775e8961cf10001f96c0000000b` | 5000 · (79123,105588) · 07:36:24 | Back in Dernholm, f2750 set, 1164 Accepted at D1349.201, 1072 absent, 1070 still Accepted. Check Lianna's hand-in and repeat conversation. |
+
+The maintainer observed completion separately in native play. Neither
+Lianna save contains the completed entry.
+
 ## M169 regional training
 
 The maintainer verified regional training through Expert, Druella's
 rescue and escort, Melee Master, Stout's death and quest items, the
-cure, Dodge Master and a hostile Gyr Dolour stunning Virgil. The
-[direct reunion](#m169-reunion-retest) still needs native acceptance.
+cure, Dodge Master and a hostile Gyr Dolour stunning Virgil. The maintainer
+also accepted the corrected [Roseborough reunion](#m169-reunion-retest).
 
 Start at Herkemer in Black Root with
 both knights alive, the four quests untouched and both skills at
@@ -1041,7 +1120,13 @@ the exact prefix `M169 - ` unless the full name is given.
 
 ### M169 reunion retest
 
-The new isolated store contains byte copies of all 78 slots from
+**Native acceptance passed.** The maintainer confirmed Druella and Adkin
+Chambers together in Roseborough. The controls below preserve the original
+failure and the separate installed replay cases. The [departure exception](SCR_COVERAGE.md#one-shot-departures)
+is intentional. The timing risk follows from CE source and installed scripts.
+There was no independent vanilla timing comparison.
+
+The isolated store contains byte copies of all 78 slots from
 `m169-playtest` at investigation time, including the four native
 checkpoints below. Use **New** for any further saves. Run from the
 repository root to start at the residence with Druella still missing

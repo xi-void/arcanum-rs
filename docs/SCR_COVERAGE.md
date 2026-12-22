@@ -1,5 +1,43 @@
 # Original SCR interpreter coverage
 
+## Tarant script diagnostics
+
+**22 December 2026 · M169 baseline.** The maintainer reported the
+following failures in native play. The installed VFS confirms the winning
+resources. These are context-specific limits of existing handlers.
+[Checkpoints](SAVEGAMES.md#tarant-and-cumbria-playtest)
+
+* **S1160 · DLG-014.** Clicking an interior guard reached
+  `scr/01160bateshouseguarddialog.scr` in `Arcanum2.dat`, unresolved
+  condition 21 at statement 0. CE's `SCT_OBJ_IS_WIELDING_ITEM` checks
+  the object name in slots 1000–1008 for each subject. At least one must
+  match, and all must match unless the focus allows any. The [RS interpreter](../src/content/script.rs)
+  checks worn names for tile events and individual interaction actors.
+  Those checks do not resolve this group predicate. Compare equipped
+  and carried items across the party. The later [hostility on approach](KNOWN_ISSUES.md#bates-mansion-guards)
+  needs an independent trace.
+* **S1151 · LOCK-001.** `Unlock scr/01151batesmansiondoor.scr` in
+  `Arcanum2.dat` stopped at action 5, statement 1 with f1024 set.
+  CE's `SAT_REMOVE_THIS_SCRIPT` clears the current attachment and
+  continues execution. RS supports detachment in selected writable
+  contexts. [Door::may_open and check_handler_as](../src/content/world/interaction.rs)
+  inspect Unlock read-only. Distinguish committed door use from
+  route and preview queries when testing removal and persistence.
+* **Shadow Shield · EQUIP-001.** The reported pair is
+  `scr/30304shadow_shield_wield_on.scr` and
+  `scr/30305shadow_shield_wield_off.scr` in `Arcanum5.dat`. The
+  [wield decoder](../src/content/script/wield.rs) reports both paths
+  when it cannot establish a supported pair. Trace both programs and
+  compare reversal with the [M155 controls](#m155-wield-scripts-and-combat-entry).
+  No individual failing statement was reported.
+
+**Investigations without a diagnosed opcode.** For [1040](KNOWN_ISSUES.md#bates-factory),
+inspect the winning S1169, S1186, S1253, S1988–89 and S1692 attachments,
+hidden actors and pending calls across the clock transition. Identify
+what starts the raid before attributing it to scheduling. For [U10](KNOWN_ISSUES.md#bates-mansion-sale),
+trace D2890 and S1037 separately from the gate. A pending S1037.10
+alone does not establish a seller creation or visibility trigger.
+
 ## M169 actor scripts
 
 The historical counts below describe their original audit. The regional
@@ -39,8 +77,9 @@ zero, as in RS. CE's restricted mode uses PE/2 + 3. Thus an ordinary
 RS pulse has a departure window of **10 through 30**. Fast travel can
 skip it entirely. The script has no elapsed-time test. CE source and
 the installed data establish the risk. The reported missing actor and
-walk back to the barracks were reproduced in RS. Vanilla timing was
-not measured.
+walk back to the barracks were reproduced in RS. The maintainer has
+since [accepted the corrected reunion](SAVEGAMES.md#m169-reunion-retest)
+in RS. Vanilla timing was not measured.
 
 **Intentional compatibility deviation.** On load or entry within 30
 tiles of a saved scripted day standpoint, the [scheduler](../src/content/world/heartbeat.rs)
@@ -291,7 +330,7 @@ The vicinity implementation uses the active original NPC list and the existing v
 ## Dependencies in campaign order
 
 - **Cumbria dialogue.** Praetor 1000 starts a vicinity loop (action 18, focus 8) at statement 1. It checks name 6408 and that actor's leader before choosing the special follower greeting. The ordinary entry checks the PC's spell flags including mirror image (condition 16), current ART armor (action 32), intelligence, quest 1002, reaction and meeting history. Refusals can adjust reaction (31) and float a line. All these branches run before the first player response.
-- **Bates Mansion.** Captain 1060 uses daytime, quest 1039, flags, story state and equipment for entry. Later group loops (focus 13) test visibility and worn equipment (conditions 28 and 21). House guard 1160 tests the group's worn item at entry and can simply float speech. Gate Unlock 1151 needs attachment removal in Unlock context or an open-state predicate, toggle and delayed call (5, condition 36, 88, 54). The exact placed guard in the player report is unknown.
+- **Bates Mansion.** Captain 1060 uses daytime, quest 1039, flags, story state and equipment for entry. Later group loops (focus 13) test visibility and worn equipment (conditions 28 and 21). House guard 1160 tests the group's worn item at entry and can simply float speech. Gate Unlock 1151 needs attachment removal in Unlock context or an open-state predicate, toggle and delayed call (5, condition 36, 88, 54). The original DLG-008 entrance report did not identify the guard. See the [later interior and gate diagnostics](#tarant-script-diagnostics).
 - **Arronax and the late campaign.** With global flag 2085 set, Arronax 1116 counts the triggerer's followers starting at statement 3. This uses action 18 with focus 2. That focus occurs at 14 sites in 12 scripts. Group focus 13 occurs at 31 sites in 22 scripts. Both need an ordered membership list distinct from actors visible near the speaker.
 - **Locks and movement.** Container Use 1346 reads combination flag 2126, then unlocks the same safe (53, 15 sites in 15 scripts), sets flag 2106 and permits ordinary loot. Teller 1279 requests a run near a tile (74, 36 sites in 33 scripts) after the DLG reward. Lock mutation needs a writable container/portal transaction. Run-to needs a movement goal with CE's three-tile tolerance and running gait. Neither can be represented by skipping the action.
 - **Equipment and spells.** Add/remove effect (77/78, 254/253 sites) and affinity/power queries (80/91, 52/420) dominate many equipment scripts. Paired wield/carry decoders handle specific authored shapes. Arbitrary lifetimes, object bindings, stacking and reversal require general effect ownership. Identification (condition 47, 69 scripts), spell predicates and mastery need the focused item or caster's live state.
