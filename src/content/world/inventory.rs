@@ -15,7 +15,7 @@ mod fate_skills;
 pub use casting::follower::PartyPortrait;
 pub(super) use fate_skills::Theft;
 mod crafting;
-pub use crafting::SchematicComponent;
+pub use crafting::{SchematicComponent, SchematicSource};
 mod creation;
 mod debris;
 pub(super) use debris::junk_pile;

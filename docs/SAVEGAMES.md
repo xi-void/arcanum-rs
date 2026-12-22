@@ -1,8 +1,73 @@
 # Native savegames
 
+## M171 follower checkpoints
+
+**Native acceptance pending.** Start in the isolated store. Choose the
+other names in Load Game or replace the last argument. Save to fresh
+slots. No save schema, configuration or original resource changes.
+
+```sh
+play="$HOME/.local/share/arcanum-rs/regression-fixtures/m171-playtest"
+XDG_DATA_HOME="$play" ./target/release/arcanum-rs play "$HOME/Work/arcanum-ce-test" \
+  --windowed --window-size 1920 1080 --ui classic --ui-scale 175 \
+  --zoom 1 --no-debug --no-rpc --load-slot 000000000000000018f3a55280ac655a000308c800000001
+```
+
+| Load order (M171 prefix) | Slot ID | Interaction |
+|---|---|---|
+| M170 Schemes | `000000000000000018f394d57bfa219700026ad200000001` | Ask Magnus what he can make. Check the two missing parts for Smithy 1 and try Combine. |
+| Barter | `000000000000000018f3a55280ac655a000308c800000001` | Raethrys carries both Iron Ore and Steel. Magnus can make Pure Ore immediately. Alternatively give him one part, check the carrier names on hover and combine the split pair. |
+| Smithy | `000000000000000018f3a55298756cde000308c800000003` | Both parts are already on Magnus. Compare Smithy pages 1 and 2, return to 1, Combine, repeat, close and retrieve one Pure Ore by barter. |
+| Gauntlets | `000000000000000018f3ab9f2495c8e0000351b40000000f` | Ask Magnus for Smithy 4. Hover Sheet Metal (Virgil) and Leather Gloves (Raethrys). The fixture gives Magnus Intelligence 13 and Smithy 4 for 50 expertise, above the 40 required. Combine once. Magnus keeps his worn Dwarven Gauntlets and receives a second pair in his pack. Each donor loses one part. Check again after reload. |
+| Manuals | `000000000000000018f3a552e6387be2000308c800000005` | Magnus carries Small Spring and Metal Casing. Mechanical 2 requires 20 for each. Give him the player's two Mechanical Technical Manuals one at a time. Compare 10, 17, 24. Take one back, retry, return it and make three Trap Springers. |
+| Pack | `000000000000000018f3a6e1a03ba6fa00031ba600000003` | Extra Small Springs leave one free cell in Magnus's pack. Use Mechanical 2 with the casing. Count three products across his inventory and the ground at his feet. Move Magnus aside if needed. |
+| Player | `000000000000000018f3a6f63e5c9eb300031ba60000000f` | Fixture grants Chemistry 1 and the player reads Fuel. Leave the cogwheel book on Found → Explosives, visit Magnus and reopen the cogwheel. Check Fuel returns. Under Learned → Chemistry make three Strong Poisons for Raethrys from Magnus's Varham's Aqua Vitae and Virgil's Monroe's Cleaner. |
+| Vollinger | `000000000000000018f3a60c1a9f605000030f4900000007` | Ask Vollinger to manufacture. Chemistry 1 combines Varham's Aqua Vitae and Monroe's Cleaner into three Strong Poisons. Check his Gunsmithy pages too. |
+| Party | `000000000000000018f3a5ec7ab4c75f00030f4900000003` | Magnus learned Herbology 1. Combine Ginka Root and Kadura Stem into five Healing Salves. Retrieve one, save, reload and use it when injured. Compare schemes through dialogue and the portrait menu. |
+| Harm | `000000000000000018f3a598d015782400030b8a00000007` | Pass the player's turns. Watch for repeated autonomous Harm before fatigue limits casting. Repeat in fast mode. |
+| Both | `000000000000000018f3a6cb5ee0572600031ba600000001` | One XP level gain and investment in Hardened Hands and Weaken leave level 24 Virgil at 80 fatigue with zero points. Watch for Weaken once, then Harm. |
+| Low | `000000000000000018f3a5e016184d3a00030f4900000001` | Virgil starts at 18/78 fatigue. Expect physical attacks. |
+| Healing | `000000000000000018f3a5ecacebacd600030f4900000005` | Raethrys starts at 5 HP. Expect Major Healing before offence. |
+
+Raethrys Telvanni's Schemes copy starts one XP short of level 26 with
+five points, weapon 6115, armour 8114 and boots 8073. Virgil has five
+banked points and armour 8068. Magnus (D1046, level 12, zero points)
+has Intelligence 8, Mechanical 2 and Smithy 2 at 20, Small Leather Armour
+and Dwarven Gauntlets. The checkpoints supply components and use actual
+transfers. Manuals follows three Pure Ore transactions. Raethrys
+retrieved one, Magnus kept two. This control lowers Magnus's Intelligence
+to 7. Party uses No Scheme to buy Harm for Virgil, restores his original
+scheme 91 and awards the next
+level through XP. Magnus spends his new point under No Scheme. At
+levels 26 and 13 both have zero unspent points.
+
+Vollinger uses the separate M169 Archery save
+`000000000000000018f356eb610514aa0001172800000003` after training and
+recruitment. The player pack was full, so both ingredients were created
+on the follower. Actor `2:7194346d4402414b9927df1bd8843a3a` has level
+15, Intelligence 12, zero points, Chemistry 2 (20), Gunsmithy 3 (35),
+weapon 6106, armour 8145 and helmet 8205.
+
+Combat copies start from M170 Harm. **Magnus is the opponent** in these
+isolated encounters. The fixture increases his health and fatigue
+investments by 100 each to extend observation. Level 23 Virgil is unarmed
+in armour 8068 with White Necromancy 3, Black Necromancy 1 and one
+unspent point. Low adds 60 fatigue damage and Healing injures the player.
+See the [comparison](CONTENT_FORMATS.md#m171-follower-decisions).
+
+The store also retains unmodified copies of M170 Schemes, Harm, Weaken,
+the M169 input above and M156 learning schematic
+(`000000000000000018f1ce568e748920000b220d00000003`). In the last save
+use the purchased Fortifier and Fuel schematics to check the player's
+Found pages. Fixture preparation is opt-in via `ARCANUM_M171_EXPORT=1`
+on the ignored [installed tests](../src/content/world/inventory/casting/follower/tests/m171.rs)
+in this isolated store only. The tests replace their named slots.
+
 ## M170 follower checkpoints
 
-Native acceptance is pending. From the repository root, start with the
+The maintainer accepted follower sheets, independent progression,
+the original selector, manual investments, recruitment dialogue and
+basic offensive casting (PR #178). From the repository root, start with the
 isolated Kree save. Use Load Game for the remaining rows, or replace
 the slot ID in this command. Save experiments to new slots.
 

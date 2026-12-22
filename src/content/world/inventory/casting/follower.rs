@@ -9,6 +9,43 @@ pub(in crate::content::world::inventory) use action::Cast;
 
 const MIND_CONTROLLED: u32 = 0x08000000;
 
+// Keep a fifth of the fatigue pool for incoming blows, upkeep and treatment.
+// Only voluntary offence uses this reserve. Healing keeps its own preflight.
+fn offensive_reserve(current: i64, maximum: i64, cost: i32) -> bool {
+    current.saturating_sub(i64::from(cost)).saturating_mul(5) >= maximum
+}
+
+fn direct_spell_score(p: &Program, caster: &Target, target: &Target) -> Option<i64> {
+    let mut damage = None;
+    for component in &p.components {
+        if let Operation::Vital {
+            heal: false,
+            channel,
+            min,
+            max,
+            flags,
+        } = &component.operation
+            && !matches!(channel, Channel::Fatigue | Channel::Poison)
+        {
+            let amount = if has(flags, "scaled") {
+                scaled_vital(*min, *max, caster.aptitude)
+            } else {
+                min.midpoint(*max)
+            };
+            let amount = channel.after_resistance(amount, &target.resistance);
+            damage = Some(damage.unwrap_or(0i32).saturating_add(amount));
+        }
+    }
+    let resistance = if p.no_resist || p.technological {
+        0
+    } else {
+        target.magick_resistance(p, false)
+    };
+    damage.map(|d| {
+        i64::from(d.min(target.maximum.saturating_sub(target.hp))) * i64::from(100 - resistance) / 4
+    })
+}
+
 // Earlier M170 checkpoints only saved a boolean. Absence of an override
 // always follows the installed NPC record, including after a mod change.
 pub(super) fn load_scheme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<i32>, D::Error> {
@@ -271,6 +308,17 @@ impl InventoryReader {
         if w.cache.inventory.combat.actor_busy_for_spell(id, now) {
             return false;
         }
+        let inv = &mut w.cache.inventory;
+        if let Some(actor) = inv.magick.actors.get_mut(&id.key())
+            && actor.cast_again > w.game_second
+        {
+            // A real-time cast (or an older save) can enter initiative
+            // with up to eight game seconds of recovery still outstanding.
+            if party && inv.combat.timed() {
+                actor.cast_again = actor.cast_again.min(w.game_second.saturating_add(1));
+            }
+            return false;
+        }
         let Some(Aim::Object(key)) = Self::subject_aim(w, &Subject::Mobile(id)) else {
             return false;
         };
@@ -308,12 +356,6 @@ impl InventoryReader {
                 .combat
                 .check(Some(id), 4, stats.current_fatigue)
                 .is_err()
-            || w.cache
-                .inventory
-                .magick
-                .actors
-                .get(&id.key())
-                .is_some_and(|c| c.cast_again > w.game_second)
         {
             return false;
         }
@@ -441,6 +483,10 @@ impl InventoryReader {
                             || hostile && !action::accepts_offense(w, id, &target, *i, p, stats.attributes[4]) {
                             return false;
                         }
+                        if hostile && party && !offensive_reserve(stats.current_fatigue, stats.max_fatigue,
+                            caster.follower_spell_cost(*i, p.cost).1) {
+                            return false;
+                        }
                         // CE permits White Necromancy on a patient at or below 30%
                         // even when the ordinary failure estimate is too high.
                         if *i / 5 == 12 && hp <= 30 || action::ai_accepts_spell(p, &caster, &target, &mut w.cache.inventory.skill_random) {
@@ -454,7 +500,16 @@ impl InventoryReader {
                     // Resolve equal priorities in favour of an opening
                     // debuff. No-stack excludes it from subsequent decisions.
                     .max_by_key(|(_, p)| (p.ai[category], p.maintain.is_some()));
-                let Some((spell, _)) = spell else { continue };
+                let Some((spell, program)) = spell else {
+                    continue;
+                };
+                if hostile
+                    && party
+                    && let Some(score) = direct_spell_score(program, &caster, &target)
+                    && score <= self.immediate_weapon_score(w, &caster, &target)
+                {
+                    return false;
+                }
                 let mut key = key;
                 if let Some(dir) = npc::facing(caster.tile, target.tile)
                     && w.cache.inventory.magick.facing(id) != Some(dir)

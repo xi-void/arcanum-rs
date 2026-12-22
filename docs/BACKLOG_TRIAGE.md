@@ -2,21 +2,23 @@
 
 ## Proposed work after M169
 
-M170 is implemented pending native acceptance. M171 onward remain proposals.
+M170 passed native acceptance and merged in PR #178. M171 awaits native acceptance.
+M172 onward remain proposals.
 The [22 December native routes](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
 and [save index](SAVEGAMES.md#tarant-and-cumbria-playtest) define the
 starting evidence. Priority describes impact within a route. The P1
-factory blocker leads M171 even though recruitment comes first.
+factory blocker leads M172.
 
 | Proposal | Scope and regression controls |
 |---|---|
 | **M170 · Follower character sheets and recruitment dialogue** | [Native checkpoints](SAVEGAMES.md#m170-follower-checkpoints) cover PARTY-005, player and follower advancement scheme selection, optional per-follower manual spending, Harm, Weaken, PARTY-006 and DLG-013. |
-| **M171 · Bates factory and mansion** | Resolve [QUEST-032](KNOWN_ISSUES.md#bates-factory) through the midnight raid, reporting to the captain, quest completion and an audience with Bates alive. Keep guards neutral on authorized entry (QUEST-007) and retain Appleby's route. Compare DLG-008 at the entrance, [DLG-014 and NPC-015](KNOWN_ISSUES.md#bates-mansion-guards) inside, [LOCK-001](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies) on exit and [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale) seller activation and ownership after reload. |
-| **M172 · Tarant interaction and equipment corrections** | Check [TRADE-001 paid repair](KNOWN_ISSUES.md#trade-001--merchant-service-and-equipment-dependencies), measure [PERF-002 purchase latency](KNOWN_ISSUES.md#perf-002--magick-shoppe-purchase-latency), trace [WORLD-015 address signs](KNOWN_ISSUES.md#world-015--tarant-residential-addresses) and support [EQUIP-001 Shadow Shield](SCR_COVERAGE.md#tarant-script-diagnostics) wield and removal. Preserve Repair training, barter balances and M155 equipment behavior. |
-| **M173 · Remaining Cumbria succession and campaign coverage** | Compare [Lianna Pel Dar and Maximillian](SAVEGAMES.md#lianna-and-schuyler-checkpoints) in both encounter orders (1072/1164, f2750), Norian's separate 1070 delivery and outstanding regional quests. Test Praetor before and at story state 12 for Princess Aria (1001), then the Prince Auguste accusation and revenge route (1002) against the amulet return (U19). Keep slide selection separate. |
-| **M174 · Remaining Black Root campaign coverage** | Compare Riddlers outcomes (1009), Liam's Workshop (1119) and the summoning portal (1120), including journal order, Lydia's report, destruction and creature cleanup. Retain the M163 and M168 controls. |
-| **M175 · Bow mastery campaign coverage** | Follow Kietzel's relocation (U06) and 1004 through the Ruins of Szabo. Compare returning and keeping Ecclesiastes, training and reputation. |
-| **M176 · Throwing mastery campaign coverage** | Compare Clarissa's practice branch (1153) and mastery quest (1097), the K'na Tha switches and returning or retaining Azram's Star. Verify rank independently of journal completion. |
+| **M171 · Follower crafting and sustained spellcasting** | [Native checkpoints](SAVEGAMES.md#m171-follower-checkpoints) cover authored manufacturing orders, shared party ingredients, individual expertise, advancement, repeated offensive choices, healing and maintenance. |
+| **M172 · Bates factory, mansion, guards, door and ownership** | Resolve [QUEST-032](KNOWN_ISSUES.md#bates-factory) through the midnight raid, reporting to the captain, quest completion and an audience with Bates alive. Keep guards neutral on authorized entry (QUEST-007) and retain Appleby's route. Compare DLG-008 at the entrance, [DLG-014 and NPC-015](KNOWN_ISSUES.md#bates-mansion-guards) inside, [LOCK-001](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies) on exit and [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale) seller activation and ownership after reload. |
+| **M173 · Tarant merchant services, barter performance, residential addresses and Shadow Shield** | Check [TRADE-001 paid repair](KNOWN_ISSUES.md#trade-001--merchant-service-and-equipment-dependencies), measure [PERF-002 purchase latency](KNOWN_ISSUES.md#perf-002--magick-shoppe-purchase-latency), trace [WORLD-015 address signs](KNOWN_ISSUES.md#world-015--tarant-residential-addresses) and support [EQUIP-001 Shadow Shield](SCR_COVERAGE.md#tarant-script-diagnostics) wield and removal. Preserve Repair training, barter balances and M155 equipment behavior. |
+| **M174 · Remaining Cumbria succession and campaign coverage** | Compare [Lianna Pel Dar and Maximillian](SAVEGAMES.md#lianna-and-schuyler-checkpoints) in both encounter orders (1072/1164, f2750), Norian's separate 1070 delivery and outstanding regional quests. Test Praetor before and at story state 12 for Princess Aria (1001), then the Prince Auguste accusation and revenge route (1002) against the amulet return (U19). Keep slide selection separate. |
+| **M175 · Remaining Black Root campaign coverage** | Compare Riddlers outcomes (1009), Liam's Workshop (1119) and the summoning portal (1120), including journal order, Lydia's report, destruction and creature cleanup. Retain the M163 and M168 controls. |
+| **M176 · Bow mastery** | Follow Kietzel's relocation (U06) and 1004 through the Ruins of Szabo. Compare returning and keeping Ecclesiastes, training and reputation. |
+| **M177 · Throwing mastery** | Compare Clarissa's practice branch (1153) and mastery quest (1097), the K'na Tha switches and returning or retaining Azram's Star. Verify rank independently of journal completion. |
 
 Keep the [regional inventory](QUEST_COVERAGE.md#regional-testing-order),
 technical debt and deferred mechanics below. The M142 classification and
@@ -259,7 +261,7 @@ Each row names the evidence that makes a replay practical and the comparison sti
 
 ### Follower equipment and character sheets
 
-**M170 awaits native acceptance.** Keep the wider PARTY-001, PARTY-003, PARTY-004, EQUIP-002 second Arcane Ring and COMBAT-001 automatic weapon switching investigations queued separately. M155 remains fully native-accepted.
+**M170 passed native acceptance.** Keep the wider PARTY-001, PARTY-003, PARTY-004, EQUIP-002 second Arcane Ring and COMBAT-001 automatic weapon switching investigations queued separately. M155 remains fully native-accepted.
 
 - **[PARTY-005 · Dialogue access](KNOWN_ISSUES.md#party-005--virgils-dialogue-does-not-open-his-character-sheet).** Compare the restored dialogue route and portrait menu. Check Virgil and Magnus, including switching mode on only one companion.
 - **[PARTY-004 · Dread Armour](KNOWN_ISSUES.md#party-004--virgils-world-sprite-does-not-reflect-equipped-dread-armour).** Both the Wise Woman and Kree statue saves confirm Virgil wears prototype 8068. Use installed-data tests to verify its effects independently of the sprite. Trace torso ART and body substitution across race, gender, body type, animation and weapon variants. Compare the paperdoll, sheet and world sprite after equip, removal, barter, automatic changes, reload and sector re-entry.
@@ -301,7 +303,7 @@ The order favors isolated engine changes that can be tested through ordinary act
 
 **M156 · SAVE-003 · Native acceptance passed in full.** The player confirmed recovery of the original `learning schematic` save, merchant transactions, apprentice training, restocking and subsequent save/load behavior. The [installed replay](../src/content/world/inventory/stock/merchants.rs) also covered both purchase and training orders and a pending timer across distant sectors. [Original slot IDs and hashes](KNOWN_ISSUES.md#preserved-campaign-saves) · [Native checkpoints](KNOWN_ISSUES.md#m156-native-checkpoints) · [Five additional Esquire saves](KNOWN_ISSUES.md#m156-campaign-findings)
 
-QUEST-030, DLG-012 and UI-027 stay independent. Technical Manuals contribute to effective manufacturing expertise. Investigate crafting by technological followers against their own learned disciplines and expertise in the dedicated follower milestone.
+QUEST-030, DLG-012 and UI-027 stay independent. Technical Manuals contribute to their carrier's effective manufacturing expertise. M171 uses the selected crafter's learned disciplines and expertise.
 
 ### M157 Vermillion Station tickets
 

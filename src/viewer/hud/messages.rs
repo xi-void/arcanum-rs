@@ -382,6 +382,15 @@ impl Hud {
             let rules = world.progression_rules();
             let mut icon = window.style.script_icons[2];
             match hint {
+                Hint::Schematic(id) => text = &rules.schematic_messages[id],
+                Hint::Ingredient(i) => {
+                    follower_help = self.sheet.ingredients.get(i).cloned().unwrap_or_default();
+                    text = &follower_help;
+                }
+                Hint::Product => {
+                    follower_help = self.sheet.product.clone();
+                    text = &follower_help;
+                }
                 Hint::Scheme(id, authored) => {
                     let name = |id| rules.scheme_names.get(&id).map_or("", String::as_str);
                     let label = &self.sheet_style.as_ref().unwrap().authored_label;
@@ -978,7 +987,8 @@ mod tests {
         let i = hud
             .components
             .iter()
-            .position(|c| c.config.action == Some(action))
+            .zip(&hud.placed)
+            .position(|(c, placement)| c.config.action == Some(action) && placement.is_some())
             .unwrap();
         let r = hud.placed[i].as_ref().unwrap().rect;
         (r.x as u32 + r.w / 2, r.y as u32 + r.h / 2)
@@ -1008,6 +1018,193 @@ mod tests {
             if let Some(text) = c.text.as_ref().filter(|t| t.scalable()) {
                 let [width, height] = c.config.size;
                 assert!(text.height(width, true, 100) <= height, "{id} {expected:?}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "M171 playtest store, installed Classic and hardware Vulkan"]
+    fn installed_m171_classic_manufacturing() {
+        use crate::viewer::interaction_tests::reply;
+        use arcanum_rs::prototype::SerializedPrototypeId;
+        use sheet::Control;
+        const MAGNUS: &str = "2:799f51fcb9f0d31194190048543afaa6";
+        let slots = arcanum_rs::content::save::Store::user()
+            .unwrap()
+            .slots()
+            .unwrap();
+        for (name, discipline, ready) in [
+            ("Schemes", 6, false),
+            ("Manuals", 5, false),
+            ("Smithy", 6, true),
+        ] {
+            let slot = slots
+                .iter()
+                .find(|s| {
+                    s.metadata.as_ref().is_ok_and(|m| {
+                        if name == "Schemes" {
+                            m.name == "M170 - Schemes"
+                        } else {
+                            m.name == format!("M171 - {name}")
+                        }
+                    })
+                })
+                .unwrap();
+            let (mut w, mut r, original, _) = inventory::tests::saved_hud(&slot.id);
+            if ready {
+                let added = w
+                    .player_command(
+                        r.resources(),
+                        PlayerCommand::AddItem(SerializedPrototypeId(14100), 1),
+                    )
+                    .unwrap();
+                r.use_backpack_item(&mut w, added["items"][0].as_str().unwrap(), true)
+                    .unwrap();
+                assert_eq!(r.found_recipes(&w, 3).unwrap(), [4230]);
+            }
+            let pc = w.character_statistics().base;
+            let mut first = true;
+            for (profile, mut hud) in [
+                ("original", original),
+                ("readable", readable_hud(r.resources())),
+            ] {
+                hud.refresh_player_hud(&w);
+                hud.refresh_party(&mut r, &w);
+                for (size, scale) in [((800, 600), 100), ((1280, 720), 125), ((1920, 1080), 175)] {
+                    let mut moved = None;
+                    if ready && !first {
+                        for proto in [15106, 15107] {
+                            let added = w
+                                .player_command(
+                                    r.resources(),
+                                    PlayerCommand::AddItem(SerializedPrototypeId(proto), 1),
+                                )
+                                .unwrap();
+                            if proto == 15106 && size.0 == 1280 {
+                                moved = Some(added["items"][0].as_str().unwrap().to_owned());
+                            }
+                            r.transfer(
+                                &mut w,
+                                added["items"][0].as_str().unwrap(),
+                                "player",
+                                MAGNUS,
+                                None,
+                            )
+                            .unwrap();
+                        }
+                    }
+                    first = false;
+                    hud.set_scale(scale);
+                    hud.sheet_action(Action::ToggleSchematics, &mut w, &mut r);
+                    hud.sheet_action(Action::Sheet(Control::Found), &mut w, &mut r);
+                    hud.sheet_action(Action::Sheet(Control::Discipline(3)), &mut w, &mut r);
+                    hud.close_sheet();
+                    r.talk_to_actor(&mut w, MAGNUS).unwrap();
+                    let session = w.conversation().unwrap();
+                    assert!(
+                        session
+                            .turn
+                            .responses
+                            .iter()
+                            .any(|a| a.id == Some(404) && a.available)
+                    );
+                    hud.set_dialogue(Some(session), None, Some((size.0 as i32 / 2, 120)), size);
+                    if ready {
+                        capture_panel(&format!("dialogue-{profile}"), size, render_hud(&hud, size));
+                    }
+                    reply(&mut w, &mut r, &mut hud, 404);
+                    hud.set_dialogue(None, None, None, size);
+                    hud.refresh_sheet(&mut r, &w);
+                    assert_eq!(hud.follower_crafter(), Some(MAGNUS));
+                    assert_eq!(hud.sheet_diagnostic()["found"], false);
+                    assert!(
+                        hud.sheet_action(Action::Sheet(Control::Found), &mut w, &mut r)
+                            .is_none()
+                    );
+                    let press = |hud: &mut Hud,
+                                 w: &mut InteractiveWorld,
+                                 r: &mut InventoryReader,
+                                 control| {
+                        let action = Action::Sheet(control);
+                        hud.layout(size);
+                        assert_eq!(hud.hit(point(hud, action)), Hit::Button(action));
+                        let sound = hud.sheet_action(action, w, r);
+                        hud.layout(size);
+                        sound
+                    };
+                    press(&mut hud, &mut w, &mut r, Control::Discipline(discipline));
+                    press(&mut hud, &mut w, &mut r, Control::Next);
+                    assert_eq!(hud.sheet_diagnostic()["schematic_rank"], 1);
+                    assert!(
+                        hud.sheet_action(Action::Sheet(Control::Next), &mut w, &mut r)
+                            .is_none()
+                    );
+                    if discipline == 6 {
+                        press(&mut hud, &mut w, &mut r, Control::Previous);
+                    }
+                    let description = &hud.components[field(&hud, "recipe-description")];
+                    if let Some(text) = description.text.as_ref().filter(|t| t.scalable()) {
+                        let [width, height] = description.config.size;
+                        assert!(text.height(width, true, 100) <= height);
+                    }
+                    hint(&mut hud, &w, "component-0", sheet::Hint::Ingredient(0));
+                    capture_panel(
+                        &format!("{name}-learned-{profile}"),
+                        size,
+                        render_hud(&hud, size),
+                    );
+                    if let Some(ore) = moved {
+                        const VIRGIL: &str = "2:a09dcd637a15d4118f1d00e02920220c";
+                        r.transfer(&mut w, &ore, MAGNUS, "player", None).unwrap();
+                        r.transfer(&mut w, &ore, "player", VIRGIL, None).unwrap();
+                        assert_eq!(
+                            press(&mut hud, &mut w, &mut r, Control::Combine),
+                            Some(UiSound::Button)
+                        );
+                        assert!(hud.sheet_message().is_empty());
+                        assert!(hud.sheet.ingredients.iter().any(|s| s.contains("Virgil")));
+                    }
+                    let sound = press(&mut hud, &mut w, &mut r, Control::Combine);
+                    let index = if ready {
+                        2
+                    } else {
+                        usize::from(discipline == 5)
+                    };
+                    assert_eq!(
+                        hud.sheet_message(),
+                        w.progression_rules().schematic_messages[index]
+                    );
+                    assert_eq!(
+                        sound,
+                        Some(if ready {
+                            UiSound::Combine(discipline)
+                        } else {
+                            UiSound::Button
+                        })
+                    );
+                    hud.present_message(&w, None);
+                    let feedback = hud.sheet_message().to_owned();
+                    hud.set_label(Binding::NpcContext, &feedback);
+                    capture_panel(
+                        &format!("{name}-feedback-{profile}"),
+                        size,
+                        render_hud(&hud, size),
+                    );
+                    hud.sheet_action(Action::ToggleSchematics, &mut w, &mut r);
+                    assert!(!hud.sheet_open() && w.conversation().is_none());
+                    assert!(value(&hud, Binding::NpcContext).is_empty());
+                    hud.sheet_action(Action::ToggleSchematics, &mut w, &mut r);
+                    hud.layout(size);
+                    assert_eq!(hud.sheet_diagnostic()["found"], true);
+                    assert_eq!(hud.sheet_diagnostic()["discipline"], 3);
+                    assert_eq!(hud.follower_crafter(), None);
+                    if ready {
+                        assert_eq!(r.found_recipes(&w, 3).unwrap(), [4230]);
+                        capture_panel(&format!("player-{profile}"), size, render_hud(&hud, size));
+                    }
+                    hud.close_sheet();
+                    assert_eq!(w.character_statistics().base, pc);
+                }
             }
         }
     }

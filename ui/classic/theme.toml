@@ -2572,6 +2572,10 @@ color = [0, 0, 0, 255]
 source = "vfs:art/interface/icons32font.art"
 color = [0, 0, 0, 255]
 
+[fonts.ingredient-icon]
+source = "vfs:art/interface/icons17font.art"
+color = [0, 0, 0, 255]
+
 [[hud]]
 id = "health-fill"
 parent = "health-vial"
@@ -4573,7 +4577,7 @@ selected_frame = 1
 [[hud]]
 id = "recipe-title"
 parent = "schematic-book"
-offset = [261, 22]
+offset = [261, 30]
 size = [414, 30]
 binding = "sheet-value"
 sheet_value = "recipe"
@@ -4591,8 +4595,8 @@ font = "schematic-icon"
 [[hud]]
 id = "recipe-description"
 parent = "schematic-book"
-offset = [219, 66]
-size = [466, 77]
+offset = [219, 71]
+size = [466, 75]
 binding = "sheet-value"
 sheet_value = "description"
 font = "schematic-description"
@@ -4632,6 +4636,42 @@ parent = "schematic-book"
 offset = [579, 277]
 size = [99, 67]
 sheet_image = {component = 1}
+
+[[hud]]
+id = "ingredient-glyph-0"
+parent = "schematic-book"
+offset = [583, 182]
+size = [24, 24]
+binding = "sheet-value"
+sheet_value = {ingredient-glyph = 0}
+font = "ingredient-icon"
+
+[[hud]]
+id = "ingredient-glyph-1"
+parent = "schematic-book"
+offset = [583, 278]
+size = [24, 24]
+binding = "sheet-value"
+sheet_value = {ingredient-glyph = 1}
+font = "ingredient-icon"
+
+[[hud]]
+id = "ingredient-complexity-0"
+parent = "schematic-book"
+offset = [658, 232]
+size = [32, 18]
+binding = "sheet-value"
+sheet_value = {complexity = 0}
+font = "schematic-description"
+
+[[hud]]
+id = "ingredient-complexity-1"
+parent = "schematic-book"
+offset = [658, 328]
+size = [32, 18]
+binding = "sheet-value"
+sheet_value = {complexity = 1}
+font = "schematic-description"
 
 [[hud]]
 id = "party-hide"

@@ -869,6 +869,55 @@ impl InventoryReader {
     }
 }
 
+impl InventoryReader {
+    /// Only compare a usable weapon already in reach. No hypothetical paths,
+    /// attack rolls or ammo consumption. Scores are expected HP per AP × 100.
+    pub(in crate::content::world::inventory) fn immediate_weapon_score(
+        &mut self,
+        w: &InteractiveWorld,
+        caster: &Target,
+        target: &Target,
+    ) -> i64 {
+        let inv = &w.cache.inventory;
+        let actor = caster.mobile();
+        let weapon = inv.weapon(actor, caster);
+        if weapon.id.is_none()
+            || !attack_reachable(w, caster.tile, target, weapon.range)
+            || inv
+                .combat
+                .check(
+                    actor,
+                    weapon.cost,
+                    caster.stats.as_ref().unwrap().current_fatigue,
+                )
+                .is_err()
+            || weapon.ammo.is_some() && self.ammo_plan(w, actor, &weapon).is_err()
+        {
+            return 0;
+        }
+        let (_, chance, _) =
+            inv.attack_rating(caster, target, &weapon, w.cache.combat_light(target.tile));
+        let damage = [
+            (0, Channel::Normal),
+            (2, Channel::Electrical),
+            (3, Channel::Fire),
+        ]
+        .into_iter()
+        .map(|(i, channel)| {
+            let [min, max] = weapon.bounds[i];
+            let mean = min.midpoint(max);
+            if weapon.ignore_resistance {
+                mean
+            } else {
+                channel.after_resistance(mean, &target.resistance)
+            }
+        })
+        .fold(0i32, i32::saturating_add);
+        let hp = target.maximum.saturating_sub(target.hp);
+        i64::from(damage.min(hp)) * chance.clamp(0, 100) / i64::from(weapon.cost.max(1))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

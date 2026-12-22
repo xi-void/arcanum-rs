@@ -2954,13 +2954,16 @@ impl Hud {
                 )
             } else if component.config.wrap
                 && label.outline.is_some()
-                && matches!(
+                && (matches!(
                     component.config.binding,
                     Some(Binding::MessageDetail | Binding::SpellDescription)
-                )
+                ) || matches!(
+                    component.config.sheet_value,
+                    Some(sheet::Value::Description)
+                ))
             {
-                // Preserve the governing attribute at the end of long skill
-                // descriptions, even with a wider replacement face.
+                // Fit the whole description inside the original panel bounds
+                // when a replacement face wraps onto additional lines.
                 self.typography
                     .fit_wrapped(label.text(value), component.config.size)
             } else {
@@ -5793,6 +5796,20 @@ size=13
                             ),
                         )
                         .unwrap();
+                    // Neither item was in the displayed selection. The first
+                    // click publishes the new sources without consuming them.
+                    let revision = world.inventory_revision();
+                    assert_eq!(
+                        hud.sheet_action(
+                            Action::Sheet(sheet::Control::Combine),
+                            &mut world,
+                            &mut reader,
+                        ),
+                        Some(UiSound::Button)
+                    );
+                    assert_eq!(world.inventory_revision(), revision);
+                    assert_eq!(hud.sheet_diagnostic()["feedback"], "");
+                    hud.layout(size);
                     hud.sheet_action(
                         Action::Sheet(sheet::Control::Combine),
                         &mut world,
@@ -5813,6 +5830,7 @@ size=13
                         hud.sheet_diagnostic()["feedback"],
                         "Required components are missing from the backpack"
                     );
+                    hud.layout(size);
                     let (pixels, stride) = render_scene(
                         &hud,
                         size,

@@ -1,5 +1,38 @@
 # Gameplay HUD themes
 
+## Follower schematics
+
+The [manufacturing order](DIALOGUE.md#follower-manufacturing-m171) uses
+the package's existing schematic panel and lens. As in CE `sub_56D0D0`,
+an NPC starts on Learned, first discipline, first page. Found is inert.
+Empty disciplines show the installed introduction. Closing restores the
+player's Learned or Found selection, including its page. Only the player
+cogwheel opens that collection. Scheme selection stays on the character sheet.
+
+Classic uses `ingredient-glyph` and `complexity` for component discipline
+and minimum expertise. Hover a component for its selected carrier in
+parentheses and the crafter's actual and required expertise. Both books
+use [party-wide ingredient selection](CONTENT_FORMATS.md#m171-manufacturing).
+Hover the product illustration for output quantity. ART 830/831 indicate
+missing/present components when expertise permits. ART 358, 359 and 360
+indicate insufficient expertise, missing components and readiness in that
+priority order. The NPC book reads `mes/schematic_text.mes` 0–2 for
+Combine results and 3–5 for control hints. Successful Combine uses the
+existing discipline sound. For compatibility the player's Combine text
+still reports the first failing ingredient in order. A wider replacement
+font fits the complete recipe description within the package's box.
+The maintainer's 800×600 dialogue and Pure Ore references show the
+enabled fourth response and red missing parts. The Gauntlets reference
+shows both parts available, including Sheet Metal requiring 40. These
+views confirm CE's book offsets for the title (261, 30) and body
+(219, 71, 466×75). Offscreen Vulkan checks on Intel HD 520 covered
+800×600 at 100%, 1280×720 at 125% and 1920×1080 at 175% in Original and
+Readable Classic. They exercised Magnus's reply, missing parts, expertise,
+readiness, success, a changed carrier and return to Found. The isolated
+HUD omits the live world behind the circular lens. The separate player
+introduction checks render the world and book together.
+See [native checks](SAVEGAMES.md#m171-follower-checkpoints).
+
 ## Follower sheets
 
 Classic maps `previous-follower` and `next-follower` to interface ART

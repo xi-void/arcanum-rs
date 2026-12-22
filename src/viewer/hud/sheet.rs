@@ -7,7 +7,7 @@ use arcanum_rs::content::{
         progression::{DEGREE_INT, Investment, ProgressionRules, SPELL_LEVEL, recipe_id},
     },
     schematics::SchematicReport,
-    world::{InventoryReader, SchematicComponent},
+    world::{InventoryReader, SchematicComponent, SchematicSource},
 };
 pub(super) use schemes::ThumbPart;
 
@@ -85,6 +85,8 @@ pub(super) enum Value {
     Recipe,
     Description,
     Component(usize),
+    IngredientGlyph(usize),
+    Complexity(usize),
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -127,6 +129,9 @@ pub(super) struct Style {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Hint {
+    Schematic(usize),
+    Ingredient(usize),
+    Product,
     Scheme(i32, Option<i32>),
     Follower(usize),
     General(usize),
@@ -181,6 +186,10 @@ pub(super) struct Sheet {
     found_ids: Vec<i32>,
     learned_selection: SchematicSelection,
     found_selection: SchematicSelection,
+    player_found: Option<bool>,
+    recipe_inputs: Option<(i32, Vec<Option<SchematicSource>>)>,
+    pub(super) ingredients: Vec<String>,
+    pub(super) product: String,
     refund_spell: bool,
     refund_degree: bool,
     revision: Option<u64>,
@@ -237,6 +246,9 @@ impl Sheet {
         }
     }
     fn remember_selection(&mut self) {
+        if self.follower.is_some() {
+            return;
+        }
         let selection = SchematicSelection {
             discipline: self.discipline,
             page: self.rank,
@@ -278,7 +290,7 @@ impl Sheet {
             match control {
                 Control::PreviousFollower | Control::NextFollower => return self.cycle,
                 Control::Scheme(row) => return self.schemes.id(row).is_some(),
-                Control::Page(Page::Schematics) | Control::Combine if self.follower.is_some() => {
+                Control::Page(Page::Schematics) if self.follower.is_some() => {
                     return false;
                 }
                 Control::Buy(_) | Control::Refund(_) if !self.editable() => return false,
@@ -461,6 +473,14 @@ impl Sheet {
             Value::Component(i) => components
                 .get(i)
                 .map_or_else(String::new, |c| c.name.clone()),
+            Value::IngredientGlyph(i) => components
+                .get(i)
+                .filter(|c| c.required > 0 && (0..8).contains(&c.discipline))
+                .map_or_else(String::new, |c| (c.discipline + 1).to_string()),
+            Value::Complexity(i) => components
+                .get(i)
+                .filter(|c| c.required > 0)
+                .map_or_else(String::new, |c| c.required.to_string()),
             _ => String::new(),
         }
     }
@@ -471,7 +491,7 @@ impl Hud {
     // testing. Unlearned icons and disabled rows still describe their entry.
     fn sheet_hint_at(&self, point: (u32, u32)) -> Option<Hint> {
         use Hint::*;
-        if !self.sheet.open || self.schematics_open() || self.messages.is_none() {
+        if !self.sheet.open || self.messages.is_none() {
             return None;
         }
         let style = self.sheet_style.as_ref()?;
@@ -486,11 +506,17 @@ impl Hud {
             };
             let c = &c.config;
             if c.sheet_panel {
+                if self.schematics_open() {
+                    return None;
+                }
                 panel = Some(p);
                 break;
             }
             if let Some(Action::Sheet(action)) = c.action {
                 return match action {
+                    Control::Combine => Some(Schematic(3)),
+                    Control::Learned => Some(Schematic(4)),
+                    Control::Found if sheet.follower.is_none() => Some(Schematic(5)),
                     Control::Page(Page::Schemes) => Some(General(140)),
                     Control::Scheme(row) => {
                         Some(Scheme(sheet.schemes.id(row)?, sheet.schemes.authored))
@@ -519,6 +545,12 @@ impl Hud {
                 };
             }
             match (c.sheet_value, c.sheet_image) {
+                (_, Some(Image::Component(i))) if i < sheet.ingredients.len() => {
+                    return Some(Ingredient(i));
+                }
+                (_, Some(Image::Illustration)) if !sheet.product.is_empty() => {
+                    return Some(Product);
+                }
                 (Some(Value::CurrentScheme), _) => {
                     return Some(Scheme(sheet.schemes.current, sheet.schemes.authored));
                 }
@@ -599,6 +631,12 @@ impl Hud {
     pub(in crate::viewer) fn schematics_open(&self) -> bool {
         self.sheet.open && self.sheet.page == Page::Schematics
     }
+    pub(in crate::viewer) fn follower_crafter(&self) -> Option<&str> {
+        self.sheet
+            .follower
+            .as_deref()
+            .filter(|_| self.schematics_open())
+    }
     pub(in crate::viewer) fn sheet_message(&self) -> &str {
         &self.sheet.message
     }
@@ -617,6 +655,7 @@ impl Hud {
         if !self.has_sheet() || world.conversation().is_some() {
             return;
         }
+        self.close_sheet();
         self.reset_panel_input();
         self.close_party_menu();
         self.close_inventory();
@@ -631,9 +670,41 @@ impl Hud {
         self.sheet.message.clear();
         self.clear_layout();
     }
+    pub(in crate::viewer) fn open_follower_schematics(
+        &mut self,
+        world: &InteractiveWorld,
+        key: String,
+    ) {
+        if !self.has_sheet() || world.conversation().is_some() || !world.can_manufacture(&key) {
+            return;
+        }
+        self.close_sheet();
+        self.reset_panel_input();
+        self.close_party_menu();
+        self.close_inventory();
+        self.close_journal();
+        let sheet = &mut self.sheet;
+        sheet.player_found = Some(sheet.found);
+        sheet.found = false;
+        sheet.found_ids.clear();
+        sheet.follower = Some(key);
+        sheet.open = true;
+        sheet.page = Page::Schematics;
+        sheet.discipline = 0;
+        sheet.rank = 0;
+        sheet.revision = None;
+        sheet.message.clear();
+        self.clear_layout();
+    }
     pub(in crate::viewer) fn close_sheet(&mut self) {
         if self.sheet.open {
+            if let Some(found) = self.sheet.player_found.take() {
+                self.sheet.found = found;
+                self.sheet.restore_selection();
+                self.set_label(Binding::NpcContext, "");
+            }
             self.sheet.hint = None;
+            self.sheet.recipe_inputs = None;
             self.clear_message();
             self.sheet.character_view = None;
             self.sheet.follower = None;
@@ -667,7 +738,16 @@ impl Hud {
                 UiSound::Button
             });
         }
-        if self.sheet.follower.is_some()
+        if self.sheet.follower.is_some() && was_schematic {
+            if !matches!(
+                action,
+                Action::Sheet(
+                    Control::Discipline(_) | Control::Next | Control::Previous | Control::Combine
+                )
+            ) {
+                return None;
+            }
+        } else if self.sheet.follower.is_some()
             && matches!(
                 action,
                 Action::ToggleSchematics
@@ -686,7 +766,28 @@ impl Hud {
         let mut sound = if let Action::Sheet(control) = action
             && was_schematic
         {
-            self.refresh_sheet(reader, world);
+            if control == Control::Combine {
+                // An introductory page has no transaction to revalidate.
+                // Leave its layout intact when the inactive button is pressed.
+                if self.sheet.is_intro() {
+                    return None;
+                }
+                // A transfer, movement or party order can precede the next
+                // redraw. Never substitute a different owner or item on click.
+                let displayed = self.sheet.recipe_inputs.take();
+                self.sheet.revision = None;
+                self.refresh_sheet(reader, world);
+                if self.schematics_open() && displayed != self.sheet.recipe_inputs {
+                    self.sheet.message.clear();
+                    self.clear_layout();
+                    return Some(UiSound::Button);
+                }
+            } else {
+                self.refresh_sheet(reader, world);
+            }
+            if !self.schematics_open() {
+                return None;
+            }
             self.sheet.schematic_control_sound(control)?
         } else {
             UiSound::Button
@@ -786,7 +887,12 @@ impl Hud {
                             .ok_or_else(|| "No found schematic".to_owned())
                             .and_then(|&id| reader.craft_found(world, id))
                     } else {
-                        reader.craft(world, self.sheet.discipline, self.sheet.rank + 1)
+                        reader.craft(
+                            world,
+                            self.sheet.follower.as_deref(),
+                            self.sheet.discipline,
+                            self.sheet.rank + 1,
+                        )
                     };
                     self.sheet.message = match result {
                         Ok(message) => {
@@ -827,7 +933,17 @@ impl Hud {
         if !self.sheet.open {
             return;
         }
-        if self.sheet.follower.is_some() {
+        if self.schematics_open() && self.sheet.revision == Some(world.inventory_revision()) {
+            return;
+        }
+        if self.schematics_open()
+            && let Some(key) = &self.sheet.follower
+        {
+            if !world.can_manufacture(key) {
+                self.close_sheet();
+                return;
+            }
+        } else if self.sheet.follower.is_some() {
             self.refresh_party(reader, world);
             let Some(member) = self
                 .party
@@ -913,7 +1029,12 @@ impl Hud {
             && self.sheet.degree > 0
             && self.sheet.rank < self.sheet.degree
         {
-            match reader.learned_recipe(world, self.sheet.discipline, self.sheet.rank + 1) {
+            match reader.learned_recipe(
+                world,
+                self.sheet.follower.as_deref(),
+                self.sheet.discipline,
+                self.sheet.rank + 1,
+            ) {
                 Ok(report) => Some(report),
                 Err(e) => {
                     self.sheet.message = e;
@@ -925,7 +1046,11 @@ impl Hud {
         };
         let title_components = if self.sheet.is_intro() {
             reader
-                .schematic_page_components(world, self.sheet.discipline)
+                .schematic_page_components(
+                    world,
+                    self.sheet.follower.as_deref(),
+                    self.sheet.discipline,
+                )
                 .unwrap_or_else(|e| {
                     self.sheet.message = e;
                     Vec::new()
@@ -937,11 +1062,43 @@ impl Hud {
             .as_ref()
             .and_then(|report| {
                 reader
-                    .schematic_components(world, report)
+                    .schematic_components(world, self.sheet.follower.as_deref(), report)
                     .map_err(|e| self.sheet.message = e)
                     .ok()
             })
             .unwrap_or(title_components);
+        self.sheet.recipe_inputs = recipe.as_ref().map(|report| {
+            (
+                report.legacy.id.0,
+                components.iter().map(|c| c.source.clone()).collect(),
+            )
+        });
+        self.sheet.product = recipe
+            .as_ref()
+            .and_then(|rec| rec.definition.as_ref())
+            .map_or_else(String::new, |d| format!("{} × {}", d.quantity, d.title));
+        self.sheet.ingredients = components
+            .iter()
+            .map(|component| {
+                let mut text = component.name.clone();
+                if let Some(source) = &component.source {
+                    text.push_str(&format!(" ({})", source.name));
+                }
+                if let Some(discipline) = r.disciplines.get(component.discipline as usize)
+                    && component.required > 0
+                {
+                    text.push_str(&format!(
+                        " · {discipline} {}/{}",
+                        s.expertise[component.discipline as usize], component.required
+                    ));
+                }
+                if !component.expertise || !component.present {
+                    text.push('\n');
+                    text.push_str(&r.schematic_messages[usize::from(!component.expertise)]);
+                }
+                text
+            })
+            .collect();
         for i in 0..self.components.len() {
             let c = &self.components[i].config;
             if c.sheet_page.is_some_and(|p| p != self.sheet.page) {
@@ -975,10 +1132,23 @@ impl Hud {
                 if let Image::Component(row) = image {
                     self.components[i].art = components
                         .get(row)
-                        .and_then(|c| c.icon.clone())
+                        .and_then(|c| {
+                            let icon = c.icon.as_ref()?;
+                            if c.expertise {
+                                return Some(icon.clone());
+                            }
+                            // CE applies the two TIG palette operations in this order.
+                            // Keep the shared item ART untouched for the inventory.
+                            let mut frame = icon.decoded.frame.clone();
+                            for [r, g, b, _] in &mut frame.pixels {
+                                let gray = arcanum_rs::shadow::grayscale([*r, *g, *b]);
+                                *r = gray;
+                                *g = (u16::from(gray) * 204 / 255) as u8;
+                                *b = (u16::from(gray) * 102 / 255) as u8;
+                            }
+                            Some(generated_frame("schematic-insufficient", frame))
+                        })
                         .unwrap_or_else(|| generated_frame("empty", sprite([1, 1], [0; 4])));
-                    self.components[i].config.hover_message =
-                        components.get(row).map(|c| c.name.clone());
                     continue;
                 }
                 let style = self.sheet_style.as_ref().unwrap();
@@ -1056,6 +1226,7 @@ impl Hud {
             })
             .collect();
         serde_json::json!({"open":self.sheet.open,"page":self.sheet.page,"group":self.sheet.group,"college":self.sheet.college,"discipline":self.sheet.discipline,"schematic_rank":self.sheet.rank,"schematic_intro":self.sheet.is_intro(),"feedback":self.sheet.message,"controls":controls,
+            "crafter": self.follower_crafter(), "found": self.sheet.found,
             "schemes": (self.sheet.page == Page::Schemes).then(|| self.sheet.schemes.diagnostic())})
     }
 }

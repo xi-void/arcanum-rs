@@ -56,7 +56,7 @@ pub use inventory::use_action::TargetedItem;
 pub use inventory::{
     ACTIVE_SKILLS, CombatRatings, CreationBuild, CreationCatalog, HOTKEY_COUNT, Hotkey,
     HotkeyAbility, InventoryContents, InventoryEntry, InventoryReader, ItemExamination,
-    NpcExamination, Objects, PartyPortrait, SchematicComponent, WeaponResource,
+    NpcExamination, Objects, PartyPortrait, SchematicComponent, SchematicSource, WeaponResource,
 };
 pub use lighting::DynamicLightState;
 pub use prefetch::{DeveloperAction, InteractiveWorld, PrefetchStats, SoundEvent};

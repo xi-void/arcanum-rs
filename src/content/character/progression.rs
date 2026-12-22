@@ -91,6 +91,7 @@ pub struct ProgressionRules {
     pub colleges: Vec<String>,
     pub disciplines: Vec<String>,
     pub schematic_pages: Vec<SchematicPage>,
+    pub schematic_messages: [String; 6],
     pub degree_titles: Vec<String>,
     pub skills: Vec<String>,
     pub training: Vec<String>,
@@ -335,6 +336,7 @@ impl ProgressionRules {
         rules.degree_titles = (8..16).map(|i| name(&tech, i)).collect();
         let groups = load("rules/schematic.mes")?;
         let titles = load("mes/schematic_text.mes")?;
+        rules.schematic_messages = std::array::from_fn(|i| name(&titles, i as i32));
         rules.schematic_pages = (0..8_i32)
             .map(|discipline| {
                 let base = 6000 + discipline * 10;

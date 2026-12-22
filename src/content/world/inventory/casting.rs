@@ -2174,6 +2174,10 @@ impl InventoryReader {
         true
     }
 }
+fn scaled_vital(min: i32, max: i32, apt: i32) -> i32 {
+    min.saturating_add((i64::from(apt.max(0)) * (i64::from(max) - i64::from(min)) / 100) as i32)
+}
+
 fn vital_roll(
     rng: &mut crate::random::Random,
     min: i32,
@@ -2186,7 +2190,7 @@ fn vital_roll(
     if has(flags, "full") {
         if heal { i32::MAX } else { maximum }
     } else if has(flags, "scaled") {
-        min.saturating_add((i64::from(apt.max(0)) * (i64::from(max) - i64::from(min)) / 100) as i32)
+        scaled_vital(min, max, apt)
     } else {
         min.saturating_add(rng.below((i64::from(max) - i64::from(min) + 1) as u64) as i32)
     }
