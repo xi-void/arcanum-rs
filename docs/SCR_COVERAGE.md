@@ -60,9 +60,11 @@ The [RS range table](../rules/rs_heartbeat_ranges.mes) deliberately changes
 S1169's inclusive limit from 3 to 30 tiles. Columns identify the distance
 statement, comparison, expected literal, new limit and group spread.
 One extra tile lets an adjacent actor read f2459 when the nearest is
-exactly 30 tiles away. The group shares a callback deadline so combat
-cannot pause the other members mid-reveal. Movement and perception keep
-their normal limits. Loose and mod scripts keep their own gates. A VFS
+exactly 30 tiles away. The group shares a callback deadline and runs
+nearest first. This lets the others read f2459 during the same pass,
+before combat can suspend heartbeats. Unrelated actors keep their places
+in the callback order. Movement and perception keep their normal limits.
+Loose and mod scripts keep their own gates. A VFS
 override of the table with `{1169}{10 12 3 3 1}` restores the original
 distance.
 

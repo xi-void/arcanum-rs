@@ -253,6 +253,51 @@ impl Scheduler {
             .clone()
     }
 
+    // A member just outside the trigger can see a shared activation flag
+    // only after an in-range member runs. Order each configured group by
+    // distance within its own slots, leaving other callbacks in place.
+    fn order_encounters(
+        &mut self,
+        vfs: &mut Vfs,
+        cache: &SectorCache,
+        pc: Tile,
+        due: &mut [OriginalId],
+    ) {
+        let mut groups = BTreeMap::<i32, Vec<usize>>::new();
+        for (index, &id) in due.iter().enumerate() {
+            let pending = &self.pending[&id];
+            if !pending.first && self.encounters.is_empty() {
+                continue;
+            }
+            let Some(attachment) =
+                cache
+                    .scripts
+                    .heartbeat_attachment(id.key(), Event::Heartbeat, pending.scripts[1])
+            else {
+                continue;
+            };
+            let script = attachment.script;
+            // Discover range rules before the first callback, including on
+            // a reload inside the encounter. Dispatch reports load errors.
+            if !self.programs.contains_key(&script) {
+                let _ = self.program(vfs, script);
+            }
+            if self.encounters.contains_key(&script) {
+                groups.entry(script).or_default().push(index);
+            }
+        }
+        for slots in groups.into_values().filter(|slots| slots.len() > 1) {
+            let mut members: Vec<_> = slots.iter().map(|&i| due[i]).collect();
+            members.sort_by_key(|id| {
+                let key = self.pending[id].key;
+                pc.0.abs_diff(key.1.2).max(pc.1.abs_diff(key.1.1))
+            });
+            for (slot, id) in slots.into_iter().zip(members) {
+                due[slot] = id;
+            }
+        }
+    }
+
     pub(super) fn wander_goal(&self, id: OriginalId) -> Option<Tile> {
         self.pending.get(&id)?.wander
     }
@@ -836,13 +881,15 @@ impl InventoryReader {
         let pc = w.cache.player.as_ref().unwrap().tile();
         let mut changed = self.finish_departures(w, pc, now);
         let settle = w.register_heartbeats(now);
-        let due: Vec<_> = w
+        let mut due: Vec<_> = w
             .heartbeats
             .pending
             .iter()
             .filter(|(_, p)| p.due <= now)
             .map(|(&id, _)| id)
             .collect();
+        w.heartbeats
+            .order_encounters(&mut self.vfs, &w.cache, pc, &mut due);
         for id in due {
             let p = w.heartbeats.pending.get_mut(&id).unwrap();
             let mut key = p.key;

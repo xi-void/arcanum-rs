@@ -92,8 +92,29 @@ fn installed_m172_factory_wait() {
     pulse(&mut w, &mut r, 0);
     wait(&mut w, &mut r, &mut clock, 3);
     assert_eq!(clock.hour(Duration::ZERO), 1);
-    // Arrive after midnight. Only the easternmost saboteur reaches the
-    // inclusive threshold. His two neighbours must see the shared flag.
+    // Approach the corner occupied by the last saboteur in ID order.
+    // Only that actor is in range. Both neighbours must see the shared
+    // flag in this pass, before a combat tick can suspend heartbeats.
+    let (_, (x, y)) = *group.last().unwrap();
+    let boundary = (
+        if group.iter().any(|&(_, (a, _))| a < x) {
+            x + 30
+        } else {
+            x - 30
+        },
+        if group.iter().any(|&(_, (_, b))| b < y) {
+            y + 30
+        } else {
+            y - 30
+        },
+    );
+    assert_eq!(
+        group
+            .iter()
+            .map(|&(_, (a, b))| a.abs_diff(boundary.0).max(b.abs_diff(boundary.1)))
+            .collect::<Vec<_>>(),
+        [31, 31, 30]
+    );
     let east = group.iter().map(|&(_, tile)| tile).max().unwrap();
     let position = |w: &mut InteractiveWorld, distance: u32| {
         let tile = (east.0 + distance, east.1);
@@ -102,14 +123,14 @@ fn installed_m172_factory_wait() {
     position(&mut w, 31);
     pulse(&mut w, &mut r, 11);
     hidden(&w, &group);
-    position(&mut w, 30);
+    w.cache.player.as_mut().unwrap().relocate(boundary);
     pulse(&mut w, &mut r, 17);
-    pulse(&mut w, &mut r, 23);
     visible(&w, &group);
     clock.advance_hours(3);
     factory_time(&mut w, &mut r, &clock);
     pulse(&mut w, &mut r, 29);
     hidden(&w, &group);
+    position(&mut w, 30);
     // Let ordinary play time cross midnight the following night, without Wait.
     clock.advance_seconds(86399 - clock.game_second(Duration::ZERO) % 86400);
     factory_time(&mut w, &mut r, &clock);
@@ -119,7 +140,15 @@ fn installed_m172_factory_wait() {
     factory_time(&mut w, &mut r, &clock);
     assert_eq!(clock.hour(Duration::ZERO), 0);
     pulse(&mut w, &mut r, 41);
-    pulse(&mut w, &mut r, 47);
+    visible(&w, &group);
+    drop((w, r));
+
+    // Arriving in range at night must also work on first registration,
+    // before the scheduler has cached any encounter scripts.
+    let (mut w, mut r) = shrouded_hills::restore(&first);
+    factory_time(&mut w, &mut r, &clock);
+    w.cache.player.as_mut().unwrap().relocate(boundary);
+    pulse(&mut w, &mut r, 0);
     visible(&w, &group);
     drop((w, r));
 
