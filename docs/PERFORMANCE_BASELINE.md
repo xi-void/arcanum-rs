@@ -1,5 +1,45 @@
 # Performance baseline
 
+## M173 Magick Shoppe purchases
+
+The [Classic HUD regression](../src/viewer/hud/inventory/shop.rs) loads a
+copy of [`laggymerchant`](SAVEGAMES.md#tarant-interaction-checkpoints)
+at 1280×720 and 120% scale, opens the clerk's barter reply and calls the
+right-click handler in memory. Timing starts at that handler and ends
+after refreshing both panes, updating hover and collecting inventory draw
+commands. Window events, GPU rendering and presentation are outside the
+measurement. M113 measured idle and movement frame times separately.
+
+Each column gives independent medians in milliseconds for the same six
+purchases on the i5-6300U. Other desktop applications were running.
+
+| CPU work | Before (`87c19ab`) | After | Repeat |
+|---|---:|---:|---:|
+| Transfer including payment | 13.38 | 14.64 | 22.71 |
+| Inventory refresh | 309.75 | 13.64 | 22.16 |
+| Layout, hover and draw preparation | 0.22 | 0.13 | 0.22 |
+| Total | 321.14 | 25.92 | 55.51 |
+
+Extra timers in the baseline measured 219 ms for icon lookup, 72 ms for
+pane setup including item footprints and 8 ms for pricing. The inventory
+icon table alone was 44,324 bytes. Resolving each item parsed a full table
+before looking up the decoded frame. Tables now live with the frame cache
+for one set of mounts. A second pass over the warm backpack makes zero
+resource reads. The regression checks reads and results without imposing
+a machine-specific timing threshold.
+
+The player pays 529 coins across the six purchases. The test checks that
+the player has 75 coins, the clerk has 5,133 and stock drops from 29 to 23
+entries. It serializes and restores the save state, reopens barter and
+checks the balances, stock quantities and six purchased items again.
+With the copied slot in the isolated save directory and `ARCANUM_GAME_DIR`
+set, run
+
+```sh
+cargo test --locked --release --features windowed --bin arcanum-rs -j 2 \
+  installed_m173_magick_shoppe_purchases -- --ignored --nocapture --test-threads=1
+```
+
 ## M167 live world overview
 
 The maintainer [accepted the native presentation and zoom behaviour](SAVEGAMES.md#m167-live-world-overview)

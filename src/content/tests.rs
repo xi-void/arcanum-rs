@@ -601,6 +601,41 @@ fn one_pixel(red: u8) -> Vec<u8> {
 }
 
 #[test]
+fn inventory_art_tables_are_reused_per_mount_set_and_kind() {
+    let fixture = Fixture::new();
+    fixture.write("art/item/item_inven.mes", b"{0}{pack.art}\n{1}{other.art}");
+    fixture.write("art/item/item_paper.mes", b"{0}{worn.art}");
+    for name in ["pack", "other", "worn"] {
+        fixture.write(&format!("art/item/{name}.art"), &one_pixel(50));
+    }
+    let mut vfs = Vfs::new(Policy::Ordered);
+    vfs.mount_directory(&fixture.0).unwrap();
+    let mut cache = art::FrameCache::default();
+    for _ in 0..2 {
+        for (id, name) in [
+            (0x6000_1000, "pack"),
+            (0x6002_1000, "other"),
+            (0x6000_2000, "worn"),
+        ] {
+            let frame = inventory::inventory_frame(&mut vfs, &mut cache, Some(id)).unwrap();
+            assert_eq!(frame.source.virtual_path, format!("art/item/{name}.art"));
+        }
+        assert_eq!(
+            vfs.read_attempts(),
+            5,
+            "two tables and three distinct frames"
+        );
+    }
+    let replacement = Fixture::new();
+    replacement.write("art/item/item_inven.mes", b"{0}{other.art}");
+    vfs.mount_directory(&replacement.0).unwrap();
+    let frame =
+        inventory::inventory_frame(&mut vfs, &mut art::FrameCache::default(), Some(0x6000_1000))
+            .unwrap();
+    assert_eq!(frame.source.virtual_path, "art/item/other.art");
+}
+
+#[test]
 fn scripted_prop_art_uses_original_family_and_resets_frame_only_for_existing_art() {
     let fixture = Fixture::new();
     fixture.write(

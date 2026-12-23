@@ -3,7 +3,7 @@ use super::{
     Source,
     art::FrameCache,
     character::EquipmentSlot,
-    diagnostics, load_mes,
+    diagnostics,
     mobile::{item_art_entry, population::Effective},
 };
 use crate::{
@@ -131,9 +131,8 @@ pub(super) fn inventory_frame(
         2 => "art/item/item_paper.mes",
         _ => "art/item/item_schematic.mes",
     };
-    let names = load_mes(vfs, table)?;
-    let name = names
-        .mes
+    let name = cache
+        .item_table(vfs, table)?
         .get(item_art_entry(id))
         .ok_or("Missing item ART table entry")?;
     let name = crate::resource_path::normalize(name.trim())?;

@@ -622,6 +622,17 @@ impl InteractiveWorld {
     }
 
     pub(super) fn quote(&self, item: &Item, buying: bool) -> Result<(u32, i32), String> {
+        self.quote_with_stats(item, buying, &self.character_statistics())
+    }
+
+    // Price all entries of a single immutable inventory view with the same
+    // player statistics. A transfer always takes a fresh snapshot via quote.
+    pub(super) fn quote_with_stats(
+        &self,
+        item: &Item,
+        buying: bool,
+        stats: &CharacterStatistics,
+    ) -> Result<(u32, i32), String> {
         let t = self.trade.as_ref().ok_or("Trading is closed")?;
         check_item(item, &self.cache.inventory.state)?;
         check_removal(item)?;
@@ -683,7 +694,6 @@ impl InteractiveWorld {
                 return Err("Merchant does not buy this item".into());
             }
         }
-        let stats = self.character_statistics();
         let level = crate::content::character::SkillValue::level(
             character.basic_skills[9],
             self.cache.inventory.rules.skill_modifier(9),
