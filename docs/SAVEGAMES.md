@@ -1182,7 +1182,7 @@ the map directory in the state even where the display location says Tarant.
 |---|---|---|
 | `batesfactory` · `000000000000000018f3845a9eefb1a60001f3ba00000003` | 5000 · (61979,65709) · 17:31:06 | Story 2. Start the authorized factory route here and observe the guards and the midnight rollover. |
 | `banditsnotspawning` · `000000000000000018f38466c23653b40001f3ba00000004` | 5000 · (61943,65704) · 07:36:49 | Story 2. Compare the next morning with the earlier state before advancing either clock. |
-| `guards 1stfloorbatesnothostile` · `000000000000000018f38572f92c7ae70001f96c00000000` | 5012 · (99,91) · 17:36:14 | Candidate for reported `guards 1stflooratesnothostile`. Saved map is `bates mansion lev 2`. 1012 Accepted, f1024 clear. Try dialogue before approaching the room, then approach without talking on a fresh copy. |
+| `guards 1stfloorbatesnothostile` · `000000000000000018f38572f92c7ae70001f96c00000000` | 5012 · (99,91) · 17:36:14 | Saved map is `bates mansion lev 2`. 1012 Accepted, f2117 set and f1024 clear. One guard already sees the player. Expect an intrusion alert on the first scan. |
 | `batesmansiondoordoesntopen` · `000000000000000018f385a7a1f241780001f96c00000001` | 5000 · (61997,65660) · 18:00:17 | No busted gate record. Try the intact exit from inside, then re-entry and reload. |
 | `batesmansiondoordestroyed` · `000000000000000018f386487ea2b7d50001f96c00000004` | 5000 · (61997,65660) · 18:00:48 | Gate record (68786586568,646) busted, damage 114. Pre-sale. Approach the seller on foot versus panning alone. |
 | `housemerchantspawned` · `000000000000000018f385d3ce96d0b60001f96c00000003` | 5000 · (61997,65599) · 18:05:21 | Same busted record, still pre-sale. Compare seller visibility, dialogue and refusal versus purchase. |
@@ -1218,6 +1218,14 @@ intact gate, close it, save, reload and walk back. The
 exercise the crossing from `batesmansiondoordoesntopen` in
 `installed_m172_intact_gate`. The latter starts after Bates's death
 and does not require the factory hand-in.
+
+**Upstairs guards.** The [guard replay](../src/content/world/interaction/tests/bates.rs)
+compares the intrusion save with an admitted visitor. The report test
+places the visitor on 5012 after the real hand-in and gate checks.
+With `ARCANUM_M172_EXPORT=1` it also writes `M172 - Upstairs guards after admission`
+at (97,84). Click a nearby guard after reloading. Expect an overhead
+greeting and no attack. The [servant greeting](SCR_COVERAGE.md#tarant-script-diagnostics)
+requires the whole group to wear the estate outfit.
 
 **Mansion.** From the guard snapshot onward in this table, S1692.0
 has botched 1040 and 1041 remains botched. The gate and sale saves have

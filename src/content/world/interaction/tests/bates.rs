@@ -5,6 +5,64 @@ const FACTORY: &str = "000000000000000018f3845a9eefb1a60001f3ba00000003";
 const MORNING: &str = "000000000000000018f38466c23653b40001f3ba00000004";
 const INTACT: &str = "000000000000000018f385a7a1f241780001f96c00000001";
 const GATE: Tile = (61998, 65660);
+const GUARDS: &str = "000000000000000018f38572f92c7ae70001f96c00000000";
+
+#[test]
+#[ignore = "requires installed Tarant and the mansion guard save"]
+fn installed_m172_mansion_guards() {
+    let s = shrouded_hills::checkpoint(GUARDS);
+    assert!(s.scripts.global_flag(2117));
+    assert!(!s.scripts.global_flag(1024));
+    for talk in [false, true] {
+        let (mut w, mut r) = shrouded_hills::restore(&s);
+        let at = w.player_map_position().unwrap().0;
+        let guards = npc::tests::actors(&w, Event::Dialogue, 1160);
+        assert_eq!(guards.len(), 4);
+        let mut witnesses = vec![];
+        for &id in &guards {
+            let (g, _) = w.cache.npc(w.actor_order(id).unwrap()).unwrap();
+            let kos = g
+                .instance()
+                .will_kos(g.prototype.as_ref().map(|p| &p.defaults));
+            assert_eq!(kos.unwrap().0, 2833);
+            let facts = w
+                .dialogue_inventory(r.resources(), &id.key(), w.npc_reaction(&id.key()))
+                .unwrap();
+            if facts.sees_player.unwrap() {
+                witnesses.push(id);
+            }
+        }
+        assert_eq!(witnesses.len(), 1);
+        let guard = witnesses[0];
+        pulse(&mut w, &mut r, 0);
+        if talk {
+            // Isolate normal dialogue from the separate sight check.
+            let key = w.actor_order(guard).unwrap();
+            pillar::approach(&mut w, &mut r, key);
+            assert!(w.conversation().is_none());
+            assert_eq!(w.script_state().speeches.last().unwrap().line, 2);
+            assert!(r.present_script_speech(&mut w));
+            assert_eq!(w.dialogue_diagnostic()["farewell"]["line"], 2);
+        }
+        assert!(!w.cache.inventory.combat.opposing_player(guard));
+        r.tick_combat(&mut w, Duration::from_secs(30));
+        if !talk {
+            assert_eq!(w.player_map_position().unwrap().0, at);
+            assert_eq!(
+                w.combat_report()["history"][0]["execution"]["statement"],
+                15
+            );
+        }
+        assert!(
+            w.cache.inventory.combat.opposing_player(guard),
+            "{}",
+            w.combat_report()["history"]
+        );
+        let shout = w.script_state().speeches.last().unwrap();
+        assert_eq!(shout.owner, guard.key());
+        assert_eq!((shout.script, shout.line), (Some(1160), 3));
+    }
+}
 
 fn factory_time(w: &mut InteractiveWorld, r: &mut InventoryReader, clock: &Clock) {
     let now = Duration::ZERO;
@@ -296,11 +354,52 @@ fn report(mut w: InteractiveWorld, mut r: InventoryReader, mut s: save::State) {
     // dialogue attachment after Schuyler's lead.
     let (mut w, mut r) = shrouded_hills::arrive(&mut w, &mut s, 5012, (97, 84));
     r.tick_heartbeats(&mut w, Duration::ZERO, (1280, 720));
+    let guards = npc::tests::actors(&w, Event::Dialogue, 1160);
+    assert!(!guards.is_empty());
+    r.tick_combat(&mut w, Duration::ZERO);
+    let report = w.combat_report();
+    assert!(
+        report["history"].as_array().unwrap().iter().any(|entry| {
+            entry["event"] == "will_kos"
+                && entry["source"]["path"] == "scr/02833batesupstairsguardskos.scr"
+                && entry["execution"]["outcome"]["run_default"] == false
+        }),
+        "{}",
+        report["history"]
+    );
+    assert!(
+        guards
+            .iter()
+            .all(|&id| !w.cache.inventory.combat.opposing_player(id))
+    );
+    // Keep an admitted visitor as a control for the intrusion checkpoint.
+    s.camera_offset = None;
+    save_at(&w, &mut s, &temp, "Bates upstairs after admission");
     let bates = npc::tests::actors(&w, Event::Dying, 1037)[0];
     let key = w.actor_order(bates).unwrap();
     pillar::approach(&mut w, &mut r, key);
     let session = w.conversation().expect("Bates should grant an audience");
     assert_eq!((session.script_id(), session.turn.line), (1047, 1));
+    drop((w, r));
+    let admitted = temp.load("auto").unwrap();
+    let (mut w, mut r) = shrouded_hills::restore(&admitted);
+    let (x, y) = admitted.tile;
+    let guard = guards
+        .iter()
+        .filter_map(|&id| w.actor_order(id))
+        .min_by_key(|key| x.abs_diff(key.1.2).max(y.abs_diff(key.1.1)))
+        .unwrap();
+    pillar::approach(&mut w, &mut r, guard);
+    assert_eq!(w.script_state().speeches.last().unwrap().line, 2);
+    r.tick_combat(&mut w, Duration::from_secs(30));
+    assert!(
+        guards
+            .iter()
+            .all(|&id| !w.cache.inventory.combat.opposing_player(id))
+    );
+    if std::env::var("ARCANUM_M172_EXPORT").as_deref() == Ok("1") {
+        pit::write_playtest(&admitted, "M172 - Upstairs guards after admission", None);
+    }
     std::fs::remove_dir_all(temp.directory()).unwrap();
 }
 

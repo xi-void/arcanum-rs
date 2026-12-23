@@ -6,9 +6,10 @@ M170 merged in PR #178 and M171 in PR #179. M172 is in progress.
 M173 onward remain proposals.
 The [22 December native routes](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
 and [save index](SAVEGAMES.md#tarant-and-cumbria-playtest) define the
-starting evidence. Priority describes impact within a route. The
-maintainer confirmed the M172 factory raid. The next native check is
-entry and exit through the intact gate after reporting to the captain.
+starting evidence. Priority describes impact within a route. PR #181
+merged the M172 factory raid and gate fixes. The maintainer confirmed
+the [interior guard greeting](KNOWN_ISSUES.md#bates-mansion-guards) after
+admission. The intact gate has a separate native check.
 
 | Proposal | Scope and regression controls |
 |---|---|
