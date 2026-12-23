@@ -101,11 +101,11 @@ fn hit_chance(
 }
 
 impl Weapon {
-    // roll_strike checks malfunction independently of the hit roll. Keep both
-    // percentages through the final division for expected HP per AP × 100.
-    fn immediate_score(&self, damage: i32, chance: i64) -> i64 {
+    // Keep all three percentages through the final division for expected HP per AP × 100.
+    fn immediate_score(&self, damage: i32, chance: i64, dodge_chance: i32) -> i64 {
         let reliability = i64::from(100 - self.aptitude_failure);
-        i64::from(damage) * chance.clamp(0, 100) * reliability / (100 * i64::from(self.cost.max(1)))
+        let hit = chance.clamp(0, 100) * reliability * i64::from(100 - dodge_chance);
+        i64::from(damage) * hit / (10_000 * i64::from(self.cost.max(1)))
     }
 
     pub(super) fn charts(&self) -> [u32; 2] {
@@ -367,6 +367,27 @@ impl Session {
         (effectiveness, chance - i64::from(light + injury), info)
     }
 
+    // An incapacitated target skips the roll. An able target rolls even at 0%.
+    // Critical dodges use effectiveness before the injury penalties.
+    fn dodge_rating(&self, target: &Target) -> Option<(i32, i32)> {
+        if target.unable() {
+            return None;
+        }
+        let stats = target.stats.as_ref().unwrap();
+        let base = 5 * stats.skills[1].level + if stats.attributes[4] >= 20 { 10 } else { 0 };
+        let effectiveness = (if target.subject == Subject::Player {
+            self.difficulty.adjust(base)
+        } else {
+            base
+        })
+        .clamp(0, 95);
+        let chance = (effectiveness
+            - 30 * i32::from(target.critter & 0x400 != 0)
+            - 30 * i32::from(target.critter & 0x80 != 0))
+        .max(0);
+        Some((effectiveness, chance))
+    }
+
     pub(super) fn commit_attack_fate(
         &mut self,
         weapon: &mut Weapon,
@@ -430,24 +451,18 @@ impl Session {
                             + modifiers[2])
                             .max(2)
             };
-        let dodge_base = 5 * d.skills[1].level + if d.attributes[4] >= 20 { 10 } else { 0 };
-        let dodge_effectiveness = (if t.subject == Subject::Player {
-            self.difficulty.adjust(dodge_base)
-        } else {
-            dodge_base
-        })
-        .clamp(0, 95);
-        let dodge_chance = (dodge_effectiveness
-            - 30 * i32::from(t.critter & 0x400 != 0)
-            - 30 * i32::from(t.critter & 0x80 != 0))
-        .max(0);
-        let dodge = hit && !t.unable() && self.skill_random.below(100) < dodge_chance as u64;
-        if dodge {
+        let dodge = if hit
+            && let Some((dodge_effectiveness, dodge_chance)) = self.dodge_rating(t)
+            && self.skill_random.below(100) < dodge_chance as u64
+        {
             hit = false;
             let trained = [0, 10, 50, 100][d.skills[1].training as usize];
             critical = self.skill_random.below(100) < (dodge_effectiveness / 20) as u64
                 && self.skill_random.below(100) < trained;
-        }
+            true
+        } else {
+            false
+        };
         if let Some(fate) = w.fate {
             hit = fate == CriticalOutcome::Hit;
             critical = true;
@@ -921,7 +936,8 @@ impl InventoryReader {
         })
         .fold(0i32, i32::saturating_add);
         let hp = target.maximum.saturating_sub(target.hp);
-        weapon.immediate_score(damage.min(hp), chance)
+        let dodge_chance = inv.dodge_rating(target).map_or(0, |(_, chance)| chance);
+        weapon.immediate_score(damage.min(hp), chance, dodge_chance)
     }
 }
 
@@ -1122,9 +1138,43 @@ mod tests {
             stats.aptitude = aptitude;
             caster.actor(&inv.character, &stats);
             let weapon = inv.weapon_stats(None, &caster, Some(&item));
-            assert_eq!(weapon.immediate_score(13, 87), expected);
-            assert_eq!(weapon.immediate_score(4, 150), i64::from(100 - aptitude));
+            assert_eq!(weapon.immediate_score(13, 87, 0), expected);
+            assert_eq!(weapon.immediate_score(4, 150, 0), i64::from(100 - aptitude));
         }
+    }
+
+    #[test]
+    fn m171_weapon_score_accounts_for_dodge_and_incapacitation() {
+        let inv = Session::default();
+        let mut target = Target::new(Subject::Player, (1, 0), None, Kind::Actor);
+        let mut stats = inv.statistics();
+        stats.skills[1].level = 10;
+        stats.attributes[4] = 10;
+        stats.current_fatigue = 20;
+        target.actor(&inv.character, &stats);
+        let mut weapon = inv.weapon(None, &target);
+        weapon.cost = 4;
+        // A 50% dodge chance reverses the choice between these four-AP attacks.
+        let spell = 8 * 100 / 4;
+        let score = |t: &Target| {
+            let dodge = inv.dodge_rating(t).map_or(0, |(_, chance)| chance);
+            weapon.immediate_score(10, 100, dodge)
+        };
+        assert_eq!(score(&target), 125);
+        assert!(score(&target) < spell);
+        for (injury, expected) in [(0x400, 200), (0x80, 200), (0x480, 250)] {
+            target.critter = injury;
+            assert_eq!(score(&target), expected);
+        }
+        target.critter = 0x20;
+        assert_eq!(inv.dodge_rating(&target), None);
+        assert_eq!(score(&target), 250);
+        assert!(score(&target) > spell);
+        target.critter = 0;
+        target.stats.as_mut().unwrap().skills[1].level = 20;
+        assert_eq!(inv.dodge_rating(&target), Some((95, 95)));
+        weapon.aptitude_failure = 33;
+        assert_eq!(weapon.immediate_score(13, 87, 50), 94);
     }
 
     #[test]

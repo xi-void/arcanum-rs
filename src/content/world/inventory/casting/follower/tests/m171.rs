@@ -916,6 +916,11 @@ fn installed_m171_wounded_spell_choice() {
     let before = w.cache.inventory.skill_random;
     let weapon = r.immediate_weapon_score(&w, &caster, &target);
     assert!(weapon > direct_spell_score(&harm, &caster, &target).unwrap());
+    // The same equipped weapon loses to Harm against a skilled dodger.
+    let mut dodger = r.target(&w, aim).unwrap();
+    dodger.stats.as_mut().unwrap().skills[1].level = 20;
+    let dodged = r.immediate_weapon_score(&w, &caster, &dodger);
+    assert!(dodged < direct_spell_score(&harm, &caster, &dodger).unwrap());
     assert_eq!(w.cache.inventory.skill_random, before);
     assert!(!r.follower_cast(&mut w, virgil, Some(foe), Duration::ZERO));
 
@@ -923,11 +928,15 @@ fn installed_m171_wounded_spell_choice() {
     w.cache
         .inventory
         .change_vitals(&mut target, Channel::Normal, wound);
-    let target = r.target(&w, aim).unwrap();
+    let mut target = r.target(&w, aim).unwrap();
     assert_eq!(target.maximum - target.hp, 4);
     let before = w.cache.inventory.skill_random;
-    assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 90);
+    // Magnus can dodge 20% of hits. Remove Dodge only in the comparison snapshot.
+    assert_eq!(target.stats.as_ref().unwrap().skills[1].level, 4);
+    assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 72);
     assert_eq!(direct_spell_score(&harm, &caster, &target), Some(100));
+    target.stats.as_mut().unwrap().skills[1].level = 0;
+    assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 90);
     assert_eq!(w.cache.inventory.skill_random, before);
     assert!(r.follower_cast(&mut w, virgil, Some(foe), Duration::ZERO));
     r.advance_follower_casts(&mut w, Duration::from_secs(1));

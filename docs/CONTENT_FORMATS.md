@@ -754,8 +754,10 @@ priority remain separate checks. RS deliberately reserves a fifth of
 maximum fatigue after voluntary offensive expenditure. A usable equipped
 weapon in reach competes on expected immediate HP loss per AP using
 hit chance, speed, damage channels, resistance and remaining HP.
-The score also accounts for the independent chance of a malfunction
-from the wielder's aptitude. A weapon guaranteed to malfunction scores zero.
+The score discounts both aptitude-driven malfunctions and successful
+dodges. It uses the same Dodge skill, difficulty adjustment, injury
+penalties and incapacitation checks as a strike. A weapon guaranteed
+to malfunction scores zero.
 For each direct health component the spell estimate uses aptitude scaling
 or the midpoint, then deducts magick resistance (at least one point for
 positive resistance) before channel resistance. Technological and
