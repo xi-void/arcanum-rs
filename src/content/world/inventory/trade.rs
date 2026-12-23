@@ -1031,11 +1031,7 @@ impl InteractiveWorld {
                 )
             }),
             mobile: resident.zip(appearance).map(|((r, _), a)| {
-                crate::content::script::TimerMobile {
-                    id,
-                    name: r.script_name(),
-                    destroy: a.structure.scripts.map(|s| s[2]).filter(|(n, _)| *n > 0),
-                }
+                crate::content::script::TimerMobile::from_actor(id, r.script_name(), &a)
             }),
             surrendered: vitals
                 .as_ref()

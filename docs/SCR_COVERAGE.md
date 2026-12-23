@@ -72,9 +72,23 @@ Loose and mod scripts keep their own gates. A VFS
 override of the table with `{1169}{10 12 3 3 1}` restores the original
 distance.
 
-**Mansion sale.** For [U10](KNOWN_ISSUES.md#bates-mansion-sale),
-trace D2890 and S1037 separately from the gate. A pending S1037.10
-alone does not establish a seller creation or visibility trigger.
+**Mansion sale · [U10](KNOWN_ISSUES.md#bates-mansion-sale).** S1037
+sets f1009 when Bates dies. Moreau is already placed at (61997,65598)
+with `OF_OFF`. The winning `scr/02891realtorhb.scr` in `Arcanum5.dat`
+checks f1009 and switches him on. It has no distance test. CE's
+`ai_timeevent_process` gates recurring callbacks at 30 tiles and can
+schedule a distant check five seconds later, with up to five more
+seconds on first registration. RS keeps that radius but wakes an
+initially hidden actor whose callback was skipped for distance when
+the player enters range. Group encounters keep their shared timers.
+
+D2890.33 pays 100,000 gold. Line 60 sets f2676, transfers key 4423
+and awards R1069. S2890 then skips the sale and S2891 replaces its
+own heartbeat with S1338. Beyond ten tiles with unrestricted scrolling,
+S1338 hides and destroys the seller. Heartbeats now provide the owner
+to action 68 and use the same staged removal as tile and timer scripts,
+including the object's Destroy callback. A successful removal cancels
+the actor's pending heartbeat and persists through the existing save data.
 
 ## M170 follower relationships
 

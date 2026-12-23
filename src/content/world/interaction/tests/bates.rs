@@ -1,6 +1,8 @@
 use super::*;
 use crate::content::{quest::Status, travel::Clock};
 
+mod sale;
+
 const FACTORY: &str = "000000000000000018f3845a9eefb1a60001f3ba00000003";
 const MORNING: &str = "000000000000000018f38466c23653b40001f3ba00000004";
 const INTACT: &str = "000000000000000018f385a7a1f241780001f96c00000001";

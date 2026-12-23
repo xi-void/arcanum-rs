@@ -1247,8 +1247,8 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 
 #### Bates Mansion sale
 
-- **NPC-011 — Seller appears at close range · P2 · Activation distance unverified.** The earlier campaign found no seller after Gilbert Bates died. On 22 December the maintainer saw a Human Noble within a few tiles, paid 100,000 gold and received **Owner of the Bates Mansion**. The tested sale works.
-  - **Recheck.** Compare walking and camera-only movement from the [pre-sale saves](SAVEGAMES.md#factory-and-mansion-checkpoints). Follow D2890 and S1037. Distinguish actor creation, activation and visibility, and compare the distance with vanilla. Check one payment, f2676, key 4423, R1069 and access after reload with both an intact and a destroyed gate.
+- **NPC-011 — Seller appears at close range · P2 · Resolved in M172.** The Human Noble, W. Thomas Moreau, is already placed in Tarant. After Bates died, a distant [heartbeat](SCR_COVERAGE.md#tarant-script-diagnostics) could leave him hidden for another five to ten seconds. RS now checks his script on entering the normal 30-tile radius. Panning alone leaves him hidden. The original engine uses the same radius with a timer. The immediate check is an RS timing change. The maintainer confirmed the seller fix in native play.
+  - The [installed replay](../src/content/world/interaction/tests/bates/sale.rs) covers the 31-to-30 step, Bates alive, refusal, the original owner save and purchases with both [gate states](SAVEGAMES.md#factory-and-mansion-checkpoints). A single 100,000-gold debit, f2676, key 4423 and **Owner of the Bates Mansion** (R1069) survive reloading. The gate can be crossed in both directions. S1338 formerly rejected action 68 at statement 6. The seller now leaves beyond ten tiles and stays gone on return after reload.
 
 #### Bates factory
 

@@ -546,6 +546,7 @@ pub(super) fn printed_feedback(
 #[derive(Default)]
 pub(super) struct ObjectScriptEffects {
     pub(super) redraw: bool,
+    destroyed_mobile: Option<OriginalId>,
     pub(super) destination: Option<Destination>,
     pub(super) portals: Vec<crate::content::script::PortalTarget>,
     toggled_scenery: Vec<Id>,
@@ -563,7 +564,10 @@ impl ObjectScriptEffects {
         }
     }
 
-    fn apply_art(&mut self, inventory: &mut inventory::Session) {
+    fn apply_inventory(&mut self, inventory: &mut inventory::Session) {
+        if let Some(id) = self.destroyed_mobile.take() {
+            inventory.remove_mobile(id);
+        }
         for (object, art, frame) in self.scenery.drain(..) {
             let changes = inventory.scenery_art.entry(object.map).or_default();
             if art == object.authored_art {
@@ -575,7 +579,7 @@ impl ObjectScriptEffects {
     }
 
     pub(super) fn apply(mut self, world: &mut InteractiveWorld) {
-        self.apply_art(&mut world.cache.inventory);
+        self.apply_inventory(&mut world.cache.inventory);
         for id in self.toggled_scenery {
             world.cache.door_states.toggle_scenery(id);
         }
@@ -657,6 +661,14 @@ impl inventory::Session {
                 effects.destination = invocation.destination;
             }
         }
+        if let Some(id) = staged.destroyed_mobile.take() {
+            let key = id.key();
+            effects.destroyed_mobile = Some(id);
+            staged.followers.remove(&key);
+            staged.walk_targets.remove(&key);
+            staged.running_to_tile.remove(&key);
+            effects.redraw = true;
+        }
         Ok(effects)
     }
 
@@ -669,15 +681,7 @@ impl inventory::Session {
     ) -> Result<ObjectScriptEffects, String> {
         let mut effects = self.prepare_object_effects(vfs, frames, staged, previous)?;
         self.apply_quest_rewards(&staged.quests, &previous.quests)?;
-        if let Some(id) = staged.destroyed_mobile.take() {
-            let key = id.key();
-            self.remove_mobile(id);
-            staged.followers.remove(&key);
-            staged.walk_targets.remove(&key);
-            staged.running_to_tile.remove(&key);
-            effects.redraw = true;
-        }
-        effects.apply_art(self);
+        effects.apply_inventory(self);
         Ok(effects)
     }
 }

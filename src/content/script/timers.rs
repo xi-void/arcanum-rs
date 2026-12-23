@@ -9,6 +9,22 @@ pub(in crate::content) struct Mobile {
 }
 
 impl Mobile {
+    pub(in crate::content) fn from_actor(
+        id: crate::sector::objects::OriginalId,
+        name: Option<u32>,
+        appearance: &crate::sector::objects::AppearanceFields,
+    ) -> Self {
+        Self {
+            id,
+            name,
+            destroy: appearance
+                .structure
+                .scripts
+                .map(|s| s[2])
+                .filter(|(n, _)| *n > 0),
+        }
+    }
+
     /// object_destroy dispatches SAP_DESTROY with the object as both participants.
     pub(super) fn run_destroy(
         self,

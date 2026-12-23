@@ -3,7 +3,7 @@
 use super::*;
 use crate::content::script::{
     Actor, ActorAction, Attachment, Event, HeartbeatContext, Invocation, Local, Outcome, Script,
-    State,
+    State, TimerMobile,
 };
 use crate::sector::objects::OriginalId;
 use serde_json::{Value, json};
@@ -50,6 +50,27 @@ impl State {
 mod replay;
 
 #[test]
+fn only_a_deferred_heartbeat_wakes_on_entering_ai_range() {
+    let mut pending = Pending {
+        key: (
+            true,
+            crate::content::scenery::order((100, 100), (0, 0), false, 1),
+        ),
+        scripts: [(8, Local::default()); 2],
+        wander: None,
+        first: false,
+        waiting_for_range: true,
+        due: Duration::from_secs(5),
+    };
+    let now = Duration::from_secs(1);
+    assert_eq!(pending.wait(now, (130, 69)), Duration::from_secs(4));
+    assert!(pending.wait(now, (130, 70)).is_zero());
+    pending.waiting_for_range = false;
+    assert_eq!(pending.wait(now, (130, 70)), Duration::from_secs(4));
+    assert!(pending.wait(pending.due, (131, 70)).is_zero());
+}
+
+#[test]
 fn walking_retains_the_scheduled_callback_until_the_actor_leaves() {
     let id = OriginalId {
         kind: 2,
@@ -67,6 +88,7 @@ fn walking_retains_the_scheduled_callback_until_the_actor_leaves() {
             scripts: [(8, Local::default()); 2],
             wander: None,
             first: false,
+            waiting_for_range: false,
             due,
         },
     );
@@ -213,7 +235,20 @@ struct Pending {
     scripts: [(i32, Local); 2],
     wander: Option<Tile>,
     first: bool,
+    waiting_for_range: bool,
     due: Duration,
+}
+
+impl Pending {
+    fn wait(&self, now: Duration, pc: Tile) -> Duration {
+        // A hidden placement skipped outside the AI radius should get its
+        // first eligible check on approach, before the distant timer expires.
+        if self.waiting_for_range && nearby(pc, (self.key.1.2, self.key.1.1)) {
+            Duration::ZERO
+        } else {
+            self.due.saturating_sub(now)
+        }
+    }
 }
 
 struct Encounter {
@@ -347,7 +382,7 @@ impl InteractiveWorld {
         self.heartbeats
             .pending
             .values()
-            .map(|p| p.due.saturating_sub(now))
+            .map(|p| p.wait(now, pc))
             .min()
     }
     fn record_active_sectors(&mut self) {
@@ -444,6 +479,7 @@ impl InteractiveWorld {
                     scripts,
                     wander: None,
                     first,
+                    waiting_for_range: false,
                     due: now,
                 });
         }
@@ -602,16 +638,8 @@ impl InventoryReader {
                             &r.instance(),
                             r.prototype.as_deref(),
                         );
-                        staged.event_mobile = Some(crate::content::script::TimerMobile {
-                            id,
-                            name,
-                            destroy: props
-                                .appearance
-                                .structure
-                                .scripts
-                                .map(|s| s[2])
-                                .filter(|(n, _)| *n > 0),
-                        });
+                        staged.event_mobile =
+                            Some(TimerMobile::from_actor(id, name, &props.appearance));
                     }
                 }
                 let player_stats = matches!(triggerer, Actor::Player)
@@ -885,7 +913,7 @@ impl InventoryReader {
             .heartbeats
             .pending
             .iter()
-            .filter(|(_, p)| p.due <= now)
+            .filter(|(_, p)| p.wait(now, pc).is_zero())
             .map(|(&id, _)| id)
             .collect();
         w.heartbeats
@@ -931,13 +959,21 @@ impl InventoryReader {
                 w.heartbeats.pending.remove(&id);
                 continue;
             }
-            w.heartbeats.pending.get_mut(&id).unwrap().due = now + delay;
+            let pending = w.heartbeats.pending.get_mut(&id).unwrap();
+            pending.due = now + delay;
+            pending.waiting_for_range = false;
+            let hidden = dist > AI_RANGE
+                && r.initially_off
+                && w.cache.scripts.actor_off(&id.key(), r.initially_off);
             let mut run_ai = dist <= AI_RANGE;
             for (index, event) in [Event::FirstHeartbeat, Event::Heartbeat]
                 .into_iter()
                 .enumerate()
             {
-                if !first && (index == 0 || dist > AI_RANGE && w.heartbeats.encounters.is_empty()) {
+                if !first
+                    && (index == 0
+                        || dist > AI_RANGE && !hidden && w.heartbeats.encounters.is_empty())
+                {
                     continue;
                 }
                 let Some(attachment) =
@@ -964,6 +1000,9 @@ impl InventoryReader {
                     if dist > radius
                         && !(first && program.as_ref().is_ok_and(|p| p.code().placement_choice()))
                     {
+                        if hidden && !w.heartbeats.encounters.contains_key(&script) {
+                            w.heartbeats.pending.get_mut(&id).unwrap().waiting_for_range = true;
+                        }
                         continue;
                     }
                 }
@@ -1120,11 +1159,11 @@ impl InventoryReader {
         if needs_party {
             staged.interaction = Some(w.script_inventory(&mut self.vfs, &id.key(), None)?);
         }
+        let props = mobile::population::Effective::new(&r.instance(), r.prototype.as_deref());
+        let name = r.script_name();
+        staged.event_mobile = Some(TimerMobile::from_actor(id, name, &props.appearance));
         staged.heartbeat = Some(HeartbeatContext {
-            object_flags: mobile::population::Effective::new(&r.instance(), r.prototype.as_deref())
-                .flags
-                .value()
-                .unwrap_or_default(),
+            object_flags: props.flags.value().unwrap_or_default(),
             // CE scroll_distance_get returns zero for unrestricted scrolling.
             scroll_distance: 0,
             player_in_dialogue: w.dialogue.is_some(),
@@ -1142,7 +1181,7 @@ impl InventoryReader {
             .or_else(|| r.prototype.as_ref()?.defaults.npc_flags);
         let input = Invocation {
             attachment,
-            triggerer: Actor::Npc(id, r.script_name()),
+            triggerer: Actor::Npc(id, name),
             position: 0,
             hour: w.cache.hour,
             follows_player: None,
@@ -1171,6 +1210,7 @@ impl InventoryReader {
         let Outcome::Return { run_default } = execution.outcome else {
             return Err("Unexpected NPC callback outcome".into());
         };
+        staged.event_mobile = None;
         let heartbeat = staged.heartbeat.take().unwrap();
         if let Some(goal) = departure {
             // Discard the whole invocation if the actual guard failed or
@@ -1203,6 +1243,7 @@ impl InventoryReader {
             })
             .transpose()?;
         let spawn = self.prepare_script_spawns(w, &heartbeat.create_near)?;
+        let destroyed = staged.destroyed_mobile == Some(id);
         let effects = w.cache.inventory.prepare_object_effects(
             &mut self.vfs,
             &mut self.frames,
@@ -1258,10 +1299,13 @@ impl InventoryReader {
         }
         spawn(w);
         effects.apply(w);
+        if destroyed {
+            w.heartbeats.actor_moved(id, None);
+        }
         // Resolve spell visuals against the committed, newly visible actors.
         self.present_script_eyes(w);
         Ok((
-            run_default,
+            run_default && !destroyed,
             redraw
                 || off
                 || !heartbeat.create_near.is_empty()
