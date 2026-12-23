@@ -360,9 +360,22 @@ impl Target {
         }
     }
 
-    // CE MTComponentDamage_ProcFunc deducts at least one per resisted
-    // component before combat_dmg applies that component's damage channel.
-    fn damage_after_resistance(&self, channel: Channel, amount: i32, resisted: i32) -> i32 {
+    // Both the follower estimate and the rolled cast resolve one component
+    // at a time, including the integer rounding of difficulty adjustments.
+    fn vital_damage(
+        &self,
+        channel: Channel,
+        amount: i32,
+        resisted: i32,
+        flags: &[String],
+        source: Option<&Subject>,
+        difficulty: crate::content::Difficulty,
+    ) -> i32 {
+        if has(flags, "full") || has(flags, "death") {
+            return self.maximum.saturating_sub(self.hp).max(0);
+        }
+        // CE MTComponentDamage_ProcFunc deducts at least one per resisted
+        // component before combat_dmg applies that component's damage channel.
         let amount = if resisted > 0 {
             amount
                 .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
@@ -370,7 +383,14 @@ impl Target {
         } else {
             amount
         };
-        channel.after_resistance(amount, &self.resistance)
+        let amount = channel.after_resistance(amount, &self.resistance);
+        if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
+            && !matches!(channel, Channel::Fatigue | Channel::Poison)
+        {
+            difficulty.adjust(amount)
+        } else {
+            amount
+        }
     }
 
     pub(super) fn mobile(&self) -> Option<OriginalId> {
@@ -2247,7 +2267,7 @@ fn apply_vital_from(
             return false;
         }
     }
-    let mut amount = vital_roll(
+    let amount = vital_roll(
         &mut inv.skill_random,
         *min,
         *max,
@@ -2256,19 +2276,10 @@ fn apply_vital_from(
         t.maximum,
         *heal,
     );
-    if !heal && (has(flags, "full") || has(flags, "death")) {
-        amount = t.maximum.saturating_sub(t.hp).max(0);
-    } else if !heal {
-        amount = t.damage_after_resistance(*channel, amount, resisted);
-        if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
-            && !matches!(channel, Channel::Fatigue | Channel::Poison)
-        {
-            amount = inv.difficulty.adjust(amount);
-        }
-    }
     if *heal {
         inv.change_vitals(t, *channel, -amount);
     } else {
+        let amount = t.vital_damage(*channel, amount, resisted, flags, source, inv.difficulty);
         let change = inv.damage_vital(t, *channel, amount);
         match source {
             Some(Subject::Player) => {

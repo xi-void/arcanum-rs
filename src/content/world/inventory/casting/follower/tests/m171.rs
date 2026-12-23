@@ -793,6 +793,7 @@ fn damage_component(channel: Channel, min: i32, max: i32, flags: Vec<String>) ->
 
 #[test]
 fn m171_reserve_and_spell_estimate_do_not_roll_for_damage() {
+    let inv = Session::default();
     assert!(offensive_reserve(21, 78, 5));
     assert!(!offensive_reserve(20, 78, 5));
     let (mut caster, mut target) = spell_targets();
@@ -804,13 +805,63 @@ fn m171_reserve_and_spell_estimate_do_not_roll_for_damage() {
         12,
         vec!["scaled".into()],
     ));
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(200));
     target.hp = 29;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(25));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(25));
     target.hp = 0;
     caster.aptitude = 25;
     target.resistance[4] = 20;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(125));
+}
+
+#[test]
+fn m171_spell_difficulty_applies_per_component_before_hp_cap() {
+    use crate::content::Difficulty;
+
+    let (caster, mut target) = spell_targets();
+    let mut inv = Session::default();
+    let mut p = Program::default();
+    p.components
+        .push(damage_component(Channel::Normal, 8, 8, vec![]));
+    let before = inv.skill_random;
+    for (difficulty, score) in [
+        (Difficulty::Normal, 200),
+        (Difficulty::Easy, 300),
+        (Difficulty::Hard, 150),
+    ] {
+        inv.difficulty = difficulty;
+        assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(score));
+    }
+    target.hp = 25; // Six Hard damage still takes the last five HP.
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(125));
+
+    // Resistance leaves three normal damage and one fire damage. Rounding
+    // each component separately gives four HP on Hard and five on Easy.
+    target.hp = 0;
+    target.resistance[0] = 63;
+    p.components
+        .push(damage_component(Channel::Fire, 1, 1, vec![]));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(100));
+    inv.difficulty = Difficulty::Easy;
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(125));
+    assert_eq!(inv.skill_random, before);
+}
+
+#[test]
+fn m171_full_and_death_damage_take_remaining_hp_even_on_hard() {
+    let (caster, mut target) = spell_targets();
+    target.hp = 18;
+    target.resistance[0] = 50;
+    let inv = Session {
+        difficulty: crate::content::Difficulty::Hard,
+        ..Default::default()
+    };
+    for flag in ["full", "death"] {
+        let mut p = Program::default();
+        p.components
+            .push(damage_component(Channel::Normal, 1, 1, vec![flag.into()]));
+        assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(300));
+    }
 }
 
 #[test]
@@ -834,33 +885,34 @@ fn m171_spell_resistance_precedes_remaining_hp_cap() {
         &target,
         &mut inv.skill_random
     ));
-    let score = direct_spell_score(&p, &caster, &target);
+    let score = inv.direct_spell_score(&p, &caster, &target);
     assert_eq!(inv.skill_random, before);
     assert_eq!(score, Some(100));
     assert!(score.unwrap() > 4 * 90 / 4);
 
     target.hp = 0;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(200));
     target.hp = 21; // Eight damage after resistance, nine HP left.
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(200));
     target.hp = 0;
     target.resistance[4] = 0;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(250));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(250));
 
     // Magick removes two, then physical resistance removes four of eight.
     target.resistance[4] = 20;
     target.resistance[0] = 60;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(100));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(100));
     target.resistance[0] = 50;
     p.technological = true;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(125));
     p.technological = false;
     p.no_resist = true;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(125));
 }
 
 #[test]
 fn m171_spell_resistance_deducts_at_least_one_per_health_component() {
+    let inv = Session::default();
     let (caster, mut target) = spell_targets();
     target.aptitude = -20;
     let mut p = Program::default();
@@ -868,19 +920,19 @@ fn m171_spell_resistance_deducts_at_least_one_per_health_component() {
         .push(damage_component(Channel::Fatigue, 10, 10, vec![]));
     p.components
         .push(damage_component(Channel::Poison, 10, 10, vec![]));
-    assert_eq!(direct_spell_score(&p, &caster, &target), None);
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), None);
     p.components
         .push(damage_component(Channel::Normal, 1, 1, vec![]));
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(0));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(0));
     p.components
         .push(damage_component(Channel::Fire, 2, 4, vec![]));
     p.components
         .push(damage_component(Channel::Normal, 3, 3, vec![]));
     target.resistance[1] = 50;
     // Fire contributes one after both deductions, normal contributes two.
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(75));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(75));
     target.hp = 28;
-    assert_eq!(direct_spell_score(&p, &caster, &target), Some(50));
+    assert_eq!(inv.direct_spell_score(&p, &caster, &target), Some(50));
 }
 
 #[test]
@@ -915,12 +967,13 @@ fn installed_m171_wounded_spell_choice() {
     let mut target = r.target(&w, aim).unwrap();
     let before = w.cache.inventory.skill_random;
     let weapon = r.immediate_weapon_score(&w, &caster, &target);
-    assert!(weapon > direct_spell_score(&harm, &caster, &target).unwrap());
+    let inv = &w.cache.inventory;
+    assert!(weapon > inv.direct_spell_score(&harm, &caster, &target).unwrap());
     // The same equipped weapon loses to Harm against a skilled dodger.
     let mut dodger = r.target(&w, aim).unwrap();
     dodger.stats.as_mut().unwrap().skills[1].level = 20;
     let dodged = r.immediate_weapon_score(&w, &caster, &dodger);
-    assert!(dodged < direct_spell_score(&harm, &caster, &dodger).unwrap());
+    assert!(dodged < inv.direct_spell_score(&harm, &caster, &dodger).unwrap());
     assert_eq!(w.cache.inventory.skill_random, before);
     assert!(!r.follower_cast(&mut w, virgil, Some(foe), Duration::ZERO));
 
@@ -934,7 +987,8 @@ fn installed_m171_wounded_spell_choice() {
     // Magnus can dodge 20% of hits. Remove Dodge only in the comparison snapshot.
     assert_eq!(target.stats.as_ref().unwrap().skills[1].level, 4);
     assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 72);
-    assert_eq!(direct_spell_score(&harm, &caster, &target), Some(100));
+    let inv = &w.cache.inventory;
+    assert_eq!(inv.direct_spell_score(&harm, &caster, &target), Some(100));
     target.stats.as_mut().unwrap().skills[1].level = 0;
     assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 90);
     assert_eq!(w.cache.inventory.skill_random, before);

@@ -15,35 +15,44 @@ fn offensive_reserve(current: i64, maximum: i64, cost: i32) -> bool {
     current.saturating_sub(i64::from(cost)).saturating_mul(5) >= maximum
 }
 
-fn direct_spell_score(p: &Program, caster: &Target, target: &Target) -> Option<i64> {
-    // Estimate with the target's effective resistance. Only Begin rolls a save.
-    let resistance = if p.no_resist || p.technological {
-        0
-    } else {
-        target.magick_resistance(p, false)
-    };
-    let mut damage = None;
-    for component in &p.components {
-        if let Operation::Vital {
-            heal: false,
-            channel,
-            min,
-            max,
-            flags,
-        } = &component.operation
-            && !matches!(channel, Channel::Fatigue | Channel::Poison)
-        {
-            let amount = if has(flags, "scaled") {
-                scaled_vital(*min, *max, caster.aptitude)
-            } else {
-                min.midpoint(*max)
-            };
-            let amount = target.damage_after_resistance(*channel, amount, resistance);
-            damage = Some(damage.unwrap_or(0i32).saturating_add(amount));
+impl Session {
+    fn direct_spell_score(&self, p: &Program, caster: &Target, target: &Target) -> Option<i64> {
+        // Estimate with the target's effective resistance. Only Begin rolls a save.
+        let resistance = if p.no_resist || p.technological {
+            0
+        } else {
+            target.magick_resistance(p, false)
+        };
+        let mut damage = None;
+        for component in &p.components {
+            if let Operation::Vital {
+                heal: false,
+                channel,
+                min,
+                max,
+                flags,
+            } = &component.operation
+                && !matches!(channel, Channel::Fatigue | Channel::Poison)
+            {
+                let amount = if has(flags, "scaled") {
+                    scaled_vital(*min, *max, caster.aptitude)
+                } else {
+                    min.midpoint(*max)
+                };
+                let amount = target.vital_damage(
+                    *channel,
+                    amount,
+                    resistance,
+                    flags,
+                    Some(&caster.subject),
+                    self.difficulty,
+                );
+                damage = Some(damage.unwrap_or(0i32).saturating_add(amount));
+            }
         }
+        let hp = target.maximum.saturating_sub(target.hp);
+        damage.map(|d| i64::from(d.min(hp)) * 100 / 4)
     }
-    let hp = target.maximum.saturating_sub(target.hp);
-    damage.map(|d| i64::from(d.min(hp)) * 100 / 4)
 }
 
 // Earlier M170 checkpoints only saved a boolean. Absence of an override
@@ -505,7 +514,10 @@ impl InventoryReader {
                 };
                 if hostile
                     && party
-                    && let Some(score) = direct_spell_score(program, &caster, &target)
+                    && let Some(score) = w
+                        .cache
+                        .inventory
+                        .direct_spell_score(program, &caster, &target)
                     && score <= self.immediate_weapon_score(w, &caster, &target)
                 {
                     return false;
