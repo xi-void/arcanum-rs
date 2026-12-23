@@ -1256,7 +1256,14 @@ precedes ownership. The last three have f2676 and R1069.
 | `housesign` · `000000000000000018f385bf7afac7c90001f96c00000002` | 5000 · (61995,65604) · 18:04:42 | Hover the residential sign and compare its address with the M92 shop sign control. |
 | `laggymerchant` · `000000000000000018f3866c81f403a90001f96c00000006` | 5000 · (62035,65632) · 18:18:32 | Time repeated Magick Shoppe right-click purchases through the first updated frame. |
 | `shadowshieldequipdoesnotwork` · `000000000000000018f3868cd2b4dbd90001f96c00000007` | 5000 · (62031,65623) · 18:29:55 | Candidate for reported `shadowshielddoesnotwork`. The player carries identified Shadow Shield prototype 8216. Try equipping, replacing, removing and reloading. |
-| `norepairmerchant` · `000000000000000018f38702cd2c3b110001f96c00000008` | 5000 · (62148,65689) · 07:36:52 | At the docks inspect the junk dealer's paid repair response and disabled reason with a damaged item. |
+| `norepairmerchant` · `000000000000000018f38702cd2c3b110001f96c00000008` | 5000 · (62148,65689) · 07:36:52 | Select the docks junk dealer's repair response (D1994.21, reply 24). The original gear is undamaged. Check refusal and cancellation without payment. |
+
+Run the ignored `installed_m173_paid_repair` test with a copy in an
+isolated save store. Set `ARCANUM_M173_EXPORT=1` to write a new
+`M173 - Docks repairs` slot before payment. The carried Shadow Shield
+starts at 210/300 and costs 23 coins to repair to 297/297. The equipped
+Enchanted War Boots start at 50/120 and cost 47 coins for one repair to
+106/119. Hover again to check the updated offer before a second repair.
 
 ### Lianna and Schuyler checkpoints
 

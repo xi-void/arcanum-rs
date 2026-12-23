@@ -334,8 +334,8 @@ impl Session {
             })
             .ok_or("Select a carried item")?;
         let item = &mut change.item;
-        let [base, adj, damage] = item.stats.hp;
-        let maximum = i64::from(base.saturating_add(adj).max(0));
+        let maximum = item.maximum_hp();
+        let damage = item.stats.hp[2];
         let broken = item.broken();
         if maximum == 0 || damage <= 0 && !(broken && rank.training == 3) {
             return Err("Nothing to repair".into());
@@ -352,27 +352,13 @@ impl Session {
         let critical_miss = !fated
             && roll > effectiveness
             && crit_roll <= ((100 - i64::from(effectiveness)) / 2 + miss).max(2);
-        let percent = match rank.training {
-            0 => 10,
-            1 => 5,
-            2 => 1,
-            _ if broken => {
-                item.set_broken_art(false);
-                5
-            }
-            _ => i64::from(critical_miss),
-        };
         let repair = if fated {
             maximum
         } else {
-            (maximum * i64::from(effectiveness) / 100).max(i64::from(effectiveness > 0))
+            item.repair_points(effectiveness)
         };
-        let hp = [
-            base,
-            adj.saturating_sub((maximum * percent / 100) as i32),
-            damage.saturating_sub(repair as i32).max(0),
-        ];
-        item.stats.hp = hp;
+        item.apply_repair(repair, rank.training, critical_miss);
+        let hp = item.stats.hp;
         let spent = self.pay_combat_ap(None, AP_COST);
         self.revision += 1;
         Ok(

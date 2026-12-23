@@ -3361,7 +3361,7 @@ impl Hud {
                     || !self.dialogue_open
                         && !matches!(
                             self.inventory.view(),
-                            Some(InventoryView::Trade | InventoryView::Identify)
+                            Some(InventoryView::Trade | InventoryView::ItemService)
                         ))
                 && (!matches!(
                     action,

@@ -646,7 +646,10 @@ mod tests {
             .turn
             .responses
             .iter()
-            .position(|r| r.opens_identification() && r.available)
+            .position(|r| {
+                r.item_service() == Some(crate::content::dialogue::ItemService::Identify)
+                    && r.available
+            })
             .unwrap();
         assert!(
             r.choose_dialogue_response(&mut w, choice),
@@ -656,7 +659,7 @@ mod tests {
         let purse = w.npc_gold(&mut r.vfs, npc).unwrap();
         assert!(
             entry(&mut r, &w, &sword)
-                .identification_offer
+                .service_offer
                 .unwrap()
                 .contains("100")
         );

@@ -39,6 +39,7 @@ pub enum Request {
     UseItem(String),
     ExamineItem(String),
     Identify(String),
+    RepairItem(String),
     HotkeyAssign(
         usize,
         Option<crate::content::world::HotkeyAbility>,
@@ -627,6 +628,15 @@ const COMMANDS: &[Command] = &[
         }
     ),
     command!(
+        "repairitem",
+        "repairitem ITEM_ID",
+        "Pay the active repair provider to repair a carried or equipped item.",
+        |a| {
+            let [id] = a else { return None };
+            Some(Request::RepairItem(id.clone()))
+        }
+    ),
+    command!(
         "examineitem",
         "examineitem ITEM_ID",
         "Examine a carried item as in the inventory.",
@@ -979,11 +989,12 @@ impl Command {
             "examineitem" => &["item", "run_default", "message"],
             "attack" | "spelltarget" | "itemtarget" => &["requested_target"],
             "useitem" => &["item", "message", "written"],
-            "itemowner" => &[
+            "itemowner" | "identify" | "repairitem" => &[
                 "id",
                 "prototype",
                 "original",
                 "current",
+                "durability",
                 "slot",
                 "footprint",
                 "instance_source",
@@ -1178,6 +1189,16 @@ mod tests {
         assert_eq!(name, "pos");
         assert!(result.is_ok());
         assert_eq!(runtime.0, Some(Request::Position));
+    }
+
+    #[test]
+    fn repair_service_requires_one_item_id() {
+        let mut runtime = Recording::default();
+        assert!(dispatch("repairitem", &mut runtime).is_err());
+        assert!(dispatch("repairitem one two", &mut runtime).is_err());
+        assert!(runtime.0.is_none());
+        dispatch("repairitem gear", &mut runtime).unwrap();
+        assert_eq!(runtime.0, Some(Request::RepairItem("gear".into())));
     }
 
     #[test]

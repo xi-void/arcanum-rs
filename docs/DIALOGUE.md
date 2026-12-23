@@ -295,6 +295,25 @@ negative values. SCR conditions 2 and 17 query gold and named items. Actions
 All writes for an interaction commit together after the destination and
 inventory operations validate.
 
+### Paid item services
+
+The `ri` dialogue effect opens paid repair and `ii` opens identification.
+Both use the Classic inventory service panel. Hover a carried or equipped
+item to see the speaker's quote or refusal. Clicking the item pays for
+one service. Closing the panel continues at the response destination.
+
+CE's `DIALOG_ACTION_RI` selects `INVEN_UI_MODE_NPC_REPAIR`. Following
+`sub_578760`, the provider halves the condition-adjusted resale value
+before multiplying by damage and dividing by maximum HP. The minimum
+fee is two coins. Undamaged items are refused. Only a Master can repair
+a broken item, which counts as fully damaged for the quote.
+
+As in `skill_perform_repair_service`, the provider's Repair skill sets
+the number of points restored and training determines permanent wear.
+A paid repair always succeeds but can leave damage. It spends no player
+action points or Fate. Item condition and both gold balances update together.
+Identification still costs 100 coins.
+
 ### Payment confirmation
 
 Some DLG responses write a quantity one turn before collecting money. In

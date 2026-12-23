@@ -234,6 +234,25 @@ pub struct Response {
     pub(crate) world_map: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemService {
+    Identify,
+    Repair,
+}
+
+impl ItemService {
+    fn parse(op: &str) -> Option<Self> {
+        let op = op.trim();
+        if op.eq_ignore_ascii_case("ii") {
+            Some(Self::Identify)
+        } else if op.eq_ignore_ascii_case("ri") {
+            Some(Self::Repair)
+        } else {
+            None
+        }
+    }
+}
+
 impl Response {
     pub(crate) fn opens_sheet(&self) -> bool {
         self.effect
@@ -247,10 +266,8 @@ impl Response {
             .any(|op| op.trim().eq_ignore_ascii_case("su"))
     }
 
-    pub(crate) fn opens_identification(&self) -> bool {
-        self.effect
-            .split(',')
-            .any(|op| op.trim().eq_ignore_ascii_case("ii"))
+    pub(crate) fn item_service(&self) -> Option<ItemService> {
+        self.effect.split(',').find_map(ItemService::parse)
     }
 }
 
@@ -814,7 +831,7 @@ impl Conversation {
         let source = &self.dialogue.source;
         for &effect in writes {
             let (slot, value) = match effect {
-                Effect::Identify | Effect::Sheet | Effect::Schematics => continue,
+                Effect::ItemService | Effect::Sheet | Effect::Schematics => continue,
                 Effect::Write(slot, value) => (slot, value),
                 Effect::Story(n) => {
                     scripts.story_state = scripts.story_state.max(n);
@@ -1610,7 +1627,7 @@ fn state_operands(code: &str, raw: &str) -> Option<(Slot, i32)> {
 enum Effect {
     Sheet,
     Schematics,
-    Identify,
+    ItemService,
     Fate,
     Story(i32),
     Float(i32),
@@ -1635,7 +1652,7 @@ fn effects(raw: &str) -> Option<Vec<Effect>> {
         .map(|effect| {
             let effect = effect.trim();
             match effect.get(..2)?.to_ascii_lowercase().as_str() {
-                "ii" if effect.len() == 2 => Some(Effect::Identify),
+                "ii" | "ri" if effect.len() == 2 => Some(Effect::ItemService),
                 "ce" if effect.len() == 2 => Some(Effect::Sheet),
                 "su" if effect.len() == 2 => Some(Effect::Schematics),
                 "ss" => Some(Effect::Story(effect[2..].trim().parse().ok()?)),
@@ -1887,6 +1904,23 @@ fn conditions(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn item_service_effects_require_complete_operations() {
+        for (raw, kind) in [
+            (" ri ", ItemService::Repair),
+            ("RI", ItemService::Repair),
+            ("ii", ItemService::Identify),
+        ] {
+            assert_eq!(ItemService::parse(raw), Some(kind));
+            assert!(matches!(
+                effects(raw).as_deref(),
+                Some([Effect::ItemService])
+            ));
+        }
+        assert!(effects("ri1").is_none());
+        assert!(effects("ri, invalid").is_none());
+    }
+
     #[test]
     fn m169_signed_skill_operands() {
         assert_eq!(super::skill_operands("14-1"), Some((14, -1)));

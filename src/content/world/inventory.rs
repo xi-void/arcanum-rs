@@ -924,7 +924,7 @@ pub struct InventoryEntry {
     pub has_examine_script: bool,
     pub name: String,
     pub examination: ItemExamination,
-    pub identification_offer: Option<String>,
+    pub service_offer: Option<String>,
     pub id: String,
     pub equipment: Option<EquipmentSlot>,
     pub quantity: Option<u32>,
@@ -1257,10 +1257,7 @@ impl InventoryReader {
                 has_examine_script: examine::item_examine_handler(&world.cache.scripts, &id, item)
                     .is_some(),
                 name: examination.name.clone(),
-                identification_offer: world
-                    .identification
-                    .as_ref()
-                    .map(|s| s.offer(item).to_owned()),
+                service_offer: world.item_service.as_ref().map(|s| s.offer(item)),
                 examination,
                 pickup_sound: item.handling_sound(true, world.cache.inventory.aptitude()),
                 id,
@@ -1450,6 +1447,13 @@ impl InteractiveWorld {
             None
         };
         let mut report = self.cache.inventory.item_report(&item, place, slot);
+        if let Some(service) = &self.item_service
+            && matches!(place, Place::Owned(Owner::Player) | Place::Equipped(_))
+            && item_visible(&item)
+        {
+            report["service_offer"] = json!(service.offer(&item));
+            report["service_price"] = json!(service.price(&item).ok());
+        }
         if let Some(ground) = self.cache.inventory.ground.get(&id) {
             report["ground_art_source"] = super::super::diagnostics::source(&ground.asset.source);
         }
