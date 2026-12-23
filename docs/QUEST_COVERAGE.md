@@ -169,8 +169,8 @@ See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Bla
 | ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
 |---|---|---|---|---|
 | 1000 Praetor · taxes | D1000,1009,1013 S1027,2115,2923 | Deliver 5601 with or without a change of allegiance. | 12346 · 800/+50, normally 200g and possible 75g | N n/a [M163](#m163-praetors-taxes) chain and alternative resolutions. See automated route details below. |
-| 1001 Praetor · Princess Aria | D1000,1005,2600 S1028–29,2115 | Revisit Praetor at story ≥12. Ask Auguste about the Elizabeth Dane, recover Aria's amulet at Razors Pointe and report to the king. | 12346 · 800/+100, report ±100, truth 250g | P n/a [M174](#m174-princess-aria) passed native acceptance. The replay covers the offer, early pickup, truthful report and reload. The accusation leading to 1002 remains open. |
-| 1002 Praetor · kill Prince Auguste | D1000,1005 S3101,2115 | Blame prince at 194, accept revenge, kill in Caladon and return or retract at 209/210. Distinct from King Farad. | 2346 · 800/−400, 500g | U. Keep Auguste alive for 1001 comparison. |
+| 1001 Praetor · Princess Aria | D1000,1005,2600 S1028–29,2115 | Revisit Praetor at story ≥12. Ask Auguste about the Elizabeth Dane, recover Aria's amulet at Razors Pointe and report to the king. | 12346 · 800/+100, report ±100, truth 250g | N n/a [Aria](#m174-princess-aria) passed native acceptance. The replays cover early pickup, the truthful report, reload and the [accusation](#m174-prince-auguste). |
+| 1002 Praetor · kill Prince Auguste | D1000,1005 S3101,2115 | Blame prince at 194, accept revenge, kill in Caladon and return or retract at 209/210. Distinct from King Farad. | 2346 · 800/−400, 500g | N n/a [Prince Auguste](#m174-prince-auguste) passed native acceptance. The replays cover refusal, retraction, death, report, confession and reload. |
 | 1003 Gladys · heirloom ring | D1006–07,2600 S2708. S2116 unbound | Follow the docks lead, hear Bernard out and use Persuasion 4. Theft and corpse loot also work. | 1246 · 800/+20 plus +50 on return, another 800 XP for reconciliation. Optional 50g or +50. | N n/a [M162 branches](#m162-gladys-and-the-family-ring). |
 | 1005 Mayor · ceremonial dagger | D1009–10 S2118 | Buy 2002 for 300/200/150g, steal, fight, or do 1006/7. | 12346 g6 · 800/+50 | A M163 taxes vs 100/200g, prior possession and loss. |
 | 1006 D'ak Taan · statuette | D1010–11 S2174 | Pick or break the Hedgewizard's chest, deliver 5604. | 12346 g6 · 800/−200 | A M163 trap, force, handover, destruction and thief death. |
@@ -606,30 +606,31 @@ routes remain open.
 
 **M174.** [Native confirmation](#tarant-and-cumbria-native-routes) moves
 1070 and 1164 from P to N. The separate 1072 encounter order stays U.
-[Princess Aria](#m174-princess-aria) moves from U to P with native
-acceptance and an installed replay. The alternative report remains open.
+With both reports to Praetor covered, [Princess Aria](#m174-princess-aria)
+and [Prince Auguste](#m174-prince-auguste) now count as N. The separate
+amulet return (U19) stays U.
 
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 6 | 5 | 0 | 30 | 1 | 111 |
+| Regional side quests including Underground | 101 | 52 | 153 | 8 | 5 | 0 | 29 | 1 | 110 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **7** | **6** | **0** | **79** | **17** | **157** |
+| **Total** | **153** | **113** | **266** | **9** | **6** | **0** | **78** | **17** | **156** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 8 | 53 | 0 | 92 |
+| Formal journal candidates | 153 | 10 | 52 | 0 | 91 |
 | All non-journal records | 113 | 5 | 26 | 17 | 65 |
 | Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 26 | 1 | 62 |
 | Same, excluding the 21 rumor assignments | 73 | 5 | 26 | 1 | 41 |
-| **Active regional and companion queue** | **185** | **12** | **39** | **1** | **133** |
+| **Active regional and companion queue** | **185** | **14** | **38** | **1** | **132** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The seven N records are M04, U04, U13, 1000, 1003, 1070 and 1164. B covers the 16 college trials and U26.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The nine N records are M04, U04, U13, 1000, 1001, 1002, 1003, 1070 and 1164. B covers the 16 college trials and U26.
 
 ## Checkpoint key
 
@@ -779,12 +780,37 @@ speech Intelligence 4 can take and examine the amulet without starting
 1001. Return it to the container and take it again at 5 to reach Achieved
 directly. Examination and journal progress are independent.
 
-**Playtest.** Run the ignored `installed_m174_` tests with the M163
+**Playtest.** Run the ignored `installed_m174_princess_aria` test with the M163
 checkpoint in an isolated save store and `ARCANUM_M174_EXPORT=1` to
 create four new slots. Use **M174 - Praetor offers Aria**, **M174 - Auguste
 in Caladon**, **M174 - Razors Pointe** and **M174 - Report to Praetor**
 for the rows above. Keep the report slot for the accusation and revenge
 route (1002). Returning the amulet to Auguste (U19) is a separate choice.
+
+### M174 Prince Auguste
+
+**1002 · Native acceptance passed on 24 December 2026.** The maintainer
+confirmed the accusation and revenge route. The individual choices and
+reload checks below come from the installed replays.
+
+**Playtest.** Start the
+[Auguste tests](../src/content/world/interaction/tests/aria/auguste.rs)
+with the **M174 - Report to Praetor** slot from the [Aria replay](#m174-princess-aria).
+Run the ignored `installed_m174_auguste_` tests in that isolated store with
+`ARCANUM_M174_EXPORT=1` to create the other three checkpoints below.
+
+| Checkpoint | Choices and observed result |
+|---|---|
+| Report to Praetor | Choose 311 → 194 to accuse Auguste. This completes 1001 for 800 XP. The accusation offsets the completion alignment gain and skips the 250 gold paid for the truth. Decline at 206 to leave 1002 Unknown or accept at 205 to start it. |
+| Revenge accepted | Praetor asks for news at 207. Reply 208 → 178 leaves the job Accepted. Either 209 or 210 botches it without payment, including after reload. |
+| Confront Auguste | At Caladon castle the prince has Dialogue 1005 and Dying 3101. Player weapon strikes trigger S3101 and move 1002 from Accepted to Achieved. The death and quest state survive reload. |
+| Report vengeance | Praetor opens at 212. Reply 213 reaches 214, completing 1002 for 500 gold, 800 XP and −400 raw alignment. Leave at 215. Speaking again after reload gives no second reward. Confessing at 216 instead starts combat with Praetor and leaves the reward intact. |
+
+If Praetor dies after Auguste but before payment, S2115 botches 1002.
+Quest 1001 stays Completed and the player receives no bounty.
+
+The replay skips travel between castles and uses combat impacts directly.
+Returning the amulet to Auguste (U19) remains a separate check.
 
 ### M168 Hallaway and Garret
 
