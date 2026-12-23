@@ -655,6 +655,7 @@ impl super::inventory::InventoryReader {
         staged.written = None;
         staged.interaction =
             Some(world.dialogue_inventory(&mut self.vfs, &context.target, reaction)?);
+        world.prepare_script_portals(&script, tile, &mut staged);
         let invocation = context.entry.invocation(script_start.unwrap_or(0));
         let execution = if let Some((_, line)) = external {
             crate::content::script::Execution {
@@ -674,8 +675,7 @@ impl super::inventory::InventoryReader {
         };
         let Outcome::Dialogue { line } = execution.outcome else {
             world.commit_script_inventory(&mut self.vfs, &context.target, &mut staged)?;
-            world.cache.replace_scripts(staged);
-            self.present_script_eyes(world);
+            self.publish_dialogue_effects(world, staged);
             world.dialogue_status = Some(json!({
                 "status":"script_returned","target":context.target,"attachment":invocation.attachment,
                 "triggerer":Actor::Player,"script":script.source.virtual_path,
@@ -761,8 +761,7 @@ impl super::inventory::InventoryReader {
                 .resolve_fate(crate::content::fate::Fate::GoodReaction);
             world.cache.inventory.revision += 1;
         }
-        world.cache.replace_scripts(staged);
-        self.present_script_eyes(world);
+        self.publish_dialogue_effects(world, staged);
         let Some(conversation) = conversation else {
             return Err("NPC is hostile toward the player".into());
         };
@@ -966,6 +965,7 @@ impl super::inventory::InventoryReader {
                     Selection::Response(index)
                 };
                 let hour = world.cache.hour;
+                world.prepare_script_portals(&session.script, session.tile, &mut staged);
                 session.choose(
                     &mut self.vfs,
                     selection,
@@ -999,6 +999,13 @@ impl super::inventory::InventoryReader {
         }
     }
 
+    fn publish_dialogue_effects(&mut self, world: &mut InteractiveWorld, mut scripts: State) {
+        let effects = interaction::ObjectScriptEffects::take_portals(&mut scripts);
+        world.cache.replace_scripts(scripts);
+        effects.apply(world);
+        self.present_script_eyes(world);
+    }
+
     fn publish_dialogue(
         &mut self,
         world: &mut InteractiveWorld,
@@ -1022,8 +1029,7 @@ impl super::inventory::InventoryReader {
                     && next.script.is_some()
                     && next.script == scripts.replacements.get(&next.owner)
                         .and_then(|events| events.get(&Event::Dialogue)).copied());
-        world.cache.replace_scripts(scripts);
-        self.present_script_eyes(world);
+        self.publish_dialogue_effects(world, scripts);
         session.paid |= world.inventory_counters()[0] < balance;
         if let Some(journey) = world.cache.scripts.journey {
             world.queue_transition(journey.destination, None);

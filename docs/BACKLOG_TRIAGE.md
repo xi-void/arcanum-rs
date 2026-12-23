@@ -2,12 +2,13 @@
 
 ## Proposed work after M169
 
-M170 passed native acceptance and merged in PR #178. M171 awaits native acceptance.
-M172 onward remain proposals.
+M170 merged in PR #178 and M171 in PR #179. M172 is in progress.
+M173 onward remain proposals.
 The [22 December native routes](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
 and [save index](SAVEGAMES.md#tarant-and-cumbria-playtest) define the
-starting evidence. Priority describes impact within a route. The P1
-factory blocker leads M172.
+starting evidence. Priority describes impact within a route. The
+maintainer confirmed the M172 factory raid. The next native check is
+entry and exit through the intact gate after reporting to the captain.
 
 | Proposal | Scope and regression controls |
 |---|---|
@@ -249,7 +250,7 @@ Each row names the evidence that makes a replay practical and the comparison sti
 | SAVE-001 / NPC-006 · Returning passengers and Preston’s body | Both accepted. Merik's S1787 runs once. The old fixture used a zero clock, and the renderer briefly picked standing ART after load. Vanilla confirms eventual decay. | Keep the [adjacent checkpoint](SAVEGAMES.md#m160-merik-lifecycle) for regression testing. Leave normal decay enabled. |
 | NPC-007 · Torian Kel starts hostile · U/P1 | Recruitment can fail at first contact. The placed skeleton overrides prototype KOS/mute. M129 restored Will KOS for Alexander, but Torian lacks that attachment. Test faction protection separately from direct aggression on map 5065. | Compare a quiet room and a nearby engaged undead actor. Identify who starts combat and whether DLG 1653 opens. |
 | DLG-008 · Bates Mansion entrance guard · U/P1 | The first campaign lost access to an audience. The technologist later spoke to a guard and reached Bates. M105’s Bates regression starts at Bates himself. The new S1160 interior report is DLG-014. | Identify the original guard and conditions. Compare the captain S1060 separately. |
-| [QUEST-032 · Missing raid](KNOWN_ISSUES.md#bates-factory) · C/P1 | Quest 1040 stayed Accepted with no midnight saboteurs. The [two saves](SAVEGAMES.md#factory-and-mansion-checkpoints) bracket midnight. This blocks the defense despite alternate routes through the main story. | Compare natural rollover, Wait, arrival and reload, then completion and one payout. |
+| [QUEST-032 · Missing raid](KNOWN_ISSUES.md#bates-factory) · M172 | Quest 1040 stayed Accepted with no midnight saboteurs. The raid now triggers within 30 tiles. | Keep the [two saves](SAVEGAMES.md#factory-and-mansion-checkpoints) for natural rollover, Wait, arrival and reload, then completion and one payout. |
 | QUEST-007 / COMBAT-010 · Bates factory guards / Repeater Rifle · Historical U/P1 each | Entry hostility did not recur on 22 December. Copies of `bates?` and `killing bates` preserve the earlier campaign. Establish their timing first. | Retain neutral authorized entry as a control. If combat recurs, identify the first aggressor and record one shot, ammo, hit result, resistance and HP delta separately. |
 | [Station reservations](KNOWN_ISSUES.md#tarant-vermillion-station) · I/P1 | The destination script needed the current group member's invisibility bit. Purchases and refunds pass on both campaigns. | [Native checklist](SAVEGAMES.md#m157-native-checkpoints). Conductor restrictions, rail Use and travel remain open. |
 | DLG-005 / DLG-006 · Opening voice and closing speech · R/P2 in M158 | M158 retains the override's recording identity and the final line's world speaker after panel closure. | The player confirmed opening voice and overhead closing speech. [Magnus checkpoint](SAVEGAMES.md#m158-native-checkpoints) |

@@ -274,10 +274,50 @@ pub(super) struct SceneryContext {
     pub toggled: Vec<(u64, usize)>,
 }
 
+// SAT_SET_LOCK_STATE carries a number. Only 1 locks and only 0 schedules
+// a relock when clearing an existing lock (original object_locked_set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScriptLock {
+    Lock,
+    UnlockTemporarily,
+    Unlock,
+}
+
+impl From<i32> for ScriptLock {
+    fn from(value: i32) -> Self {
+        match value {
+            0 => Self::UnlockTemporarily,
+            1 => Self::Lock,
+            _ => Self::Unlock,
+        }
+    }
+}
+
+/// Path searches can evaluate an Unlock handler without consuming it.
+/// Only a successful door interaction commits its self-removal.
+#[derive(Default)]
+pub(super) struct PortalUnlock {
+    detach: Option<String>,
+}
+
+impl PortalUnlock {
+    pub(super) fn commit(self, state: &mut State) {
+        if let Some(owner) = self.detach {
+            state
+                .detached
+                .entry(owner)
+                .or_default()
+                .insert(Event::Unlock);
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PortalTarget {
     pub object: TimerPortal,
     pub name: Option<u32>,
+    pub flags: u32,
+    pub lock: Option<ScriptLock>,
     pub open: bool,
     pub toggled: bool,
     pub off: bool,
@@ -289,7 +329,7 @@ pub(super) struct LockableUse {
     pub portal: Option<timers::Portal>,
     pub open: bool,
     pub art_numbers: Vec<i32>,
-    pub locked: Option<bool>,
+    pub lock: Option<ScriptLock>,
     pub tiles: BTreeMap<String, (u32, u32)>,
     pub dead: BTreeSet<String>,
     pub talking: Option<String>,
@@ -1236,6 +1276,39 @@ fn word(bytes: &[u8], offset: usize) -> u32 {
 }
 
 impl Code {
+    // Require the authored owner-to-PC measure and its matching "distance <= N"
+    // gate. A different script revision must keep its own control flow.
+    fn apply_heartbeat_range(&mut self, rule: &str) -> Option<u32> {
+        let mut fields = rule.split_whitespace();
+        let from = fields.next()?.parse::<usize>().ok()?;
+        let at = fields.next()?.parse::<usize>().ok()?;
+        let old = fields.next()?.parse::<i32>().ok()?;
+        let new = fields.next()?.parse::<u32>().ok()?;
+        let spread = fields.next()?.parse::<u32>().ok()?;
+        let radius = new.checked_add(spread)?;
+        let measure = self.statements.get(from)?;
+        let Some(Operand::Temporary(distance)) = measure.action.operand(2) else {
+            return None;
+        };
+        if fields.next().is_none()
+            && from < at
+            && measure.condition.opcode == 0
+            && measure.action.opcode == 71
+            && measure.action.focus(0) == 1
+            && measure.action.focus(1) == 21
+            && let Some(gate) = self.statements.get_mut(at)
+            && gate.condition.opcode == 5
+            && matches!(gate.condition.operand(0), Some(Operand::Temporary(n)) if n == distance)
+            && gate.condition.literal(1) == Some(old)
+            && gate.action.opcode == 0
+            && gate.otherwise.opcode == 2
+        {
+            gate.condition.values[1] = new.try_into().ok()?;
+            return Some(radius);
+        }
+        None
+    }
+
     /// Only a distance-gated, self-detaching departure may be caught up
     /// at a scripted standpoint. Recognize the control flow, but leave the
     /// distance calculation, writes and actual teleport to the interpreter.
@@ -1492,6 +1565,30 @@ impl Script {
         Self::load_path(vfs, &path(vfs, id)?)
     }
 
+    /// Apply RS encounter ranges only to cached NPC callbacks. A replacement
+    /// script owns its own distances. Never change the distance operation.
+    pub(super) fn heartbeat_range(&mut self, vfs: &mut Vfs, id: i32) -> Option<u32> {
+        if self.source.mod_id.is_some()
+            || self.source.loose_path.is_some()
+            || !self.code.statements.iter().any(|r| r.action.opcode == 71)
+        {
+            return None;
+        }
+        let rules = match super::load_mes(vfs, "rules/rs_heartbeat_ranges.mes") {
+            Ok(table) => table.mes,
+            Err(super::Error::Resource {
+                error: crate::vfs::Error::NotFound(_),
+                ..
+            }) => crate::mes::Mes::parse(include_bytes!("../../rules/rs_heartbeat_ranges.mes"))
+                .expect("invalid embedded heartbeat ranges"),
+            Err(error) => {
+                eprintln!("Using original heartbeat ranges: {error}");
+                return None;
+            }
+        };
+        self.code.apply_heartbeat_range(rules.get(id)?)
+    }
+
     pub(super) fn load_path(vfs: &mut Vfs, path: &str) -> Result<Self, String> {
         let (source, bytes) =
             read_bounded(vfs, path, crate::mes::MAX_INPUT_BYTES).map_err(|e| e.to_string())?;
@@ -1566,25 +1663,36 @@ impl Script {
         self.code
             .run(invocation, View::ReadOnly(state), &self.source)
     }
+
+    pub(super) fn inspect_unlock(
+        &self,
+        invocation: &Invocation<'_>,
+        state: &State,
+        unlock: &mut PortalUnlock,
+    ) -> Result<Execution, Fault> {
+        self.code
+            .run(invocation, View::Unlock(state, unlock), &self.source)
+    }
 }
 
 enum View<'a> {
     Writable(&'a mut State),
     ReadOnly(&'a State),
+    Unlock(&'a State, &'a mut PortalUnlock),
 }
 
 impl View<'_> {
     fn state(&self) -> &State {
         match self {
             Self::Writable(state) => state,
-            Self::ReadOnly(state) => state,
+            Self::ReadOnly(state) | Self::Unlock(state, _) => state,
         }
     }
 
     fn write(&mut self, attachment: &Attachment, slot: Slot, value: i32) -> Option<()> {
         match self {
             Self::Writable(state) => state.write(attachment, slot, value),
-            Self::ReadOnly(_) => None,
+            Self::ReadOnly(_) | Self::Unlock(..) => None,
         }
     }
     fn assign(
@@ -1597,7 +1705,7 @@ impl View<'_> {
         match target {
             Operand::State(slot) => match self {
                 Self::Writable(state) => state.write_scr(attachment, slot, value),
-                Self::ReadOnly(_) => None,
+                Self::ReadOnly(_) | Self::Unlock(..) => None,
             },
             Operand::Temporary(index) => {
                 temporaries[index] = value;
@@ -1611,7 +1719,7 @@ impl View<'_> {
     fn draw_below(&mut self, limit: u64) -> Option<u64> {
         match self {
             Self::Writable(state) => Some(state.random.as_mut()?.below(limit)),
-            Self::ReadOnly(_) => None,
+            Self::ReadOnly(_) | Self::Unlock(..) => None,
         }
     }
 }
@@ -1834,6 +1942,7 @@ impl Code {
         }
         let mut pc = input.position;
         let attachment = input.attachment;
+        let heartbeat_event = matches!(attachment.event, Event::FirstHeartbeat | Event::Heartbeat);
         let mut input = Invocation { ..*input };
         let initial_hour = input.hour;
         let initial_game_hour = view.state().game_second / 3600;
@@ -2494,6 +2603,13 @@ impl Code {
                     state.replace_attachment(attachment, script);
                     None
                 }
+                5 if calls.depth == 0 && attachment.event == Event::Unlock => {
+                    let View::Unlock(_, unlock) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    unlock.detach = Some(attachment.owner.clone());
+                    None
+                }
                 5 if calls.depth == 0
                     && (view.state().heartbeat.is_some()
                         || attachment.event == Event::Use
@@ -2826,6 +2942,26 @@ impl Code {
                     }
                     None
                 }
+                53 => {
+                    let lock = ScriptLock::from(value(action, 1).ok_or_else(unresolved)?);
+                    let View::Writable(state) = &mut view else {
+                        return Err(unresolved());
+                    };
+                    let target = match action.focus(0) {
+                        1 if attachee == attachment.owner && calls.depth == 0 => {
+                            &mut state.lockable_use.as_mut().ok_or_else(unresolved)?.lock
+                        }
+                        10 => {
+                            let portal = portal_index
+                                .and_then(|i| state.portals.as_mut()?.get_mut(i))
+                                .ok_or_else(unresolved)?;
+                            &mut portal.lock
+                        }
+                        _ => return Err(unresolved()),
+                    };
+                    *target = Some(lock);
+                    None
+                }
                 56 | 88 if action.focus(0) == 10 && portal_index.is_some() => {
                     let View::Writable(state) = &mut view else {
                         return Err(unresolved());
@@ -2838,14 +2974,6 @@ impl Code {
                     } else if !portal.object.fixed {
                         portal.toggled = !portal.toggled;
                     }
-                    None
-                }
-                53 if action.focus(0) == 1 && attachee == attachment.owner && calls.depth == 0 => {
-                    let locked = value(action, 1).ok_or_else(unresolved)? != 0;
-                    let View::Writable(state) = &mut view else {
-                        return Err(unresolved());
-                    };
-                    state.lockable_use.as_mut().ok_or_else(unresolved)?.locked = Some(locked);
                     None
                 }
                 59 if action.focus(0) == 12 => {
@@ -3910,9 +4038,15 @@ impl Code {
                     facts.fatigue_hits.push((target, amount));
                     None
                 }
-                104 if matches!(attachment.event, Event::Dialogue | Event::Tile) => {
+                104 if heartbeat_event
+                    || matches!(attachment.event, Event::Dialogue | Event::Tile) =>
+                {
                     let focus = action.focus(1);
-                    let target = if focus == 10
+                    let target = if heartbeat_event {
+                        actor_target(focus)
+                            .ok_or_else(unresolved)?
+                            .map_or(EyeTarget::Player, EyeTarget::Mobile)
+                    } else if focus == 10
                         && let Some(active) = &loop_state
                         && matches!(active.targets, LoopTargets::Scenery(_))
                     {
@@ -4643,6 +4777,8 @@ pub(super) mod tests {
                 fixed,
             },
             open: false,
+            flags: 0,
+            lock: None,
             toggled: false,
             off: false,
             name: None,
@@ -4664,6 +4800,24 @@ pub(super) mod tests {
         assert!(!targets[1].toggled && !targets[1].off);
         let remaining = ObjectLoop::new(0, 19, Some("owner"), Actor::Player, &state).unwrap();
         assert!(matches!(remaining.targets, LoopTargets::Portals(indices) if indices == [1]));
+        // A dialogue continuation can set the lock on the current door.
+        let lock = fixture(
+            4,
+            &[
+                (108, 18),
+                (112, 19),
+                (240, 53),
+                (244, 0x030a),
+                (256, 2),
+                (372, 19),
+                (504, 2),
+            ],
+        );
+        let speaker = attachment("captain", Event::Dialogue);
+        lock.execute(&invocation(&speaker), &mut state).unwrap();
+        let targets = state.portals.as_ref().unwrap();
+        assert_eq!(targets[0].lock, None);
+        assert_eq!(targets[1].lock, Some(ScriptLock::Unlock));
     }
 
     #[test]
@@ -5393,6 +5547,95 @@ pub(super) mod tests {
             assert_eq!(s.actor_object_flags(&owner, flags), expected);
             assert_eq!(s.actor_object_flags(&owner, protected), original);
             assert_eq!(s.actor_object_flags("player", flags), flags);
+        }
+    }
+
+    #[test]
+    fn heartbeat_visual_resolves_the_attached_actor() {
+        let npc = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let code = fixture(2, &[(108, 104), (112, 0x0103), (120, 42), (240, 2)]);
+        for event in [Event::FirstHeartbeat, Event::Heartbeat] {
+            let owner = attachment(&npc.key(), event);
+            let mut input = invocation(&owner);
+            let mut state = State::default();
+            assert!(code.execute(&input, &mut state).is_err());
+            assert!(state.spell_eyes.is_empty());
+            input.triggerer = Actor::Npc(npc, None);
+            code.execute(&input, &mut state).unwrap();
+            assert_eq!(state.spell_eyes, [(EyeTarget::Mobile(npc), 42)]);
+        }
+    }
+
+    #[test]
+    fn heartbeat_range_only_replaces_the_expected_owner_to_party_gate() {
+        let mut script = fixture(
+            2,
+            &[
+                (108, 71),
+                (112, 0x021501),
+                (128, 7),
+                (196, 5),
+                (200, 0x0302),
+                (208, 7),
+                (212, 3),
+                (284, 2),
+            ],
+        );
+        let code = &mut script.code;
+        for rule in ["0 1 4 30 1", "0 2 3 30 1", "0 1 3 -1 1", "0 1 3 30"] {
+            assert_eq!(code.apply_heartbeat_range(rule), None);
+            assert_eq!(code.statements[1].condition.literal(1), Some(3));
+        }
+        code.statements[0].action.values[2] = 6;
+        assert_eq!(code.apply_heartbeat_range("0 1 3 30 1"), None);
+        code.statements[0].action.values[2] = 7;
+        assert_eq!(code.apply_heartbeat_range("0 1 3 30 1"), Some(31));
+        assert_eq!(code.statements[1].condition.literal(1), Some(30));
+    }
+
+    #[test]
+    #[ignore = "requires installed Tarant scripts"]
+    fn installed_m172_appleby_quest_suppresses_the_raid() {
+        let root = std::env::var_os("ARCANUM_GAME_DIR").unwrap();
+        let mut vfs = Vfs::from_game(root, crate::vfs::Policy::Ce).unwrap();
+        let npc = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [1; 16],
+        };
+        let mut owner = attachment(&npc.key(), Event::Heartbeat);
+        owner.initial = Local::default();
+        owner.script = 1169;
+        let mut program = Script::load(&mut vfs, owner.script).unwrap();
+        assert_eq!(program.heartbeat_range(&mut vfs, owner.script), Some(31));
+        let mut input = invocation(&owner);
+        input.triggerer = Actor::Npc(npc, None);
+        input.locations = [Some((30, 30)); 2];
+        input.hour = 0;
+        for status in [Status::Accepted, Status::Achieved, Status::Completed] {
+            let mut state = State {
+                heartbeat: Some(HeartbeatContext {
+                    player_tile: Some((31, 30)),
+                    initially_off: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            state
+                .set_player_quest(1041, status, || Origin {
+                    resource: "fixture".into(),
+                    mount: "fixture".into(),
+                    line: 0,
+                    object: owner.owner.clone(),
+                })
+                .unwrap();
+            assert_eq!(state.quests.status(1041, false), Some(status));
+            program.execute(&input, &mut state).unwrap();
+            assert!(state.actor_off(&owner.owner, true));
+            assert!(!state.global_flag(2459));
+            assert!(state.spell_eyes.is_empty());
         }
     }
 
@@ -6304,6 +6547,27 @@ pub(super) mod tests {
         let loaded: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
         assert!(loaded.switched_off.contains(&owner.owner));
         assert!(loaded.detached[&owner.owner].contains(&owner.event));
+    }
+
+    #[test]
+    fn portal_unlock_removal_is_staged_and_other_writes_stay_rejected() {
+        let owner = attachment("door", Event::Unlock);
+        let input = invocation(&owner);
+        let mut state = State::default();
+        let script = fixture(2, &[(108, 5), (240, 2)]);
+        let mut preview = PortalUnlock::default();
+        let result = script.inspect_unlock(&input, &state, &mut preview).unwrap();
+        assert_eq!(result.outcome, Outcome::Return { run_default: true });
+        assert!(state.detached.is_empty());
+        assert!(script.inspect(&input, &state).is_err());
+        let write = fixture(2, &[(108, 8), (112, 3), (120, 1), (240, 2)]);
+        assert!(
+            write
+                .inspect_unlock(&input, &state, &mut PortalUnlock::default())
+                .is_err()
+        );
+        preview.commit(&mut state);
+        assert_eq!(state.detached["door"], [Event::Unlock].into());
     }
 
     #[test]

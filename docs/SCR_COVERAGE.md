@@ -24,10 +24,11 @@ resources. These are context-specific limits of existing handlers.
 * **S1151 · LOCK-001.** `Unlock scr/01151batesmansiondoor.scr` in
   `Arcanum2.dat` stopped at action 5, statement 1 with f1024 set.
   CE's `SAT_REMOVE_THIS_SCRIPT` clears the current attachment and
-  continues execution. RS supports detachment in selected writable
-  contexts. [Door::may_open and check_handler_as](../src/content/world/interaction.rs)
-  inspect Unlock read-only. Distinguish committed door use from
-  route and preview queries when testing removal and persistence.
+  continues execution. [Door::may_open](../src/content/world/interaction.rs)
+  stages removal of this door's Unlock attachment. Route searches,
+  diagnostics and failed attempts discard the request. Opening the
+  door commits the removal, which survives a save and reload. Other
+  script writes remain unsupported during Unlock inspection.
 * **Shadow Shield · EQUIP-001.** The reported pair is
   `scr/30304shadow_shield_wield_on.scr` and
   `scr/30305shadow_shield_wield_off.scr` in `Arcanum5.dat`. The
@@ -36,10 +37,36 @@ resources. These are context-specific limits of existing handlers.
   compare reversal with the [M155 controls](#m155-wield-scripts-and-combat-entry).
   No individual failing statement was reported.
 
-**Investigations without a diagnosed opcode.** For [1040](KNOWN_ISSUES.md#bates-factory),
-inspect the winning S1169, S1186, S1253, S1988–89 and S1692 attachments,
-hidden actors and pending calls across the clock transition. Identify
-what starts the raid before attributing it to scheduling. For [U10](KNOWN_ISSUES.md#bates-mansion-sale),
+**Factory defense · [1040](KNOWN_ISSUES.md#bates-factory).** Three initially
+hidden actors run S1169 on recurring Heartbeat. Despite the resource name
+`scr/01169sabotuers_first_heartbeat.scr`, they need no scheduled call.
+The installed script tests Appleby's quest, hours 0 through 3, owner-to-PC
+distance and f2459. Its final reveal effect (action 104, statement 17)
+used to reject the whole callback. FirstHeartbeat and Heartbeat now stage
+the effect and resolve its target after the visibility changes commit.
+S1253 still counts the deaths and D1060 handles the report.
+
+The captain's final reply (D1060.128) resumes S1060 at statement 62.
+Dialogue now supplies nearby doors to focus 19 loops. Action 53 sets
+the current door's lock through the same map state as a direct Use
+script. Changes publish only when the reply commits. The
+[corrected CE implementation](https://github.com/zsogg/arcanum-ce.combat/blob/fcbec00e00100a313e628730b59b0252571c55c3/src/game/object.c#L4259-L4294)
+preserves the numeric mode. Only 1 locks, and only 0 schedules a relock
+one hour after unlocking. S1060.64 uses 2 to unlock the gate permanently.
+The gate's own Unlock callback is covered separately under
+[LOCK-001](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies).
+
+The [RS range table](../rules/rs_heartbeat_ranges.mes) deliberately changes
+S1169's inclusive limit from 3 to 30 tiles. Columns identify the distance
+statement, comparison, expected literal, new limit and group spread.
+One extra tile lets an adjacent actor read f2459 when the nearest is
+exactly 30 tiles away. The group shares a callback deadline so combat
+cannot pause the other members mid-reveal. Movement and perception keep
+their normal limits. Loose and mod scripts keep their own gates. A VFS
+override of the table with `{1169}{10 12 3 3 1}` restores the original
+distance.
+
+**Mansion sale.** For [U10](KNOWN_ISSUES.md#bates-mansion-sale),
 trace D2890 and S1037 separately from the gate. A pending S1037.10
 alone does not establish a seller creation or visibility trigger.
 
@@ -300,7 +327,7 @@ The winning Tulla tile scripts are SCR 2210–2225 in `Arcanum5.dat`. In each fi
 
 Tile, ordinary world-object Use and NPC heartbeat invocations can supply nearby portals. A loop snapshots up to 100 effective targets, reads earlier pose changes in the same execution and commits through the map's door state. A switched-off portal disappears from subsequent lists, picking and collision. CE's `portal_toggle` advances the leaf to its final frame before returning. It issues no ordinary Use/Unlock callback or automatic closing goal. Single-frame portals retain their pose. Previously scripted opens could inherit the closing goal from ordinary door use.
 
-The installed census found **21 focus-19 loop sites in 17 SCRs**, **13 loop-object open tests in 11 SCRs**, and **14 loop-object action-88 sites in 12 SCRs**. Other users include the Caladon throne room tile (2974), Bates's captain (1060), Pollock's guards (1462) and the prison warden (2900). These counts establish exposure. Dialogue, arbitrary nested target rebinding and other unsupported operations in those scripts still depend on their respective execution contexts. Vicinity uses the existing active-sector and viewport approximation. Ordering at the 100-object cap is not guaranteed to match CE.
+The installed census found **21 focus-19 loop sites in 17 SCRs**, **13 loop-object open tests in 11 SCRs**, and **14 loop-object action-88 sites in 12 SCRs**. Other users include the Caladon throne room tile (2974), Bates's captain (1060), Pollock's guards (1462) and the prison warden (2900). M172 adds dialogue entry and reply continuations to the supported contexts. Arbitrary nested target rebinding and other operations still need individual checks. Vicinity uses the existing active-sector and viewport approximation. Ordering at the 100-object cap is not guaranteed to match CE.
 
 The invisible rune controllers use heartbeat 2231. Row 2 checks a computed global flag (condition 43). Rows 3–7 enumerate scenery, match the name computed from attachment counter 0, restore the ART number from counter 3 (action 59) and clear the flag (action 101). NPC heartbeats previously lacked the scenery list and its commit path. This correction also reaches the five placements of 2231 near Pelojian's Pool. The ritual itself is outside M132.
 
