@@ -1886,12 +1886,23 @@ For Garret, ask about Hallaway, question the repairs and follow the intimidation
 
 ### WORLD-015 — Tarant residential addresses
 
-**P2 · Open, 22 December.** Hovering a residential house sign displayed
-no address. In [`housesign`](SAVEGAMES.md#tarant-interaction-checkpoints),
-trace the picked object, placed description and Classic HUD text. Compare
-the [M92 merchant sign](#world--missing-merchant-signs) control at Castleton's.
-Check town notes only if the residential object carries the marking flag.
-The cause of the missing text is unknown.
+**P2 · Resolved in M173 · Native acceptance granted.** In
+[`housesign`](SAVEGAMES.md#tarant-interaction-checkpoints), hover picked the
+plaque at (61995,65605), but the installed `Arcanum.PATCH6` copy of
+`mes/gamedesc.mes` omits both its address (30345) and East End Avenue (31047).
+Scenery examination now recovers missing rows from older installed archives
+using the existing name lookup. Current entries, including blanks, still win.
+
+The replay checks 93 East End Avenue (The Zoological Society) and both street
+names at the nearby Vermillion Road intersection. The plaque adds one town-map
+note even after repeated hovers. Neither street sign adds a note. The
+[M92 shop signs](#world--missing-merchant-signs) remain separate controls.
+The player confirmed that the address displays correctly in the Classic HUD.
+
+**Vanilla sign text · Very low priority · Deferred.** The player also observed
+that some signs in the original game show no text on hover. The Unofficial
+Arcanum Patch (UAP) may be involved. Compare the same signs with and without
+UAP before attributing the issue to the patch.
 
 ### WORLD — Missing merchant signs
 

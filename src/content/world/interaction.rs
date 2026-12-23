@@ -206,26 +206,19 @@ impl InventoryReader {
         }
         let structure = world.cache.structure(key)?;
         let id = structure.fields.description?;
-        let table = if id < 30000 {
-            "mes/description.mes"
-        } else {
-            "mes/gamedesc.mes"
-        };
-        let name = self
-            .descriptions
-            .iter()
-            .find(|t| t.source.virtual_path == table)?
-            .mes
-            .get(id as i32)?
-            .trim();
+        // Some module patches omit placed sign descriptions. Recover missing
+        // scenery rows from installed archives without overriding present text.
+        let scenery = structure.category == 3;
+        let name = self.description_text(id, scenery)?.trim();
         if name.is_empty() {
             return None;
         }
+        let name = name.to_owned();
         let hp = structure
             .maximum()
             .saturating_sub(structure.state(&world.cache.door_states).damage)
             .max(0);
-        let (portrait, lock, show_hp, townmark) = if structure.category == 3 {
+        let (portrait, lock, show_hp, townmark) = if scenery {
             let sector = &world.cache.entries.get(&tile_sector_id(structure.tile))?.0;
             (
                 437,
@@ -263,7 +256,7 @@ impl InventoryReader {
             .get(&portrait)
             .and_then(|path| self.frames.load(&mut self.vfs, path, 0, 0, false).ok());
         Some(Examination {
-            name: name.to_owned(),
+            name,
             lock,
             hp: if show_hp {
                 format!("{hp}/{}", structure.maximum())
@@ -2494,6 +2487,7 @@ pub(super) mod tests {
         (world, reader)
     }
 
+    mod addresses;
     mod arbalah;
     mod bank;
     mod bates;
