@@ -2445,11 +2445,17 @@ impl InventoryEvents<'_> {
         });
         staged.item_off = item.effective.flags.value().map(|flags| flags & 2 != 0);
         staged.item_written_start = (item.category == 13).then_some(item.stats.written_start);
+        // SAT_GET_STAT on the triggering PC uses effective stats, including
+        // the speech Intelligence override, even outside a conversation.
+        let player_stats = self
+            .world
+            .filter(|_| triggerer == Actor::Player)
+            .map(|w| w.character_statistics().script_values());
         // A transfer can run inside another script. Resolve this callback's
         // print against its own DLG and publish it only if placement commits.
         let outer_lines = staged.print_lines.replace(Vec::new());
         let execution = program
-            .execute_in(vfs, &invocation, staged)
+            .execute_with_stats(vfs, &invocation, staged, player_stats.as_ref())
             .map_err(|e| format!("{}: {e}", program.source))?;
         if let Some(message) = interaction::printed_feedback(
             vfs,
