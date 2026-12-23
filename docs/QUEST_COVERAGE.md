@@ -1,4 +1,4 @@
-# Campaign quest coverage · M159 census through M169 regional training
+# Campaign quest coverage · M159 census through M174 Dernholm
 
 M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) and [trainer inventory](TRAINER_COVERAGE.md) for scope. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
 
@@ -6,9 +6,9 @@ M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix
 
 ## Tarant and Cumbria native routes
 
-**22 December 2026.** The maintainer verified the following in ordinary
-Arcanum-RS gameplay after [M169](#m169-branch-matrix). The [saved states](SAVEGAMES.md#tarant-and-cumbria-playtest)
-provide checkpoints for comparison. No new automated replay is claimed.
+**22 December 2026 and follow-up checks.** The maintainer played these
+routes after [M169](#m169-branch-matrix). The [saved states](SAVEGAMES.md#tarant-and-cumbria-playtest)
+provide checkpoints for comparison. Later automated checks are identified separately.
 
 * **U30 · P. Schuyler & Sons.** Both resolutions were playable. On the
   negotiated route the necromancers lived and their father's conjured
@@ -29,13 +29,15 @@ provide checkpoints for comparison. No new automated replay is claimed.
   [M172 replay](KNOWN_ISSUES.md#bates-mansion-sale) now covers activation
   at 30 tiles, refusal, key ownership and return through both gate states
   after reload. [Estate evidence](SAVEGAMES.md#factory-and-mansion-checkpoints)
-* **Lianna Pel Dar and Maximillian.** The maintainer spoke with
-  Maximillian, returned to Lianna in Dernholm and completed the quest.
-  [`liana`](SAVEGAMES.md#lianna-and-schuyler-checkpoints) precedes her
-  first conversation. The later `liana2` has f2750 set and 1164 Accepted
-  at D1349.201. The hand-in is native testimony. Neither save records
-  completion. Keep 1072, the other encounter order, journal variants,
-  Norian's 1070 delivery and succession slides open.
+* **1164 · Lianna Pel Dar and Maximillian.** The maintainer confirmed
+  every stage through reporting back to Lianna in Dernholm. The
+  [checkpoints](SAVEGAMES.md#lianna-and-schuyler-checkpoints) precede the
+  first conversation and the hand-in. `liana2` has f2750 set and 1164
+  Accepted at D1349.201. Completion is confirmed in play. The opposite
+  encounter order (1072) and ending slides remain separate comparisons.
+* **1070 · Norian's moonshine.** The maintainer confirmed delivery to
+  Maximillian and the return to Norian in native play. The earlier M144
+  full-pack check covers receiving the jug.
 
 ## What the evidence means
 
@@ -167,7 +169,7 @@ See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Bla
 | ID and objective | Resources | Activation and forks | Writes · award | Coverage and next fork |
 |---|---|---|---|---|
 | 1000 Praetor · taxes | D1000,1009,1013 S1027,2115,2923 | Deliver 5601 with or without a change of allegiance. | 12346 · 800/+50, normally 200g and possible 75g | N n/a [M163](#m163-praetors-taxes) chain and alternative resolutions. See automated route details below. |
-| 1001 Praetor · Princess Aria | D1000,1005,2600 S1029,2115 | Revisit king at story ≥12 (412). Follow Auguste to Elizabeth Dane wreck at Razors Pointe, recover amulet. Truth vs blame prince. | 12346 · 800/+100, report ±100 | U. Test shipwreck before audience and evidence-free accusation. |
+| 1001 Praetor · Princess Aria | D1000,1005,2600 S1028–29,2115 | Revisit Praetor at story ≥12. Ask Auguste about the Elizabeth Dane, recover Aria's amulet at Razors Pointe and report to the king. | 12346 · 800/+100, report ±100, truth 250g | P n/a [M174](#m174-princess-aria) passed native acceptance. The replay covers the offer, early pickup, truthful report and reload. The accusation leading to 1002 remains open. |
 | 1002 Praetor · kill Prince Auguste | D1000,1005 S3101,2115 | Blame prince at 194, accept revenge, kill in Caladon and return or retract at 209/210. Distinct from King Farad. | 2346 · 800/−400, 500g | U. Keep Auguste alive for 1001 comparison. |
 | 1003 Gladys · heirloom ring | D1006–07,2600 S2708. S2116 unbound | Follow the docks lead, hear Bernard out and use Persuasion 4. Theft and corpse loot also work. | 1246 · 800/+20 plus +50 on return, another 800 XP for reconciliation. Optional 50g or +50. | N n/a [M162 branches](#m162-gladys-and-the-family-ring). |
 | 1005 Mayor · ceremonial dagger | D1009–10 S2118 | Buy 2002 for 300/200/150g, steal, fight, or do 1006/7. | 12346 g6 · 800/+50 | A M163 taxes vs 100/200g, prior possession and loss. |
@@ -275,9 +277,9 @@ Save **before introductions at Malloy's pub**. The halfling points to Tears, the
 | U12 Spectacle maker | D2518,1066 | Ask Raymond Pierce for glasses with kathorn supply vs schematic or Thorvald's pair. | crystal 5693 and 1000g on maker route, see M04 | U WH only tests subsequent use. |
 | 1071 Enclave guard · Sorcerous Beast | D1363 S2125 | Ask about tracks outside camp, kill crusher at lair, report vs enter without hunt. | 1246 · 1200/+20, necklace 2810 | P s IS accepted. Check pre-kill and guard death. |
 | 1073 Jones · Shades Beach | D1350 S1351,2160 | Collect wreck salvage, offer watch, glass, gears or filament vs schematics. Keep unused pieces. | 1246 · 1500/0, weapon 5692 | P s IS/WH accepted. Check each eligible trade. |
-| 1070 Norian · moonshine | D1348–49 S2158 | Accept jug 3602, reach Maximillian, deliver and report for own jug. Separate lost cargo from full bag. | 1246 · 1200/+20, area 31 and moonshine | P a M144 IS INV-007 handoff, s WH. No full delivery proof. |
+| 1070 Norian · moonshine | D1348–49 S2158 | Accept jug 3602, reach Maximillian, deliver and report for own jug. Separate lost cargo from full bag. | 1246 · 1200/+20, area 31 and moonshine | N [Delivery and return](#tarant-and-cumbria-native-routes). M144 covers full-pack handoff. |
 | 1072 Maximillian · contact Pel Dar | D1349,1907 S2159,2950,2923,2925 | Learn identity, f2750 clear, return news to Lianna at D1907.127. Compare father named in log vs actual recipient. | 1246 · 1500/+50, succession slide inputs | U. Split from `liana` before meeting her. |
-| 1164 Maximillian · Lianna known | D1349,1907 | Meet Lianna first, set f2750. Alternate offer 200–202, report at 160. | 124 · 1500/+50, no dumb entry | P s `liana2` Accepted. n [return and completion](#tarant-and-cumbria-native-routes) on the played route. Check exclusive payout and slides separately. |
+| 1164 Maximillian · Lianna known | D1349,1907 | Meet Lianna first, set f2750. Alternate offer 200–202, report at 160. | 124 · 1500/+50, no dumb entry | N [Full Lianna-first route](#tarant-and-cumbria-native-routes). See 1072 for the other order. |
 | 1074 Cynthia Boggs · escape | D1352–53,1356 S1360,1496,2126,2953 | Male scarf vs female camp access. Lorria offers pistol. Send Cynthia alone, escort by gate/window, camp or mainland. Protect from guards/party. | 1246 · 1500/+60, locket, −25 or F +75 at 275 depending on branch | P n Q11 failed handoff, s WH line 262 already completed before escort end. Check S1353.12 and no second credit. |
 | 1044 Ogdin · The Hand | D1069 | Seek access to Thorvald. Bring book 5251 vs pit qualification, theft or force. | 124 · 800/+10, entrance | U IS. Test possession before request. |
 | U13 Gorrin · pit champion | D1243,1069 [pit tests](../src/content/world/interaction/tests/pit.rs) | Have followers wait. Kill Borag f1038 or accept surrender f1059 for admission, continue five bouts or stop. | key 29 via Ogdin, f1036, R1042 | N n/a/rpc M124 IS/PT. Both first-bout outcomes covered by tests. |
@@ -602,27 +604,32 @@ both resolutions played and companion variants still open.
 **M172.** The factory defense returns 1040 from B to P. The alternative
 routes remain open.
 
+**M174.** [Native confirmation](#tarant-and-cumbria-native-routes) moves
+1070 and 1164 from P to N. The separate 1072 encounter order stays U.
+[Princess Aria](#m174-princess-aria) moves from U to P with native
+acceptance and an installed replay. The alternative report remains open.
+
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 4 | 5 | 0 | 31 | 1 | 112 |
+| Regional side quests including Underground | 101 | 52 | 153 | 6 | 5 | 0 | 30 | 1 | 111 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **80** | **17** | **158** |
+| **Total** | **153** | **113** | **266** | **7** | **6** | **0** | **79** | **17** | **157** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 6 | 54 | 0 | 93 |
+| Formal journal candidates | 153 | 8 | 53 | 0 | 92 |
 | All non-journal records | 113 | 5 | 26 | 17 | 65 |
 | Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 26 | 1 | 62 |
 | Same, excluding the 21 rumor assignments | 73 | 5 | 26 | 1 | 41 |
-| **Active regional and companion queue** | **185** | **10** | **40** | **1** | **134** |
+| **Active regional and companion queue** | **185** | **12** | **39** | **1** | **133** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B covers the 16 college trials and U26.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The seven N records are M04, U04, U13, 1000, 1003, 1070 and 1164. B covers the 16 college trials and U26.
 
 ## Checkpoint key
 
@@ -739,6 +746,45 @@ Keep the historical comparisons below as regression controls.
 | 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
 
 **Reproduce before scheduling a correction.** P1 NPC-007 (M107), DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. QUEST-007 did not recur on authorized entry. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+
+### M174 Princess Aria
+
+**1001 · Native acceptance passed on 23 December 2026.** The maintainer
+confirmed that speaking with Auguste in Caladon leaves Razors Pointe
+unmarked. Exploring the coast revealed it in RS. In the **waypoint sector
+blocked** save, area 59 is already known and 1001 is Accepted. The direct
+world-map route from the Caladon side fails in both RS and vanilla.
+
+**Approach from Cumbria.** The RS route planner accepted two legs from
+Dernholm via **1330 W, 1560 S** to **1499 W, 1765 S**. A separate headless
+check started at that coastal waypoint, walked to the wreck, recovered the
+amulet and walked back to a sector where world travel was available.
+The map clicks and the full trip remain untested in native play.
+
+**Installed replay.** The truthful report and reload passed.
+The [tests](../src/content/world/interaction/tests/aria.rs) start with a
+copy of [M163 - Return to Praetor](SAVEGAMES.md#m163-praetor-playtest)
+and use the original conversations, inventory transfer and quest scripts.
+They skip travel between scenes and set the story prerequisite directly.
+
+| Checkpoint | Observed result |
+|---|---|
+| Dernholm, after returning the taxes | Ask Praetor for another task (306). Story state 11 offers 411 and leaves 1001 Unknown. At 12, 412 gives Mentioned. Leave at 122, return via 309 → 121 → 124 → 127 → 131 and check Accepted and Caladon marked. Reply 310 is available before recovering the amulet. |
+| Caladon castle | With Charisma set to 15 and three ranks invested in Persuasion, Auguste explains the Elizabeth Dane via 2 → 17 → 93 → 117 → 173 → 181 → 200 → 205 → 210. The quest stays Accepted. |
+| Razors Pointe, area 59 | Take the amulet (prototype 8075, name 2802) from the container at (96366,113340). [InsertItem S1029](KNOWN_ISSUES.md#m174-princess-aria) advances 1001 to Achieved. Examining the amulet in the backpack runs S1028 and separately sets f2696 for Auguste. |
+| Dernholm, report to Praetor | Reply 311 offers the truth (193) and the accusation (194). Choose 193 → 198 → 200. Praetor leaves the amulet with the player. After reload and 312 → 190, 1001 remains Completed and 1002 Unknown. The total gain is 800 XP, 250 gold and +200 raw alignment (+100 from the reply and +100 from completion). |
+
+**Early discovery.** Before Praetor offers the quest, a character with
+speech Intelligence 4 can take and examine the amulet without starting
+1001. Return it to the container and take it again at 5 to reach Achieved
+directly. Examination and journal progress are independent.
+
+**Playtest.** Run the ignored `installed_m174_` tests with the M163
+checkpoint in an isolated save store and `ARCANUM_M174_EXPORT=1` to
+create four new slots. Use **M174 - Praetor offers Aria**, **M174 - Auguste
+in Caladon**, **M174 - Razors Pointe** and **M174 - Report to Praetor**
+for the rows above. Keep the report slot for the accusation and revenge
+route (1002). Returning the amulet to Auguste (U19) is a separate choice.
 
 ### M168 Hallaway and Garret
 

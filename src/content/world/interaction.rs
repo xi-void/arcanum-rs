@@ -2489,6 +2489,7 @@ pub(super) mod tests {
 
     mod addresses;
     mod arbalah;
+    mod aria;
     mod bank;
     mod bates;
     mod combat_feedback;

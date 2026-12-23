@@ -13,6 +13,19 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M174 Princess Aria
+
+**P1 · Resolved. Amulet pickup passed native acceptance on 23 December 2026.**
+Taking Aria's amulet at Razors Pointe failed before and after accepting
+quest 1001. The original InsertItem script S1029 stopped at statement 2
+with unsupported action 33 (`SAT_GET_STAT`). The inventory callback lacked
+the triggering player's effective stats. CE's `script_execute_action` reads
+the stat from the specified character and applies the speech override for
+Intelligence. [Inventory callbacks](../src/content/world/inventory.rs) now
+supply the existing script stat values when the player triggers the event.
+The [replay](QUEST_COVERAGE.md#m174-princess-aria) covers the Intelligence
+threshold, examination, truthful report, rewards and persistence.
+
 ## Tarant playtest on 22 December 2026
 
 The maintainer's [native campaign results](QUEST_COVERAGE.md#tarant-and-cumbria-native-routes)
