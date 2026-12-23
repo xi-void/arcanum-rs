@@ -4546,6 +4546,8 @@ pub(super) struct WieldEffect {
 pub(super) struct AppliedWield {
     pub aptitude: i32,
     pub branch: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alignment: Option<i32>,
     pub rewield: [i32; 2],
 }
 
@@ -4559,16 +4561,16 @@ pub(super) enum WieldCondition {
 #[derive(Clone)]
 pub(super) struct WieldModifier {
     pub id: i32,
-    strength: i32,
     scaling: WieldScaling,
     pub adjustment: Arc<super::character::Adjustments>,
 }
 #[derive(Clone)]
 enum WieldScaling {
-    Fixed,
-    PowerRatio,
-    PowerRatioWhen(bool),
-    MagicTech,
+    Fixed(i32),
+    PowerRatio(i32),
+    PowerRatioWhen(bool, i32),
+    NegativeAlignment { divisor: i32 },
+    MagicTech(i32),
     When(bool),
 }
 /// Original paired insert/remove SCRs store the effective stat in local

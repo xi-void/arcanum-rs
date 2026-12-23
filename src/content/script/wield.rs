@@ -2,6 +2,16 @@
 use super::*;
 use crate::content::{character, load_mes};
 
+fn unconditional(code: &[Statement], pc: usize, opcode: u32) -> Option<&Operation> {
+    let row = code.get(pc)?;
+    (row.condition.opcode == 0 && row.action.opcode == opcode && row.otherwise.opcode == 0)
+        .then_some(&row.action)
+}
+
+fn var(op: &Operation, idx: usize, kind: u8, value: i32) -> bool {
+    op.types[idx] == kind && op.values[idx] == value
+}
+
 impl WieldEffect {
     // Paired jumps select the equip and removal entries. Each saved attachment
     // counter drives one loop, which may change several effects per copy.
@@ -11,17 +21,10 @@ impl WieldEffect {
         removal: usize,
         visual: &mut Option<i32>,
         flag: &mut Option<i32>,
-    ) -> Option<Vec<(i32, i32, WieldScaling)>> {
-        let action = |pc: usize, opcode| {
-            let row = code.get(pc)?;
-            (row.condition.opcode == 0 && row.action.opcode == opcode && row.otherwise.opcode == 0)
-                .then_some(&row.action)
-        };
+    ) -> Option<Vec<(i32, WieldScaling)>> {
+        let action = |pc, opcode| unconditional(code, pc, opcode);
         let jumps =
             |pc, target: usize| action(pc, 3).and_then(|op| op.literal(0)) == Some(target as i32);
-        let variable = |op: &Operation, idx: usize, kind, value| {
-            op.types[idx] == kind && op.values[idx] == value
-        };
         if removal != start + 1 || action(start, 3)?.literal(0)? != (start + 2) as i32 {
             return None;
         }
@@ -30,7 +33,7 @@ impl WieldEffect {
         let mut strengths = [0; 4];
         for (index, strength) in strengths.iter_mut().enumerate() {
             let set = action(pc, 10)?;
-            if !variable(set, 0, 2, 6 + index as i32) {
+            if !var(set, 0, 2, 6 + index as i32) {
                 return None;
             }
             *strength = set.literal(1).filter(|n| (0..=255).contains(n))?;
@@ -42,10 +45,10 @@ impl WieldEffect {
         }
         for i in 0..4 {
             let scale = action(pc, 91)?;
-            if !variable(scale, 0, 2, 6 + i)
+            if !var(scale, 0, 2, 6 + i)
                 || scale.focus(1) != 1
                 || scale.focus(2) != 0
-                || !variable(scale, 3, 0, i)
+                || !var(scale, 3, 0, i)
             {
                 return None;
             }
@@ -56,13 +59,13 @@ impl WieldEffect {
             let mut ids = Vec::new();
             for (counter, strength) in strengths.into_iter().enumerate() {
                 let copy = action(pc, 10)?;
-                if !variable(copy, 0, 2, 0) || !variable(copy, 1, 0, counter as i32) {
+                if !var(copy, 0, 2, 0) || !var(copy, 1, 0, counter as i32) {
                     return None;
                 }
                 let check = pc + 1;
                 let test = code.get(check)?;
                 if test.condition.opcode != 4
-                    || !variable(&test.condition, 0, 2, 0)
+                    || !var(&test.condition, 0, 2, 0)
                     || test.condition.literal(1) != Some(0)
                     || test.otherwise.opcode != 0
                 {
@@ -100,16 +103,17 @@ impl WieldEffect {
                     let id = op.literal(1)?;
                     ids.push((counter, branch, id));
                     if adding {
-                        let scaling =
-                            branch.map_or(WieldScaling::PowerRatio, WieldScaling::PowerRatioWhen);
-                        modifiers.push((id, strength, scaling));
+                        let scaling = branch.map_or(WieldScaling::PowerRatio(strength), |value| {
+                            WieldScaling::PowerRatioWhen(value, strength)
+                        });
+                        modifiers.push((id, scaling));
                     }
                     pc += 1;
                 }
                 let dec = action(pc, 12)?;
                 if branch.is_some() && guard.otherwise.literal(0) != Some(pc as i32)
-                    || !variable(dec, 0, 2, 0)
-                    || !variable(dec, 1, 2, 0)
+                    || !var(dec, 0, 2, 0)
+                    || !var(dec, 1, 2, 0)
                     || dec.literal(2) != Some(1)
                     || !jumps(pc + 1, check)
                 {
@@ -132,6 +136,43 @@ impl WieldEffect {
         let (end, added) = read_loops(pc, true)?;
         let (last, removed) = read_loops(remove_at, false)?;
         (end == remove_at && last == code.len() && added == removed).then_some(modifiers)
+    }
+
+    // GET_STAT reads the wearer's alignment into temp[1]. Nonnegative
+    // alignment returns immediately. Otherwise the script negates it, divides
+    // twice into counter 1 and assigns the effect ID to counter 2.
+    fn alignment_setup(code: &[Statement]) -> Option<(i32, i32)> {
+        let get = unconditional(code, 2, 33)?;
+        let test = code.get(3)?;
+        let first = unconditional(code, 4, 14)?;
+        let second = unconditional(code, 5, 14)?;
+        let assign = unconditional(code, 6, 10)?;
+        if unconditional(code, 0, 3)?.literal(0)? != 2
+            || get.literal(0)? != 19
+            || get.focus(1) != 0
+            || !var(get, 2, 2, 1)
+            || test.condition.opcode != 5
+            || test.condition.literal(0)? != 0
+            || !var(&test.condition, 1, 2, 1)
+            || test.action.opcode != 2
+            || test.otherwise.opcode != 12
+            || !var(&test.otherwise, 0, 2, 1)
+            || test.otherwise.literal(1)? != 0
+            || !var(&test.otherwise, 2, 2, 1)
+            || !var(first, 0, 0, 1)
+            || !var(first, 1, 2, 1)
+            || !var(second, 0, 0, 1)
+            || !var(second, 1, 0, 1)
+            || !var(assign, 0, 0, 2)
+        {
+            return None;
+        }
+        // Positive integer divisions compose only if the intermediate
+        // quotient fits the attachment's byte counter for every alignment.
+        let a = first.literal(2).filter(|&n| n > 0 && 1000 / n <= 255)?;
+        let b = second.literal(2).filter(|&n| n > 0)?;
+        let id = assign.literal(1).filter(|n| (0..=255).contains(n))?;
+        Some((id, a.checked_mul(b)?))
     }
 
     fn identified_appearance(code: &[Statement], pc: usize) -> Option<i32> {
@@ -166,9 +207,6 @@ impl WieldEffect {
             unwear.code.check_flags().ok()?;
             let op = |s: &Statement, condition: u32, action: u32| {
                 s.condition.opcode == condition && s.action.opcode == action
-            };
-            let var = |op: &Operation, idx: usize, kind: u8, n: i32| {
-                op.types[idx] == kind && op.values[idx] == n
             };
             let local_value = |op: &Operation, idx, locals: Local| match op.operand(idx)? {
                 Operand::Literal(v) => Some(v),
@@ -214,7 +252,7 @@ impl WieldEffect {
                 let Some(id) = pair(&add.action, &remove.action, off_initial) else {
                     break;
                 };
-                modifiers.push((id, 1, WieldScaling::Fixed));
+                modifiers.push((id, WieldScaling::Fixed(1)));
                 rows = rest;
                 off_rows = tail;
             }
@@ -242,7 +280,7 @@ impl WieldEffect {
                     .all(|r| r.otherwise.opcode == 0)
             {
                 let effect = pair(&add.action, &remove.action, off_initial)?;
-                modifiers.push((effect, 1, WieldScaling::When(true)));
+                modifiers.push((effect, WieldScaling::When(true)));
                 return Some((
                     modifiers,
                     Some(WieldCondition::RaceEquals(test.condition.literal(1)?)),
@@ -263,12 +301,22 @@ impl WieldEffect {
                 return None;
             }
             let start = wear.code.statements.len() - rows.len();
-            if rows.first().is_some_and(|s| op(s, 0, 3)) {
+            let mut removal = call.action.literal(2)?;
+            let mut alignment = None;
+            if start == 0 && rows.len() == 18 && op(&rows[0], 0, 3) && op(&rows[2], 0, 33) {
+                if removal != 1 || initial.counter(0)? != 0 {
+                    return None;
+                }
+                alignment = Some(Self::alignment_setup(rows)?);
+                remove_entry = Some(removal);
+                removal = unconditional(rows, 1, 3)?.literal(0)?;
+                rows = &rows[7..];
+            } else if rows.first().is_some_and(|s| op(s, 0, 3)) {
                 let mut flag = None;
                 modifiers.extend(Self::counter_loops(
                     &wear.code.statements,
                     start,
-                    usize::try_from(call.action.literal(2)?).ok()?,
+                    usize::try_from(removal).ok()?,
                     &mut identified_visual,
                     &mut flag,
                 )?);
@@ -320,8 +368,8 @@ impl WieldEffect {
                 let yes = pair(&add.action, &remove.action, initial)?;
                 let no = pair(&test.otherwise, &remove.otherwise, initial)?;
                 modifiers.extend([
-                    (yes, 1, WieldScaling::When(true)),
-                    (no, 1, WieldScaling::When(false)),
+                    (yes, WieldScaling::When(true)),
+                    (no, WieldScaling::When(false)),
                 ]);
                 return Some((
                     modifiers,
@@ -354,7 +402,7 @@ impl WieldEffect {
                     && until_zero(stop, 1)
                     && until_zero(end, 5)
                 {
-                    modifiers.push((id, initial.counter(0)?.max(1), WieldScaling::Fixed));
+                    modifiers.push((id, WieldScaling::Fixed(initial.counter(0)?.max(1))));
                     return Some((modifiers, None));
                 }
                 return None;
@@ -390,35 +438,13 @@ impl WieldEffect {
             {
                 return None;
             }
-            let (strength, scaling) = match scale.action.opcode {
-                0 if op(scale, 0, 0) => (initial.counter(0)?, WieldScaling::Fixed),
-                code @ (80 | 91)
-                    if scale.condition.opcode == 0
-                        && scale.action.focus(1) == 1
-                        && scale.action.focus(2) == 0
-                        && (code == 91 || scale.action.focus(3) == 0)
-                        && var(&scale.action, if code == 91 { 3 } else { 4 }, 0, 0) =>
-                {
-                    (
-                        val(&scale.action, 0)?,
-                        if code == 91 {
-                            WieldScaling::PowerRatio
-                        } else {
-                            WieldScaling::MagicTech
-                        },
-                    )
-                }
-                _ => return None,
-            };
-            let id = pair(add, &remove.action, initial)?;
             let stop = |s: &Statement| {
                 op(s, 4, 2) && var(&s.condition, 0, 2, 0) && s.condition.literal(1) == Some(0)
             };
             let branch = |s: &Statement, to| op(s, 0, 3) && s.action.literal(0) == Some(to);
             let offset = i32::try_from(wear.code.statements.len() - rows.len()).ok()?;
             let remove_at = offset + 6 - i32::from(inline);
-            if !(0..=255).contains(&strength)
-                || !copy(save)
+            if !copy(save)
                 || !copy(restore)
                 || !stop(done)
                 || !stop(empty)
@@ -426,17 +452,55 @@ impl WieldEffect {
                 || !dec(reduce)
                 || !branch(jump, offset + 2)
                 || !branch(again, remove_at + 1)
-                || call.action.literal(2) != Some(remove_at)
+                || removal != remove_at
             {
                 return None;
             }
-            modifiers.push((id, strength, scaling));
+            let power = op(scale, 0, 91)
+                && scale.action.focus(1) == 1
+                && scale.action.focus(2) == 0
+                && var(&scale.action, 3, 0, 0);
+            if let Some((id, divisor)) = alignment {
+                // The equip path writes counter 2. Removal must use that
+                // stored ID and the same scaled copy count in counter 0.
+                if !power
+                    || !var(&scale.action, 0, 0, 1)
+                    || add.opcode != 77
+                    || add.focus(0) != 0
+                    || !var(add, 1, 0, 2)
+                    || add.literal(2) != Some(5)
+                    || remove.action.opcode != 78
+                    || remove.action.focus(0) != 0
+                    || !var(&remove.action, 1, 0, 2)
+                {
+                    return None;
+                }
+                modifiers.push((id, WieldScaling::NegativeAlignment { divisor }));
+            } else {
+                let id = pair(add, &remove.action, initial)?;
+                let strength = || val(&scale.action, 0).filter(|n| (0..=255).contains(n));
+                let scaling = if power {
+                    WieldScaling::PowerRatio(strength()?)
+                } else if op(scale, 0, 80)
+                    && scale.action.focus(1) == 1
+                    && scale.action.focus(2) == 0
+                    && scale.action.focus(3) == 0
+                    && var(&scale.action, 4, 0, 0)
+                {
+                    WieldScaling::MagicTech(strength()?)
+                } else if op(scale, 0, 0) {
+                    WieldScaling::Fixed(initial.counter(0)?)
+                } else {
+                    return None;
+                };
+                modifiers.push((id, scaling));
+            }
             Some((modifiers, None))
         };
         let (decoded, condition) = decode().ok_or_else(unsupported)?;
         let effects = load_mes(vfs, "rules/effect.mes").map_err(|e| e.to_string())?;
         let mut modifiers = Vec::new();
-        for (id, strength, scaling) in decoded {
+        for (id, scaling) in decoded {
             let text = effects
                 .mes
                 .get(id)
@@ -444,7 +508,6 @@ impl WieldEffect {
             let adjustment = Arc::new(character::Adjustments::parse(text)?);
             modifiers.push(WieldModifier {
                 id,
-                strength,
                 scaling,
                 adjustment,
             });
@@ -459,6 +522,12 @@ impl WieldEffect {
         })
     }
 
+    pub fn uses_alignment(&self) -> bool {
+        self.modifiers
+            .iter()
+            .any(|m| matches!(m.scaling, WieldScaling::NegativeAlignment { .. }))
+    }
+
     pub fn active_modifiers(
         &self,
         item: &crate::sector::objects::ItemStats,
@@ -466,7 +535,7 @@ impl WieldEffect {
         let applied = self.applied.get();
         self.modifiers.iter().filter_map(move |modifier| {
             let input = applied?;
-            let count = modifier.count(item, input.aptitude, input.branch);
+            let count = modifier.scaling.count(item, input);
             (count > 0).then_some((modifier, count))
         })
     }
@@ -483,25 +552,115 @@ impl WieldEffect {
         }
     }
 }
-impl WieldModifier {
-    pub fn count(
-        &self,
-        stats: &crate::sector::objects::ItemStats,
-        aptitude: i32,
-        selected: Option<bool>,
-    ) -> usize {
-        let power_ratio = match self.scaling {
-            WieldScaling::Fixed => return self.strength as usize,
-            WieldScaling::When(branch) => return usize::from(Some(branch) == selected),
-            WieldScaling::PowerRatioWhen(branch) if Some(branch) != selected => return 0,
-            WieldScaling::PowerRatio | WieldScaling::PowerRatioWhen(_) => true,
-            WieldScaling::MagicTech => false,
+impl WieldScaling {
+    fn count(&self, stats: &crate::sector::objects::ItemStats, input: AppliedWield) -> usize {
+        let strength = match *self {
+            Self::Fixed(n) => return n as usize,
+            Self::When(branch) => return usize::from(Some(branch) == input.branch),
+            Self::PowerRatioWhen(branch, _) if Some(branch) != input.branch => return 0,
+            Self::PowerRatio(n) | Self::PowerRatioWhen(_, n) => n,
+            Self::NegativeAlignment { divisor } => {
+                (-input.alignment.unwrap_or_default()).max(0) / divisor
+            }
+            Self::MagicTech(n) => {
+                let ratio = 100 - stats.opposition(input.aptitude, input.aptitude);
+                return (n * ratio / 100) as usize;
+            }
         };
-        let ratio = if power_ratio {
-            i64::from(stats.power_ratio(aptitude))
-        } else {
-            100 - i64::from(stats.opposition(aptitude, aptitude))
+        ((strength * stats.power_ratio(input.aptitude) + 50) / 100) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::content::{script::tests::original_rows, tests::Fixture};
+    use crate::sector::objects::ItemStats;
+
+    #[test]
+    fn alignment_wield_requires_balanced_counters_and_scales_after_division() {
+        // Synthetic SCRs use a different effect and divisors from the installed pair.
+        let files = Fixture::new();
+        let mut wear = original_rows(18, &[]);
+        let mut off = original_rows(2, &[]);
+        let write = |bytes: &mut [u8], row: usize, arm: usize, opcode: u32, args: &[(u8, i32)]| {
+            let at = 64 + row * 132 + arm * 44;
+            bytes[at..at + 4].copy_from_slice(&opcode.to_le_bytes());
+            for (i, (kind, value)) in args.iter().enumerate() {
+                bytes[at + 4 + i] = *kind;
+                let offset = at + 12 + i * 4;
+                bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
         };
-        ((i64::from(self.strength) * ratio + if power_ratio { 50 } else { 0 }) / 100) as usize
+        let lit = |n| (3, n);
+        let temp = |n| (2, n);
+        let counter = |n| (0, n);
+        let wearer = (0, 0);
+        let item = (1, 0);
+        write(&mut off, 0, 1, 81, &[item, lit(24), lit(1), wearer]);
+        write(&mut off, 1, 1, 2, &[]);
+        write(&mut wear, 0, 1, 3, &[lit(2)]);
+        write(&mut wear, 1, 1, 3, &[lit(13)]);
+        write(&mut wear, 2, 1, 33, &[lit(19), wearer, temp(1)]);
+        write(&mut wear, 3, 0, 5, &[lit(0), temp(1)]);
+        write(&mut wear, 3, 1, 2, &[]);
+        write(&mut wear, 3, 2, 12, &[temp(1), lit(0), temp(1)]);
+        write(&mut wear, 4, 1, 14, &[counter(1), temp(1), lit(10)]);
+        write(&mut wear, 5, 1, 14, &[counter(1), counter(1), lit(3)]);
+        write(&mut wear, 6, 1, 10, &[counter(2), lit(42)]);
+        write(&mut wear, 7, 1, 91, &[counter(1), item, wearer, counter(0)]);
+        for pc in [8, 13] {
+            write(&mut wear, pc, 1, 10, &[temp(0), counter(0)]);
+            write(&mut wear, pc + 1, 0, 4, &[temp(0), lit(0)]);
+            write(&mut wear, pc + 1, 1, 2, &[]);
+            write(&mut wear, pc + 3, 1, 12, &[temp(0), temp(0), lit(1)]);
+            write(&mut wear, pc + 4, 1, 3, &[lit(pc as i32 + 1)]);
+        }
+        write(&mut wear, 10, 1, 77, &[wearer, counter(2), lit(5)]);
+        write(&mut wear, 15, 1, 78, &[wearer, counter(2)]);
+        files.write("scr/00002off.scr", &off);
+        files.write("rules/effect.mes", b"{42}{ac +1}");
+        let decode = |rows: &[u8]| {
+            files.write("scr/00001on.scr", rows);
+            let mut vfs = Vfs::new(crate::vfs::Policy::Ordered);
+            vfs.mount_directory(&files.0).unwrap();
+            WieldEffect::load(&mut vfs, [(1, Local::default()), (2, Local::default())])
+        };
+        let program = decode(&wear).unwrap();
+        assert_eq!(program.remove_entry, Some(1));
+        let stats = ItemStats {
+            complexity: Some(40),
+            ..Default::default()
+        };
+        for (alignment, aptitude, expected) in [
+            (0, 100, 0),
+            (200, 100, 0),
+            (-29, 100, 0),
+            (-90, 0, 2),
+            (-90, -40, 0),
+            (-1000, 100, 33),
+        ] {
+            program.applied.set(Some(AppliedWield {
+                alignment: Some(alignment),
+                aptitude,
+                branch: None,
+                rewield: [0; 2],
+            }));
+            let count = program
+                .active_modifiers(&stats)
+                .map(|(_, n)| n)
+                .sum::<usize>();
+            assert_eq!(count, expected);
+        }
+        for (pc, opcode, args) in [
+            (1, 3, &[lit(14)][..]),
+            (4, 14, &[counter(1), temp(1), lit(1)]),
+            (5, 14, &[counter(1), counter(1), lit(0)]),
+            (15, 78, &[wearer, counter(1)]),
+        ] {
+            let mut bad = wear.clone();
+            write(&mut bad, pc, 1, opcode, args);
+            assert!(decode(&bad).is_err(), "accepted invalid statement {pc}");
+        }
     }
 }

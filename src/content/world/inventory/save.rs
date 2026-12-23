@@ -498,6 +498,10 @@ impl Objects {
                 if let Some(applied) = saved.wield {
                     if !(-100..=100).contains(&applied.aptitude)
                         || applied.branch.is_some() != entry.condition.is_some()
+                        || applied.alignment.is_some() != entry.uses_alignment()
+                        || applied
+                            .alignment
+                            .is_some_and(|a| !(-1000..=1000).contains(&a))
                     {
                         return Err("Invalid saved wield attachment state".into());
                     }

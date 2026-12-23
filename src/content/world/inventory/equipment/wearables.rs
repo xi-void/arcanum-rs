@@ -236,6 +236,117 @@ fn installed_wearable_conditional_snapshots_the_unhelmeted_wearer() {
 }
 
 #[test]
+#[ignore = "requires installed Tarant and the shadowshieldequipdoesnotwork save"]
+fn installed_m173_shadow_shield() {
+    use crate::content::{
+        save,
+        world::interaction::tests::{save_at, tulla},
+    };
+    use EquipmentSlot::Shield;
+
+    let mut saved = save::Store::user()
+        .unwrap()
+        .load("000000000000000018f3868cd2b4dbd90001f96c00000007")
+        .unwrap();
+    let (mut w, mut r) = tulla::restore(&saved);
+    let shield = &w
+        .cache
+        .inventory
+        .state
+        .changes
+        .values()
+        .find(|c| c.place == Place::Owned(Owner::Player) && c.item.prototype == 8216)
+        .unwrap()
+        .item;
+    assert!(shield.identified());
+    assert_eq!(shield.stats.wield_scripts.map(|a| a.0), [30304, 30305]);
+    let id = shield.id;
+    let key = id.key();
+    let before = w.character_statistics();
+    // Sold Your Soul lowers the effective alignment used by GET_STAT.
+    assert_eq!(
+        (before.base[19], before.alignment, before.aptitude),
+        (-214, -414, 100)
+    );
+    r.change_equipment(&mut w, Shield, Some(&key), None)
+        .unwrap();
+    let check = |w: &InteractiveWorld| {
+        let inv = &w.cache.inventory;
+        let item = &inv.equipped(Shield).unwrap().item;
+        assert_eq!(item.id, id);
+        let effects = inv.wielded[&id]
+            .active_modifiers(&item.stats)
+            .map(|(modifier, count)| (modifier.id, count))
+            .collect::<Vec<_>>();
+        assert_eq!(effects, [(63, 10)]);
+        let worn = w.character_statistics();
+        assert_eq!(worn.ac_adjustment, before.ac_adjustment + 10);
+        assert_eq!(worn.armor_class, before.armor_class + 20);
+    };
+    check(&w);
+    // The WieldOff callback uses the stored copies even if alignment has changed.
+    w.player_command(
+        &mut r.vfs,
+        crate::developer::PlayerCommand::SetStat("19".into(), 100),
+    )
+    .unwrap();
+    assert_eq!(w.character_statistics().alignment, -200);
+    check(&w);
+    let store = save::Store::temporary();
+    save_at(&w, &mut saved, &store, "Wearing Shadow Shield");
+    let (mut w, mut r) = tulla::restore(&store.load("auto").unwrap());
+    check(&w);
+    r.change_equipment(&mut w, Shield, None, None).unwrap();
+    assert_eq!(w.character_statistics().armor_class, before.armor_class);
+    assert!(!w.cache.inventory.wielded.contains_key(&id));
+    save_at(&w, &mut saved, &store, "Removed Shadow Shield");
+    let (mut w, mut r) = tulla::restore(&store.load("auto").unwrap());
+    std::fs::remove_dir_all(store.directory()).unwrap();
+    assert_eq!(w.character_statistics().armor_class, before.armor_class);
+    assert_eq!(
+        w.cache.inventory.state.changes[&id].place,
+        Place::Owned(Owner::Player)
+    );
+    r.change_equipment(&mut w, Shield, Some(&key), None)
+        .unwrap();
+    assert_eq!(
+        w.character_statistics().armor_class,
+        before.armor_class + 10
+    );
+}
+
+#[test]
+#[ignore = "requires installed shields, wield scripts and power rules"]
+fn installed_m173_shadow_shield_replacement() {
+    use EquipmentSlot::Shield;
+    let (mut w, mut r) = scene_at("5011", Some((80, 102)), None);
+    let ordinary = grant(&mut w, &mut r, 8210);
+    let shadow = grant(&mut w, &mut r, 8216);
+    let bare = w.character_statistics();
+    assert_eq!(bare.aptitude, 0);
+    for (alignment, copies) in [(0, 0), (200, 0), (-39, 0), (-40, 1), (-200, 3)] {
+        w.cache.inventory.character.base[19] = alignment;
+        r.change_equipment(&mut w, Shield, Some(&shadow), None)
+            .unwrap();
+        assert_eq!(
+            w.character_statistics().ac_adjustment,
+            bare.ac_adjustment + copies
+        );
+        r.change_equipment(&mut w, Shield, Some(&ordinary), None)
+            .unwrap();
+        assert_eq!(w.character_statistics().armor_class, bare.armor_class + 15);
+        assert!(
+            !w.cache
+                .inventory
+                .wielded
+                .contains_key(&parse_id(&shadow).unwrap())
+        );
+    }
+    r.change_equipment(&mut w, Shield, None, None).unwrap();
+    assert_eq!(w.character_statistics().armor_class, bare.armor_class);
+}
+
+#[test]
 #[ignore = "requires installed Dark Helm, Medallion of Beauty and wield scripts"]
 fn installed_wearable_power_samples_other_worn_items() {
     let scene = |save: Option<&InteractiveWorld>| scene_at("5011", Some((80, 102)), save);
