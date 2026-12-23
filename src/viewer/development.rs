@@ -857,15 +857,21 @@ impl Viewer<'_> {
                 world.target_selected_spell(&id)?;
                 json!({"requested_target":id})
             }
-            Request::Identify(id) => {
+            Request::Identify(ref id) | Request::RepairItem(ref id) => {
+                use arcanum_rs::content::dialogue::ItemService;
+                let (kind, failure) = if matches!(request, Request::RepairItem(_)) {
+                    (ItemService::Repair, "repair_rejected")
+                } else {
+                    (ItemService::Identify, "identification_rejected")
+                };
                 let reader = inventory_reader
                     .as_mut()
                     .ok_or("Gameplay reader unavailable")?;
                 reader
-                    .identify_item(world, &id)
-                    .map_err(|e| Failure::new("identification_rejected", e))?;
+                    .pay_for_item_service(world, id, kind)
+                    .map_err(|e| Failure::new(failure, e))?;
                 world
-                    .inspect_item_owner(reader.resources(), &id)
+                    .inspect_item_owner(reader.resources(), id)
                     .map_err(|e| Failure::new("item_unavailable", e))?
             }
             Request::UseItem(_)

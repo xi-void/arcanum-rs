@@ -3691,8 +3691,7 @@ impl ApplicationHandler for Viewer<'_> {
                 && let Some(reader) = inventory_reader
                 && hud.inventory_open()
             {
-                if hud.identification_click(reader, world, self.cursor, button, state.is_pressed())
-                {
+                if hud.item_service_click(reader, world, self.cursor, button, state.is_pressed()) {
                     view.window.request_redraw();
                     return;
                 }
@@ -4978,7 +4977,7 @@ impl WindowSurface {
             hud.set_lens_asset(hud::Binding::MerchantPortrait, Arc::clone(portrait));
         }
         if let Some(hud) = hud.as_deref_mut()
-            && let Some(portrait) = world.identification_portrait()
+            && let Some(portrait) = world.service_portrait()
         {
             hud.set_lens_asset(hud::Binding::IdentificationPortrait, Arc::clone(portrait));
         }

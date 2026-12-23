@@ -1,61 +1,156 @@
 //! Merchant terms and inventory operations used by dialogue and barter.
 use super::*;
+use crate::content::dialogue::ItemService;
 use crate::content::script::{Actor, Attachment, Event, Invocation, Local, Outcome, Script};
 use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+mod repair;
 
 pub(in crate::content::world) type Accounts = BTreeMap<String, BTreeMap<String, Account>>;
 
 // CE spell_money(SPELL_DIVINE_MAGICK). Haggle and reaction do not affect spell services.
 const IDENTIFICATION_COST: u32 = 100;
 
-pub(in crate::content::world) struct Identification {
+pub(in crate::content::world) struct Service {
     pub(in crate::content::world) npc: String,
     pub(in crate::content::world) response: usize,
     pub(in crate::content::world) destination: i32,
-    messages: [String; 3],
+    quote: String,
+    refusal: String,
+    insufficient: String,
+    repair: Option<Repair>,
     pub(in crate::content::world) portrait: Option<Arc<LoadedFrame>>,
 }
 
-impl Identification {
-    pub(super) fn offer(&self, item: &Item) -> &str {
-        &self.messages[usize::from(item.identified())]
+struct Repair {
+    retail: i32,
+    haggle: i32,
+    training: u32,
+    effectiveness: i32,
+    broken: String,
+}
+
+impl Service {
+    pub(in crate::content::world) fn kind(&self) -> ItemService {
+        if self.repair.is_some() {
+            ItemService::Repair
+        } else {
+            ItemService::Identify
+        }
+    }
+
+    pub(super) fn price(&self, item: &Item) -> Result<u32, &str> {
+        let Some(repair) = &self.repair else {
+            return (!item.identified())
+                .then_some(IDENTIFICATION_COST)
+                .ok_or(&self.refusal);
+        };
+        // CE sub_578760 uses full damage for broken items, which store zero
+        // damage. Halve the resale value before scaling by the damage ratio.
+        let maximum = item.maximum_hp();
+        let damage = if item.broken() {
+            if repair.training != 3 {
+                return Err(&repair.broken);
+            }
+            maximum
+        } else {
+            item.stats.hp[2]
+        };
+        if maximum == 0 || damage <= 0 {
+            return Err(&self.refusal);
+        }
+        let value = resale_value(item.worth(), repair.retail, repair.haggle, item.stats.hp);
+        let price = i128::from(damage) * (value / 2) / i128::from(maximum);
+        u32::try_from(price.max(2)).map_err(|_| "Repair price exceeds currency limit")
+    }
+
+    pub(super) fn offer(&self, item: &Item) -> String {
+        match self.price(item) {
+            Ok(price) => self.quote.replace("%d", &price.to_string()),
+            Err(reason) => reason.to_owned(),
+        }
     }
 }
 
 impl InventoryReader {
-    pub(in crate::content::world) fn identification_service(
+    pub(in crate::content::world) fn prepare_item_service(
         &mut self,
         world: &InteractiveWorld,
         session: &crate::content::dialogue::Conversation,
         response: usize,
         destination: i32,
-    ) -> Result<Identification, String> {
-        let mut messages =
-            session.identification_messages(&mut self.vfs, &world.character_statistics())?;
-        messages[0] = messages[0].replace("%d", &IDENTIFICATION_COST.to_string());
+        kind: ItemService,
+    ) -> Result<Service, String> {
         let provider = parse_id(&session.target)?;
-        let portrait = world
+        let terms = world
             .actor_records(&mut self.vfs, provider)
-            .npc_inventory(provider)?
-            .portrait
-            .and_then(|n| {
-                self.sheet_art(world.progression_rules().interface.get(&n)?, 0)
-                    .ok()
-            });
-        Ok(Identification {
+            .npc_inventory(provider)?;
+        let portrait = terms.portrait.and_then(|n| {
+            self.sheet_art(world.progression_rules().interface.get(&n)?, 0)
+                .ok()
+        });
+        let player = world.character_statistics();
+        let mut message = |start| session.item_service_message(&mut self.vfs, &player, start);
+        let (quote, refusal, repair) = match kind {
+            ItemService::Identify => (message(5800)?, message(5700)?, None),
+            ItemService::Repair => {
+                let key = world.active_npc(&session.target)?;
+                let (npc, _) = world.cache.npc(key).ok_or("Repair provider unavailable")?;
+                let proto = npc
+                    .prototype
+                    .as_ref()
+                    .ok_or("Missing repair provider prototype")?;
+                let inv = &world.cache.inventory;
+                let (_, stats) = inv.npc_vitals(provider, &proto.defaults, &npc.instance());
+                let rank = stats.skills[12];
+                // Difficulty modifies player Haggle, never the NPC's Repair skill.
+                let haggle = 4 * player.skills[9].level
+                    + 10
+                    + if player.attributes[4] >= 20 { 10 } else { 0 };
+                let repair = Repair {
+                    retail: terms.retail,
+                    haggle: inv.difficulty.adjust(haggle).clamp(0, 95),
+                    training: rank.training,
+                    effectiveness: (4 * rank.level
+                        + if stats.attributes[4] >= 20 { 10 } else { 0 })
+                    .clamp(0, 95),
+                    broken: message(5900)?,
+                };
+                (message(6100)?, message(6000)?, Some(repair))
+            }
+        };
+        Ok(Service {
             npc: session.target.clone(),
             response,
             destination,
-            messages,
+            quote,
+            refusal,
+            repair,
+            insufficient: message(2000)?,
             portrait,
         })
     }
 
     pub fn identify_item(&mut self, world: &mut InteractiveWorld, key: &str) -> Result<(), String> {
+        self.pay_for_item_service(world, key, ItemService::Identify)
+    }
+
+    pub fn pay_for_item_service(
+        &mut self,
+        world: &mut InteractiveWorld,
+        key: &str,
+        kind: ItemService,
+    ) -> Result<(), String> {
         let service = world
-            .identification
+            .item_service
             .as_ref()
-            .ok_or("Identification service is closed")?;
+            .filter(|s| s.kind() == kind)
+            .ok_or(match kind {
+                ItemService::Identify => "Identification service is closed",
+                ItemService::Repair => "Repair service is closed",
+            })?;
+        world.active_npc(&service.npc)?;
         let id = parse_id(key)?;
         let change = world
             .cache
@@ -68,24 +163,33 @@ impl InventoryReader {
                     && item_visible(&c.item)
             })
             .ok_or("Select a carried item")?;
-        if change.item.identified() {
-            return Err(service.offer(&change.item).to_owned());
+        let price = service.price(&change.item)?;
+        if world.inventory_counters()[0] < u64::from(price) {
+            return Err(service.insufficient.clone());
         }
-        if world.inventory_counters()[0] < u64::from(IDENTIFICATION_COST) {
-            return Err(service.messages[2].clone());
-        }
+        let repair = service
+            .repair
+            .as_ref()
+            .map(|r| (r.training, r.effectiveness));
         let npc = service.npc.clone();
         world.exchange(|w| {
-            w.adjust_player_gold(&mut self.vfs, -i64::from(IDENTIFICATION_COST))?;
-            w.adjust_npc_gold(&mut self.vfs, &npc, i64::from(IDENTIFICATION_COST))?;
-            w.cache
+            w.adjust_player_gold(&mut self.vfs, -i64::from(price))?;
+            w.adjust_npc_gold(&mut self.vfs, &npc, i64::from(price))?;
+            let item = &mut w
+                .cache
                 .inventory
                 .state
                 .changes
                 .get_mut(&id)
                 .ok_or("Selected item unavailable")?
-                .item
-                .identify();
+                .item;
+            if let Some((training, effectiveness)) = repair {
+                // CE skill_perform_repair_service forces success, not full HP.
+                let points = item.repair_points(effectiveness).max(1);
+                item.apply_repair(points, training, false);
+            } else {
+                item.identify();
+            }
             Ok(())
         })
     }
@@ -846,6 +950,22 @@ impl InteractiveWorld {
     }
 }
 
+// CE item_cost when the player supplies the item. Repair uses this
+// valuation even when the merchant wouldn't buy it or it has zero value.
+fn resale_value(worth: i32, retail: i32, haggle: i32, hp: [i32; 3]) -> i128 {
+    let mut w = i128::from(worth);
+    let m = i128::from(retail);
+    if m > 100 {
+        w = w * (3 * (100 - m) / 8 + 100) / 100;
+    }
+    let mut cost = w * (i128::from(haggle) / 2 + 50) / 100;
+    let max = i128::from(hp[0]) + i128::from(hp[1]);
+    if hp[2] > 0 && max > 0 {
+        cost = cost * (max - i128::from(hp[2])) / max;
+    }
+    if cost == 1 { 2 } else { cost.max(0) }
+}
+
 fn unit_price(
     buying: bool,
     worth: i32,
@@ -863,17 +983,7 @@ fn unit_price(
             .max(w + 1)
             .max(3)
     } else {
-        let w = if m > 100 {
-            w * (3 * (100 - m) / 8 + 100) / 100
-        } else {
-            w
-        };
-        let mut cost = w * (h / 2 + 50) / 100;
-        let max = i128::from(hp[0]) + i128::from(hp[1]);
-        if hp[2] > 0 && max > 0 {
-            cost = cost * (max - i128::from(hp[2])) / max;
-        }
-        if cost == 1 { 2 } else { cost }
+        resale_value(worth, retail, haggle, hp)
     };
     u32::try_from(cost)
         .ok()

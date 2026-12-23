@@ -213,6 +213,34 @@ impl Item {
             self.effective.current_art = super::mobile::population::Property::Instance(update(id));
         }
     }
+
+    pub fn maximum_hp(&self) -> i32 {
+        self.stats.hp[0].saturating_add(self.stats.hp[1]).max(0)
+    }
+
+    pub fn repair_points(&self, effectiveness: i32) -> i32 {
+        let points = i64::from(self.maximum_hp()) * i64::from(effectiveness) / 100;
+        (points as i32).max(i32::from(effectiveness > 0))
+    }
+
+    // CE SKILL_REPAIR uses the original maximum for both the restored
+    // points and the permanent wear. Only a master clears broken art.
+    pub fn apply_repair(&mut self, points: i32, training: u32, critical_miss: bool) {
+        let percent = match training {
+            0 => 10,
+            1 => 5,
+            2 => 1,
+            _ if self.broken() => {
+                self.set_broken_art(false);
+                5
+            }
+            _ => i64::from(critical_miss),
+        };
+        let wear = i64::from(self.maximum_hp()) * percent / 100;
+        self.stats.hp[1] = self.stats.hp[1].saturating_sub(wear as i32);
+        self.stats.hp[2] = self.stats.hp[2].saturating_sub(points).max(0);
+    }
+
     pub fn worth(&self) -> i32 {
         if !self.identified() {
             300

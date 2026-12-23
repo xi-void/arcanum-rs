@@ -39,6 +39,8 @@ use a numeric map ID. Enter `help` or `help <command>` for in-game usage.
 | `itemtarget ACTOR_ID` | Submit a visible actor as the target of a scripted item selected through the backpack or a hotkey. The original Use attachment handles the outcome. |
 | `examineitem ITEM_ID` | Examine a backpack item. Runs its original Examine attachment and reports any printed description. |
 | `identify ITEM_ID` | Pay the current identification provider 100 coins for an unidentified carried or equipped item. Select the authored identification response first. |
+| `repairitem ITEM_ID` | Pay for one repair of a carried or equipped item after selecting the merchant's repair response. A partial repair can leave damage and a new quote. |
+| `itemowner ITEM_ID` | Inspect ownership and durability. During identification or repair, visible player gear also reports `service_offer` and `service_price`. A refusal has a null price. |
 | `tcl` | Toggles collision for mouse routes and developer arrivals. **F6** invokes the same runtime action. |
 | `inspect [X Y]` | Reports the selected object, or available raster and rejection evidence at a loaded tile. A tile with one supported door also selects that door. |
 | `unlock` | Overrides an ordinary lock for this session. Use the door to open it and update passability. Scripted, jammed, and magically restricted doors retain their restrictions. |

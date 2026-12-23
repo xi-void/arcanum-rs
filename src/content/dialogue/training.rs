@@ -161,25 +161,24 @@ impl Conversation {
         first_line(vfs, &path, start, 100)
     }
 
-    pub(crate) fn identification_messages(
+    pub(crate) fn item_service_message(
         &self,
         vfs: &mut Vfs,
         stats: &CharacterStatistics,
-    ) -> Result<[String; 3], String> {
-        Ok([
-            self.npc_generic(vfs, stats, 5800)?,
-            self.npc_generic(vfs, stats, 5700)?,
-            self.npc_class(vfs, stats, 2000)?,
-        ]
-        .map(|s| {
-            substitute(
-                &s,
-                &stats.name,
-                &self.speaker,
-                self.turn.line,
-                &mut Vec::new(),
-            )
-        }))
+        start: i32,
+    ) -> Result<String, String> {
+        let text = if start == 2000 {
+            self.npc_class(vfs, stats, start)?
+        } else {
+            self.npc_generic(vfs, stats, start)?
+        };
+        Ok(substitute(
+            &text,
+            &stats.name,
+            &self.speaker,
+            self.turn.line,
+            &mut Vec::new(),
+        ))
     }
 
     pub(super) fn service_turn(

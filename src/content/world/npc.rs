@@ -202,21 +202,28 @@ impl InteractiveWorld {
             .filter(|_| !self.in_dialogue_inventory())
     }
 
-    pub fn identifying(&self) -> bool {
-        self.identification.is_some()
+    pub fn item_service(&self) -> Option<crate::content::dialogue::ItemService> {
+        Some(self.item_service.as_ref()?.kind())
     }
 
     pub fn in_dialogue_inventory(&self) -> bool {
-        self.trading() || self.identifying()
+        self.trading() || self.item_service.is_some()
     }
 
-    pub fn identification_portrait(&self) -> Option<&Arc<LoadedFrame>> {
-        self.identification.as_ref()?.portrait.as_ref()
+    pub fn service_portrait(&self) -> Option<&Arc<LoadedFrame>> {
+        self.item_service.as_ref()?.portrait.as_ref()
     }
 
     pub fn dialogue_diagnostic(&self) -> serde_json::Value {
+        use crate::content::dialogue::ItemService;
+        let provider = |kind| {
+            self.item_service
+                .as_ref()
+                .filter(|s| s.kind() == kind)
+                .map(|s| &s.npc)
+        };
         json!({"active":self.conversation().map(Conversation::diagnostic),"trade":self.trade_diagnostic(),
-            "identification":self.identification.as_ref().map(|s| &s.npc), "last_result":self.dialogue_status,
+            "identification":provider(ItemService::Identify), "repair":provider(ItemService::Repair), "last_result":self.dialogue_status,
             "farewell":self.farewell})
     }
 
@@ -365,7 +372,7 @@ impl InteractiveWorld {
                 Some("Payment made. Choose a response to finish the conversation.".into());
             return;
         }
-        self.identification = None;
+        self.item_service = None;
         self.trade = None;
         if let Some(session) = self.dialogue.take() {
             self.dialogue_voice(None);
@@ -832,7 +839,7 @@ impl super::inventory::InventoryReader {
     }
 
     pub fn finish_trade(&mut self, world: &mut InteractiveWorld) -> bool {
-        if let Some(service) = world.identification.take() {
+        if let Some(service) = world.item_service.take() {
             return self.advance_dialogue(world, service.response, Some(service.destination));
         }
         let Some(trade) = world.trade.take() else {
@@ -897,20 +904,20 @@ impl super::inventory::InventoryReader {
                         .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
                         .map_err(ResponseRejection::Effect)?;
                     return Ok(false);
-                } else if session
+                } else if let Some(kind) = session
                     .turn
                     .responses
                     .get(index)
-                    .is_some_and(|r| r.opens_identification())
+                    .and_then(|r| r.item_service())
                 {
                     let destination = session.select(index, &stats, &mut staged)?;
                     let service = self
-                        .identification_service(world, &session, index, destination)
+                        .prepare_item_service(world, &session, index, destination, kind)
                         .map_err(ResponseRejection::Effect)?;
                     world
                         .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
                         .map_err(ResponseRejection::Effect)?;
-                    world.identification = Some(service);
+                    world.item_service = Some(service);
                     return Ok(true);
                 } else if session
                     .turn

@@ -12,7 +12,10 @@ pub(super) enum InventoryView {
     Inventory,
     Container,
     Trade,
-    Identify,
+    // Both NPC services use the same paper doll and offer area. Keep
+    // the existing inventory view name for installed interface packages.
+    #[serde(rename = "identify")]
+    ItemService,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -36,7 +39,7 @@ pub(super) struct InventoryPanel {
     hovered: Option<String>,
     hovered_script: bool,
     suppress_examination: bool,
-    identification_press: Option<String>,
+    service_press: Option<String>,
     error: Option<String>,
     script_message: Option<Arc<Feedback>>,
     vertical: bool,
@@ -274,7 +277,7 @@ impl Hud {
     pub(in crate::viewer) fn inventory_notice(&self) -> Option<Arc<Feedback>> {
         if self.inventory.error.is_some()
             || self.choosing_quantity()
-            || self.inventory.view == Some(InventoryView::Identify)
+            || self.inventory.view == Some(InventoryView::ItemService)
         {
             return None;
         }
@@ -354,8 +357,8 @@ impl Hud {
         self.close_inventory();
         self.inventory_rebuilds += 1;
         self.inventory = InventoryPanel {
-            view: Some(if world.identifying() {
-                InventoryView::Identify
+            view: Some(if world.item_service().is_some() {
+                InventoryView::ItemService
             } else if world.trading() {
                 InventoryView::Trade
             } else if target.is_some() {
@@ -388,7 +391,8 @@ impl Hud {
             }
         }
         let revision = world.inventory_revision();
-        if (world.identifying() && self.inventory.view != Some(InventoryView::Identify))
+        if (world.item_service().is_some()
+            && self.inventory.view != Some(InventoryView::ItemService))
             || (world.trading()
                 && (self.inventory.view != Some(InventoryView::Trade)
                     || self.inventory.target.as_deref() != world.trade_target()))
@@ -668,7 +672,7 @@ impl Hud {
         false
     }
 
-    pub(in crate::viewer) fn identification_click(
+    pub(in crate::viewer) fn item_service_click(
         &mut self,
         reader: &mut InventoryReader,
         world: &mut InteractiveWorld,
@@ -676,20 +680,21 @@ impl Hud {
         button: MouseButton,
         pressed: bool,
     ) -> bool {
-        if self.inventory.view != Some(InventoryView::Identify) {
+        if self.inventory.view != Some(InventoryView::ItemService) {
             return false;
         }
         let item = point
             .and_then(|p| self.carried_item_at(p))
             .map(str::to_owned);
         if button == MouseButton::Left && pressed {
-            self.inventory.identification_press = item.clone();
+            self.inventory.service_press = item.clone();
         } else if button == MouseButton::Left {
-            let down = self.inventory.identification_press.take();
+            let down = self.inventory.service_press.take();
             if let Some(key) = &item
                 && down.as_ref() == Some(key)
+                && let Some(kind) = world.item_service()
             {
-                self.inventory.error = reader.identify_item(world, key).err();
+                self.inventory.error = reader.pay_for_item_service(world, key, kind).err();
                 self.refresh_inventory(reader, world);
                 self.inventory_hover(point);
             }
@@ -1221,7 +1226,8 @@ impl Hud {
             .filter(|_| {
                 !(scripted && self.inventory.hovered == id && self.inventory.suppress_examination)
                     && self.inventory.quantity.is_none()
-                    && (feedback.is_none() || self.inventory.view == Some(InventoryView::Identify))
+                    && (feedback.is_none()
+                        || self.inventory.view == Some(InventoryView::ItemService))
             })
             .map(|i| i.examination.clone());
         let message = if rating.is_some() {
@@ -1232,7 +1238,7 @@ impl Hud {
                 quantity.max, quantity.input
             )
         } else if let Some(message) = feedback
-            && self.inventory.view != Some(InventoryView::Identify)
+            && self.inventory.view != Some(InventoryView::ItemService)
         {
             message.to_owned()
         } else if let Some(item) = item {
@@ -1260,13 +1266,13 @@ impl Hud {
                 })
                 .unwrap_or_default()
         };
-        if self.inventory.view == Some(InventoryView::Identify) {
+        if self.inventory.view == Some(InventoryView::ItemService) {
             let offer = self
                 .inventory
                 .error
                 .as_ref()
                 .filter(|_| self.inventory.hovered == id)
-                .or_else(|| item.and_then(|i| i.identification_offer.as_ref()))
+                .or_else(|| item.and_then(|i| i.service_offer.as_ref()))
                 .cloned()
                 .unwrap_or_default();
             if self.inventory.hovered != id {
