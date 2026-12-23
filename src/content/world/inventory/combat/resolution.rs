@@ -101,6 +101,13 @@ fn hit_chance(
 }
 
 impl Weapon {
+    // roll_strike checks malfunction independently of the hit roll. Keep both
+    // percentages through the final division for expected HP per AP × 100.
+    fn immediate_score(&self, damage: i32, chance: i64) -> i64 {
+        let reliability = i64::from(100 - self.aptitude_failure);
+        i64::from(damage) * chance.clamp(0, 100) * reliability / (100 * i64::from(self.cost.max(1)))
+    }
+
     pub(super) fn charts(&self) -> [u32; 2] {
         if self.id.is_none() {
             [1, 5]
@@ -914,7 +921,7 @@ impl InventoryReader {
         })
         .fold(0i32, i32::saturating_add);
         let hp = target.maximum.saturating_sub(target.hp);
-        i64::from(damage.min(hp)) * chance.clamp(0, 100) / i64::from(weapon.cost.max(1))
+        weapon.immediate_score(damage.min(hp), chance)
     }
 }
 
@@ -1099,6 +1106,25 @@ mod tests {
         assert!(inv.combat.pending_kill_rewards.is_empty());
         assert!(inv.combat.deaths.is_empty() && inv.combat.leader_kills.is_empty());
         assert!(inv.combat.falls.contains(&id));
+    }
+
+    #[test]
+    fn m171_weapon_score_accounts_for_aptitude_malfunction() {
+        let inv = Session::default();
+        let mut caster = Target::new(Subject::Player, (0, 0), None, Kind::Actor);
+        let mut stats = inv.statistics();
+        stats.skills[2].training = 0;
+        let mut item =
+            crate::content::inventory::tests::fixture_item(inv.state.generated_id(), 6068, 5);
+        item.stats.weapon_speed = Some(12); // Four AP.
+        item.stats.complexity = Some(-100);
+        for (aptitude, expected) in [(0, 282), (33, 189), (100, 0)] {
+            stats.aptitude = aptitude;
+            caster.actor(&inv.character, &stats);
+            let weapon = inv.weapon_stats(None, &caster, Some(&item));
+            assert_eq!(weapon.immediate_score(13, 87), expected);
+            assert_eq!(weapon.immediate_score(4, 150), i64::from(100 - aptitude));
+        }
     }
 
     #[test]
