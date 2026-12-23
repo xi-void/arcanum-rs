@@ -1195,10 +1195,29 @@ with the botched bit set, global Botched). Neither captures the reported
 Replacements, detached events and the three switched-off identities
 match. The only pending call in the first is S1500.0 at game second
 1618320. The second has no pending calls and records that call failing
-with `Arcanum2.dat`, unresolved condition 31 at statement 1. No link to
-the raid is established. Resolve placed and hidden actors against the
-installed map before drawing conclusions from these deltas. See
+with `Arcanum2.dat`, unresolved condition 31 at statement 1. S1500 is
+unrelated to the raid. Both saves already have three initially hidden
+saboteurs at (61944,65703), (61943,65703) and (61943,65704), distinct
+from the three switched-off deltas. The first player position is 35 tiles
+from the nearest. The second overlaps one of the placements. See
 [QUEST-032 and the timing controls](KNOWN_ISSUES.md#bates-factory).
+
+With both slots in an isolated save store, the installed
+`installed_m172_factory_wait` test can write two additional checkpoints
+when `ARCANUM_M172_EXPORT=1`. The first starts at 23:30 beside the
+prototype. Wait one hour and allow the game to resume. The second starts
+at 10:30 after the fight, ready to report to the captain. Set
+`ARCANUM_M172_REPORT_SLOT` to that second ID to run `installed_bates_report`
+independently. Use a pre-report slot if an earlier development build
+recorded the reward with the gate still locked. Loading a completed
+quest does not replay the captain's lock command.
+
+**Gate.** Report by day, wait two hours and reload. Walk through the
+intact gate, close it, save, reload and walk back. The
+[installed tests](../src/content/world/interaction/tests/bates.rs) also
+exercise the crossing from `batesmansiondoordoesntopen` in
+`installed_m172_intact_gate`. The latter starts after Bates's death
+and does not require the factory hand-in.
 
 **Mansion.** From the guard snapshot onward in this table, S1692.0
 has botched 1040 and 1041 remains botched. The gate and sale saves have

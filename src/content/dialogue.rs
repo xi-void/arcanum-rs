@@ -286,7 +286,7 @@ pub struct Conversation {
     pub turn: Turn,
     pub response_feedback: Option<String>,
     dialogue: Dialogue,
-    script: Script,
+    pub(super) script: Script,
     context: EntryContext,
     entry_statement: usize,
     entry_line: i32,

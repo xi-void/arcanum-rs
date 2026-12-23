@@ -18,9 +18,9 @@ provide checkpoints for comparison. No new automated replay is claimed.
   and his later intervention independent.
 * **1040 · Factory defense.** The guards allowed authorized entry
   (QUEST-007 did not recur). The midnight saboteurs never appeared,
-  even after waiting until 00:30. [QUEST-032](KNOWN_ISSUES.md#bates-factory)
-  blocks combat, the captain's report and admission by this route.
-  The Bates-death and journal bypass cannot verify these steps.
+  even after waiting until 00:30. The maintainer subsequently confirmed
+  the [M172 raid](KNOWN_ISSUES.md#bates-factory). The captain's report
+  and gate are covered by the [installed tests](../src/content/world/interaction/tests/bates.rs).
 * **M01 and U10 · Bates Mansion.** After the entrance deaths, interior
   guards were neutral at first, failed dialogue at S1160 and attacked
   on approach. After Bates died, the player destroyed the unusable
@@ -64,7 +64,7 @@ Keep the ring, Bates access, route-specific leads and final allegiances distinct
 | 1011 Shrouded Hills · ring maker | D1040,1054 S1241,1120 | Ristezze bargain 1037 or receipt, then Schuylers or records. Both investigations can close together. | 24 · 1000/0 | P s RI, BT. Check receipt-only route. |
 | 1012 Tarant · question Bates | D1054,1047 S1120,1038 | Commission identifies Bates. Interview him or obtain his journal. Split 1013/14. | 24 · 1200/0 | P s BT, BM. Compare living audience and dead owner. |
 | 1039 Tarant · Appleby's evidence | D1056,1060,1305 S1056,1255,1690 | Accept theft before siding with Bates, infiltrate, surrender journal 5202. Check sponsor hostility and death. | 1246 · 800/−100, 25/50/500/700g, R1011 F | U BT is adjacent only. Retain journal vs sell. |
-| 1040 Tarant · protect prototype | D1060,1056 S1169,1186,1253,1988–89,1692 | Captain's timed factory defense, kill saboteurs and report for admission. Taking sides can botch 1041 or this job. | 1246 · 800/+100 | B n [Q32 missing raid](#tarant-and-cumbria-native-routes). Entry allowed. Keep BT, Q07 and COMBAT-010 as separate controls. |
+| 1040 Tarant · protect prototype | D1060,1056 S1169,1186,1253,1988–89,1692 | Captain's timed factory defense, kill saboteurs and report for admission. Taking sides can botch 1041 or this job. | 1246 · 800/+100 | P n factory entry and raid, a [defense and report](KNOWN_ISSUES.md#bates-factory), one payout and [gate access](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies). |
 | 1041 Tarant · sabotage prototype | D1056,1060 S1194,2021,1255,1690 | Destroy controller/engine for Appleby access. Captain's offer can preclude job. | 1246 · 800/−50 | P s BT and D1060.48 botch only. Need actual sabotage and entry. |
 | M01 Tarant · mansion bypass | D1060,1160 S1151,1157,1261–62,1266–67,2302,2833 | Distinguish day, clothing and group checks from tunnel infiltration. Traverse tunnel toward mansion for F. | access, trespass or combat | P n BT, DLG-008 entrance, DLG-014 interior, NPC-015 approach and LOCK-001 exit. a greeting. Test tunnel F once. |
 | 1013 Tarant · report on Black Mountain | D1047,1065,1168 S1037–38 | Living Bates sends PC to mines. Read Pillar, return for Isle lead. Bates death can abort, F on death script. | 1246 · 2500/0 | P s IS botch, a M122 Pillar. Need living report and expenses. |
@@ -598,19 +598,22 @@ These are **M159 audit units**, counted once by the first column of the tables. 
 moves U10 and 1164 from U to P and 1040 from P to B. U30 remains P with
 both resolutions played and companion variants still open.
 
+**M172.** The factory defense returns 1040 from B to P. The alternative
+routes remain open.
+
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 35 | 1 | 8 |
+| Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
 | Regional side quests including Underground | 101 | 52 | 153 | 4 | 5 | 0 | 31 | 1 | 112 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **79** | **18** | **158** |
+| **Total** | **153** | **113** | **266** | **5** | **6** | **0** | **80** | **17** | **158** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 6 | 53 | 1 | 93 |
+| Formal journal candidates | 153 | 6 | 54 | 0 | 93 |
 | All non-journal records | 113 | 5 | 26 | 17 | 65 |
 | Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 26 | 1 | 62 |
 | Same, excluding the 21 rumor assignments | 73 | 5 | 26 | 1 | 41 |
@@ -618,7 +621,7 @@ both resolutions played and companion variants still open.
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B covers the 16 college trials, U26 and the observed 1040 blocker. The raid's cause is still unknown.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The five N records are M04, U04, U13, 1000 and 1003. B covers the 16 college trials and U26.
 
 ## Checkpoint key
 
@@ -721,9 +724,10 @@ trials and Ancient Gods separate.
 
 ### Priorities for the active queue
 
-**Current P1 · [QUEST-032](KNOWN_ISSUES.md#bates-factory).** Compare
-midnight rollover and Wait with 1040 Accepted. Keep the
-historical comparisons below as regression controls.
+**Native check · [Bates gate](KNOWN_ISSUES.md#lock-001--remaining-access-dependencies).**
+After reporting the [factory defense](KNOWN_ISSUES.md#bates-factory),
+enter, close the gate, save, reload and leave through the same gate.
+Keep the historical comparisons below as regression controls.
 
 | Priority and evidence | Scope of confirmed obstruction | Next discriminating check |
 |---|---|---|

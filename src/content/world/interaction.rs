@@ -1,6 +1,8 @@
 //! Prepared interactive objects and bounded session-local door state.
 
-use super::super::script::{Actor, Attachment, Event, Invocation, Outcome, Script, State};
+use super::super::script::{
+    Actor, Attachment, Event, Invocation, Outcome, PortalUnlock, Script, ScriptLock, State,
+};
 use super::*;
 use crate::compositor::scaled_sprite_rect;
 use crate::content::portal::Kind;
@@ -88,7 +90,7 @@ pub(super) fn check_handler(
     at: Tile,
     from: Option<Tile>,
 ) -> Result<(), String> {
-    check_handler_as(handler, hour, scripts, at, from, Actor::Player)
+    check_handler_as(handler, hour, scripts, at, from, Actor::Player, None)
 }
 
 fn check_handler_as(
@@ -98,6 +100,7 @@ fn check_handler_as(
     at: Tile,
     from: Option<Tile>,
     actor: Actor,
+    unlock: Option<&mut PortalUnlock>,
 ) -> Result<(), String> {
     let Some(handler) = handler else {
         return Ok(());
@@ -111,7 +114,11 @@ fn check_handler_as(
         return Ok(());
     }
     let input = portal_invocation(attachment, hour, at, from, actor, scripts);
-    let result = script.inspect(&input, scripts).map_err(|fault| {
+    let result = match unlock {
+        Some(effect) => script.inspect_unlock(&input, scripts, effect),
+        None => script.inspect(&input, scripts),
+    }
+    .map_err(|fault| {
         format!(
             "{:?} {} from {}: {fault}",
             attachment.event, script.source.virtual_path, script.source
@@ -287,7 +294,7 @@ impl InventoryReader {
                 {
                     return Err("Cannot use the portal here".into());
                 }
-                if !world.cache.door_states.is_open(d) {
+                let unlock = if !world.cache.door_states.is_open(d) {
                     d.may_open(
                         &world.cache.door_states,
                         world.cache.hour,
@@ -296,8 +303,10 @@ impl InventoryReader {
                         &world.cache.scripts,
                         from,
                         Actor::Player,
-                    )?;
-                }
+                    )?
+                } else {
+                    PortalUnlock::default()
+                };
                 let handler = d.on_use.clone().transpose()?;
                 let allowed = if let Some(trap) = self.object_trap(world, key)? {
                     self.use_trap(world, &trap)?
@@ -318,6 +327,7 @@ impl InventoryReader {
                     .cache
                     .door_states
                     .toggle_pose(d, world.cache.effect_time)?;
+                unlock.commit(&mut world.cache.scripts);
                 let sound = d
                     .sound_effect
                     .filter(|s| *s > 0)
@@ -474,18 +484,11 @@ impl InventoryReader {
             world.cache.inventory.container_art.insert(id, art);
             effects.redraw = true;
         }
-        if let (Some((id, flags)), Some(locked)) = (lock, context.locked) {
-            let states = &mut world.cache.door_states;
-            let was_locked = states.flags(id, flags) & 1 != 0;
-            if was_locked != locked {
-                let change = states.locks.entry(id).or_default();
-                change.locked = Some(locked);
-                if !locked {
-                    change
-                        .relock_at
-                        .insert(staged.game_second.saturating_add(3600));
-                }
-            }
+        if let (Some((id, flags)), Some(command)) = (lock, context.lock) {
+            world
+                .cache
+                .door_states
+                .script_lock(id, flags, command, staged.game_second);
         }
         world.cache.replace_scripts(staged);
         effects.apply(world);
@@ -550,6 +553,16 @@ pub(super) struct ObjectScriptEffects {
 }
 
 impl ObjectScriptEffects {
+    pub(super) fn take_portals(staged: &mut State) -> Self {
+        let mut portals = staged.portals.take().unwrap_or_default();
+        portals.retain(|p| p.toggled || p.off || p.lock.is_some());
+        Self {
+            redraw: !portals.is_empty(),
+            portals,
+            ..Default::default()
+        }
+    }
+
     fn apply_art(&mut self, inventory: &mut inventory::Session) {
         for (object, art, frame) in self.scenery.drain(..) {
             let changes = inventory.scenery_art.entry(object.map).or_default();
@@ -568,6 +581,14 @@ impl ObjectScriptEffects {
         }
         for portal in self.portals {
             let doors = &mut world.cache.door_states;
+            if let Some(command) = portal.lock {
+                doors.script_lock(
+                    abilities::LockId::Door(portal.object.record),
+                    portal.flags,
+                    command,
+                    world.cache.scripts.game_second,
+                );
+            }
             if portal.toggled {
                 doors.script_pose(&portal.object, Some(!portal.open));
             }
@@ -595,17 +616,7 @@ impl inventory::Session {
         previous: &State,
     ) -> Result<ObjectScriptEffects, String> {
         staged.actor_vicinity = None;
-        let mut effects = ObjectScriptEffects::default();
-        for portal in staged
-            .portals
-            .take()
-            .into_iter()
-            .flatten()
-            .filter(|p| p.toggled || p.off)
-        {
-            effects.portals.push(portal);
-            effects.redraw = true;
-        }
+        let mut effects = ObjectScriptEffects::take_portals(staged);
         if let Some(journey) = staged.journey.filter(|_| previous.journey.is_none()) {
             journey.destination.resolve_map(vfs)?;
             effects.destination = Some(journey.destination);
@@ -1072,6 +1083,18 @@ impl DoorStates {
             | if self.spell_holds.contains(&id) { 4 } else { 0 }
     }
 
+    fn script_lock(&mut self, id: abilities::LockId, flags: u32, command: ScriptLock, now: u64) {
+        let locked = command == ScriptLock::Lock;
+        let was_locked = self.flags(id, flags) & 1 != 0;
+        if was_locked != locked {
+            let change = self.locks.entry(id).or_default();
+            change.locked = Some(locked);
+            if command == ScriptLock::UnlockTemporarily {
+                change.relock_at.insert(now.saturating_add(3600));
+            }
+        }
+    }
+
     pub(super) fn expire_locks(&mut self, now: u64) -> bool {
         let mut closed = false;
         for (id, change) in &mut self.locks {
@@ -1106,7 +1129,7 @@ impl DoorStates {
             "locked":!self.developer_unlocked.contains(&door.id)&&locked(flags,cache.hour),
             "developer_unlock":self.developer_unlocked.contains(&door.id),"unlock_script":door.unlock_script,
             "key_id":door.key_id,"matching_key":cache.inventory.matching_key(door.key_id).map(|id| id.key()),
-            "unlock_check":check_handler(&door.unlock, cache.hour, &cache.scripts, door.tile, cache.player.as_ref().map(|p|p.tile())).err(),
+            "unlock_check":door.inspect_unlock(cache.hour, &cache.scripts, cache.player.as_ref().map(Player::tile), Actor::Player).err(),
             "destination":door.destination,"use_script":door.use_script,"use_source":door.on_use.as_ref().and_then(|h|h.as_ref().ok()).map(|h|super::super::diagnostics::source(&h.1.source)), "use_issue":door.on_use.as_ref().and_then(|h|h.as_ref().err())})
     }
 
@@ -1203,8 +1226,7 @@ impl DoorStates {
         {
             return Err("door is moving".into());
         }
-        let open = !self.is_open(door);
-        if open {
+        let unlock = if !self.is_open(door) {
             door.may_open(
                 self,
                 hour,
@@ -1212,8 +1234,10 @@ impl DoorStates {
                 scripts,
                 from,
                 actor,
-            )?;
-        }
+            )?
+        } else {
+            PortalUnlock::default()
+        };
         if door.frames.len() <= 1 {
             return Err(format!("{} cannot be moved", door.kind.name()));
         }
@@ -1222,7 +1246,9 @@ impl DoorStates {
             inventory.update_awards(&staged, scripts);
             *scripts = staged;
         }
-        self.toggle_pose(door, tick)
+        let open = self.toggle_pose(door, tick)?;
+        unlock.commit(scripts);
+        Ok(open)
     }
 
     fn toggle_pose(&mut self, door: &Door, tick: Duration) -> Result<bool, String> {
@@ -1257,6 +1283,8 @@ impl Door {
         crate::content::script::PortalTarget {
             object: self.script_object(&world.map),
             name: world.cache.structure(key).and_then(|s| s.fields.name),
+            flags: self.flags,
+            lock: None,
             open: world.cache.door_states.is_open(self),
             toggled: false,
             off: false,
@@ -1384,6 +1412,26 @@ impl Door {
         }
     }
 
+    fn inspect_unlock(
+        &self,
+        hour: u8,
+        scripts: &State,
+        from: Option<Tile>,
+        actor: Actor,
+    ) -> Result<PortalUnlock, String> {
+        let mut unlock = PortalUnlock::default();
+        check_handler_as(
+            &self.unlock,
+            hour,
+            scripts,
+            self.tile,
+            from,
+            actor,
+            Some(&mut unlock),
+        )?;
+        Ok(unlock)
+    }
+
     fn may_open(
         &self,
         states: &DoorStates,
@@ -1392,8 +1440,8 @@ impl Door {
         scripts: &State,
         from: Tile,
         actor: Actor,
-    ) -> Result<(), String> {
-        check_handler_as(&self.unlock, hour, scripts, self.tile, Some(from), actor)?;
+    ) -> Result<PortalUnlock, String> {
+        let unlock = self.inspect_unlock(hour, scripts, Some(from), actor)?;
         check_lock(
             self.kind.name(),
             states.flags(abilities::LockId::Door(self.id), self.flags),
@@ -1403,7 +1451,7 @@ impl Door {
         if let Some(Err(issue)) = &self.on_use {
             return Err(issue.clone());
         }
-        Ok(())
+        Ok(unlock)
     }
 
     fn index(&self, change: Change, tick: Duration) -> usize {
@@ -2124,7 +2172,10 @@ impl SectorCache {
                             tile,
                             Actor::Player,
                         )
-                        .map(|()| Some(destination)),
+                        .map(|unlock| {
+                            unlock.commit(&mut self.scripts);
+                            Some(destination)
+                        }),
                     );
                 }
                 let revision = self.inventory.revision;
@@ -2441,6 +2492,7 @@ pub(super) mod tests {
 
     mod arbalah;
     mod bank;
+    mod bates;
     mod combat_feedback;
     mod companion_passage;
     mod crash_site;
@@ -3103,6 +3155,26 @@ pub(super) mod tests {
                     })
                 ))
         );
+    }
+
+    #[test]
+    fn script_lock_commands_distinguish_temporary_and_permanent_unlocks() {
+        let id = abilities::LockId::Door((12, 34));
+        let mut states = DoorStates::default();
+        let flags = 0x11;
+        states.script_lock(id, flags, 0.into(), 100);
+        assert_eq!(states.flags(id, flags), 0x10);
+        states.expire_locks(3699);
+        assert_eq!(states.flags(id, flags), 0x10);
+        states.expire_locks(3700);
+        assert_eq!(states.flags(id, flags), flags);
+        states.script_lock(id, flags, 2.into(), 4000);
+        assert_eq!(states.flags(id, flags), 0x10);
+        assert!(states.locks[&id].relock_at.is_empty());
+        states.expire_locks(8000);
+        assert_eq!(states.flags(id, flags), 0x10);
+        states.script_lock(id, flags, 1.into(), 8100);
+        assert_eq!(states.flags(id, flags), flags);
     }
 
     #[test]

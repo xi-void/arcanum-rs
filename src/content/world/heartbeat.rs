@@ -117,6 +117,11 @@ impl InteractiveWorld {
         if program.code().loops_over_scenery() {
             staged.scenery = Some(self.script_scenery_vicinity(at)?);
         }
+        self.prepare_script_portals(program, at, staged);
+        Ok(())
+    }
+
+    pub(super) fn prepare_script_portals(&self, program: &Script, at: Tile, staged: &mut State) {
         if program.code().loops_over_portals() {
             staged.portals = Some(
                 self.cache
@@ -134,7 +139,6 @@ impl InteractiveWorld {
                     .collect(),
             );
         }
-        Ok(())
     }
 
     pub(super) fn script_scenery_vicinity(
@@ -212,6 +216,11 @@ struct Pending {
     due: Duration,
 }
 
+struct Encounter {
+    radius: u32,
+    due: Duration,
+}
+
 #[derive(Default)]
 pub(super) struct Scheduler {
     generation: Option<u64>,
@@ -221,9 +230,74 @@ pub(super) struct Scheduler {
     activated: BTreeSet<OriginalId>,
     pending: BTreeMap<OriginalId, Pending>,
     programs: BTreeMap<i32, Result<Arc<Script>, String>>,
+    encounters: BTreeMap<i32, Encounter>,
     history: std::collections::VecDeque<Value>,
 }
 impl Scheduler {
+    fn program(&mut self, vfs: &mut Vfs, script: i32) -> Result<Arc<Script>, String> {
+        self.programs
+            .entry(script)
+            .or_insert_with(|| {
+                let mut program = Script::load(vfs, script)?;
+                if let Some(radius) = program.heartbeat_range(vfs, script) {
+                    self.encounters.insert(
+                        script,
+                        Encounter {
+                            radius,
+                            due: Duration::ZERO,
+                        },
+                    );
+                }
+                Ok(Arc::new(program))
+            })
+            .clone()
+    }
+
+    // A member just outside the trigger can see a shared activation flag
+    // only after an in-range member runs. Order each configured group by
+    // distance within its own slots, leaving other callbacks in place.
+    fn order_encounters(
+        &mut self,
+        vfs: &mut Vfs,
+        cache: &SectorCache,
+        pc: Tile,
+        due: &mut [OriginalId],
+    ) {
+        let mut groups = BTreeMap::<i32, Vec<usize>>::new();
+        for (index, &id) in due.iter().enumerate() {
+            let pending = &self.pending[&id];
+            if !pending.first && self.encounters.is_empty() {
+                continue;
+            }
+            let Some(attachment) =
+                cache
+                    .scripts
+                    .heartbeat_attachment(id.key(), Event::Heartbeat, pending.scripts[1])
+            else {
+                continue;
+            };
+            let script = attachment.script;
+            // Discover range rules before the first callback, including on
+            // a reload inside the encounter. Dispatch reports load errors.
+            if !self.programs.contains_key(&script) {
+                let _ = self.program(vfs, script);
+            }
+            if self.encounters.contains_key(&script) {
+                groups.entry(script).or_default().push(index);
+            }
+        }
+        for slots in groups.into_values().filter(|slots| slots.len() > 1) {
+            let mut members: Vec<_> = slots.iter().map(|&i| due[i]).collect();
+            members.sort_by_key(|id| {
+                let key = self.pending[id].key;
+                pc.0.abs_diff(key.1.2).max(pc.1.abs_diff(key.1.1))
+            });
+            for (slot, id) in slots.into_iter().zip(members) {
+                due[slot] = id;
+            }
+        }
+    }
+
     pub(super) fn wander_goal(&self, id: OriginalId) -> Option<Tile> {
         self.pending.get(&id)?.wander
     }
@@ -764,12 +838,7 @@ impl InventoryReader {
             return Ok(None);
         }
         let script = attachment.script;
-        let program = w
-            .heartbeats
-            .programs
-            .entry(script)
-            .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
-            .clone()?;
+        let program = w.heartbeats.program(&mut self.vfs, script)?;
         if !program
             .code()
             .departure_to(&w.cache.scripts, &attachment, goal)
@@ -812,13 +881,15 @@ impl InventoryReader {
         let pc = w.cache.player.as_ref().unwrap().tile();
         let mut changed = self.finish_departures(w, pc, now);
         let settle = w.register_heartbeats(now);
-        let due: Vec<_> = w
+        let mut due: Vec<_> = w
             .heartbeats
             .pending
             .iter()
             .filter(|(_, p)| p.due <= now)
             .map(|(&id, _)| id)
             .collect();
+        w.heartbeats
+            .order_encounters(&mut self.vfs, &w.cache, pc, &mut due);
         for id in due {
             let p = w.heartbeats.pending.get_mut(&id).unwrap();
             let mut key = p.key;
@@ -866,7 +937,7 @@ impl InventoryReader {
                 .into_iter()
                 .enumerate()
             {
-                if !first && (index == 0 || dist > AI_RANGE) {
+                if !first && (index == 0 || dist > AI_RANGE && w.heartbeats.encounters.is_empty()) {
                     continue;
                 }
                 let Some(attachment) =
@@ -877,19 +948,24 @@ impl InventoryReader {
                     continue;
                 };
                 let script = attachment.script;
-                let program = w
-                    .heartbeats
-                    .programs
-                    .entry(script)
-                    .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
-                    .clone();
-                // Resolve one-shot placement choices on registration even
-                // outside the AI radius. Never advance ordinary distant AI.
-                if index == 1
-                    && dist > AI_RANGE
-                    && !program.as_ref().is_ok_and(|p| p.code().placement_choice())
-                {
-                    continue;
+                let program = w.heartbeats.program(&mut self.vfs, script);
+                if index == 1 {
+                    // Resolve the group together before turn-based combat can
+                    // pause other members' timers. Only the script can reveal
+                    // adjacent actors beyond the normal AI radius.
+                    let mut radius = AI_RANGE;
+                    if let Some(group) = w.heartbeats.encounters.get_mut(&script) {
+                        if group.due <= now {
+                            group.due = now + delay;
+                        }
+                        w.heartbeats.pending.get_mut(&id).unwrap().due = group.due;
+                        radius = radius.max(group.radius);
+                    }
+                    if dist > radius
+                        && !(first && program.as_ref().is_ok_and(|p| p.code().placement_choice()))
+                    {
+                        continue;
+                    }
                 }
                 let result = program
                     .as_ref()
@@ -1010,12 +1086,7 @@ impl InventoryReader {
             return true;
         };
         let script = attachment.script;
-        let program = w
-            .heartbeats
-            .programs
-            .entry(script)
-            .or_insert_with(|| Script::load(&mut self.vfs, script).map(Arc::new))
-            .clone();
+        let program = w.heartbeats.program(&mut self.vfs, script);
         let result =
             program.and_then(|p| self.run_heartbeat(w, key, &p, &attachment, now, w.viewport));
         w.heartbeats
@@ -1180,13 +1251,15 @@ impl InventoryReader {
                 w.cache.activate(&w.cache.active.clone());
             }
         }
-        let redraw = effects.redraw || teleport.is_some();
+        let redraw = effects.redraw || teleport.is_some() || !w.cache.scripts.spell_eyes.is_empty();
         if let Some(relocate) = teleport {
             relocate(&mut w.cache.inventory);
             w.cache.activate(&w.cache.active.clone());
         }
         spawn(w);
         effects.apply(w);
+        // Resolve spell visuals against the committed, newly visible actors.
+        self.present_script_eyes(w);
         Ok((
             run_default,
             redraw
