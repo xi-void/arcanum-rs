@@ -1253,7 +1253,7 @@ precedes ownership. The last three have f2676 and R1069.
 
 | Embedded title and slot | Map · tile · time | Future check |
 |---|---|---|
-| `housesign` · `000000000000000018f385bf7afac7c90001f96c00000002` | 5000 · (61995,65604) · 18:04:42 | Hover the residential sign and compare its address with the M92 shop sign control. |
+| `housesign` · `000000000000000018f385bf7afac7c90001f96c00000002` | 5000 · (61995,65604) · 18:04:42 | Hover the plaque at (61995,65605) twice. Expect 93 East End Avenue, The Zoological Society, and one town-map note. The nearby East End Avenue and Vermillion Road signs show names without adding notes. See [WORLD-015](KNOWN_ISSUES.md#world-015--tarant-residential-addresses). |
 | `laggymerchant` · `000000000000000018f3866c81f403a90001f96c00000006` | 5000 · (62035,65632) · 18:18:32 | At the Magick Shoppe, right-click several potions and watch the stock and gold update. The [M173 replay](PERFORMANCE_BASELINE.md#m173-magick-shoppe-purchases) uses the original 604 coins. |
 | `shadowshieldequipdoesnotwork` · `000000000000000018f3868cd2b4dbd90001f96c00000007` | 5000 · (62031,65623) · 18:29:55 | Candidate for reported `shadowshielddoesnotwork`. The player carries identified Shadow Shield prototype 8216. Try equipping, replacing, removing and reloading. |
 | `norepairmerchant` · `000000000000000018f38702cd2c3b110001f96c00000008` | 5000 · (62148,65689) · 07:36:52 | Select the docks junk dealer's repair response (D1994.21, reply 24). The original gear is undamaged. Check refusal and cancellation without payment. |

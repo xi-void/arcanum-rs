@@ -4775,6 +4775,55 @@ font = "body"
     }
 
     #[test]
+    #[ignore = "requires installed Classic HUD, Tarant and the housesign save"]
+    fn installed_m173_address_hud() {
+        use crate::viewer::interaction_tests::{resources, scene};
+        use arcanum_rs::content::{maps::Catalog, save, travel::Clock};
+
+        let saved = save::Store::user()
+            .unwrap()
+            .load("000000000000000018f385bf7afac7c90001f96c00000002")
+            .unwrap();
+        let mut world = scene(saved.tile, Some(&saved));
+        world.set_game_hour(Clock::from_save(saved.clock).hour(Duration::ZERO));
+        let mut reader = InventoryReader::new(resources());
+        let maps = Catalog::load(reader.resources()).unwrap();
+        let files = maps
+            .find(&saved.map)
+            .unwrap()
+            .files(reader.resources())
+            .unwrap();
+        let mut camera = files.bounds().camera(saved.tile).unwrap();
+        camera.follow(saved.camera_offset.unwrap());
+        let size = (1280, 720);
+        // Exposed pixel of the plaque beside the player at the saved camera offset.
+        world.update_hover(
+            Some((730, 287)),
+            size,
+            &camera,
+            Duration::ZERO,
+            Some(&mut reader),
+        );
+        let exam = reader.examined_object(&mut world).unwrap();
+        assert_eq!(exam.townmark.unwrap().1, (61995, 65605));
+        for mut hud in [
+            Hud::load(&ThemeSource::hud(), reader.resources(), Some(100)).unwrap(),
+            readable_hud(reader.resources()),
+        ] {
+            hud.layout(size);
+            assert_eq!(hud.object_context(Some(&exam)).as_deref(), Some(""));
+            let i = hud.placed_bound(Binding::ObjectContext).unwrap();
+            let component = &hud.components[i];
+            assert_eq!(component.label.as_ref().unwrap().value, exam.name);
+            let [width, height] = component.config.size;
+            assert!((1..=height).contains(&component.text_height(width)));
+            assert!(ink_bounds(&component.art.decoded.frame).is_some());
+            hud.object_context(None);
+            assert!(hud.components[i].label.as_ref().unwrap().value.is_empty());
+        }
+    }
+
+    #[test]
     #[ignore = "requires installed Classic HUD and Flare12 ART"]
     fn installed_map_description_centers_ink_in_classic_message_frame() {
         let mut game =
