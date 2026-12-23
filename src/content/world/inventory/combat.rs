@@ -1491,7 +1491,12 @@ impl InventoryReader {
         {
             object_request = Some(key).filter(|&k| w.attackable_structure(k));
         }
-        let attempted = if let Some(key) = object_request {
+        // CE keeps the active attack goal through the swing. Consume repeat
+        // orders here so they neither restart the pose nor fire on a later tick.
+        let c = &w.cache.inventory.combat;
+        let attempted = if c.timed() && c.player_striking(now) {
+            Ok(())
+        } else if let Some(key) = object_request {
             self.act_target(w, None, None, Some(key), now)
         } else if let Some(id) = request {
             self.order_attack(w, id, now)

@@ -1225,6 +1225,11 @@ mod tests {
             assert!(damage(&w) > before);
             assert!(w.combat_ap().unwrap() < ap);
             let after = damage(&w);
+            let remaining = w.combat_ap();
+            assert!(w.combat_click(control));
+            reader.tick_combat(&mut w, now + Duration::from_millis(1));
+            assert_eq!(w.combat_ap(), remaining);
+            assert_eq!(damage(&w), after);
             reader.tick_combat(&mut w, now + Duration::from_secs(4));
             assert_eq!(damage(&w), after);
             w.cache.inventory.combat.leave();

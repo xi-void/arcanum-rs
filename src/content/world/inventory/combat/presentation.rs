@@ -175,6 +175,12 @@ impl Motion {
     }
 }
 impl Combat {
+    pub(super) fn player_striking(&self, now: Duration) -> bool {
+        self.poses
+            .get(&None)
+            .is_some_and(|p| matches!(p.action, Action::Strike) && p.animating(now))
+    }
+
     pub(in crate::content::world) fn blocks_gait(&self, actor: Actor, now: Duration) -> bool {
         self.poses.get(&actor).is_some_and(Motion::hold) || self.getting_up(actor, now)
     }
@@ -899,6 +905,73 @@ impl InteractiveWorld {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires installed Widower and player attack ART"]
+    fn installed_rapid_clicks_preserve_the_paid_player_strike() {
+        for fast_turn_based in [false, true] {
+            let tile = (80, 102);
+            let (mut w, mut r) = npc::tests::scene_at("5011", Some(tile), None);
+            let id = w.cache.inventory.state.generated_id();
+            r.prepare_script_spawns(&w, &[(28372, tile)]).unwrap()(&mut w);
+            let key = w.actor_order(id).unwrap();
+            let target = r.fighter(&w, Some(id)).unwrap();
+            let adjacent = (0..8)
+                .filter_map(|dir| interaction::neighbor(target.tile, dir))
+                .find(|&at| attack_reachable(&w, at, &target, 1))
+                .unwrap();
+            w.cache.player.as_mut().unwrap().relocate(adjacent);
+            w.set_combat_mode(CombatMode {
+                turn_based: true,
+                fast_turn_based,
+            });
+            w.toggle_combat();
+            w.set_force_attack(true);
+            r.engage(&mut w, id, false, None).unwrap();
+            // Leave enough AP for multiple swings so exhaustion cannot mask a restart.
+            w.cache.inventory.combat.ap = 20;
+            let attacks = |w: &InteractiveWorld| {
+                w.cache
+                    .inventory
+                    .combat
+                    .history
+                    .iter()
+                    .filter(|e| e["event"] == "attack" && e["attacker"] == "player")
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
+            let start = Duration::from_secs(1);
+            assert!(w.combat_click(key));
+            r.tick_combat(&mut w, start);
+            let first = attacks(&w);
+            assert_eq!(first.len(), 1, "{}", w.combat_report());
+            let cost = first[0]["cost"].as_i64().unwrap() as i32;
+            assert_eq!(w.combat_ap(), Some(20 - cost));
+            let strike = &w.cache.inventory.combat.poses[&None];
+            assert!(matches!(strike.action, Action::Strike));
+            let end = start + strike.clip.period() * strike.clip.frames.len() as u32;
+            let rng = w.cache.inventory.skill_random;
+            for now in [
+                start + Duration::from_millis(1),
+                end - Duration::from_millis(1),
+            ] {
+                assert!(w.combat_click(key));
+                r.tick_combat(&mut w, now);
+                assert_eq!(w.combat_ap(), Some(20 - cost));
+                assert_eq!(w.cache.inventory.combat.poses[&None].start, start);
+                assert_eq!(w.cache.inventory.skill_random, rng);
+                assert_eq!(attacks(&w), first);
+            }
+            // A discarded click cannot fire later. A fresh click at expiry can.
+            r.tick_combat(&mut w, end);
+            assert_eq!(attacks(&w), first);
+            assert!(w.combat_click(key));
+            r.tick_combat(&mut w, end);
+            assert_eq!(attacks(&w).len(), 2);
+            assert_eq!(w.combat_ap(), Some(20 - 2 * cost));
+            assert_eq!(w.cache.inventory.combat.poses[&None].start, end);
+        }
+    }
 
     #[test]
     #[ignore = "requires the installed original game"]
