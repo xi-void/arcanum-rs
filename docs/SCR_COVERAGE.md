@@ -12,15 +12,19 @@ following failures in native play. The installed VFS confirms the winning
 resources. These are context-specific limits of existing handlers.
 [Checkpoints](SAVEGAMES.md#tarant-and-cumbria-playtest)
 
-* **S1160 · DLG-014.** Clicking an interior guard reached
-  `scr/01160bateshouseguarddialog.scr` in `Arcanum2.dat`, unresolved
-  condition 21 at statement 0. CE's `SCT_OBJ_IS_WIELDING_ITEM` checks
-  the object name in slots 1000–1008 for each subject. At least one must
-  match, and all must match unless the focus allows any. The [RS interpreter](../src/content/script.rs)
-  checks worn names for tile events and individual interaction actors.
-  Those checks do not resolve this group predicate. Compare equipped
-  and carried items across the party. The later [hostility on approach](KNOWN_ISSUES.md#bates-mansion-guards)
-  needs an independent trace.
+* **S1160 · DLG-014.** [CE condition 21](https://github.com/xi-void/arcanum-ce/blob/main/src/game/script.c#L926-L953)
+  looks for an object name in equipped slots 1000–1008. For a player
+  trigger, the [RS interpreter](../src/content/script.rs) checks the
+  player and active followers. Focus 13 requires every member to match,
+  focus 14 any member. A speaking follower counts once. Packed items
+  and substitute stock do not count. S1160.0 requires everyone to wear
+  name 2805 (Servant's Clothes for Gilbert Bates Estate). It floats
+  D1160.1 for servants or D1160.2 for citizens.
+* **S2833 · [NPC-015](KNOWN_ISSUES.md#bates-mansion-guards).** Upstairs
+  guards check sight before the estate flags. On the intrusion route
+  the disguise check at statement 10 concerns the triggerer alone.
+  Without disguise or admission, statement 14 calls S1160 at statement 4,
+  bypassing the greeting and issuing the attack.
 * **S1151 · LOCK-001.** `Unlock scr/01151batesmansiondoor.scr` in
   `Arcanum2.dat` stopped at action 5, statement 1 with f1024 set.
   CE's `SAT_REMOVE_THIS_SCRIPT` clears the current attachment and

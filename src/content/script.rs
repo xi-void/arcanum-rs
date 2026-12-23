@@ -725,6 +725,23 @@ impl Slot {
 }
 
 impl State {
+    // SFO_*_IN_GROUP includes the triggerer and their followers. Dialogue
+    // inventories give a speaking follower side 1 instead of a second
+    // inventory among sides 3+. Side 2 is substitute shop stock.
+    fn player_group_wears(&self, name: u32, any: bool) -> Option<bool> {
+        let facts = self.interaction.as_ref()?;
+        let speaker = &facts.speaker.as_ref()?.owner;
+        let mut sides = std::iter::once(0)
+            .chain(self.following(speaker).then_some(1))
+            .chain((3..=u8::MAX).take(facts.item_followers.len()));
+        let wears = |side| facts.worn.contains(&(side, name));
+        Some(if any {
+            sides.any(wears)
+        } else {
+            sides.all(wears)
+        })
+    }
+
     pub(super) fn replace_attachment(&mut self, attachment: &Attachment, script: i32) {
         self.replacements
             .entry(attachment.owner.clone())
@@ -2120,6 +2137,11 @@ impl Code {
                             view.state().tile_worn.as_ref()?
                         };
                         Some(worn.contains(&u32::try_from(name).ok()?))
+                    })
+                }
+                21 if matches!(cond.focus(0), 13 | 14) && input.triggerer == Actor::Player => {
+                    value(cond, 1).and_then(|name| {
+                        view.state().player_group_wears(u32::try_from(name).ok()?, cond.focus(0) == 14)
                     })
                 }
                 21 => actor(cond.focus(0))
@@ -5665,6 +5687,75 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn group_equipment_checks_each_wearer_and_ignores_carried_items() {
+        let owner = attachment("speaker", Event::Dialogue);
+        let input = invocation(&owner);
+        let mut state = State {
+            interaction: Some(Interaction {
+                speaker: Some(Speaker {
+                    owner: owner.owner.clone(),
+                    vicinity: vec![],
+                    health: BTreeMap::new(),
+                    player_controlled: BTreeSet::new(),
+                }),
+                item_followers: [1, 2]
+                    .map(|n| crate::sector::objects::OriginalId {
+                        kind: 2,
+                        payload: [n; 16],
+                    })
+                    .to_vec(),
+                items: vec![(0, 42, "pack".into()), (3, 42, "follower pack".into())],
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let test = |focus: u32| {
+            fixture(
+                1,
+                &[(64, 21), (68, focus | 0x300), (80, 42), (108, 2), (152, 1)],
+            )
+        };
+        let every = test(13);
+        let any = test(14);
+        let check = |state: &mut State, sides: &[u8], all, one| {
+            state.interaction.as_mut().unwrap().worn =
+                sides.iter().map(|&side| (side, 42)).collect();
+            for (script, run_default) in [(&every, all), (&any, one)] {
+                assert_eq!(
+                    script.inspect(&input, state).unwrap().outcome,
+                    Outcome::Return { run_default },
+                    "worn by {sides:?}"
+                );
+            }
+        };
+        check(&mut state, &[1, 2], false, false);
+        check(&mut state, &[0], false, true);
+        check(&mut state, &[3], false, true);
+        check(&mut state, &[4], false, true);
+        check(&mut state, &[0, 3], false, true);
+        check(&mut state, &[0, 3, 4], true, true);
+        state.interaction.as_mut().unwrap().item_followers.clear();
+        check(&mut state, &[0], true, true);
+        // A speaking follower already has an inventory on side 1.
+        state.followers.insert(
+            owner.owner.clone(),
+            party::Follower {
+                name: 7,
+                leader_level: 1,
+                scripted: false,
+                forced: false,
+                waiting: false,
+                dead: false,
+                orders: Default::default(),
+            },
+        );
+        check(&mut state, &[0], false, true);
+        check(&mut state, &[0, 1], true, true);
+        state.followers.get_mut(&owner.owner).unwrap().waiting = true;
+        check(&mut state, &[1], false, false);
+    }
+
+    #[test]
     fn tile_equipment_tests_distinguish_the_player_from_the_triggerer() {
         let tile = attachment("tile", Event::Tile);
         let state = State {
@@ -6182,6 +6273,75 @@ pub(super) mod tests {
             [Transfer::Reaction(-55), Transfer::Attack]
         );
         assert!(state.detached[&guard.owner].contains(&Event::WillKos));
+    }
+
+    #[test]
+    #[ignore = "requires installed Bates mansion guard scripts"]
+    fn installed_m172_guard_disguise_and_permission() {
+        let mut vfs = Vfs::from_game(
+            std::env::var_os("ARCANUM_GAME_DIR").unwrap(),
+            crate::vfs::Policy::Ce,
+        )
+        .unwrap();
+        let mut guard = attachment("guard", Event::Dialogue);
+        guard.script = 1160;
+        let greeting = Script::load(&mut vfs, guard.script).unwrap();
+        let mut sight = attachment("guard", Event::WillKos);
+        sight.script = 2833;
+        let kos = Script::load(&mut vfs, sight.script).unwrap();
+        let follower = crate::sector::objects::OriginalId {
+            kind: 2,
+            payload: [7; 16],
+        };
+        // The greeting checks the entire group. The upstairs Will KOS
+        // script checks only the triggerer's disguise after checking sight.
+        for (wearers, line, admitted_stop, uninvited_stop) in [
+            (&[][..], 2, 13, 15),
+            (&[0][..], 2, 11, 11),
+            (&[3][..], 2, 13, 15),
+            (&[0, 3][..], 1, 11, 11),
+        ] {
+            let mut state = State {
+                interaction: Some(Interaction {
+                    speaker: Some(Speaker {
+                        owner: guard.owner.clone(),
+                        vicinity: vec![],
+                        health: BTreeMap::new(),
+                        player_controlled: BTreeSet::new(),
+                    }),
+                    item_followers: vec![follower],
+                    worn: wearers.iter().map(|&side| (side, 2805)).collect(),
+                    items: vec![(0, 2805, "shirt".into()), (3, 2805, "uniform".into())],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            state.write(&guard, Slot::GlobalFlag(2117), 1).unwrap();
+            greeting
+                .execute_in(&mut vfs, &invocation(&guard), &mut state)
+                .unwrap();
+            assert_eq!(state.speeches.pop().unwrap().line, line);
+            for (sees, admitted, statement) in [
+                (false, false, 3),
+                (true, true, admitted_stop),
+                (true, false, uninvited_stop),
+            ] {
+                let mut check = state.clone();
+                check
+                    .write(&guard, Slot::GlobalFlag(1024), i32::from(admitted))
+                    .unwrap();
+                check.interaction.as_mut().unwrap().sees_player = Some(sees);
+                let run = kos
+                    .execute_in(&mut vfs, &invocation(&sight), &mut check)
+                    .unwrap();
+                assert_eq!(run.statement, statement);
+                let facts = check.interaction.unwrap();
+                assert_eq!(
+                    facts.operations.contains(&Transfer::Attack),
+                    statement == 15
+                );
+            }
+        }
     }
 
     #[test]
