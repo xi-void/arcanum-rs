@@ -1227,15 +1227,23 @@ at (97,84). Click a nearby guard after reloading. Expect an overhead
 greeting and no attack. The [servant greeting](SCR_COVERAGE.md#tarant-script-diagnostics)
 requires the whole group to wear the estate outfit.
 
-**Mansion.** From the guard snapshot onward in this table, S1692.0
-has botched 1040 and 1041 remains botched. The gate and sale saves have
-story 4, 1012 Completed, f1024 set and S1037.10 pending at second
-1792171. Both pre-sale controls lack f2676 and R1069. Neither establishes
-when the Human Noble first became visible. They hold 91,589 gold, below
-the reported 100,000 price. The owner slot holds 1,588. These snapshots
-cannot measure the payment. Use a funded copy to check a single debit,
-key 4423, the reputation and later access with both gate states.
-[Guard and gate scripts](SCR_COVERAGE.md#tarant-script-diagnostics) ·
+**Mansion sale.** From the guard snapshot onward, S1692.0 has botched
+1040 and 1041 remains botched. The gate and sale saves have story 4,
+1012 Completed, f1024 and f1009 set and S1037.10 pending at second
+1792171. The pre-sale saves hold 91,589 gold. The original owner slot
+holds 1,588. Only the [funded replays](../src/content/world/interaction/tests/bates/sale.rs)
+measure the debit, from 150,000 to 50,000 via D2890.33. They check
+f2676, R1069, key 4423 on the ring and whether a second sale is possible.
+
+Run the ignored `installed_m172_sale_` tests with the factory, gate,
+seller and owner saves in an isolated store. Set `ARCANUM_M172_SALE_EXPORT=1`
+to write two new slots from the intact route. In `M172 - Approach Bates mansion seller`
+the player is 31 tiles away at (61997,65629). Move one tile toward
+(61997,65598) to activate Moreau, then approach to speak. In
+`M172 - Bates estate owner at gate` the player has already bought the
+estate and left the seller. Check the reputation, gate access in both
+directions and a return visit after saving to a new slot.
+[Sale and gate scripts](SCR_COVERAGE.md#tarant-script-diagnostics) ·
 [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale)
 
 ### Tarant interaction checkpoints

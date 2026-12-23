@@ -25,9 +25,10 @@ provide checkpoints for comparison. No new automated replay is claimed.
   guards were neutral at first, failed dialogue at S1160 and attacked
   on approach. After Bates died, the player destroyed the unusable
   entrance door to leave. The Human Noble appeared at close range.
-  Paying 100,000 gold awarded **Owner of the Bates Mansion**. Compare
-  activation distance, refusal, key, repeat access and the intact gate
-  separately. [Estate evidence](SAVEGAMES.md#factory-and-mansion-checkpoints)
+  Paying 100,000 gold awarded **Owner of the Bates Mansion**. The
+  [M172 replay](KNOWN_ISSUES.md#bates-mansion-sale) now covers activation
+  at 30 tiles, refusal, key ownership and return through both gate states
+  after reload. [Estate evidence](SAVEGAMES.md#factory-and-mansion-checkpoints)
 * **Lianna Pel Dar and Maximillian.** The maintainer spoke with
   Maximillian, returned to Lianna in Dernholm and completed the quest.
   [`liana`](SAVEGAMES.md#lianna-and-schuyler-checkpoints) precedes her
@@ -210,7 +211,7 @@ Bates jobs and wrong-side entry are in §1. The Boil, fences and party scenes ha
 | 1144 Wheeler · kill Throgg | D2028–29,2026,2060 S2040,2051,2138 | After strike, obtain entry, kill leader and report vs rival deals. | 1246 · 10900/−150, S2051 has two F sites | U. Check killer and award count. |
 | 1145 Wheeler · surrender | D2028,2026,2060 S2048,2051,2138 | Persuade Donn to emerge, distinguish betrayal, fighting and inciting attack. | 1246 · 10900/0, riot alternative R1043 F | U. Guard orders and actual survival. |
 | 1146 Babcock · escape | D2029,2026,2060 S2040,2048,2139,2927 | Use councillor's key, agree on night escape instead of turning over Donn. Refusal or sponsor death can botch. | 246 · 10900/+100, cooperation F | U. Verify departure, faction and slide. |
-| U10 Bates estate | D2890 S1037 | After owner's death check sale eligibility, pay vs decline, revisit ownership and guards. | key 4423, f2676, R1069 | P n [close approach, purchase and reputation](#tarant-and-cumbria-native-routes). s f2676 and R1069. NPC-011 distance open. BM downstream candidate. |
+| U10 Bates estate | D2890 S1037 S2891 S1338 | After owner's death check sale eligibility, pay vs decline, revisit ownership and guards. | key 4423, f2676, R1069 | P n [purchase and reputation](#tarant-and-cumbria-native-routes). a [NPC-011](KNOWN_ISSUES.md#bates-mansion-sale) activation, refusal, full price, departure and gate access after reload. Discounts and guard response to ownership remain open. |
 | U11 Vermillion reservations | D1751,1750,2233,1752–54,2237–39 | Buy for eligible group, cancel or refund, compare aptitude, invisibility, fares, conductors and destination transfer. | reservation ledger, gold, roster, travel | P n/a M157 TR purchase/refund only. Rail Use and travel open. |
 | 1104 Jenks · assassinate King Farad | D1602,1563,1515,1640 S1516,1642,2172,2952 | After Willoughsby, accept vs decline. D1602.164–166 leads 2143/44/42. Bullors' dock crate vs Vernon's key 4425. Kill king and return. Can wreck diplomacy 1098. | 1246 · 10900/−350, R1055, 5000/20000g F on report | U. Fork before agreement and death. |
 
