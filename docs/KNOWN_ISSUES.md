@@ -1571,13 +1571,19 @@ edge, and (560, 360) on open floor.
 
 ### PERF-002 — Magick Shoppe purchase latency
 
-**P2 · Open, uninstrumented native observation, 22 December.** The player
-noticed a delay of about one third of a second after right-clicking to buy.
-From [`laggymerchant`](SAVEGAMES.md#tarant-interaction-checkpoints), time
-repeated release purchases from input to the first updated frame. Separate
-pricing, [transfer](../src/content/world/inventory/trade.rs), inventory
-refresh and rendering. Check gold, stock and quantities after reload.
-M113 measured movement and idle frame rate. TRADE-002 concerns opening barter.
+**P2 · Resolved in M173.** The player reported a pause
+of about a third of a second on each right-click purchase. Rebuilding the
+two panes reread the item ART tables for every icon, even when the frame
+was already loaded. Inventory layout and drawing now share the reader's
+cache. Each pane reuses player statistics for display and each transaction
+still checks its own price.
+
+The [release replay](PERFORMANCE_BASELINE.md#m173-magick-shoppe-purchases)
+of [`laggymerchant`](SAVEGAMES.md#tarant-interaction-checkpoints) reduced
+median CPU time from 321 ms to 26 and 56 ms in two runs. Six purchases
+preserved both balances, item identities and remaining stock after reload.
+The maintainer confirmed the improvement in native play. TRADE-002
+concerns opening barter.
 
 ### TRADE-002 — Barter dialogue response requires a second click
 

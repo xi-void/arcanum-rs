@@ -96,6 +96,8 @@ type FrameKey = (String, usize, u8, Reflection, u8);
 #[derive(Default)]
 pub(super) struct FrameCache {
     frames: BTreeMap<FrameKey, (Weak<LoadedFrame>, u64)>,
+    // The four item ART name tables follow the same mount lifetime as the frames.
+    item_tables: BTreeMap<&'static str, crate::mes::Mes>,
     // Strong references in least-recently-used order. An evicted frame can
     // still be shared with a sector that is displaying it.
     recent: BTreeMap<u64, Arc<LoadedFrame>>,
@@ -106,6 +108,18 @@ pub(super) struct FrameCache {
 }
 
 impl FrameCache {
+    pub(super) fn item_table(
+        &mut self,
+        vfs: &mut Vfs,
+        path: &'static str,
+    ) -> Result<&crate::mes::Mes, Error> {
+        use std::collections::btree_map::Entry;
+        Ok(match self.item_tables.entry(path) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(super::load_mes(vfs, path)?.mes),
+        })
+    }
+
     pub(super) fn stats(&self) -> FrameCacheStats {
         self.stats
     }

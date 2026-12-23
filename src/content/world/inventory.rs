@@ -1141,8 +1141,12 @@ impl InventoryReader {
         {
             container.check_access(world, id, world.cache.hour)?;
         }
-        let mut layout =
-            records.layout(&world.cache.inventory.state, &owner, container.as_ref())?;
+        // Computing the footprint of an original item needs the same ART as
+        // drawing it. Return the reader's cache even if layout fails.
+        records.frames = std::mem::take(&mut self.frames);
+        let layout = records.layout(&world.cache.inventory.state, &owner, container.as_ref());
+        self.frames = records.frames;
+        let mut layout = layout?;
         let wearer = target.filter(|id| {
             trading.is_none()
                 && (world.stealing_from(*id)
@@ -1208,6 +1212,7 @@ impl InventoryReader {
             .equipment_change(wearer, EquipmentSlot::Shield)
             .is_some();
         let examiner = wearer.map(|_| world.character_statistics());
+        let player_stats = examiner.as_ref().unwrap_or(&stats);
         for (item, slot, cells, equipped) in grid_items.chain(equipped_items) {
             if !item_visible(item) {
                 continue;
@@ -1219,7 +1224,7 @@ impl InventoryReader {
                 if equipped.is_some() {
                     &stats
                 } else {
-                    examiner.as_ref().unwrap_or(&stats)
+                    player_stats
                 },
             );
             let icon = super::super::inventory::inventory_frame(
@@ -1231,9 +1236,11 @@ impl InventoryReader {
                     .or(item.inventory_art),
             )
             .map_err(|error| error.to_string());
-            let quote = world
-                .trading()
-                .then(|| world.quote(item, trading.is_some()).map(|(p, _)| p));
+            let quote = world.trading().then(|| {
+                world
+                    .quote_with_stats(item, trading.is_some(), player_stats)
+                    .map(|(p, _)| p)
+            });
             let mut detail = examination.detail();
             let msr_warning = item
                 .weapon_min_strength(stats.aptitude, shield)
