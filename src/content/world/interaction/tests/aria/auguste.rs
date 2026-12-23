@@ -1,7 +1,7 @@
 use super::*;
 use npc::tests::actors;
 
-fn report() -> save::State {
+pub(super) fn report() -> save::State {
     // The Aria replay generates a different slot ID in each isolated store.
     let store = save::Store::user().unwrap();
     let slot = store
@@ -17,7 +17,7 @@ fn report() -> save::State {
     store.load(&slot.id).unwrap()
 }
 
-fn accuse(s: &save::State, choice: i32) -> (InteractiveWorld, InventoryReader) {
+pub(super) fn accuse(s: &save::State, choice: i32) -> (InteractiveWorld, InventoryReader) {
     let (mut w, mut r) = restore(s);
     status(&w, 1001, Status::Achieved);
     status(&w, 1002, Status::Unknown);

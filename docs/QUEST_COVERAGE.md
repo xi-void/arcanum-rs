@@ -326,7 +326,7 @@ Save **before introductions at Malloy's pub**. The halfling points to Tears, the
 | U18 Foster and false journalist | D2085,1963,1894 | Revisit Tyron's home after island. Challenge substitute, keep 5247 or sell to Sam Longwell, ask Tarantian later. | evidence lost, possible 100g | U. Check impostor disappearance and skull resale. |
 | 1100 Henderson · Whytechurch murders | D1518,2748 S1534,1523,1528,1524,2131 | Inspect trapdoors and blood vs question spirits. Obtain sewer entry. Kill Vincent with Xerxes vs release demon and kill separately. | 1246 · 8500/+100, R1052, 2000g report | U. Check party last hit and investigator refusal. |
 | 1103 Eakins · Blade of Xerxes | D1519,1908,2715,2748 S1891,2722,2734,1556 | Learn demon name. Visit university, telegram or book, travel to Pit of Fires. Obtain blade, equip before 1100. | 124 · 8500/0, weapon and permission lead | U. Check early recovery and alternative item. |
-| U19 Auguste · return Aria's amulet | D1005 S1028–29 | Search **Razors Pointe**, not the Ancient Shipwreck. Give 2802, report location only or retain for 1001. | 500g at 153 and 500g at 156 via float, separate 100–300g branches | U. Check order relative to revenge. |
+| U19 Auguste · return Aria's amulet | D1005 S1028–29 | Examine 2802 from **Razors Pointe**. Tell Auguste about the wreck, then give or keep the amulet. Praetor accepts the report either way. | 500g at 153 and 500g at 156, +10 reaction. News can earn another 100–300g. | N n/a [Amulet return](#m174-amulet-return) passed native acceptance. Replays cover possession, bargaining, both report orders, revenge and reload. |
 | U20 Renford and Tarry · beans | D1922,1924 | Hear park story, buy three 5677 for 1000g vs steal/decline. | unidentified restorative items | U. Test identification and use. |
 | 1135 Trevor Lynwood · Lethe Wyvern | D2267 S2269,2519 | Roseborough inn, accept camera, target roaming beast alive, return 5669. Compare destroyed camera or premature kill. | 12346 · 6400/+10, sighting area 49 | U |
 | 1157 Renzo · frame Frederik | D2754–55,2762 S2756–61 | Rumor 1185 to Thieves Cave, use small race or Shrink twice. Plant 5696, notify captain and report f2638. Betray thieves or lose witness. | 1246 · 4600/+50, alternate cash 150g, D2754.120 gives 300g with 6 | U. Compare reverse pickpocket vs ordinary transfer. |
@@ -606,31 +606,30 @@ routes remain open.
 
 **M174.** [Native confirmation](#tarant-and-cumbria-native-routes) moves
 1070 and 1164 from P to N. The separate 1072 encounter order stays U.
-With both reports to Praetor covered, [Princess Aria](#m174-princess-aria)
-and [Prince Auguste](#m174-prince-auguste) now count as N. The separate
-amulet return (U19) stays U.
+[Princess Aria](#m174-princess-aria), [Prince Auguste](#m174-prince-auguste)
+and the [amulet return](#m174-amulet-return) (U19) now count as N.
 
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 8 | 5 | 0 | 29 | 1 | 110 |
+| Regional side quests including Underground | 101 | 52 | 153 | 9 | 5 | 0 | 29 | 1 | 109 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **9** | **6** | **0** | **78** | **17** | **156** |
+| **Total** | **153** | **113** | **266** | **10** | **6** | **0** | **78** | **17** | **155** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
 | Formal journal candidates | 153 | 10 | 52 | 0 | 91 |
-| All non-journal records | 113 | 5 | 26 | 17 | 65 |
-| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 5 | 26 | 1 | 62 |
-| Same, excluding the 21 rumor assignments | 73 | 5 | 26 | 1 | 41 |
-| **Active regional and companion queue** | **185** | **14** | **38** | **1** | **132** |
+| All non-journal records | 113 | 6 | 26 | 17 | 64 |
+| Significant unlogged main, regional and companion encounters including fence jobs | 94 | 6 | 26 | 1 | 61 |
+| Same, excluding the 21 rumor assignments | 73 | 6 | 26 | 1 | 40 |
+| **Active regional and companion queue** | **185** | **15** | **38** | **1** | **131** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The nine N records are M04, U04, U13, 1000, 1001, 1002, 1003, 1070 and 1164. B covers the 16 college trials and U26.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The ten N records are M04, U04, U13, U19, 1000, 1001, 1002, 1003, 1070 and 1164. B covers the 16 college trials and U26.
 
 ## Checkpoint key
 
@@ -785,7 +784,7 @@ checkpoint in an isolated save store and `ARCANUM_M174_EXPORT=1` to
 create four new slots. Use **M174 - Praetor offers Aria**, **M174 - Auguste
 in Caladon**, **M174 - Razors Pointe** and **M174 - Report to Praetor**
 for the rows above. Keep the report slot for the accusation and revenge
-route (1002). Returning the amulet to Auguste (U19) is a separate choice.
+route (1002) and the separate [amulet return](#m174-amulet-return) (U19).
 
 ### M174 Prince Auguste
 
@@ -810,7 +809,38 @@ If Praetor dies after Auguste but before payment, S2115 botches 1002.
 Quest 1001 stays Completed and the player receives no bounty.
 
 The replay skips travel between castles and uses combat impacts directly.
-Returning the amulet to Auguste (U19) remains a separate check.
+See [U19](#m174-amulet-return) for returning the amulet during revenge.
+
+### M174 Amulet return
+
+**U19 · Native acceptance passed on 24 December 2026.** The maintainer
+confirmed the hand-in to Auguste. The alternate choices, rewards and
+reload checks below come from the installed replays.
+
+Examine Aria's amulet in the backpack
+to set f2696. Auguste then offers the amulet topic on first meeting (19)
+or on a later visit (40). If he previously told you about the Elizabeth
+Dane, choose the news about the ship (38). Reporting the wreck at Razors
+Pointe (148) puts Auguste into mourning. Only a party carrying the amulet
+(name 2802) can offer it at 153. Choosing 154 keeps it and closes the
+opportunity. On the next visit you can only offer condolences (5).
+
+| M174 checkpoint | Observed result |
+|---|---|
+| Return Aria's amulet | Choose 3 → 38 → 148 → 153. Auguste takes the original amulet and gains +10 reaction. Reply 153 and the floating thanks at 156 each pay 500 gold, for 1,000 total. |
+| Auguste in mourning | After reload Auguste still owns the amulet. Condolences pay nothing. XP, alignment and both quest states are unchanged. |
+| Report without amulet | Praetor still offers the truth (193) and the accusation (194). Telling the truth completes 1001 and pays 250 gold. The amulet can also be returned after telling the truth. |
+| Amulet during revenge | After accusing Auguste and accepting revenge, returning the amulet leaves 1002 Accepted. Killing him still advances it to Achieved. |
+
+Asking for money for the news (150) pays separately. The replay covers
+the 100-gold counteroffer after a failed demand, 200 gold at Haggle 10+
+and 300 gold at Haggle 15+ followed by the hand-in for 1,300 total.
+
+Run the ignored [`installed_m174_u19_` tests](../src/content/world/interaction/tests/aria/amulet.rs)
+with isolated copies of [M163 - Return to Praetor](SAVEGAMES.md#m163-praetor-playtest)
+and [M174 - Report to Praetor](#m174-princess-aria). Set
+`ARCANUM_M174_EXPORT=1` to create the four slots above. The replays skip
+travel, vary Haggle directly and use combat impacts for the revenge check.
 
 ### M168 Hallaway and Garret
 

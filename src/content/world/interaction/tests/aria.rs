@@ -3,6 +3,7 @@ use crate::content::quest::Status;
 use praetor::{offered, replies, status};
 use shrouded_hills::{arrive, checkpoint, restore, talk};
 
+mod amulet;
 mod auguste;
 
 const RETURN: &str = "000000000000000018f258eaf358951b000e956b00000001";
