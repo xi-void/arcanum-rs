@@ -313,6 +313,7 @@ pub struct InteractiveWorld {
     pub(super) farewell: Option<super::npc::Farewell>,
     pub(super) world_map_request: bool,
     pub(super) follower_sheet_request: Option<String>,
+    pub(super) schematic_request: Option<String>,
     pub(super) heartbeats: super::heartbeat::Scheduler,
     pub(super) dialogue_status: Option<serde_json::Value>,
     pub(super) follower_aim: Option<(crate::sector::objects::OriginalId, bool)>,
@@ -419,6 +420,7 @@ impl InteractiveWorld {
             farewell: None,
             world_map_request: false,
             follower_sheet_request: None,
+            schematic_request: None,
             heartbeats: Default::default(),
             dialogue_status: None,
             follower_aim: None,
@@ -787,6 +789,15 @@ impl InteractiveWorld {
         }
     }
 
+    pub fn focus_actor(&self, key: &str, camera: &mut Camera) {
+        if let Ok(order) = self.active_npc(key)
+            && let Some((_, tile)) = self.cache.npc(order)
+            && let Some(anchor) = project_world_tile(tile, self.reference)
+        {
+            camera.follow(anchor);
+        }
+    }
+
     /// Player's committed world tile and its authored sector town-map ID.
     pub fn player_map_position(&self) -> Option<((u32, u32), u32)> {
         let tile = self.cache.player.as_ref()?.tile();
@@ -1099,6 +1110,7 @@ impl InteractiveWorld {
         ) {
             self.dialogue_status = None;
             self.follower_sheet_request = None;
+            self.schematic_request = None;
         }
         let steps = self.cache.approach(key, run);
         self.pending_use = steps.map(|_| key);

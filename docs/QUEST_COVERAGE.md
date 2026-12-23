@@ -375,7 +375,7 @@ Carter §03 supplies the roster and route leads. The DLG join survey also captur
 | C08 Dernholm · Vollinger | D1650–51,1905,2956,2273 S2106 | Inn, accept vs leave. Carry through area 47, meet Gideon with party vs alone. Test exposure, defection and truce. | P n join, a ammunition PARTY-001 DE/TS. Betrayal open. |
 | C09 Black Root · Dante | D1013,1000 S1013,1015,1000 | Recruitment, eligibility and return to Praetor. | A M163 taxation encounter only. D2461 is resurrection dialogue. |
 | C10 Tarant · Franklin Payne | D1677,1857,1855 S1167,2202 | Compare club before and after T'sen-Ang, accompany explorer vs decline, check story-specific newspaper and return. | U TS upstream. |
-| C11 Tarant · Magnus | D1046,1828,1866–67,1868,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat. M170 a D1046.194 refusal via D1868.12016 and eligible join via 198. Native replay pending. DLG-009 etiquette, U30 intervention and 1156 open. |
+| C11 Tarant · Magnus | D1046,1828,1866–67,1868,2398,1869 S1918–19,2078 | Before Schuylers, etiquette and good vs evil. Betrayal at 1046.1004 can award R1075 F. Follow to Iron Clan with/without Loghaire, check f2462 and F. | P n/a MG M155/M158 opening and pre-join combat. M170 passed native acceptance for recruitment including D1046.194 refusal via D1868.12016 and eligible join via 198. M171 covers [404](DIALOGUE.md#follower-manufacturing-m171) after recruitment. DLG-009 etiquette, U30 intervention and 1156 open. |
 | C12 Tarant · Gar | D1605,1079,1837 | Discuss tea, confront Parnell (Persuasion 8, race 7 branches). Free or abandon, compare actual join after f2270. F and +100 on release path. | P a meeting only MY. Verify reward and departure. |
 | C13 Tarant · Chukka | D1058,1166,2395 | Compare CH17 and lower, living Bates' sponsorship after assignment vs betrayal. Recruit before loss of patron. | U BT. |
 | C14 Tarant · Perriman Smythe | D1646,1506,1558,2265 | Return after Qintarra, compare Geoffrey present (party checks 6577/6591), choose whom to retain. | U FA upstream. |
@@ -679,7 +679,7 @@ L denotes the normal save store. Other numbers denote `regression-fixtures/m<num
 
 ## Regional testing order
 
-This is the regional inventory. The [proposed M170–M176 order](BACKLOG_TRIAGE.md#proposed-work-after-m169)
+This is the regional inventory. The [M170–M177 order](BACKLOG_TRIAGE.md#proposed-work-after-m169)
 groups the next comparisons by dependency and preserves the later regions below.
 
 **Regional scope.** Include ordinary trainers and associated skill

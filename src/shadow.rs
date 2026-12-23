@@ -179,7 +179,8 @@ pub fn select(
     Ok(masks)
 }
 
-pub(crate) fn grayscale([r, g, b]: [u8; 3]) -> u8 {
+/// TIG's integer palette luminance, also used by disabled interface art.
+pub fn grayscale([r, g, b]: [u8; 3]) -> u8 {
     ((77 * u32::from(r) + 150 * u32::from(g) + 28 * u32::from(b)) / 255) as u8
 }
 

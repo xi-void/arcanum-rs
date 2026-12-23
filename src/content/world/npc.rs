@@ -877,13 +877,23 @@ impl super::inventory::InventoryReader {
                     .turn
                     .responses
                     .get(index)
-                    .is_some_and(|r| r.opens_sheet())
+                    .is_some_and(|r| r.opens_sheet() || r.opens_schematics())
                 {
                     session.select(index, &stats, &mut staged)?;
                     if !staged.following(&npc) {
                         return Err(ResponseRejection::Condition);
                     }
-                    sheet = Some(session.order_acknowledgement(&mut self.vfs, &stats));
+                    let crafting = session.turn.responses[index].opens_schematics();
+                    if crafting {
+                        let id = crate::sector::objects::OriginalId::parse_key(&npc)
+                            .ok_or(ResponseRejection::Selection)?;
+                        self.prepare_gear(world, id)
+                            .map_err(ResponseRejection::Effect)?;
+                    }
+                    sheet = Some((
+                        crafting,
+                        session.order_acknowledgement(&mut self.vfs, &stats),
+                    ));
                     world
                         .commit_script_inventory(&mut self.vfs, &npc, &mut staged)
                         .map_err(ResponseRejection::Effect)?;
@@ -968,12 +978,16 @@ impl super::inventory::InventoryReader {
         match result {
             Ok(open) => {
                 self.publish_dialogue(world, session, staged, balance, pending_speech, open);
-                // charedit_open pops dialog mode before entering the editor.
-                if let Some(ack) = sheet {
+                // Both CE and SU pop dialog mode before handing off to the panel.
+                if let Some((crafting, ack)) = sheet {
                     if let Some((text, voice)) = ack {
                         world.present_farewell(npc.clone(), 12020, text, voice);
                     }
-                    world.follower_sheet_request = Some(npc);
+                    if crafting {
+                        world.schematic_request = Some(npc);
+                    } else {
+                        world.follower_sheet_request = Some(npc);
+                    }
                 }
                 true
             }
@@ -1043,6 +1057,12 @@ impl super::inventory::InventoryReader {
 }
 
 impl InteractiveWorld {
+    pub fn take_schematic_request(&mut self) -> Option<String> {
+        self.schematic_request
+            .take()
+            .filter(|key| self.cache.scripts.following(key))
+    }
+
     pub fn take_follower_sheet_request(&mut self) -> Option<String> {
         self.follower_sheet_request
             .take()

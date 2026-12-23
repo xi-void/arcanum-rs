@@ -360,6 +360,39 @@ impl Target {
         }
     }
 
+    // Both the follower estimate and the rolled cast resolve one component
+    // at a time, including the integer rounding of difficulty adjustments.
+    fn vital_damage(
+        &self,
+        channel: Channel,
+        amount: i32,
+        resisted: i32,
+        flags: &[String],
+        source: Option<&Subject>,
+        difficulty: crate::content::Difficulty,
+    ) -> i32 {
+        if has(flags, "full") || has(flags, "death") {
+            return self.maximum.saturating_sub(self.hp).max(0);
+        }
+        // CE MTComponentDamage_ProcFunc deducts at least one per resisted
+        // component before combat_dmg applies that component's damage channel.
+        let amount = if resisted > 0 {
+            amount
+                .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
+                .max(0)
+        } else {
+            amount
+        };
+        let amount = channel.after_resistance(amount, &self.resistance);
+        if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
+            && !matches!(channel, Channel::Fatigue | Channel::Poison)
+        {
+            difficulty.adjust(amount)
+        } else {
+            amount
+        }
+    }
+
     pub(super) fn mobile(&self) -> Option<OriginalId> {
         if let Subject::Mobile(id) = self.subject {
             Some(id)
@@ -2174,6 +2207,10 @@ impl InventoryReader {
         true
     }
 }
+fn scaled_vital(min: i32, max: i32, apt: i32) -> i32 {
+    min.saturating_add((i64::from(apt.max(0)) * (i64::from(max) - i64::from(min)) / 100) as i32)
+}
+
 fn vital_roll(
     rng: &mut crate::random::Random,
     min: i32,
@@ -2186,7 +2223,7 @@ fn vital_roll(
     if has(flags, "full") {
         if heal { i32::MAX } else { maximum }
     } else if has(flags, "scaled") {
-        min.saturating_add((i64::from(apt.max(0)) * (i64::from(max) - i64::from(min)) / 100) as i32)
+        scaled_vital(min, max, apt)
     } else {
         min.saturating_add(rng.below((i64::from(max) - i64::from(min) + 1) as u64) as i32)
     }
@@ -2230,7 +2267,7 @@ fn apply_vital_from(
             return false;
         }
     }
-    let mut amount = vital_roll(
+    let amount = vital_roll(
         &mut inv.skill_random,
         *min,
         *max,
@@ -2239,24 +2276,10 @@ fn apply_vital_from(
         t.maximum,
         *heal,
     );
-    if !heal && (has(flags, "full") || has(flags, "death")) {
-        amount = t.maximum.saturating_sub(t.hp).max(0);
-    } else if !heal {
-        if resisted > 0 {
-            amount = amount
-                .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
-                .max(0)
-        }
-        amount = channel.after_resistance(amount, &t.resistance);
-        if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
-            && !matches!(channel, Channel::Fatigue | Channel::Poison)
-        {
-            amount = inv.difficulty.adjust(amount);
-        }
-    }
     if *heal {
         inv.change_vitals(t, *channel, -amount);
     } else {
+        let amount = t.vital_damage(*channel, amount, resisted, flags, source, inv.difficulty);
         let change = inv.damage_vital(t, *channel, amount);
         match source {
             Some(Subject::Player) => {

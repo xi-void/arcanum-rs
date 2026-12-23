@@ -1,5 +1,33 @@
 # NPC dialogue
 
+## Follower manufacturing (M171)
+
+The installed winning `dlg/01046magnus_shale_fist.dlg` in Arcanum5.dat
+opens at 400 via S1046 Dialogue statement 5 in the Schemes save. Magnus
+is prototype 17122, actor `2:799f51fcb9f0d31194190048543afaa6`. At level
+12, reaction 57 and NPC prototype flags 0, the response passed the
+intelligence and waiting tests. The unsupported response effect `su`
+disabled 404. There is no smith flag, repair test or degree gate on it.
+
+All eight installed orders require `wa 0` in follower dialogue and have
+no next line. The first column of lines requires speech intelligence 5
+or higher. The alternate requires 4 or lower.
+
+| Speaker | Ordinary | Low intelligence | Replay |
+|---|---|---|---|
+| Magnus | D1046.404 | — | Mechanical 2, Smithy 2 |
+| Vollinger | D1650.148 | 149 | Chemistry 2, Gunsmithy 3 |
+| Franklin Payne | D1677.271 | 272 | Authored rows only |
+| Sebastian | D2834.260 | — | Authored row only |
+| Jayna Stiles | D2886.215 | 216 | Authored rows only |
+
+CE `DIALOG_ACTION_SU` calls `dialog_copy_npc_order_ok_msg`. Result 7
+leaves dialogue before `schematic_ui_toggle(npc, pc)`. RS rechecks the
+active speaker, commits the reply once, delivers generic order OK (2100,
+override 12020, with speech if resolved) and consumes one request for that
+actor's book. Closing returns to play. The separate `ce` request still
+opens the character sheet. See [checkpoints](SAVEGAMES.md#m171-follower-checkpoints).
+
 ## Follower responses (M170)
 
 The original `ce` action was missing from the response parser. D1324.388

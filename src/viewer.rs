@@ -68,6 +68,11 @@ fn update_interactions(
     {
         hud.open_follower_sheet(world, key);
     }
+    if let Some(key) = world.take_schematic_request()
+        && let Some(hud) = hud.as_deref_mut()
+    {
+        hud.open_follower_schematics(world, key);
+    }
     let inventory = match (world.take_container_request(), hud, reader) {
         (Some(target), Some(hud), Some(reader)) => {
             Some(hud.open_inventory(reader, world, Some(target)))
@@ -4997,7 +5002,11 @@ impl WindowSurface {
             }
             let source = (w * 2, h * 2);
             let mut focused = camera.clone();
-            if binding != hud::Binding::InventoryLens {
+            if binding == hud::Binding::SchematicLens
+                && let Some(key) = hud.follower_crafter()
+            {
+                world.focus_actor(key, &mut focused);
+            } else if binding != hud::Binding::InventoryLens {
                 world.follow_player(elapsed, &mut focused);
             }
             self.renderer.render_inset(

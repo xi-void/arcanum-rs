@@ -73,7 +73,7 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 
 ## 5. Verification hierarchy: code first, RPC first
 
-**Choose the least expensive test that proves the required behavior.** Default sequence:
+**Choose the least expensive test that proves the required behavior.** For behavior changes, use this sequence where applicable.
 
 1. **Read CE and original resources** to determine the intended mechanism and reproduce the defect precisely.
 2. **Implement and test in Rust** with focused unit/integration regressions using original data where meaningful.
@@ -87,10 +87,30 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 - Never create GUI automation scripts or substantial test harnesses without explicit user authorization. If a necessary UI test cannot be performed efficiently with existing facilities, describe it as unverified and provide short manual reproduction steps.
 - For native Vulkan checks, use an optimized release executable and **at most one windowed game instance**. Reuse the process and local RPC socket. Check for your own stale instances before launching another; do not terminate unrelated processes.
 - Use existing diagnostics, bounded event histories, and on-demand captures. Avoid verbose continuous traces, unnecessary screen captures, repeated startup, and excessive GPU readbacks.
-- Group related Rust changes before running targeted tests during development. At the milestone boundary, run formatting, strict Clippy, targeted regressions, broader applicable suites (including installed-data checks), then relevant Linux release builds. Run validation sequentially in one terminal and wait for each command to finish before starting the next.
-- Use the existing Cargo target directory and incremental cache. Run one Cargo invocation at a time with at most two compilation jobs. Reuse successful results for unchanged code and skip rebuilds for documentation-only edits.
-- Identify already-known baseline failures separately from new regressions. Never weaken a test or suppress diagnostics merely to improve pass counts.
-- For visual changes, validate rendered output and coordinate alignment on Vulkan; for nonvisual changes, prefer headless verification. Clearly label native, RPC, automated, and unverified findings.
+- For visual changes, verify rendered output and coordinate alignment on Vulkan under the native verification policy above. Prefer headless verification for nonvisual changes.
+
+### Local validation by risk
+
+Explicit milestone requirements and maintainer instructions take precedence. Classify by behavioral impact and regression risk. A small diff can change a foundational mechanism. A routine edit in the same module can remain narrow. **For every category, review the diff and run `git diff --check`.**
+
+**For B–D**, run `cargo fmt --check` and `cargo clippy --locked --all-targets --all-features -- -D warnings`. Run focused portable tests, directly relevant installed-data regressions and historical controls for overlapping behavior. Verify the integrity of applicable protected files, including original resources, saves, regression fixtures and local reference documents.
+
+- **A. Documentation only.** Check relevant references and internal consistency for instructions, backlog edits and descriptions of existing behavior. Skip Cargo, builds, gameplay regressions, fixture generation and unrelated integrity checks.
+- **B. Small corrective changes.** For localized review fixes, arithmetic or conditional errors, narrow presentation adjustments and bounded regression repairs, reproduce the defect before correction where practical and add or update focused regressions. Avoid repeating the full milestone checks for each finding. Ordinarily leave both full portable suites and release builds to CI. Rebuild the optimized windowed executable locally for native acceptance, presentation or input changes, runtime integration requiring optimized verification, or a maintainer request for a playable build.
+- **C. Regular feature milestones.** Also run both complete portable suites locally (`cargo test --locked` and `cargo test --locked --features windowed`). Build the optimized headless executable locally if headless behavior, CLI functionality, optimized diagnostics or related build configuration changed. Otherwise CI can cover it.
+- **D. Major engine changes and high-risk corrections.** Run the regular milestone checks, expand relevant historical controls and build **both** optimized Linux variants locally. Add persistence, performance and installed-data checks according to the mechanisms affected. Examples include changes to save formats and compatibility, actor identity and world-state ownership, shared inventory and equipment transactions, script semantics, combat resolution, death handling, scheduling, sector streaming and residency, renderer architecture, GPU resources, progression, dependencies, feature gates and build configuration.
+
+Broaden validation when a correction changes a shared transaction or widely used execution path, exposes another defect, alters historical behavior or affects save compatibility or resource integrity. Escalate as well if targeted tests produce unexpected results or the maintainer requests broader checks. Use D for elevated risk.
+
+**Finish every feature milestone with an up-to-date playable Linux release.** Run `cargo build --locked --release --features windowed -j 2` locally. When both builds are required, build headless first so `target/release/arcanum-rs` is ready for native acceptance without another compilation.
+
+### CI coverage and local execution
+
+- On pull requests and pushes to `master`, [Rust CI](.github/workflows/ci.yml) runs formatting, strict Clippy, both portable suites, a default debug build and both release builds on Ubuntu.
+- CI lacks the original installation, campaign saves, private fixtures and physical Intel HD 520. Portable results never substitute for required local checks of installed data, campaign and dialogue behavior, resource and save integrity, Vulkan presentation, hardware performance or maintainer-controlled native acceptance.
+- Run validation sequentially in one terminal. Wait for each command to finish. Use **one Cargo invocation at a time and at most two compilation jobs**. Reuse the existing target directory and incremental cache. Avoid `cargo clean`, unnecessary cache invalidation and repeated profile switches.
+- Group related edits before recompiling, use focused test filters during development and run expensive checks once the implementation stabilizes. Reuse unchanged fixtures and verified results for unchanged code. Do not repeat completed validation solely because documentation changed later.
+- Distinguish baseline failures from new regressions. Never weaken tests, remove regressions, suppress warnings or sacrifice behavioral coverage to save time.
 
 ## 6. Vulkan, rendering, and performance
 
@@ -129,6 +149,7 @@ Arcanum-RS is an independent, native Rust reimplementation of *Arcanum: Of Steam
 
 - Maintain `docs/KNOWN_ISSUES.md`: fix in-scope blockers and regressions, log unrelated defects with evidence and priorities, and update status after verification.
 - Keep protocol/command documentation current only for changed behavior. Avoid adding lengthy milestone diaries to `AGENTS.md` or turning `docs/AGENT_WORKFLOW.md` into a mandatory replay plan.
-- Report concisely: **implemented behavior; root cause and CE/resource basis; verification by method; known limitations/baseline failures; manual launch or reproduction steps if useful.**
-- Say plainly when a native control was not tested. No fabricated native evidence, test results, or performance claims.
+- Briefly report implemented behavior, root cause and CE/resource basis, known limitations or baseline failures, and useful launch or reproduction steps.
+- Name the validation category, local checks and results, checks delegated to CI, remaining native acceptance and whether the optimized windowed executable includes the latest source changes. Distinguish automated, RPC, native and unverified findings. Say plainly when a native control was not tested.
+- Never claim results without evidence, including pending CI checks. Do not wait for CI unless explicitly asked to monitor it.
 - Stop once the authorized milestone meets its bounded acceptance criteria. Propose later work separately; leave Git integration to the user.

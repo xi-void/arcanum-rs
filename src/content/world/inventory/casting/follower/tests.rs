@@ -4,6 +4,8 @@ use crate::content::world::npc::tests::reply;
 use crate::content::world::npc::tests::{actors, campaign_at, prepared_scene};
 use crate::content::{save, travel::Clock};
 
+mod m171;
+
 const MAGNUS: &str = "000000000000000018f1c70fe6e8dd55000aeba700000000";
 const BEFORE: &str = "000000000000000018f1c9543525bf24000aff7900000005";
 const KREE: &str = "000000000000000018f1cbaff239b952000b1a9800000000";

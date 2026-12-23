@@ -465,11 +465,6 @@ impl InventoryReader {
         let fatigue = stats.current_fatigue;
         let before = target.hp;
         let inv = &mut w.cache.inventory;
-        inv.magick
-            .actors
-            .entry(cast.caster.key())
-            .or_default()
-            .cast_again = w.game_second.saturating_add(8);
         let (fatigue_cost, mana) = if p.skip_begin_cost {
             (0, 0)
         } else {
@@ -482,6 +477,17 @@ impl InventoryReader {
                 true,
             )?
         };
+        // Eight game seconds per wall second, but only one per completed round.
+        let recovery = if cast.party && inv.combat.timed() {
+            1
+        } else {
+            8
+        };
+        inv.magick
+            .actors
+            .entry(cast.caster.key())
+            .or_default()
+            .cast_again = w.game_second.saturating_add(recovery);
         inv.change_vitals(&mut caster, Channel::Fatigue, fatigue_cost);
         let self_cast = caster.subject == target.subject;
         if self_cast {

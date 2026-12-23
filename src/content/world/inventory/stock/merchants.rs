@@ -315,7 +315,7 @@ fn installed_m156_purchased_schematics() {
         (w, r) = checkpoint(&w, &mut s, &format!("{name} learned"));
         assert!(r.found_recipes(&w, discipline).unwrap().contains(&recipe));
         let report = r.found_recipe(&w, recipe).unwrap();
-        let components = r.schematic_components(&w, &report).unwrap();
+        let components = r.schematic_components(&w, None, &report).unwrap();
         assert!(components[0].expertise);
         assert!(!components[1].expertise);
         assert_eq!(

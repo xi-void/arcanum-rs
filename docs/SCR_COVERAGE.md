@@ -1,5 +1,10 @@
 # Original SCR interpreter coverage
 
+M171's [manufacturing service](DIALOGUE.md#follower-manufacturing-m171)
+is a DLG effect. S1046 already dispatched the correct follower branch.
+No new SCR opcode or campaign override is required. The M170 Harm replay
+also exposes a separate [EnterCombat limitation](KNOWN_ISSUES.md#m171-follower-controls).
+
 ## Tarant script diagnostics
 
 **22 December 2026 · M169 baseline.** The maintainer reported the

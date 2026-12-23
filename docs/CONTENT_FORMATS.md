@@ -647,6 +647,160 @@ blast victims. The normal action resolver checks the live target again.
 See the [cave and weapon regressions](../src/content/world/interaction/tests/targeting.rs)
 and [native acceptance and checkpoints](KNOWN_ISSUES.md#m152-ability-targeting).
 
+## M171 manufacturing
+
+CE `schematic_ui_toggle` reads each degree from the primary object.
+Only PCs have the found-schematic field. RS keeps that collection on
+the player and passes the speaker's persistent ID through Learned,
+preview and Combine. CE searches the primary object's inventory.
+
+**Intentional RS enhancement.** Both books share just the ingredients.
+The resolver reads the crafter's grid first, then the player's if
+different, then active followers in stable portrait order. It starts
+from current follower relationships and requires normal inventory access
+on the active map. Waiting, dismissed, dead, inaccessible and merchant
+actors, summons and containers supply nothing. No off-map actors are loaded.
+Each grid includes its original inventory records and current overrides.
+The resolver ranks complete pairs ahead of partial pairs, then prefers
+the highest-priority carriers, breaking ties in authored variant order.
+The selected pair determines the product variant. Each component reserves
+one object or one ammunition unit, including across stacks and owners.
+Combine resolves again. A change to the displayed recipe, carrier or
+item refreshes the book and requires another click. Otherwise a single
+exchange charges each source and places the product with the crafter.
+
+CE `tech_degree_level_get` limits effective ranks 1–7 at Intelligence
+5/8/11/13/15/17/19. Expertise before modifiers is 10/20/35/50/65/80/100.
+The installed Technical Manual insert effect credits the **carrier's**
+Intelligence. Removing it removes the bonus. With Mechanical 2 and
+Intelligence 7, Magnus still knows Trap Springer but has 10 expertise.
+Two Mechanical manuals supply 7 each. Both parts require 20. Repair,
+training and aptitude do not substitute for this check.
+
+`schematic_ui_draw_component` and `schematic_ui_process` use the
+selected variant's component prototypes. CE `sub_462540(7)` checks
+prototype and description, skips destroyed and equipped objects and
+prefers ordinary slots to hotkeys. RS reserves different objects or
+sufficient ammunition units for both inputs. Unsupported inventory
+scripts and removal restrictions fail closed. The exchange rechecks
+availability and creates each output at the crafter's feet. CE's
+`item_transfer_ex` can return before pickup when there is no space.
+RS uses the same insertion, stack, equipment and recoverable ground
+placement path as scripted creation. Other errors roll back the exchange.
+
+Installed tests cover Pure Ore returned by barter and Healing Salves
+retrieved and used after reload. Scheme 93 unlocked Smithy 3 at level
+17 in the Party replay. An Oak Axe Handle wielded on insertion became
+available when a better weapon replaced it. Combining the handle with
+Dwarven Ore made a Feather-Weight Axe. Its identity, placement and the
+remaining salves survived a map transfer. A separate high-degree fixture
+paired a Spool of Heavy Wire with small and ordinary Leather Armour,
+selecting the matching sizes of Feather-Weight Chain from 3250. For
+Dwarven Gauntlets (3230), Virgil carried Sheet Metal, Raethrys carried
+Leather Gloves and Magnus supplied Smithy 4 and received the product.
+The [Gauntlets checkpoint](SAVEGAMES.md#m171-follower-checkpoints)
+allows comparing source hints, actual consumption and ownership.
+Forcing an output ID allocation failure restored both source inventories.
+A fresh test process reloaded the Manuals save with one Pure Ore on
+Raethrys, two on Magnus and no spent ingredients available for reuse.
+
+A test substitution requiring two bullets checked two packs with 3 + 2
+units, then 1 + 2, then 0 + 1 and atomic rejection on retry. This recipe
+is absent from all playtest saves. With a full pack the three Trap
+Springers landed on the smith's tile, survived reload and remained
+available for pickup.
+
+## M171 follower decisions
+
+The M170 Harm save starts at second 1609150. In a controlled replay we
+added 100 HP and 100 fatigue **investments** to the opponent for endurance
+(452 current HP). No changes to damage, skill, aptitude or casting cost.
+Virgil had 12 AP, 78/78 fatigue, packet 5, Black Necromancy 1 and White 3.
+He started three tiles away at (62118,65641), unarmed. Magnus had −22
+aptitude, 0 magic resistance before aptitude and 19 physical resistance.
+Harm passed the <38 failure screen. The first Begin at 198 ms of the
+264 ms animation dealt 5 damage and cost 5 fatigue. Two steps cost 4 AP.
+The remaining 4 AP could not buy a 5 AP punch. The subsequent unarmed
+chance was 80% before Dodge.
+
+The scheduler held game time between turns. At the start of rounds
+1–12, the old deadline had 0,7,6,5,4,3,2,1,0,7,6,5 seconds left.
+Only rounds 1 and 9 had a cast. The check preceded even patient selection.
+Fast movement changed neither the clock nor these results. In real time
+the clock runs at 8× and the same delay is one wall second. M110 retained
+that existing pacing. Its PARTY-006 correction was the resistance estimate,
+stored resistance for healing and the busy animation guard.
+
+CE `ai.c` checks turn ownership, busy goals and AP. No equivalent fixed
+eight-round delay appeared in the selection and dispatch path.
+`sub_4ABC70` tries summons, conditional defence and offence. `sub_4ABE20`
+uses packet field 3C for 25/50%, with a zero chance for a led attacker
+whose own and leader HP exceed half against a lower-level opponent.
+`sub_4ABF10` skips existing effects. `mt_ai_populate` tries items first at
+half fatigue in combat. `sub_4AE720` imposes the 20% floor on **unled**
+NPCs, checks cost, attributes, highest-only flags, sight and predicted
+failure (`magictech_cast_spell_fail_chance`). White Necromancy can ignore
+the latter for a patient at or below 30%. RS retains the M170 follower
+preference for effective learned spells over the CE leader veto and
+random gate. Packet 5's separate 20% healing roll still applies above
+the critical threshold.
+
+M171 sets a one-round deadline at Begin for party casts in timed
+combat. At the first timed decision a longer outstanding deadline
+from real time or a prior save is capped at one remaining round.
+Other casts retain eight game seconds. Animation, pending
+actions, AP, no-stack, resistance, sight, maintenance limits and healing
+priority remain separate checks. RS deliberately reserves a fifth of
+maximum fatigue after voluntary offensive expenditure. A usable equipped
+weapon in reach competes on expected immediate HP loss per AP using
+hit chance, speed, damage channels, resistance and remaining HP.
+The score discounts both aptitude-driven malfunctions and successful
+dodges. It uses the same Dodge skill, difficulty adjustment, injury
+penalties and incapacitation checks as a strike. A weapon guaranteed
+to malfunction scores zero.
+For each direct health component the spell estimate uses aptitude scaling
+or the midpoint, then deducts magick resistance (at least one point for
+positive resistance) before channel resistance. Technological and
+`no_resist` programs skip the magick deduction. As in combat, difficulty
+adjusts each component after resistance. Full and death damage take the
+remaining HP directly. The estimate caps the sum at remaining HP and
+scores it at four AP. Only the cast at Begin uses the rolled resistance.
+An opening maintained effect keeps the M170 tie break. These approximations
+do not roll damage, predict movement paths or change spell or weapon prices.
+
+The same initial save, pass-only player turns and 100 ms scheduler ticks
+produced the following results. Each timed row held in **both** ordinary
+and fast turn-based modes. Damage excludes the opponent's own fumbles.
+
+| Sample | Harm / heals / maintained | Punches | Steps | AP (cast + attack + walk) | Spell fatigue / final fatigue | Virgil damage / final enemy HP |
+|---|---:|---:|---:|---:|---:|---:|
+| Before, 12 rounds | 2 / 0 / 0 | 21 | 2 | 8 + 105 + 4 | 10 / 44 | 41 / 401 |
+| M171, 12 rounds | 7 / 0 / 0 | 16 | 2 | 28 + 80 + 4 | 35 / −14 | 71 / 359 |
+| Real time, 12 s, both | 7 / 0 / 0 | 4 | uncounted | no AP | 35 / 46 | 42 / 410 |
+| Weaken, 12 s real time, both | 0 / 0 / 1 | 8 | uncounted | no AP | 15 / 48 | 11 / 431 |
+
+All timed Harm starts reached Begin, none resisted. In M171 rounds 1–7
+the pre-cast fatigue values were 78, 73, 68, 63, 58, 46 and 34. At 20
+the reserve ruled out another cast. Subsequent incoming blows caused
+knockout. The opponent lost 10 HP to fumbles before and 22 after, so
+net losses were 51 and 93. This is one deterministic encounter, not an
+estimate of expected DPS. Weaken reduced effective HP by another 10
+through its attribute change and charged 2 upkeep at 80 game seconds.
+Real-time movement is not counted by the AP event stream.
+
+Three-round controls used 125 ms updates. The combined caster bought
+Morph 1 and 2 after one further level gain. Each spell below reached
+Begin without resistance. Major Healing restored 43 HP per application.
+
+| Initial condition | Spells by round | Physical attacks | Final fatigue | Target HP |
+|---|---|---:|---:|---:|
+| Harm and Weaken | Weaken, Harm, Harm | 2 | 48/80 | 417 |
+| Technological opponent at −100 aptitude | none | 5 | 61/78 | 445 |
+| Balanced Sword | Harm, then weapon in reach | 14 | 63/78 | 384 |
+| 18 fatigue | none | 5 | 1/78 | 445 |
+| Player at 5 HP | Major Healing twice, Harm | 2 | 33/78 | 446 |
+| Player wounded after first cast | Harm, Major Healing, Harm | 2 | 48/78 | 441 |
+
 ## M170 follower progression and casting
 
 CE `level.c` advances following actors with leader level gains. A lower
