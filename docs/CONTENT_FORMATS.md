@@ -754,6 +754,12 @@ priority remain separate checks. RS deliberately reserves a fifth of
 maximum fatigue after voluntary offensive expenditure. A usable equipped
 weapon in reach competes on expected immediate HP loss per AP using
 hit chance, speed, damage channels, resistance and remaining HP.
+For each direct health component the spell estimate uses aptitude scaling
+or the midpoint, then deducts magick resistance (at least one point for
+positive resistance) before channel resistance. Technological and
+`no_resist` programs skip the magick deduction. The estimate caps the
+sum at remaining HP and scores it at four AP. Only the cast at Begin
+uses the rolled resistance.
 An opening maintained effect keeps the M170 tie break. These approximations
 do not roll damage, predict movement paths or change spell or weapon prices.
 

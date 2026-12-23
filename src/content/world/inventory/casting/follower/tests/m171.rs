@@ -762,21 +762,20 @@ fn installed_m171_capacity() {
     assert_eq!(products(&near).len(), 3);
 }
 
-#[test]
-fn m171_reserve_and_spell_estimate_do_not_roll_for_damage() {
-    assert!(offensive_reserve(21, 78, 5));
-    assert!(!offensive_reserve(20, 78, 5));
-    let mut caster = Target::new(Subject::Player, (1, 1), None, Kind::Actor);
-    caster.aptitude = 50;
-    let mut target = Target::new(
-        Subject::Tile("test".into(), (1, 2)),
-        (1, 2),
+fn spell_targets() -> (Target, Target) {
+    let caster = Target::new(
+        Subject::Mobile(parse_id(VIRGIL).unwrap()),
+        (1, 1),
         None,
         Kind::Actor,
     );
+    let mut target = Target::new(Subject::Player, (1, 2), None, Kind::Actor);
     target.maximum = 30;
-    let mut p = Program::default();
-    p.components.push(Component {
+    (caster, target)
+}
+
+fn damage_component(channel: Channel, min: i32, max: i32, flags: Vec<String>) -> Component {
+    Component {
         phase: Phase::Begin,
         targets: vec![],
         apply: vec![],
@@ -784,15 +783,158 @@ fn m171_reserve_and_spell_estimate_do_not_roll_for_damage() {
         spell_flags: 0,
         operation: Operation::Vital {
             heal: false,
-            channel: Channel::Normal,
-            min: 4,
-            max: 12,
-            flags: vec!["scaled".into()],
+            channel,
+            min,
+            max,
+            flags,
         },
-    });
+    }
+}
+
+#[test]
+fn m171_reserve_and_spell_estimate_do_not_roll_for_damage() {
+    assert!(offensive_reserve(21, 78, 5));
+    assert!(!offensive_reserve(20, 78, 5));
+    let (mut caster, mut target) = spell_targets();
+    caster.aptitude = 50;
+    let mut p = Program::default();
+    p.components.push(damage_component(
+        Channel::Normal,
+        4,
+        12,
+        vec!["scaled".into()],
+    ));
     assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
     target.hp = 29;
     assert_eq!(direct_spell_score(&p, &caster, &target), Some(25));
+    target.hp = 0;
+    caster.aptitude = 25;
+    target.resistance[4] = 20;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+}
+
+#[test]
+fn m171_spell_resistance_precedes_remaining_hp_cap() {
+    let (caster, mut target) = spell_targets();
+    target.hp = 26; // Accumulated damage leaves four HP.
+    target.resistance[4] = 20;
+    let mut p = Program {
+        aggressive: true,
+        ai: [("ai_offensive".into(), 1)].into(),
+        range: 1,
+        components: vec![damage_component(Channel::Normal, 10, 10, vec![])],
+        ..Default::default()
+    };
+    let mut inv = Session::default();
+    let before = inv.skill_random;
+    assert!(action::supported(&p) && action::valid_target(&p, &caster, &target));
+    assert!(action::ai_accepts_spell(
+        &p,
+        &caster,
+        &target,
+        &mut inv.skill_random
+    ));
+    let score = direct_spell_score(&p, &caster, &target);
+    assert_eq!(inv.skill_random, before);
+    assert_eq!(score, Some(100));
+    assert!(score.unwrap() > 4 * 90 / 4);
+
+    target.hp = 0;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
+    target.hp = 21; // Eight damage after resistance, nine HP left.
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(200));
+    target.hp = 0;
+    target.resistance[4] = 0;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(250));
+
+    // Magick removes two, then physical resistance removes four of eight.
+    target.resistance[4] = 20;
+    target.resistance[0] = 60;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(100));
+    target.resistance[0] = 50;
+    p.technological = true;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+    p.technological = false;
+    p.no_resist = true;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(125));
+}
+
+#[test]
+fn m171_spell_resistance_deducts_at_least_one_per_health_component() {
+    let (caster, mut target) = spell_targets();
+    target.aptitude = -20;
+    let mut p = Program::default();
+    p.components
+        .push(damage_component(Channel::Fatigue, 10, 10, vec![]));
+    p.components
+        .push(damage_component(Channel::Poison, 10, 10, vec![]));
+    assert_eq!(direct_spell_score(&p, &caster, &target), None);
+    p.components
+        .push(damage_component(Channel::Normal, 1, 1, vec![]));
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(0));
+    p.components
+        .push(damage_component(Channel::Fire, 2, 4, vec![]));
+    p.components
+        .push(damage_component(Channel::Normal, 3, 3, vec![]));
+    target.resistance[1] = 50;
+    // Fire contributes one after both deductions, normal contributes two.
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(75));
+    target.hp = 28;
+    assert_eq!(direct_spell_score(&p, &caster, &target), Some(50));
+}
+
+#[test]
+#[ignore = "installed M170 Harm checkpoint"]
+fn installed_m171_wounded_spell_choice() {
+    let (mut w, mut r, _) = load_slot(HARM);
+    let foe = actors(&w, Event::Dialogue, 1046)[0];
+    let virgil = parse_id(VIRGIL).unwrap();
+    let harm = w.cache.inventory.program(55).unwrap();
+    // Give Virgil a four-AP weapon in reach at the initial separation.
+    let mut weapon = crate::content::inventory::tests::fixture_item(
+        w.cache.inventory.state.generated_id(),
+        6068,
+        5,
+    );
+    weapon.stats.range = 4;
+    let trained = r.follower_statistics(&w, VIRGIL).unwrap().skills[2].training > 0;
+    weapon.stats.weapon_speed = Some(if trained { 7 } else { 12 });
+    weapon.stats.weapon_hit_bonus = Some(10);
+    weapon.stats.damage[0][0] = 10;
+    weapon.stats.damage[1][0] = 10;
+    let place = Place::WornBy(
+        w.actor_origin(virgil).to_owned(),
+        virgil,
+        EquipmentSlot::Weapon,
+    );
+    w.cache.inventory.state.put(weapon, place, None);
+    let caster = r
+        .target(&w, Aim::Object(w.actor_order(virgil).unwrap()))
+        .unwrap();
+    let aim = Aim::Object(w.actor_order(foe).unwrap());
+    let mut target = r.target(&w, aim).unwrap();
+    let before = w.cache.inventory.skill_random;
+    let weapon = r.immediate_weapon_score(&w, &caster, &target);
+    assert!(weapon > direct_spell_score(&harm, &caster, &target).unwrap());
+    assert_eq!(w.cache.inventory.skill_random, before);
+    assert!(!r.follower_cast(&mut w, virgil, Some(foe), Duration::ZERO));
+
+    let wound = target.maximum - target.hp - 4;
+    w.cache
+        .inventory
+        .change_vitals(&mut target, Channel::Normal, wound);
+    let target = r.target(&w, aim).unwrap();
+    assert_eq!(target.maximum - target.hp, 4);
+    let before = w.cache.inventory.skill_random;
+    assert_eq!(r.immediate_weapon_score(&w, &caster, &target), 90);
+    assert_eq!(direct_spell_score(&harm, &caster, &target), Some(100));
+    assert_eq!(w.cache.inventory.skill_random, before);
+    assert!(r.follower_cast(&mut w, virgil, Some(foe), Duration::ZERO));
+    r.advance_follower_casts(&mut w, Duration::from_secs(1));
+    let cast = spells(&w).pop().unwrap();
+    assert_eq!(cast["spell"], 55);
+    assert_eq!(cast["ap_spent"], 4);
+    assert!(cast["health_damage_after"].as_i64().unwrap() >= i64::from(target.maximum));
 }
 
 fn durable(w: &mut InteractiveWorld, id: OriginalId) {

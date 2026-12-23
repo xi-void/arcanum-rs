@@ -360,6 +360,19 @@ impl Target {
         }
     }
 
+    // CE MTComponentDamage_ProcFunc deducts at least one per resisted
+    // component before combat_dmg applies that component's damage channel.
+    fn damage_after_resistance(&self, channel: Channel, amount: i32, resisted: i32) -> i32 {
+        let amount = if resisted > 0 {
+            amount
+                .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
+                .max(0)
+        } else {
+            amount
+        };
+        channel.after_resistance(amount, &self.resistance)
+    }
+
     pub(super) fn mobile(&self) -> Option<OriginalId> {
         if let Subject::Mobile(id) = self.subject {
             Some(id)
@@ -2246,12 +2259,7 @@ fn apply_vital_from(
     if !heal && (has(flags, "full") || has(flags, "death")) {
         amount = t.maximum.saturating_sub(t.hp).max(0);
     } else if !heal {
-        if resisted > 0 {
-            amount = amount
-                .saturating_sub((amount.saturating_mul(resisted) / 100).max(1))
-                .max(0)
-        }
-        amount = channel.after_resistance(amount, &t.resistance);
+        amount = t.damage_after_resistance(*channel, amount, resisted);
         if matches!(source, Some(Subject::Player | Subject::Mobile(_)))
             && !matches!(channel, Channel::Fatigue | Channel::Poison)
         {

@@ -16,6 +16,12 @@ fn offensive_reserve(current: i64, maximum: i64, cost: i32) -> bool {
 }
 
 fn direct_spell_score(p: &Program, caster: &Target, target: &Target) -> Option<i64> {
+    // Estimate with the target's effective resistance. Only Begin rolls a save.
+    let resistance = if p.no_resist || p.technological {
+        0
+    } else {
+        target.magick_resistance(p, false)
+    };
     let mut damage = None;
     for component in &p.components {
         if let Operation::Vital {
@@ -32,18 +38,12 @@ fn direct_spell_score(p: &Program, caster: &Target, target: &Target) -> Option<i
             } else {
                 min.midpoint(*max)
             };
-            let amount = channel.after_resistance(amount, &target.resistance);
+            let amount = target.damage_after_resistance(*channel, amount, resistance);
             damage = Some(damage.unwrap_or(0i32).saturating_add(amount));
         }
     }
-    let resistance = if p.no_resist || p.technological {
-        0
-    } else {
-        target.magick_resistance(p, false)
-    };
-    damage.map(|d| {
-        i64::from(d.min(target.maximum.saturating_sub(target.hp))) * i64::from(100 - resistance) / 4
-    })
+    let hp = target.maximum.saturating_sub(target.hp);
+    damage.map(|d| i64::from(d.min(hp)) * 100 / 4)
 }
 
 // Earlier M170 checkpoints only saved a boolean. Absence of an override
