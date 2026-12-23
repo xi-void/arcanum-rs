@@ -4727,6 +4727,10 @@ fn campaign_slides(vfs: &mut Vfs, script: i32, mut state: State) -> Result<Vec<i
 pub(super) mod tests {
     use super::*;
 
+    pub(in crate::content) fn restore_random(state: &mut State, checkpoint: &State) {
+        state.random = checkpoint.random;
+    }
+
     #[test]
     fn scenery_calls_the_named_vicinity_actors_dialogue_without_a_speaker() {
         let code = Code::decode(&original_rows(

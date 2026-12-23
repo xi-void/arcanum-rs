@@ -184,9 +184,11 @@ fn installed_m155_hostile_staff_and_hit_rewield() {
         staff
     );
     let mut attacker = r.fighter(&w, Some(actor)).unwrap();
-    // Both Hit and CriticalHit run the item's script in the saved stream.
+    // A hit during combat acquisition can already have drawn from the script
+    // stream. Start the explicit Hit and CriticalHit pair at the saved draw.
+    script::tests::restore_random(&mut w.cache.scripts, &s.scripts);
     let apt = w.character_statistics().aptitude;
-    r.weapon_hit_scripts(&mut w, staff, &mut attacker, apt, true);
+    assert!(r.weapon_hit_scripts(&mut w, staff, &mut attacker, apt, true));
     assert!(w.cache.scripts.global_flag(2531), "{}", w.combat_report());
     for event in w.cache.inventory.combat.history.iter().rev().take(2) {
         assert_eq!(event["script"], 30056);
@@ -214,15 +216,21 @@ fn installed_m155_hostile_staff_and_hit_rewield() {
     copies.sort_unstable();
     assert_eq!(copies, [(220, 2), (222, 2), (224, 2)]);
     let mut attacker = r.fighter(&w, Some(actor)).unwrap();
-    // Replay the same draw against full tech opposition and the actual PC.
+    // The first post-reload roll (63) exceeds the staff's 49% power.
+    assert!(!r.weapon_hit_scripts(&mut w, staff, &mut attacker, apt, false));
+    let event = w.cache.inventory.combat.history.back().unwrap();
+    assert_eq!(event["result"]["Ok"]["statement"], 3, "{event}");
+    assert!(w.cache.scripts.global_flag(2531));
+    assert_eq!(stats(&w, actor).attributes, cursed.attributes);
+    // Replay the next roll (1) against full tech opposition and the actual PC.
     let before_hit = w.cache.scripts.clone();
-    r.weapon_hit_scripts(&mut w, staff, &mut attacker, -100, false);
+    assert!(!r.weapon_hit_scripts(&mut w, staff, &mut attacker, -100, false));
     let event = w.cache.inventory.combat.history.back().unwrap();
     assert_eq!(event["result"]["Ok"]["statement"], 3, "{event}");
     assert!(w.cache.scripts.global_flag(2531));
     assert_eq!(stats(&w, actor).attributes, cursed.attributes);
     w.cache.replace_scripts(before_hit);
-    r.weapon_hit_scripts(&mut w, staff, &mut attacker, apt, false);
+    assert!(r.weapon_hit_scripts(&mut w, staff, &mut attacker, apt, false));
     assert!(!w.cache.scripts.global_flag(2531));
     assert_eq!(&stats(&w, actor).attributes[..3], &[20, 19, 9]);
 }
