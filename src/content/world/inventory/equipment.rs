@@ -209,6 +209,9 @@ impl Session {
             program.applied.set(Some(AppliedWield {
                 aptitude: character.aptitude(rules),
                 branch,
+                alignment: program
+                    .uses_alignment()
+                    .then(|| character.rules_alignment(rules)),
                 rewield,
             }));
         }

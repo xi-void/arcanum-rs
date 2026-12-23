@@ -744,7 +744,7 @@ impl Character {
         Ok(())
     }
 
-    fn rules_alignment(&self, rules: &Rules) -> i32 {
+    pub(super) fn rules_alignment(&self, rules: &Rules) -> i32 {
         rules.social(0).apply(self.base[19]).clamp(-1000, 1000)
     }
     pub(crate) fn race(&self) -> i32 {

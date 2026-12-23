@@ -33,13 +33,19 @@ resources. These are context-specific limits of existing handlers.
   diagnostics and failed attempts discard the request. Opening the
   door commits the removal, which survives a save and reload. Other
   script writes remain unsupported during Unlock inspection.
-* **Shadow Shield · EQUIP-001.** The reported pair is
-  `scr/30304shadow_shield_wield_on.scr` and
-  `scr/30305shadow_shield_wield_off.scr` in `Arcanum5.dat`. The
-  [wield decoder](../src/content/script/wield.rs) reports both paths
-  when it cannot establish a supported pair. Trace both programs and
-  compare reversal with the [M155 controls](#m155-wield-scripts-and-combat-entry).
-  No individual failing statement was reported.
+* **Shadow Shield · EQUIP-001 · M173.** Prototype 8216 and both scripts
+  resolve from `Arcanum5.dat`. S30304 reads the wearer's effective alignment
+  (stat 19) at statement 2 and returns for zero or positive values. For
+  negative alignment it negates the value, [divides](#sat_divide-discrepancy)
+  by 20 and then by 2, and stores effect 63 (`ac +1`) in counter 2. Action 91
+  scales the strength by item power and rounds to the nearest copy in
+  counter 0. S30305 calls attachment 24 at entry 1, which jumps to statement
+  13 to remove those copies. The [wield decoder](../src/content/script/wield.rs)
+  checks both loops. The save records alignment alongside aptitude for this
+  calculation so later alignment changes cannot alter the worn bonus on reload.
+  In the [Tarant save](SAVEGAMES.md#tarant-interaction-checkpoints), −414 at
+  full power gives ten copies. CE's `object_get_ac` applies the effect to
+  armor and again through `STAT_AC_ADJUSTMENT`, for +20 total AC.
 
 **Factory defense · [1040](KNOWN_ISSUES.md#bates-factory).** Three initially
 hidden actors run S1169 on recurring Heartbeat. Despite the resource name
