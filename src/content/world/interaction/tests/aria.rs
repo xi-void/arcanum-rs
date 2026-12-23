@@ -3,6 +3,8 @@ use crate::content::quest::Status;
 use praetor::{offered, replies, status};
 use shrouded_hills::{arrive, checkpoint, restore, talk};
 
+mod auguste;
+
 const RETURN: &str = "000000000000000018f258eaf358951b000e956b00000001";
 const WRECK: Tile = (96365, 113340);
 const CHEST: &str = "2:3ad118eb698ee54bb3359adbdaa7ce99";
