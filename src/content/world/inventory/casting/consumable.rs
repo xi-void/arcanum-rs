@@ -1,4 +1,4 @@
-//! Backpack Use dispatches written items, explosives, recovery items and lockpicks.
+//! Backpack Use dispatches written items, explosives, recovery items and scripted tools.
 //! Validate the whole action before publishing script writes, effects, AP and ownership.
 use super::*;
 use crate::content::script::{self, Interaction, ItemUse, Transfer};
@@ -27,6 +27,31 @@ impl InteractiveWorld {
                 c.place == Place::Owned(Owner::Player)
                     && c.item.category == 10
                     && c.item.flags & 0x180 == 0x180
+            })
+    }
+
+    fn scripted_tool(&self, id: OriginalId) -> Option<&Item> {
+        let c = self.cache.inventory.state.changes.get(&id)?;
+        let item = &c.item;
+        (c.place == Place::Owned(Owner::Player)
+            && item.category == 14
+            && item_visible(item)
+            && item.flags & 0x80 != 0
+            // Preserve targeted tools. Direct use leaves throws and trap devices
+            // to their own handlers, as in CE's item_use_on_obj.
+            && (item.flags & 0x100 != 0
+                || (!item.use_is_throw() && item.stats.equipment_flags.unwrap_or_default() & 4 == 0))
+            && item.effective.appearance.use_script.is_some_and(|s| s > 0))
+        .then_some(item)
+    }
+
+    pub fn can_quick_use_script_item(&self, key: &str) -> bool {
+        parse_id(key)
+            .ok()
+            .and_then(|id| self.scripted_tool(id))
+            .is_some_and(|item| {
+                // CE item_location_get reserves equippable generic items for the shield slot.
+                item.flags & 0x100 == 0 && item.stats.equipment_flags.unwrap_or_default() & 1 == 0
             })
     }
 
@@ -340,17 +365,17 @@ impl InventoryReader {
             return Ok(());
         }
         if !w.is_food(key) {
-            if let Some(c) = w.cache.inventory.state.changes.get(&id)
-                && c.place == Place::Owned(Owner::Player)
-                && item_visible(&c.item)
-                && c.item.category == 14
-                && c.item.flags & 0x180 == 0x180
-                && c.item
-                    .effective
-                    .appearance
-                    .use_script
-                    .is_some_and(|s| s > 0)
-            {
+            if let Some(item) = w.scripted_tool(id) {
+                // CE item_use_on_obj runs SAP_USE immediately unless the item
+                // needs an extra target. The player is still the triggerer.
+                if item.flags & 0x100 == 0 {
+                    let (message, report) = self.run_script_item(w, id, None)?;
+                    w.cancel_ability();
+                    w.cancel_player_route();
+                    w.ability_feedback(message);
+                    w.ability.last = Some(report);
+                    return Ok(());
+                }
                 w.cancel_ability();
                 w.cancel_player_route();
                 w.ability.selected = Some(Method::ScriptItem(id));
@@ -393,16 +418,11 @@ impl InventoryReader {
         w: &InteractiveWorld,
         id: OriginalId,
         aim: Aim,
-    ) -> Result<(&Item, WorldOrder, Tile), String> {
-        let change = w
-            .cache
-            .inventory
-            .state
-            .changes
-            .get(&id)
-            .filter(|c| c.place == Place::Owned(Owner::Player) && item_visible(&c.item))
+    ) -> Result<WorldOrder, String> {
+        let item = w
+            .scripted_tool(id)
+            .filter(|item| item.flags & 0x100 != 0)
             .ok_or("Tool is no longer carried")?;
-        let item = &change.item;
         if let Some(reason) = w.incapacity() {
             return Err(reason.into());
         }
@@ -419,7 +439,7 @@ impl InventoryReader {
         {
             return Err("Cannot reach the target".into());
         }
-        Ok((item, key, at))
+        Ok(key)
     }
 
     pub(in crate::content::world::inventory) fn use_script_item(
@@ -428,9 +448,20 @@ impl InventoryReader {
         id: OriginalId,
         aim: Aim,
     ) -> Result<(String, Value), String> {
-        let (item, key, at) = Self::script_item_target(w, id, aim)?;
-        let container = if let Some(interaction::Action::Container(id)) =
-            w.cache.target(key).map(|t| &t.action)
+        let key = Self::script_item_target(w, id, aim)?;
+        self.run_script_item(w, id, Some(key))
+    }
+
+    fn run_script_item(
+        &mut self,
+        w: &mut InteractiveWorld,
+        id: OriginalId,
+        key: Option<WorldOrder>,
+    ) -> Result<(String, Value), String> {
+        let item = &w.cache.inventory.state.changes[&id].item;
+        let at = w.cache.player.as_ref().ok_or("Player unavailable")?.tile();
+        let container = if let Some(key) = key
+            && let Some(interaction::Action::Container(id)) = w.cache.target(key).map(|t| &t.action)
         {
             let id = *id;
             let r = w
@@ -441,9 +472,10 @@ impl InventoryReader {
         } else {
             None
         };
-        let extra = container
-            .map(|(id, name, _)| (id.key(), name))
-            .or_else(|| w.cache.npc(key).map(|(r, _)| (r.id.key(), r.script_name())));
+        let extra = container.map(|(id, name, _)| (id.key(), name)).or_else(|| {
+            key.and_then(|k| w.cache.npc(k))
+                .map(|(r, _)| (r.id.key(), r.script_name()))
+        });
         let number = item
             .effective
             .appearance
@@ -483,6 +515,7 @@ impl InventoryReader {
         });
         staged.heartbeat = Some(script::HeartbeatContext {
             vicinity,
+            player_tile: Some(at),
             ..Default::default()
         });
         let input = script::Invocation {
@@ -502,7 +535,10 @@ impl InventoryReader {
         let facts = staged.interaction.take().unwrap();
         let plan = facts.item_use.unwrap();
         if !matches!(execution.outcome, script::Outcome::Return { .. })
-            || !facts.operations.is_empty()
+            || facts
+                .operations
+                .iter()
+                .any(|op| !matches!(op, Transfer::Sound(_)))
             || context.action.is_some()
             || context.attack_player
             || context.kill_target.is_some()
@@ -510,6 +546,8 @@ impl InventoryReader {
         {
             return Err("Unsupported scripted tool effect".into());
         }
+        // Resolve prototypes, art and placement before spending AP or the item.
+        let spawn = self.prepare_script_spawns(w, &context.create_near)?;
         let art = if let Some(num) = plan.extra_art_number {
             let (id, _, Some(previous)) = container.ok_or("Unsupported tool ART target")? else {
                 return Err("Missing container ART".into());
@@ -536,8 +574,14 @@ impl InventoryReader {
         let report = json!({"method":Method::ScriptItem(id),"target":plan.extra,"source":program.source.to_string(),"execution":execution,"ap_spent":w.cache.inventory.pay_combat_ap(None,4)});
         staged.last_item_event = Some(report.clone());
         w.cache.replace_scripts(staged);
+        spawn(w);
+        for op in facts.operations {
+            if let Transfer::Sound(sound) = op {
+                w.queue_sound(SoundEvent::Effect(sound));
+            }
+        }
         for eye in plan.visuals {
-            self.script_eye(w, eye, Some(key), w.cache.effect_time);
+            self.script_eye(w, eye, key, w.cache.effect_time);
         }
         for actor in plan.attackers {
             w.cache.inventory.combat.provoke(actor);

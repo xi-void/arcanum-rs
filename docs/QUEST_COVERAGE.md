@@ -1,4 +1,4 @@
-# Campaign quest coverage · M159 census through M174 Dernholm
+# Campaign quest coverage · M159 census through M175 Black Root
 
 M159 established the inventory. [M160 Crash Site](#m160-crash-site-branch-matrix), [M161 Shrouded Hills](#m161-native-findings), [M162 Gladys](#m162-gladys-and-the-family-ring) and [M163 Praetor](#m163-praetors-taxes) passed native acceptance. See the [regional order](#regional-testing-order) and [trainer inventory](TRAINER_COVERAGE.md) for scope. The [counts](#coverage-totals) measure records. [Blockers](#blockers-and-first-milestone) · [Slot key](#checkpoint-key) · [Excluded records](#excluded-and-uncertain-records)
 
@@ -175,7 +175,7 @@ See also 1058, 1163, 1072/1164 (succession), 1050 (pits), 1155 and training. Bla
 | 1005 Mayor · ceremonial dagger | D1009–10 S2118 | Buy 2002 for 300/200/150g, steal, fight, or do 1006/7. | 12346 g6 · 800/+50 | A M163 taxes vs 100/200g, prior possession and loss. |
 | 1006 D'ak Taan · statuette | D1010–11 S2174 | Pick or break the Hedgewizard's chest, deliver 5604. | 12346 g6 · 800/−200 | A M163 trap, force, handover, destruction and thief death. |
 | 1007 D'ak Taan · poison | D1010,1012 S2174 | Buy from Grunwalde or steal 3611. | 12346 g6 · 800/−200 | A M163 failed explanation, retry, theft, exchange, loss and switch to buying. |
-| 1009 Black Root · ancient game | D1034–36 S2176 | Three placed halflings, eastern shore, west of thieves, then north. Clock, spring, fire vs wrong answers, death or fighting. | 12346 · 800/0, name 5700, f2730, R1071 | P s RD mention only. Verify XRiddlers outcomes and gem use. |
+| 1009 Black Root · ancient game | D1034–36 S2176,2988 | Answer three halflings in order. XRiddlers randomizes each question. Wrong answers botch the game and the last Riddler attacks on failure. | 12346 · 800/0, Mysterious Gem 5700, f2730, R1071 | N [M175](#m175-the-riddlers) passed native acceptance. Installed replays cover all 16 questions, death, the prize and reload. |
 | 1083 Hallaway · strongbox | D1726–27 S1725–26,2109,2391,2429,2452 | Object to inn rate. Negotiate or bypass the key, return the box, obtain or forfeit lodging. | 12346 · 3100/+10, bed access | A [M168 branches](#m168-hallaway-and-garret), GG and M144. n Tested campaign route accepted. |
 | U05 Garret's loss | D1727 | Ask about half-orc ancestry and Gurney. Sympathy, dismissal or neutral reply. | gauntlets, reaction | A [M168](#m168-hallaway-and-garret) independent of 1083. |
 | U06 Kietzel's pupil | D1008,2852 | Meet bowyer in Black Root, pass relocation news to Dudley Crosston in Dernholm. Return to bowyer. Distinguish Caladon master offer. | rumor 2216, 1700 XP at 1008.148 | U. Test arrival order. |
@@ -609,27 +609,31 @@ routes remain open.
 [Princess Aria](#m174-princess-aria), [Prince Auguste](#m174-prince-auguste)
 and the [amulet return](#m174-amulet-return) (U19) now count as N.
 
+**M175.** [The Riddlers](#m175-the-riddlers) (1009) moved from P to A
+on installed replays and then to N on native acceptance. Liam's Workshop
+and the summoning portal remain U.
+
 | Primary scope | Formal | Other | Total | Native verified | Automated verified | All intended branches verified | Partially verified | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Main campaign including alternatives | 33 | 12 | 45 | 1 | 0 | 0 | 36 | 0 | 8 |
-| Regional side quests including Underground | 101 | 52 | 153 | 9 | 5 | 0 | 29 | 1 | 109 |
+| Regional side quests including Underground | 101 | 52 | 153 | 10 | 5 | 0 | 28 | 1 | 109 |
 | Companion jobs and encounters | 2 | 30 | 32 | 0 | 1 | 0 | 9 | 0 | 22 |
 | Skill mastery | 17 | 2 | 19 | 0 | 0 | 0 | 4 | 0 | 15 |
 | Magickal college trials | 0 | 16 | 16 | 0 | 0 | 0 | 0 | 16 | 0 |
 | Divine blessing and altar chain | 0 | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 1 |
-| **Total** | **153** | **113** | **266** | **10** | **6** | **0** | **78** | **17** | **155** |
+| **Total** | **153** | **113** | **266** | **11** | **6** | **0** | **77** | **17** | **155** |
 
 | Overlapping views | Total | Verified (N/A/FUL combined) | Partial | Blocked | Untested |
 |---|---:|---:|---:|---:|---:|
-| Formal journal candidates | 153 | 10 | 52 | 0 | 91 |
+| Formal journal candidates | 153 | 11 | 51 | 0 | 91 |
 | All non-journal records | 113 | 6 | 26 | 17 | 64 |
 | Significant unlogged main, regional and companion encounters including fence jobs | 94 | 6 | 26 | 1 | 61 |
 | Same, excluding the 21 rumor assignments | 73 | 6 | 26 | 1 | 40 |
-| **Active regional and companion queue** | **185** | **15** | **38** | **1** | **131** |
+| **Active regional and companion queue** | **185** | **16** | **37** | **1** | **131** |
 
 * Reconcile 153 by subtracting the ten exclusions from 163. These are the IDs with located writes and evidence of a campaign path after filtering. They include indirect writes and objectives like 1030 without a located completion write. No claim that all 153 can be completed in one campaign or even that every route works in UAP.
 * Reconcile 113 with M01–12, U01–31, 1131r–1151r, C01–30, H01–02, 16 college rows and G01. The 19 skill records span 16 skills with extra Throw, Dodge and cure stages. G01 contains 12 altars, three circles and 16 ordered interactions. Counts of optional scenes depend on scope, especially recruitment, alternative encounters, unplaced offers and item-only secrets. This work list can grow with reachability evidence.
-* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The ten N records are M04, U04, U13, U19, 1000, 1001, 1002, 1003, 1070 and 1164. B covers the 16 college trials and U26.
+* M161 moved 1152 and C02 from B to P, and 1163, 1033 and 1035 from U to P. The eleven N records are M04, U04, U13, U19, 1000, 1001, 1002, 1003, 1009, 1070 and 1164. B covers the 16 college trials and U26.
 
 ## Checkpoint key
 
@@ -746,6 +750,36 @@ Keep the historical comparisons below as regression controls.
 | 5 · Shared code findings | U26's S1923 needs action 126. S2408 and S3090 need 119 for **unbotch** in 1042 and 1113. Follower area conditions such as D1358/1646/1649/1650 use `ia`, CE `area_of_object`, absent from RS condition dispatch. | Test actual guarded lines vs ordinary join, atomic item destruction and the two resurrection branches. No blanket follower or quest failure inferred. Defer MAG-005's two shared gaps to §3. |
 
 **Reproduce before scheduling a correction.** P1 NPC-007 (M107), DLG-008 and COMBAT-010 need matched hostility, clock and gear checks. QUEST-007 did not recur on authorized entry. P2 QUEST-005 needs identified items and qualified events. NPC-006/009 have M160 corrections. SAVE-001 showed no duplication on fresh replay. Keep historical pending controls separate, especially M144 gifts, M145 loot, M146 movement, M147 blessing feedback and MAP-004 travel. Do not reopen M155–158 on the basis of pre-fix logs. [Current tracker](KNOWN_ISSUES.md) · [Regression history](BACKLOG_TRIAGE.md)
+
+### M175 The Riddlers
+
+**1009 · Native acceptance passed on 24 December 2026.** In this installation
+`ArcanumXRiddlers.dat` supplies all three dialogues and scripts. The
+[fixed original answers](QUESTS.md#installed-data-fixture) are only one
+possible sequence. Each checkpoint saves the random stream before the
+next question.
+
+| M175 checkpoint | What to check |
+|---|---|
+| First Riddler | At the waterfront (70112,92211), choose 2 → 23. One of five questions leads to Accepted on success. |
+| Second Riddler | At (70201,91992), choose 2 → 6. One of five questions leads to Achieved. Approaching before starting the game gives only a floating line. |
+| Third Riddler | At (70170,91953), choose 2 → 6. One of six questions leads to Completed, 800 XP, unchanged alignment and the Winner of the Ancient Game reputation (1071). Speaker line 16 gives the original gem and sets f2730. Talking again after reload gives no second prize. |
+| Riddlers prize | Right-click the [Mysterious Gem](KNOWN_ISSUES.md#m175-mysterious-gem) or drag it to the Use box. The gem disappears and one Naked Halfling appears nearby. Save and reload immediately. The same halfling still answers you and the gem stays consumed. |
+
+The [installed tests](../src/content/world/interaction/tests/riddlers.rs)
+select each question through the original script and try a correct and
+an incorrect answer. Failure botches the quest without payment. The first
+two Riddlers send you away. The third also starts combat. Killing the
+first Riddler during the game runs S2176, sets f2731 and botches 1009.
+The second attacks on contact after reload. In a separate replay, looting
+the third Riddler and using the gem without winning triggers Quench Life.
+The player dies and no halfling appears.
+
+Run the ignored `installed_m175_riddlers_` tests with isolated copies of
+[RD, **ask away**](#checkpoint-key) and [**blackroot, full inventory**](SAVEGAMES.md#m168-black-root-playtest).
+Set `ARCANUM_M175_EXPORT=1` for the four checkpoints. The tests skip the
+walk between speakers and use scripted deaths. The windowed
+`installed_m175_gem_right_click` test uses the exported prize slot.
 
 ### M174 Princess Aria
 
