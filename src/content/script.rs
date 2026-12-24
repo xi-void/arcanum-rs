@@ -4731,6 +4731,10 @@ pub(super) mod tests {
         state.random = checkpoint.random;
     }
 
+    pub(in crate::content) fn set_random(state: &mut State, random: Random) {
+        state.random = Some(random);
+    }
+
     #[test]
     fn scenery_calls_the_named_vicinity_actors_dialogue_without_a_speaker() {
         let code = Code::decode(&original_rows(

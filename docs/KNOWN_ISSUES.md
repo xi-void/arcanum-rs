@@ -13,6 +13,25 @@ Status: **Open**, **Needs reproduction**, **Deferred**, or **Resolved**. Keep re
 
 The [M142 backlog audit and roadmap](BACKLOG_TRIAGE.md) indexes these reports by their status after the M141 merge. Earlier milestone observations and acceptance procedures below retain their original context.
 
+## M175 Mysterious Gem
+
+**P1 · Resolved. The Riddlers passed native acceptance on 24 December 2026.**
+Winning the ancient game in Black Root awarded the gem, but using it
+returned “Item has no supported backpack Use action”. The backpack only
+ran tool scripts that needed a second target. CE's `item_use_on_obj` runs
+`SAP_USE` directly for a usable tool without `OIF_NEEDS_TARGET`. Classic
+right-click also allows this use.
+
+The [backpack](../src/content/world/inventory/casting/consumable.rs)
+now runs the same script transaction with or without a target and checks
+placement before spending the item or action points. For the Mysterious
+Gem (15150), S2988 checks the winner flag f2730. A winner hears sound
+8812, loses the gem and gets one nearby Naked Halfling. The
+[Riddlers replay](QUEST_COVERAGE.md#m175-the-riddlers) checks the original
+prize, a second use attempt and the halfling's identity after reload.
+Using a looted gem without winning casts Quench Life (59) on the player,
+as specified by S2988.
+
 ## M174 Princess Aria
 
 **P1 · Resolved. Amulet pickup passed native acceptance on 23 December 2026.**
@@ -1168,7 +1187,7 @@ The reported file is slot `000000000000000018f03a26e8bd5988000497e300000003` in 
 - Completion awards original quest XP and alignment. M168 added quest giver reactions. The completion sound and unbotching are pending.
   - **Quest-completion sound · P2 · Open.** The player finished quests in the technologist campaign without hearing the original completion cue. M119’s accepted level-up sound is a separate event (UI-011).
 - **Fresh native campaign, P2.** Accepting a quest produced no acceptance jingle. The original sound conditions for quest acceptance remain unverified.
-- The waterfront riddler uses floating lines and reputation changes. M86-R added those dialogue effects for Shrouded Hills. The riddler's wrong-answer and prize branches still need a separate recheck.
+- M86-R added floating lines and reputation changes for Shrouded Hills. The [M175 Riddlers replay](QUEST_COVERAGE.md#m175-the-riddlers) confirms the wrong-answer and prize branches, including the [Mysterious Gem](#m175-mysterious-gem).
 
 ### DLG-002 — Generated greetings and talk eligibility
 

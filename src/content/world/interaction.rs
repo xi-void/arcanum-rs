@@ -2508,6 +2508,7 @@ pub(super) mod tests {
     pub(in crate::content::world) mod pit;
     mod praetor;
     mod qintarra;
+    mod riddlers;
     mod ship;
     mod shrouded_hills;
     mod spectral;

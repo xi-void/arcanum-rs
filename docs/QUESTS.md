@@ -175,13 +175,16 @@ changed it. `scripts.quests` includes the complete player and global stores.
 bounds. `world-scan` reports static quest message coverage and VFS provenance
 under `research.quest_resources`.
 
-The remaining logbook tabs, generated quest responses, unbotch operations,
-quest completion sound, and
-additional authored reward actions are deferred. In the randomized variant,
-the first riddler's wrong answers in `dlg/01034riddler1.dlg` combine a Botched
-write with `fl 33`, an unsupported floating line. Those choices stay disabled.
-The third riddler's correct answer commits Completed, then opens speaker line
-16 in `dlg/01036riddler3.dlg`. Its mixed reward effect
-`in -5700, gf2730 1, rp 1071` uses the shared inventory, flag and reputation operations. The prize branch awaits a separate gameplay recheck.
-Completing an eligible quest awards XP through the installed quest reward class and changes base alignment by the second column of the original quest rules.
-Reopening a resolved riddler's conversation may also require floating dialogue.
+[M175 installed replays](QUEST_COVERAGE.md#m175-the-riddlers) exercise
+all 16 XRiddlers questions. Wrong answers botch 1009 and display floating
+line 33 in the first round or 20 in the next two. The last Riddler also
+attacks on a wrong answer. The final correct reply completes 1009, then
+speaker line 16 transfers item 5700, sets f2730 and awards reputation
+1071. Use the [Mysterious Gem](KNOWN_ISSUES.md#m175-mysterious-gem) from
+the backpack by right-clicking it or dragging it to the Use box.
+
+Completing an eligible quest awards XP through the installed quest reward
+class and changes base alignment by the second column of the original quest
+rules. The remaining logbook tabs, generated quest responses, unbotch
+operations, quest completion sound and additional authored reward actions
+remain deferred.

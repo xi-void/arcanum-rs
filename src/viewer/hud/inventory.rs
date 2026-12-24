@@ -1056,7 +1056,11 @@ impl Hud {
             if let Some((0, _, item)) = self.grid_item(point) {
                 let scroll = world.can_quick_use_scroll(&item.id);
                 let written = world.is_readable(&item.id);
-                if !scroll && !written && !world.is_food(&item.id) {
+                if !scroll
+                    && !written
+                    && !world.is_food(&item.id)
+                    && !world.can_quick_use_script_item(&item.id)
+                {
                     return;
                 }
                 self.inventory.error = reader.use_backpack_item(world, &item.id, !scroll).err();
@@ -2157,6 +2161,37 @@ pub(super) mod tests {
             assert_eq!(label.label.as_ref().unwrap().value, title);
             hud.sheet_action(Action::ToggleSchematics, &mut world, &mut reader);
         }
+    }
+
+    #[test]
+    #[ignore = "requires installed XRiddlers and the isolated M175 prize checkpoint"]
+    fn installed_m175_gem_right_click() {
+        let slot = arcanum_rs::content::save::Store::user()
+            .unwrap()
+            .slots()
+            .unwrap()
+            .into_iter()
+            .find(|slot| {
+                slot.metadata
+                    .as_ref()
+                    .is_ok_and(|m| m.name == "M175 - Riddlers prize")
+            })
+            .expect("export the Riddlers prize checkpoint first");
+        let (mut w, mut r, mut hud, _) = saved_hud(&slot.id);
+        let gem = "2:c2bd8db50d073d45a9e3fa0705bd7f65";
+        hud.open_inventory(&mut r, &w, None).unwrap();
+        hud.layout((1280, 720));
+        let point = backpack_point(&hud, gem);
+        hud.quick_inventory_transfer(&mut r, &mut w, point);
+        assert!(hud.inventory.error.is_none(), "{}", hud.inventory_message());
+        assert!(!w.can_quick_use_script_item(gem));
+        assert!(
+            !r.contents(&w, None)
+                .unwrap()
+                .entries
+                .iter()
+                .any(|i| i.id == gem)
+        );
     }
 
     #[test]
